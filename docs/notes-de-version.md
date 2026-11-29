@@ -10,6 +10,12 @@ réécrire une ligne déjà publiée : modifiée, elle serait montrée à nouvea
 n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis la dernière modification de ce fichier ;
 `npm test` vérifie sa forme.
 
+## 2026-11-29
+
+### Modifié
+
+- Les sous-agents listés sous la carte d'un worker sont plus lisibles : celui qui travaille s'éclaire d'une lueur bleue, un échec se repère d'un coup d'œil et le nombre de terminés tient dans un petit badge.
+
 ## 2026-11-25
 
 ### Ajouté

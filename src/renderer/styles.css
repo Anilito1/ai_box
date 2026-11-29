@@ -1516,9 +1516,16 @@ kbd,
 .card-sub.warn {
   color: var(--warn);
 }
+/* At work: the accent with a faint glow, a status rather than a link. */
 .card-sub.live {
-  color: var(--accent-text);
+  color: color-mix(in srgb, var(--accent-text) 85%, var(--text));
+  text-shadow: 0 0 12px color-mix(in srgb, var(--accent) 55%, transparent);
   -webkit-line-clamp: 1;
+}
+@media (prefers-color-scheme: light) {
+  .card-sub.live {
+    text-shadow: 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent);
+  }
 }
 /* Done: a compact card, its name a step quieter and its mascot asleep (no fading: its text keeps its contrast). */
 .card.closed {
@@ -7343,17 +7350,17 @@ input[type='radio']:focus-visible {
   min-width: 0;
 }
 
-/* ---------- subagents: indented rows under a card and in a session's view; only a running one moves ---------- */
+/* ---------- subagents: rows under a card and in a session's view; a running one glows, still, and its time counts ---------- */
 .card-subs,
 .sub-list {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
 }
 .card-subs {
   grid-column: 2;
-  margin-top: var(--sp-1);
+  margin-top: var(--sp-2);
 }
 .card-subs[hidden],
 .sub-list[hidden],
@@ -7365,28 +7372,39 @@ input[type='radio']:focus-visible {
   flex-direction: column;
   gap: 1px;
   min-width: 0;
-  padding: 3px 6px 3px var(--sp-3);
+  padding: 4px 10px;
   border: 0;
-  border-left: 2px solid var(--hairline);
-  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  border-radius: var(--r-md);
   background: none;
-  color: var(--text-2);
+  color: var(--text-3);
   font: inherit;
   font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
+  transition:
+    background-color var(--dur-2),
+    color var(--dur-2);
 }
 .sub-row:hover,
 .sub-row:focus-visible {
-  background: var(--hover);
+  background: var(--hover-strong);
   color: var(--text);
 }
+/* A wash of the accent from its dot, gone before the right edge. */
 .sub-row.s-running {
-  border-left-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 24%, transparent), color-mix(in srgb, var(--accent) 7%, transparent) 55%, transparent);
   color: var(--text);
+}
+.sub-row.s-running:hover,
+.sub-row.s-running:focus-visible {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 32%, transparent), color-mix(in srgb, var(--accent) 12%, transparent) 70%, transparent);
 }
 .sub-row.s-failed {
-  border-left-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--danger) 16%, transparent), transparent 60%);
+}
+.sub-row.s-failed:hover,
+.sub-row.s-failed:focus-visible {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--danger) 22%, transparent), var(--hover-strong) 70%);
 }
 .sub-row.flash {
   animation: sub-flash 1.2s var(--ease-out);
@@ -7394,7 +7412,7 @@ input[type='radio']:focus-visible {
 .sub-main {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 .sub-desc {
@@ -7406,15 +7424,14 @@ input[type='radio']:focus-visible {
 }
 .sub-time {
   flex: none;
-  color: var(--text-3);
-  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
+/* Under the title, past the dot (7px) and its gap (8px). */
 .sub-act {
   display: flex;
   gap: 4px;
   min-width: 0;
-  padding-left: 14px;
+  padding-left: 15px;
   color: var(--text-3);
   font-size: var(--fs-xs);
   white-space: nowrap;
@@ -7425,29 +7442,52 @@ input[type='radio']:focus-visible {
   text-overflow: ellipsis;
 }
 .sub-row.s-failed .sub-act-text {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .sub-dot {
   flex: none;
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--text-3);
 }
 /* Still: a loop here would repaint the window at the screen's rate for as long as the subagent runs. */
 .sub-dot.s-running {
-  background: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  background: color-mix(in srgb, var(--accent) 70%, var(--text-on-accent));
+  box-shadow:
+    0 0 4px 1px var(--accent),
+    0 0 12px 3px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 .sub-dot.s-done {
   background: var(--ok);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--ok) 45%, transparent);
 }
 .sub-dot.s-failed {
   background: var(--danger);
+  box-shadow:
+    0 0 4px 1px color-mix(in srgb, var(--danger) 80%, transparent),
+    0 0 10px 2px color-mix(in srgb, var(--danger) 35%, transparent);
 }
 .sub-dot.s-stopped {
   border-radius: 2px;
   background: var(--text-3);
+}
+/* On a light sidebar a wide glow blurs: a tight ring and a short halo keep the dots crisp. */
+@media (prefers-color-scheme: light) {
+  .sub-dot.s-running {
+    background: var(--accent);
+    box-shadow:
+      0 0 0 2px var(--accent-soft),
+      0 0 5px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  .sub-dot.s-done {
+    box-shadow: none;
+  }
+  .sub-dot.s-failed {
+    box-shadow:
+      0 0 0 2px var(--danger-soft),
+      0 0 4px color-mix(in srgb, var(--danger) 30%, transparent);
+  }
 }
 @keyframes sub-flash {
   from {
@@ -7461,17 +7501,23 @@ input[type='radio']:focus-visible {
 }
 .sub-more {
   align-self: flex-start;
-  padding: 2px 6px 2px var(--sp-3);
+  margin: 4px 0 0 10px;
+  padding: 1px 8px;
   border: 0;
-  background: none;
-  color: var(--text-3);
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text-2);
   font: inherit;
   font-size: var(--fs-xs);
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color var(--dur-2),
+    color var(--dur-2);
 }
 .sub-more:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--text);
-  text-decoration: underline;
 }
 /* In a session's view: a section at the end of the conversation, above "En arrière-plan". */
 .sub-section {
