@@ -155,6 +155,16 @@ export class TopicMemory {
     }
     result.estimatedTokens = estimateTokens(result) + 4; return result;
   }
+
+  /** The seq of the newest stored note of a topic, 0 when none: what a delta packet counts from. */
+  lastNoteSeq(topic: string): number {
+    return Number(this.database().prepare('SELECT MAX(seq) AS seq FROM messages WHERE topic=?').get(cleanId(topic))?.seq ?? 0);
+  }
+
+  /** Notes stored after `seq`, oldest first, at most `limit`: the delta a conversation that already has the state gets. */
+  notesSince(topic: string, seq: number, limit = this.limits.recentMessages): unknown[] {
+    return this.database().prepare('SELECT body FROM messages WHERE topic=? AND seq>? ORDER BY seq ASC LIMIT ?').all(cleanId(topic), seq, limit).map(r => JSON.parse(String(r.body)));
+  }
 }
 
 /** The topic a call works on: a worker's own (it may leave it out, never name another one), the one the master names. */

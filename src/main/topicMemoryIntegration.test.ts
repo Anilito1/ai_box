@@ -11,7 +11,7 @@ function fixture() {
   memory.update('a', { summary: 'ANONYMIZED_A' }, provenance, 0);
   memory.update('b', { summary: 'ANONYMIZED_B' }, provenance, 0);
   const manager = Object.assign(Object.create(SessionManager.prototype), {
-    contextMemory: memory, memoryTopic: 'a', topics: { linkOf: () => 'a' }, memorySeen: new Map(),
+    contextMemory: memory, memoryTopic: 'a', topics: { linkOf: () => 'a' }, memorySeen: new Map(), memorySent: new Map(),
     stop: () => { session.inbox = null; },
     freshStart: () => { session.sessionId = 'fresh'; session.started = false; },
     notice: () => undefined,
@@ -128,4 +128,34 @@ test('a worker is told its own topic and may leave it out; without a topic it ge
   assert.throws(() => memoryTopicOf('worker', 'topic-7', 'topic-8'), /Your topic is topic-7/);
   assert.throws(() => memoryTopicOf('worker', undefined, 'topic-7'), /No topic is linked/);
   assert.throws(() => memoryTopicOf('master', undefined, undefined), /Name the topic/);
+});
+
+test('the memory packet goes once per conversation; later messages carry only the delta', () => {
+  const { memory, manager, session } = fixture();
+  try {
+    session.role = 'worker';
+    const prompt = { text: 'Work', images: [], topic: 'a' };
+    const first = manager.withTopicMemory(session, prompt);
+    assert.match(first.text, /ANONYMIZED_A/, 'the first message carries the full packet');
+    assert.doesNotMatch(first.text, /"delta":true/);
+    // Nothing changed: the next message carries no packet at all.
+    const second = manager.withTopicMemory(session, { ...prompt, text: 'More work' });
+    assert.equal(second.text, 'More work');
+    // A note stored since: only the note comes, marked as a delta, not the whole state again.
+    memory.remember('a', 'NEW_NOTE_ONLY', provenance);
+    const third = manager.withTopicMemory(session, { ...prompt, text: 'Even more' });
+    assert.match(third.text, /NEW_NOTE_ONLY/);
+    assert.match(third.text, /"delta":true/);
+    // A state write: the state comes again (it changed), still a delta.
+    memory.update('a', { nextStep: 'NEXT_STEP_X' }, provenance, memory.get('a')!.version);
+    const fourth = manager.withTopicMemory(session, { ...prompt, text: 'Next' });
+    assert.match(fourth.text, /NEXT_STEP_X/);
+    assert.match(fourth.text, /"delta":true/);
+    // A fresh conversation gets the full packet again (the summary is stale by then: the packet blanks it, as ever).
+    session.sessionId = 'another-conversation';
+    const fifth = manager.withTopicMemory(session, { ...prompt, text: 'Fresh' });
+    assert.match(fifth.text, /"estimatedTokens"/, 'the full packet, not a delta');
+    assert.match(fifth.text, /NEXT_STEP_X/);
+    assert.doesNotMatch(fifth.text, /"delta":true/);
+  } finally { memory.close(); }
 });
