@@ -276,3 +276,27 @@ export function npmCliCandidates(nodePath: string, platform: NodeJS.Platform, ex
 
 /** A failure of npm that another try may not have: a file still held by a process that is closing. */
 export const retryable = (output: string) => /\b(EBUSY|EPERM|ENOTEMPTY|EACCES)\b/.test(output);
+
+/**
+ * A build failure that means a dependency is not installed (esbuild could not resolve a package). The lock file may
+ * be unchanged while `node_modules` lacks what it lists — an install that never ran, or one that removed it: the
+ * next try installs the dependencies first instead of building against the same hole.
+ */
+export const missingDependency = (output: string) => /Could not resolve ["']([^"']+)["']|Cannot find module ["']([^"']+)["']/.test(output);
+
+/**
+ * Whether an update must install dependencies before building: the lock file changed, or one the checkout declares
+ * is not in `node_modules` (a package's own folder; a scoped name keeps its scope). `installed` answers for a name.
+ * A checkout whose package.json cannot be read installs nothing extra: the lock's own change still decides.
+ */
+export function depsNeeded(lockChanged: boolean, pkgJson: string, installed: (name: string) => boolean): boolean {
+  if (lockChanged) return true;
+  let pkg: { dependencies?: Record<string, unknown>; devDependencies?: Record<string, unknown> };
+  try {
+    pkg = JSON.parse(pkgJson) as typeof pkg;
+  } catch {
+    return false;
+  }
+  const names = [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})];
+  return names.some((name) => typeof name === 'string' && name && !installed(name));
+}

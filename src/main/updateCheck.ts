@@ -7,6 +7,7 @@ import { samePath } from './repos';
 import {
   cherryEquivalents,
   decide,
+  depsNeeded,
   FULL_FORMAT,
   MAIN,
   normalizeRemote,
@@ -31,7 +32,8 @@ export interface Inspection {
   behind: number;
   /** A few of the files with local modifications. */
   files: string[];
-  /** What an install would do, when there is a new version. */
+  /** What an install would do, when there is a new version. `lockChanged`: dependencies must be installed first
+   * (the lock changed, or one the new version declares is missing from node_modules). */
   pending: { from: string; to: string; lockChanged: boolean; offer: UpdateOffer } | null;
   /** The official repository, normalized; empty when the checkout declares none. */
   remote: string;
@@ -80,7 +82,11 @@ export async function inspect(root: string, fetch: boolean): Promise<Inspection>
   const result: Inspection = { kind, block, branch, ahead: facts.ahead, behind: facts.behind, files: dirty.slice(0, 8), pending: null, remote, fetched };
   if (facts.behind > 0 && (kind === 'available' || kind === 'blocked' || kind === 'realign')) {
     const lockChanged = (await value(['diff', '--name-only', 'HEAD', TARGET_REF, '--', 'package-lock.json'])) !== '';
-    result.pending = { from: head, to: target, lockChanged, offer: await offerOf(root, head, target) };
+    // The new version's own dependencies: one the checkout lacks (an install that never ran, or removed it) needs
+    // the helper's `npm ci` even when the lock file did not change — a build against the hole would only fail.
+    const toPkg = await git(root, ['show', `${TARGET_REF}:package.json`]).catch(() => '');
+    const needsInstall = depsNeeded(lockChanged, toPkg, (name) => existsSync(join(root, 'node_modules', name)));
+    result.pending = { from: head, to: target, lockChanged: needsInstall, offer: await offerOf(root, head, target) };
   }
   return result;
 }

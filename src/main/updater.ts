@@ -10,7 +10,7 @@ import { git, GitError } from './git';
 import { t } from './i18n';
 import { inspect, type Inspection } from './updateCheck';
 import { cleanEnv, lockHeld, npmCli, run } from './updateExec';
-import { backupBranch, parseJob, parseResult, readyToInstall, redact, sessionsAtWork, sessionsQuiet, type UpdateJob } from './updateLogic';
+import { backupBranch, missingDependency, parseJob, parseResult, readyToInstall, redact, sessionsAtWork, sessionsQuiet, type UpdateJob } from './updateLogic';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIRST_CHECK_MS = 20_000;
@@ -402,7 +402,18 @@ export class Updater {
       }
       s.progress = 'build';
       this.emit();
-      const built = await run(node, [cli, 'run', 'build'], this.root, cleanEnv(this.opts.env()), 5 * 60_000);
+      let built = await run(node, [cli, 'run', 'build'], this.root, cleanEnv(this.opts.env()), 5 * 60_000);
+      // A package the build could not resolve: node_modules lacks it while the hub runs (a dependency added by a
+      // commit whose lock did not change, an install that never ran). The helper installs and builds once the hub
+      // is closed — npm ci cannot replace the running Electron's files. Back to the commit of before first: the
+      // helper checks it, then moves and installs itself. The job says dependencies: the helper runs npm ci first.
+      if (built.code !== 0 && missingDependency(built.out)) {
+        await this.undo(p.from, hasKept ? kept : '');
+        p.lockChanged = true;
+        this.closeForHelper(mode, backup, node);
+        if (!this.launched) return await fail('build', built.out); // The helper could not start: the usual failure.
+        return;
+      }
       if (built.code !== 0) return await fail('build', built.out);
 
       const result: UpdateResult = { ok: true, step: '', at: Date.now(), restored: false, detail: '', to: p.to };

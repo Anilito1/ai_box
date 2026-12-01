@@ -12,6 +12,10 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ## 2026-12-01
 
+### Modifié
+
+- Une mise à jour dont un programme nécessaire n'est pas encore installé s'installe maintenant correctement : l'app le détecte et installe ce qui manque au lieu de rester sur l'ancienne version.
+
 ### Ajouté
 
 - Avec un compte Qwen (Alibaba Cloud), la barre du bas affiche « Mois » : les tokens et les tours réellement consommés ce mois-ci, lus dans le journal de l'app. Le détail au survol précise les tokens de cache et renvoie à la console du fournisseur pour le quota exact du forfait — l'app n'invente aucun pourcentage.

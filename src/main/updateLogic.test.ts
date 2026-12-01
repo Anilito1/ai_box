@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import type { SessionView } from '../shared/types';
 import {
   backupBranch,
+  depsNeeded,
+  missingDependency,
   cherryEquivalents,
   normalizeRemote,
   packageVersion,
@@ -293,4 +295,23 @@ test('packageVersion: the version of a package.json, empty when there is none', 
   assert.equal(packageVersion('{"name":"x"}'), '');
   assert.equal(packageVersion('{"version":"1 2"}'), '');
   assert.equal(packageVersion(''), '');
+});
+
+test('depsNeeded: the lock changed, or a declared dependency is not installed', () => {
+  const pkg = JSON.stringify({ dependencies: { zod: '^4' }, devDependencies: { uqr: '^0.1.3', '@types/node': '^24' } });
+  const all = () => true;
+  const butUqr = (name: string) => name !== 'uqr';
+  assert.equal(depsNeeded(false, pkg, all), false, 'everything installed, lock unchanged: build alone');
+  assert.equal(depsNeeded(true, pkg, all), true, 'the lock changed: install first');
+  assert.equal(depsNeeded(false, pkg, butUqr), true, 'uqr declared but absent: install first even with the lock unchanged');
+  assert.equal(depsNeeded(false, pkg, (name) => name !== '@types/node'), true, 'a scoped name keeps its scope');
+  assert.equal(depsNeeded(false, 'not json', butUqr), false, 'an unreadable package.json decides nothing');
+  assert.equal(depsNeeded(false, '{}', butUqr), false, 'no dependencies declared: nothing to miss');
+});
+
+test('missingDependency: a build output that says a package is not installed', () => {
+  assert.equal(missingDependency('✘ [ERROR] Could not resolve "uqr"\n\n    src/renderer/remote.ts:1:23'), true);
+  assert.equal(missingDependency("Error: Cannot find module 'uqr'"), true);
+  assert.equal(missingDependency('✘ [ERROR] Expected ";" but found "}"'), false, 'a syntax error is not a missing package');
+  assert.equal(missingDependency('build ok'), false);
 });

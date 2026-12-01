@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import type { UpdateResult } from '../shared/update';
 import { samePath } from './repos';
 import { alive, cleanEnv, LOCK_BEAT_MS, lockHeld, npmCli, run } from './updateExec';
-import { MAIN, normalizeRemote, parseJob, redact, retryable, TARGET_REF, type UpdateJob } from './updateLogic';
+import { MAIN, missingDependency, normalizeRemote, parseJob, redact, retryable, TARGET_REF, type UpdateJob } from './updateLogic';
 
 // Installs an update whose dependencies changed, once the hub has closed, then starts it again. Run by the user's own
 // Node.js from a copy in the hub's data folder (never from the checkout it changes): Electron and the Claude Code
@@ -115,12 +115,21 @@ async function install(job: UpdateJob): Promise<UpdateResult> {
 
   const moved = job.mode === 'ff' ? await git(['merge', '--ff-only', '--no-edit', job.to]) : await git(['reset', '--keep', job.to]);
   if (moved.code !== 0) return fail('git', moved.out, await undo(false));
-  if (job.lockChanged) {
+  let installed = job.lockChanged;
+  if (installed) {
     const r = await ci();
     if (r.code !== 0) return fail('install', r.out, await undo(true));
   }
-  const built = await build();
-  if (built.code !== 0) return fail('build', built.out, await undo(job.lockChanged));
+  let built = await build();
+  // A package the build could not resolve: node_modules lacks it (the check may have missed a hole). Install once,
+  // build again; anything else is a real build failure.
+  if (built.code !== 0 && !installed && missingDependency(built.out)) {
+    const r = await ci();
+    if (r.code !== 0) return fail('install', r.out, await undo(true));
+    installed = true;
+    built = await build();
+  }
+  if (built.code !== 0) return fail('build', built.out, await undo(installed));
   return { ok: true, step: '', at: Date.now(), restored: false, detail: '', to: job.to };
 }
 
