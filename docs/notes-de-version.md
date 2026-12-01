@@ -15,6 +15,12 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 ### Modifié
 
 - Une mise à jour dont un programme nécessaire n'est pas encore installé s'installe maintenant correctement : l'app le détecte et installe ce qui manque au lieu de rester sur l'ancienne version.
+- Les workers consomment nettement moins de tokens : leur contexte se compacte à 300k (au lieu de 1M), et après une vraie mission ils repartent sur une conversation neuve avec leur note de passation — comme les permanents. Ta propre conversation et le maître gardent leur fenêtre entière.
+- La mémoire d'un sujet n'est plus renvoyée à chaque message : une fois par conversation, puis seulement ce qui a changé.
+- Un worker qu'aucun message n'a visité depuis 4 h s'endort même s'il reste une tâche de fond oubliée ou un contrôle à distance actif ; un message le réveille.
+- Les petits appels internes sur deepseek et glm ne reviennent plus vides : leur budget de réponse laisse maintenant de la place au raisonnement.
+
+### Ajouté
 
 ### Ajouté
 
