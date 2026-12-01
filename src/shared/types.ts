@@ -682,6 +682,8 @@ export interface ProviderView {
     accountId: string;
     baseUrl: string;
     models: string[];
+    /** The light model its small calls (haiku, background work) run on; empty = the session's own. */
+    smallModel: string;
     video: ProviderVideoView;
     /** The text models its address last listed, kept across starts, and when (epoch ms, 0 when never). */
     listed: string[];
@@ -698,6 +700,8 @@ export interface CustomProviderDraft {
   models: string[];
   /** Video models named by hand. */
   videoModels: string[];
+  /** The light model for the harness's small calls; empty = the session's own. */
+  smallModel?: string;
 }
 export type CustomProviderAction = 'models' | 'test' | 'save' | 'remove';
 /**

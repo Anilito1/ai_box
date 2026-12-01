@@ -15,6 +15,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 ### Ajouté
 
 - Avec un compte Qwen (Alibaba Cloud), la barre du bas affiche « Mois » : les tokens et les tours réellement consommés ce mois-ci, lus dans le journal de l'app. Le détail au survol précise les tokens de cache et renvoie à la console du fournisseur pour le quota exact du forfait — l'app n'invente aucun pourcentage.
+- Réglages › Fournisseurs : un fournisseur ajouté peut avoir un « modèle léger » — les petits appels internes et les sous-agents tournent dessus (par exemple un modèle rapide et économique), pendant que la conversation garde le modèle principal.
 
 ## 2026-11-29
 

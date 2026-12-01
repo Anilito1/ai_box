@@ -76,6 +76,12 @@ test('accountEnv: each kind gets its own access, the user’s own switches remov
   assert.equal(o.set.ANTHROPIC_DEFAULT_HAIKU_MODEL, 'gpt-5');
   assert.equal(o.set.ANTHROPIC_DEFAULT_OPUS_MODEL, 'gpt-5');
   assert.equal(o.set.ANTHROPIC_MODEL, 'gpt-5');
+  // A light model named: the small calls (haiku, background work) go to it, the session's own stays.
+  const l = accountEnv({ ...claude, id: 'a-oai00002', kind: 'openai', baseUrl: 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1', model: 'qwen4-max', smallModel: 'deepseek-v4.1-flash-1017', slug: 'qwen', models: ['qwen4-max', 'deepseek-v4.1-flash-1017'], isolated: false }, ctx);
+  assert.equal(l.set.ANTHROPIC_DEFAULT_HAIKU_MODEL, 'deepseek-v4.1-flash-1017');
+  assert.equal(l.set.ANTHROPIC_SMALL_FAST_MODEL, 'deepseek-v4.1-flash-1017');
+  assert.equal(l.set.ANTHROPIC_MODEL, 'qwen4-max');
+  assert.equal(l.set.ANTHROPIC_DEFAULT_SONNET_MODEL, 'qwen4-max');
   removeClaudeDir(data, claude.id);
 });
 

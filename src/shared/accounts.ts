@@ -92,7 +92,8 @@ export function normalizeAccount(raw: unknown): Account {
     baseUrl: server ? str(o.baseUrl).trim().replace(/\/+$/, '') || (kind === 'openai' ? OPENAI_URL : '') : '',
     // A provider the user added runs its first model unless a session picks another.
     model: slug ? (models[0] ?? '') : server ? str(o.model).trim() : '',
-    smallModel: server && !slug ? str(o.smallModel).trim() : '',
+    // Any server account may name a light model: the bridge maps the harness's small calls (haiku) onto it.
+    smallModel: server ? str(o.smallModel).trim() : '',
     slug,
     models,
     ...(videoModels.length > 0 ? { videoModels } : {}),

@@ -88,8 +88,10 @@ test('a provider the user added: its id kept, its models checked, the first one 
   assert.equal(a.baseUrl, 'https://api.venice.ai/api/v1');
   assert.deepEqual(a.models, ['venice-uncensored', 'llama-3.3-70b']);
   assert.equal(a.model, 'venice-uncensored');
-  assert.equal(a.smallModel, '');
+  assert.equal(a.smallModel, 'ignored', 'a provider the user added may name a light model for the small calls');
   assert.equal(checkAccount(a, []), null);
+  assert.deepEqual(checkAccount(venice({ smallModel: 'a b' }), []), { field: 'smallModel', problem: 'format' });
+  assert.equal(venice({ smallModel: ' llama-3.3-70b ' }).smallModel, 'llama-3.3-70b');
   assert.equal(normalizeAccount({ kind: 'anthropic-compatible', name: 'x', slug: 'x', models: ['m'] }).slug, '', 'only an OpenAI-compatible account stands for one');
   assert.deepEqual(checkAccount(venice({ models: [] }), []), { field: 'models', problem: 'required' });
   assert.deepEqual(checkAccount(venice({ models: ['-rm'] }), []), { field: 'models', problem: 'format' });

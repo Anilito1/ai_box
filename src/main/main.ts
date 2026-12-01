@@ -616,7 +616,7 @@ class Hub {
         method: customViews[i].connected ? ('apikey' as const) : ('' as const),
         methods: { apikey: customViews[i] },
         cli: null,
-        custom: { accountId: a.id, baseUrl: a.baseUrl, models: a.models, video: this.video.view(a), listed: this.modelLists.get(a.baseUrl)?.models ?? [], listedAt: this.modelLists.get(a.baseUrl)?.at ?? 0 },
+        custom: { accountId: a.id, baseUrl: a.baseUrl, models: a.models, smallModel: a.smallModel, video: this.video.view(a), listed: this.modelLists.get(a.baseUrl)?.models ?? [], listedAt: this.modelLists.get(a.baseUrl)?.at ?? 0 },
       })),
     ];
     const states: Record<string, ProviderState> = {
@@ -736,7 +736,7 @@ class Hub {
       return out({ ok: r.ok, error: r.error }, true);
     }
     const slug = before?.slug ?? customSlug(isStr(d.name) ? d.name : '', this.cfg.accounts.map((a) => a.slug).filter(Boolean));
-    const draft = normalizeAccount({ id: before?.id ?? '', kind: 'openai', name: d.name, baseUrl: d.baseUrl, models: d.models, videoModels: d.videoModels, slug, isolated: false });
+    const draft = normalizeAccount({ id: before?.id ?? '', kind: 'openai', name: d.name, baseUrl: d.baseUrl, models: d.models, videoModels: d.videoModels, smallModel: d.smallModel, slug, isolated: false });
     const typed = isStr(key) ? key.trim() : '';
     // The stored key goes to the address it was given for, never to another one typed since.
     const k = typed || (before && before.baseUrl === draft.baseUrl ? this.secrets.get(`account:${before.id}`) : '');

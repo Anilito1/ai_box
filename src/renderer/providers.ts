@@ -32,6 +32,8 @@ interface CustomForm {
   baseUrl: string;
   key: string;
   models: string;
+  /** The light model for the harness's small calls; empty = the session's own. */
+  smallModel: string;
   /** The server's own list (the one kept from the last time, then asked for again): the models to star. */
   listed: string[];
   /** What is typed in the field over a long list: only the models it matches show. */
@@ -49,7 +51,7 @@ interface CustomForm {
   passed: string;
 }
 
-const blankForm = (id: string): CustomForm => ({ id, name: '', baseUrl: '', key: '', models: '', listed: [], filter: '', videoListed: [], videoModels: [], videoTyped: '', busy: '', error: '', field: '', detail: '', passed: '' });
+const blankForm = (id: string): CustomForm => ({ id, name: '', baseUrl: '', key: '', models: '', smallModel: '', listed: [], filter: '', videoListed: [], videoModels: [], videoTyped: '', busy: '', error: '', field: '', detail: '', passed: '' });
 
 /** The models typed in the form: one per line, or separated by commas or spaces. */
 const parseModels = (text: string) => [...new Set(text.split(/[\s,]+/).filter(Boolean))];
@@ -722,11 +724,14 @@ export class ProvidersPanel {
     models.addEventListener('input', () => (f.models = models.value));
     const modelsRow = h('div', 'acct-keyrow');
     modelsRow.append(models, this.button(t(f.busy === 'models' ? 'provider.custom.listing' : 'provider.custom.list'), 'btn ghost small', () => void this.customAction('models'), busy));
+    const small = input(f.smallModel, (v) => (f.smallModel = v));
+    small.placeholder = t('provider.custom.smallModelPlaceholder');
     box.append(
       field('name', t('provider.custom.name'), name),
       field('baseUrl', t('provider.custom.baseUrl'), url),
       field('key', t('provider.custom.key'), key),
       field('models', t('provider.custom.models'), modelsRow, h('span', 'setup-hint', t('provider.custom.modelsHint'))),
+      field('smallModel', t('provider.custom.smallModel'), small, h('span', 'setup-hint', t('provider.custom.smallModelHint'))),
     );
     if (f.listed.length > 0) box.append(this.modelChips(f));
     box.append(video);
@@ -856,6 +861,7 @@ export class ProvidersPanel {
       'models:video': 'provider.custom.err.videoModel',
       'videoModels:format': 'provider.custom.err.modelFormat',
       'videoModels:tooMany': 'provider.custom.err.videoMany',
+      'smallModel:format': 'provider.custom.err.modelFormat',
       'accounts:tooMany': 'provider.custom.err.tooMany',
     };
     const known = byField[`${f.field}:${f.error}`];
@@ -866,7 +872,7 @@ export class ProvidersPanel {
   }
 
   private editCustom(v: ProviderView, c: NonNullable<ProviderView['custom']>): void {
-    this.form = { ...blankForm(c.accountId), name: v.label, baseUrl: c.baseUrl, models: c.models.join('\n'), listed: c.listed, videoListed: c.video.listed, videoModels: [...c.video.manual] };
+    this.form = { ...blankForm(c.accountId), name: v.label, baseUrl: c.baseUrl, models: c.models.join('\n'), smallModel: c.smallModel, listed: c.listed, videoListed: c.video.listed, videoModels: [...c.video.manual] };
     this.confirming = '';
     delete this.errors[v.id];
     this.host.rerender();
@@ -891,7 +897,7 @@ export class ProvidersPanel {
     Object.assign(f, { busy: action, error: '', field: '', detail: '', passed: '' });
     this.host.rerender();
     const models = parseModels(f.models);
-    const r = await this.hub.customProvider(action, { id: f.id, name: f.name.trim(), baseUrl: f.baseUrl.trim(), models, videoModels: videoNamed(f) }, f.key.trim() || null);
+    const r = await this.hub.customProvider(action, { id: f.id, name: f.name.trim(), baseUrl: f.baseUrl.trim(), models, videoModels: videoNamed(f), smallModel: f.smallModel.trim() }, f.key.trim() || null);
     f.busy = '';
     if (r.views.length > 0) this.views = r.views;
     if (this.form !== f) return this.host.rerender();
