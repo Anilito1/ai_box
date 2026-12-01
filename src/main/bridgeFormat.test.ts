@@ -243,3 +243,22 @@ test('adjustRequest: what a server refuses is changed or left out', () => {
   applyAdjustments(next, ['rename:max_tokens', 'drop:temperature']);
   assert.deepEqual(next, { max_completion_tokens: 5, top_p: 1 });
 });
+
+test('deepseek and glm get a max_tokens floor: their reasoning counts inside the budget, a small one returns empty but billed', () => {
+  const names = new ToolNames();
+  const ask = (model: string, max_tokens: number) =>
+    toChatRequest({ max_tokens, messages: [{ role: 'user', content: 'Hi' }] }, { model, smallModel: '', maxTokensField: 'max_tokens' }, names).max_tokens;
+  // Claude Code's small calls ask 2048-4096: the whole budget goes to hidden reasoning, the reply is empty.
+  assert.equal(ask('deepseek-v4-pro', 2048), 8192);
+  assert.equal(ask('deepseek-v4.1-flash-1017', 4096), 8192);
+  assert.equal(ask('glm-5.2', 2048), 8192);
+  assert.equal(ask('ZHIPU/GLM-5.3', 1024), 8192);
+  // A larger budget is kept; qwen and the others do not bound the same way.
+  assert.equal(ask('deepseek-v4-pro', 32000), 32000);
+  assert.equal(ask('qwen4-max', 2048), 2048);
+  assert.equal(ask('gpt-5', 2048), 2048);
+  // The small model's calls go through the same floor (pickModel resolves haiku to it).
+  const small = toChatRequest({ model: 'claude-haiku-4-5', max_tokens: 2048, messages: [{ role: 'user', content: 'Hi' }] }, { model: 'qwen4-max', smallModel: 'deepseek-v4.1-flash-1017', maxTokensField: 'max_tokens' }, names);
+  assert.equal(small.model, 'deepseek-v4.1-flash-1017');
+  assert.equal(small.max_tokens, 8192);
+});

@@ -155,6 +155,14 @@ function toolChoice(choice: unknown, names: ToolNames): unknown {
   return c.type === 'auto' ? 'auto' : undefined;
 }
 
+/**
+ * DeepSeek's and GLM's reasoning counts inside max_tokens: a small budget (2048–4096, what Claude Code asks for its
+ * small calls) is eaten whole by hidden reasoning and the reply comes back empty — billed. Qwen does not bound the
+ * same way. Their requests get a floor that leaves room for the answer after the thinking.
+ */
+export const REASONING_BUDGET_FLOOR = 8192;
+const reasoningBounded = (model: string) => /^(deepseek-|glm-|ZHIPU\/GLM-)/i.test(model);
+
 /** A Messages request as a Chat Completions one. `names` keeps the tool aliases for the reply. */
 export function toChatRequest(body: Json, target: Target, names: ToolNames): Json {
   const messages: Json[] = [];
@@ -169,7 +177,10 @@ export function toChatRequest(body: Json, target: Target, names: ToolNames): Jso
   }
   const req: Json = { model: pickModel(body.model, target), messages, stream: body.stream === true };
   if (req.stream) req.stream_options = { include_usage: true };
-  if (typeof body.max_tokens === 'number' && body.max_tokens > 0) req[target.maxTokensField] = body.max_tokens;
+  if (typeof body.max_tokens === 'number' && body.max_tokens > 0) {
+    const floor = reasoningBounded(str(req.model)) ? REASONING_BUDGET_FLOOR : 0;
+    req[target.maxTokensField] = Math.max(body.max_tokens, floor);
+  }
   if (typeof body.temperature === 'number') req.temperature = body.temperature;
   if (typeof body.top_p === 'number') req.top_p = body.top_p;
   const stops = Array.isArray(body.stop_sequences) ? body.stop_sequences.filter((s): s is string => typeof s === 'string') : [];
