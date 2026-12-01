@@ -59,6 +59,7 @@ import {
 } from '../shared/team';
 import {
   EFFORTS,
+  type Account,
   type AccountBadge,
   type AccountKind,
   type ChatItem,
@@ -1313,7 +1314,13 @@ export class SessionManager extends EventEmitter {
     const s = this.sessions.get(id);
     if (!s) return;
     const r = resolveProvider(this.providerStates, provider);
-    if ('error' in r) return this.providerOff(s, provider);
+    if ('error' in r) {
+      const a = this.intactCustom(provider, r.error);
+      if (!a) return this.providerOff(s, provider);
+      Object.assign(s, { fixedModel: model, model, userModel: true });
+      this.setAccount(id, a.id);
+      return;
+    }
     if (r.account === (s.runAccount || this.accountOf(s))) {
       // The provider it runs on, while a move elsewhere waits for its turn to end: the user's latest pick cancels it.
       if (this.accountOf(s) !== r.account) this.setAccount(id, r.account);
@@ -1335,14 +1342,30 @@ export class SessionManager extends EventEmitter {
     const s = this.sessions.get(id);
     if (!s) return;
     const r = resolveProvider(this.providerStates, provider);
-    if ('error' in r) return this.providerOff(s, provider);
+    if ('error' in r) {
+      const a = this.intactCustom(provider, r.error);
+      if (!a) return this.providerOff(s, provider);
+      this.setAccount(id, a.id);
+      return;
+    }
     this.setAccount(id, r.account);
+  }
+
+  /**
+   * "Not connected" is the last check's word, and a check can fail on a network blip while the account sits intact
+   * in the config: sessions run on it regardless. Such an account of the user's own is returned — its first real
+   * call decides — so a stale check never refuses a spawn, a message or a pick.
+   */
+  private intactCustom(provider: string, error: string): Account | undefined {
+    return error === 'disconnected' ? this.opts.cfg.accounts.find((x) => isCustomAccount(x) && x.slug === provider.trim().toLowerCase()) : undefined;
   }
 
   /** A provider as the master writes it ("deepseek"): the account it runs on, else an error that says what to do. */
   private providerRef(ref: string): string {
     const r = resolveProvider(this.providerStates, ref);
     if ('account' in r) return r.account;
+    const intact = this.intactCustom(ref, r.error);
+    if (intact) return intact.id;
     const list = this.providerBadges().map((p) => `${p.id}${p.connected ? '' : ` (${t('provider.off')})`}`).join(', ');
     throw new Error(t(r.error === 'unknown' ? 'provider.unknown' : 'provider.notConnected', { name: ref, list }));
   }

@@ -533,7 +533,10 @@ class Hub {
   async providerViews(): Promise<ProviderView[]> {
     const method = async (account: Account | undefined, keyDetail = false): Promise<MethodView> => {
       if (!account) return { connected: false, detail: '', error: '' };
-      const st = await this.checkAccount(account.id);
+      let st = await this.checkAccount(account.id);
+      // A network blip is not a sign-out: a key-based account the check could not reach is asked once more before
+      // it is called disconnected — a false "not connected" refuses spawns and messages.
+      if (!st.ready && st.error === 'network' && (account.kind === 'openai' || account.kind === 'anthropic-compatible')) st = await this.checkAccount(account.id);
       const noSignIn = (account.kind === 'codex' || account.kind === 'gemini') && !st.ready && !st.error;
       return { connected: st.ready, detail: keyDetail && st.ready ? '' : st.detail, error: noSignIn ? '' : st.error };
     };
@@ -960,7 +963,7 @@ class Hub {
       : a.kind === 'anthropic-compatible'
         ? await checkAnthropicCompatible(a.baseUrl, key)
         : custom
-          ? await checkCustom(a.baseUrl, key)
+          ? await checkCustom(a.baseUrl, key, a.model)
           : await checkOpenAI(a.baseUrl, key);
     if (prices) this.prices.set(costProviderOf(a), prices);
     await video;
@@ -1011,7 +1014,7 @@ class Hub {
       if (before && typed === null && before.baseUrl !== account.baseUrl && this.secrets.has(`account:${before.id}`)) return fail('required', 'key');
       const k = typed ?? (before ? this.secrets.get(`account:${before.id}`) : '');
       if (!k && !isLocalUrl(account.baseUrl)) return fail('required', 'key');
-      const { prices, ...st }: ListedStatus = isCustomAccount(account) ? await checkCustom(account.baseUrl, k) : account.kind === 'openai' ? await checkOpenAI(account.baseUrl, k) : await checkAnthropicCompatible(account.baseUrl, k);
+      const { prices, ...st }: ListedStatus = isCustomAccount(account) ? await checkCustom(account.baseUrl, k, account.model) : account.kind === 'openai' ? await checkOpenAI(account.baseUrl, k) : await checkAnthropicCompatible(account.baseUrl, k);
       status = st;
       if (prices && st.ready) this.prices.set(costProviderOf(account), prices);
       if (!status.ready) return fail(status.error, /^(unauthorized|forbidden)$/.test(status.error) ? 'key' : 'baseUrl');
@@ -1609,8 +1612,12 @@ async function start(): Promise<void> {
   // A first run waits for the setup: the master needs Claude access before it starts.
   hub.startMaster();
   hub.setWatchers();
-  // Back from sleep: the connections of the turns under way are gone.
-  powerMonitor.on('resume', () => hub.mgr.networkChanged());
+  // Back from sleep: the connections of the turns under way are gone, and a provider check that failed offline is
+  // redone at once — a provider wrongly "not connected" refuses spawns and messages until the next periodic check.
+  powerMonitor.on('resume', () => {
+    hub.mgr.networkChanged();
+    void hub.providerViews().catch(() => undefined);
+  });
   updater = hub.updater;
   updater.start();
 }

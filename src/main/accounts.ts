@@ -200,8 +200,10 @@ export async function checkOpenAI(baseUrl: string, key: string): Promise<ListedS
     try {
       body = (JSON.parse(await readCapped(res, 8 * 1024 * 1024)) as typeof body | null) ?? {};
     } catch {
-      // Not a list: no models.
+      // A page (a login wall, a proxy's answer), not a list: no models, and nothing said about the key.
     }
+    // Only an actual list checked the key; a 200 that is anything else (a login wall in JSON) checked nothing.
+    const parsed = Array.isArray(body.data);
     const models = (Array.isArray(body.data) ? body.data : [])
       // A list that says what each model makes (Venice, Together): the ones that make images or videos run no session.
       .filter((m) => modelKind(m?.type) === 'text')
@@ -210,7 +212,7 @@ export async function checkOpenAI(baseUrl: string, key: string): Promise<ListedS
       .sort()
       .slice(0, 500);
     const prices = listedRates(body.data);
-    return { ready: true, detail: '', error: '', models, ...(Object.keys(prices).length > 0 ? { prices } : {}) };
+    return { ready: true, detail: parsed ? '' : 'unchecked', error: '', models, ...(Object.keys(prices).length > 0 ? { prices } : {}) };
   } catch (err) {
     return { ...none, error: errorCode(err) };
   }
@@ -237,11 +239,22 @@ export async function readCapped(res: Response, max: number): Promise<string> {
 
 /**
  * Checks a provider the user added with its model list. A server without one (404, 405, 501) is ready all the same,
- * unchecked: its key shows at the first request. A refused key or an unreachable server is an error.
+ * unchecked: its key shows at the first request. A plan endpoint (Alibaba's Token Plan) may answer the list with a
+ * login page or a refusal while its chat calls work: the key is then asked against a real one-token chat call, and
+ * an account whose calls answer is connected. A refused key or an unreachable server is an error.
  */
-export async function checkCustom(baseUrl: string, key: string): Promise<ListedStatus> {
+export async function checkCustom(baseUrl: string, key: string, model = ''): Promise<ListedStatus> {
   const st = await checkOpenAI(baseUrl, key);
-  return !st.ready && /^http-(404|405|501)$/.test(st.error) ? { ready: true, detail: 'unchecked', error: '', models: [] } : st;
+  if (st.ready) return st;
+  if (/^http-(404|405|501)$/.test(st.error)) return { ready: true, detail: 'unchecked', error: '', models: [] };
+  // The server answered but its list said nothing about the key (a page, an error of its own) and a model is known
+  // to ask with: one real call decides. A key it refused (401, 403), an unreachable server, a 5xx or a throttle: no
+  // chat call — it would cost the plan's credits to learn nothing the next check will tell for free.
+  if (model && (st.detail === 'unchecked' || /^http-(400|422)$/.test(st.error))) {
+    const chat = await testChat(baseUrl, key, model);
+    if (chat.ok) return { ready: true, detail: 'unchecked', error: '', models: [] };
+  }
+  return st;
 }
 
 /**

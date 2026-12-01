@@ -273,3 +273,25 @@ test("a provider the user added is one like the others: a post runs there, the m
     done();
   }
 });
+
+test("a custom provider whose last check failed still takes a post: its intact account decides at the first real call", async () => {
+  const { cfg, work, tools, post, done } = hub(true);
+  try {
+    // The check said "not connected" (a network blip): the account and its key are intact in the config.
+    const m = tools as unknown as { setProviderStates(s: Record<string, unknown>): void };
+    m.setProviderStates({
+      openai: { connected: true, accountId: CODEX, method: "chatgpt" },
+      venice: { connected: false, accountId: "", method: "" },
+    });
+    await tools.createRole({ name: "v", description: "V", folders: [work], provider: "venice", model: "venice-uncensored" }, signal);
+    assert.equal(post("v").account, VENICE, "the configured account is taken, not refused on a stale check");
+    // A built-in provider with no account is still refused: there is nothing to run on.
+    await assert.rejects(
+      tools.createRole({ name: "d", description: "D", folders: [work], provider: "deepseek", model: "pro" }, signal),
+      /Settings › Providers/,
+    );
+    void cfg;
+  } finally {
+    done();
+  }
+});

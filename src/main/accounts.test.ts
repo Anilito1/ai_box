@@ -170,6 +170,37 @@ test('a provider the user added: checked with its list, tested with a short chat
     answer = () => ({ status: 401, body: { error: { message: 'bad key' } } });
     assert.equal((await checkCustom(url, KEY)).error, 'unauthorized');
 
+    // A plan endpoint (Alibaba's Token Plan): the list answers a login page while real chat calls work. The account
+    // whose calls answer is connected; without a model to ask with, or with calls refused too, the list's word stands.
+    // A page in answer (a login wall): raw HTML, not JSON. The chat call still works behind it.
+    const pages = createServer((req, res) => {
+      req.on('data', () => undefined);
+      req.on('end', () => {
+        const chat = (req.url ?? '').endsWith('/chat/completions');
+        res.writeHead(200, { 'content-type': chat ? 'application/json' : 'text/html' });
+        res.end(chat ? JSON.stringify({ choices: [{ message: { content: 'OK' } }] }) : '<html>login</html>');
+      });
+    });
+    await new Promise<void>((resolve) => pages.listen(0, '127.0.0.1', () => resolve()));
+    const pageUrl = `http://127.0.0.1:${(pages.address() as { port: number }).port}/compatible-mode/v1`;
+    assert.deepEqual(await checkCustom(pageUrl, KEY, 'qwen4-max'), { ready: true, detail: 'unchecked', error: '', models: [] }, 'a working chat call beats an unreadable list');
+    assert.deepEqual(await checkCustom(pageUrl, KEY), { ready: true, detail: 'unchecked', error: '', models: [] }, 'a page says nothing about the key: unchecked');
+    pages.close();
+    // A 200 in JSON that is no list (a login wall in JSON): nothing checked the key — the chat call decides.
+    answer = (body) => ('messages' in body ? { status: 200, body: { choices: [{ message: { content: 'OK' } }] } } : { status: 200, body: { code: 'need-login' } });
+    assert.deepEqual(await checkCustom(url, KEY, 'qwen4-max'), { ready: true, detail: 'unchecked', error: '', models: [] });
+    assert.equal((await checkCustom(url, KEY)).detail, 'unchecked', 'without a model: ready, but nothing checked');
+    // A 5xx or a throttle: no chat call is spent on it — the next check reads the list again for free.
+    asked.length = 0;
+    answer = () => ({ status: 500, body: {} });
+    assert.equal((await checkCustom(url, KEY, 'qwen4-max')).error, 'http-500');
+    assert.deepEqual(asked.map((a) => a.path), ['/api/v1/models'], 'no billed chat call on a server error');
+    answer = () => ({ status: 401, body: { error: { message: 'bad key' } } });
+    assert.equal((await checkCustom(url, KEY, 'qwen4-max')).error, 'unauthorized', 'a refused key stays refused');
+    answer = (body) => ('messages' in body ? { status: 401, body: { error: { message: 'bad key' } } } : { status: 500, body: {} });
+    assert.equal((await checkCustom(url, KEY, 'qwen4-max')).error, 'http-500', 'both unreadable: the list’s error stands');
+    answer = () => ({ status: 200, body: { data: [{ id: 'venice-uncensored' }] } });
+
     // The test: a server that refuses max_tokens is asked again the way it wants, like the bridge does.
     asked.length = 0;
     answer = (body) =>
