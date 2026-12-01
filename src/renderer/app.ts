@@ -1,13 +1,14 @@
 import type { ChatItem, HubApi, HubSnapshot, SessionView, UsageState } from '../shared/types';
+import type { AccountSpend } from '../shared/costs';
 import './background';
 import { Avatar, clawdEvent, forgetClawd, noteFleet } from './avatar';
 import { CapsView } from './capabilities';
 import { ChatView } from './chat';
 import { ForumView } from './forum';
 import { toggleCostPanel } from './cost';
-import { asleep, displayName, failed, fmtCost, fmtPct, h, icon, ICONS, level, oneLine, statusDot, statusLabel } from './dom';
+import { asleep, displayName, failed, fmtCost, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, statusDot, statusLabel } from './dom';
 import { taskView } from '../shared/backgroundTask';
-import { dayOf } from '../shared/costs';
+import { dayOf, tokenCount } from '../shared/costs';
 import { arrangeTeam, type Arranged } from '../shared/teamFolders';
 import { usageGauges, type UsageGauge } from '../shared/usage';
 import { syncList, TeamFolders, type Block } from './folders';
@@ -114,7 +115,7 @@ interface Card {
 const cards = new Map<string, Card>();
 const repoPanel = new RepoPanel(hub);
 const store = new Map<string, Map<string, ChatItem>>();
-let snapshot: HubSnapshot = { sessions: [], costToday: { day: 0, cost: 0 }, models: [], catalogs: {}, usage: null, topics: [], accounts: [], providers: [] };
+let snapshot: HubSnapshot = { sessions: [], costToday: { day: 0, cost: 0 }, models: [], catalogs: {}, usage: null, spend: null, topics: [], accounts: [], providers: [] };
 // Worker whose conversation is open beside the master; null = the master alone.
 let opened: string | null = null;
 /** A conversation the user just opened: shown beside the master as soon as a snapshot has it. */
@@ -414,6 +415,34 @@ function usageItem(usage: UsageState, gauge: UsageGauge): HTMLDivElement {
   return sbItem(t(GAUGE_LABEL[gauge.window]), fmtPct(gauge.pct), level(gauge.pct), [resetTime(gauge.resetsAt, gauge.window !== 'fiveHour'), usageWhen(usage)].filter(Boolean).join('\n'));
 }
 
+/**
+ * The month's real consumption of a bridged account (Qwen on Alibaba's Token Plan, say), whose plan exposes no quota
+ * the hub can read: tokens and turns from the log, the cost only when every token has a known price. No percentage:
+ * the plan's own counter (Credits) and cycle are the console's to tell.
+ */
+function spendItem(spend: AccountSpend): HTMLButtonElement {
+  const item = h('button', 'sb-item sb-cost sb-spend');
+  const date = (ms: number) => new Date(ms).toLocaleDateString(LANG, { day: 'numeric', month: 'short' });
+  const parts = [
+    t('sb.spendTip', { name: spend.name }),
+    t('sb.spendWindow', { from: date(spend.from), to: date(spend.to) }),
+    tn('cost.turns', spend.turns, { n: String(spend.turns) }),
+    t('cost.tokens', { n: fmtTokens(tokenCount(spend.usage)) }),
+    t('sb.spendCache', { n: fmtTokens(spend.usage.cacheRead) }),
+  ];
+  if (spend.priced) parts.push(`${t('sb.cost')}: ${fmtCost(spend.usage.cost)}`);
+  else parts.push(t('sb.spendNoPrice'));
+  parts.push(t('sb.spendConsole'), t('cost.open'));
+  item.title = parts.join('\n');
+  item.setAttribute('aria-haspopup', 'dialog');
+  const tokens = tokenCount(spend.usage);
+  item.append(h('span', '', t('sb.month')), h('span', 'sb-num', tokens > 0 ? fmtTokens(tokens) : '0'));
+  if (spend.priced && tokens > 0) item.append(h('span', 'sb-num', fmtCost(spend.usage.cost)));
+  else if (spend.unpricedTokens > 0) item.append(h('span', 'sb-unpriced', '+?'));
+  item.addEventListener('click', () => toggleCostPanel(hub, item, () => snapshot.providers));
+  return item;
+}
+
 /** Changes every 30 s: a figure turns "unknown" on its own when its reading gets old, without waiting for a new snapshot. */
 const usageClock = () => Math.floor(Date.now() / 30_000);
 
@@ -430,7 +459,7 @@ function renderStatusbar(usage: UsageState | null): void {
   const unpriced = sameDay ? (snapshot.costToday.unpriced ?? 0) : 0;
   // Never out of sight while it is on: the sessions claude.ai or the Claude app can drive.
   const remote = snapshot.sessions.filter((s) => s.remote).map(displayName);
-  const key = JSON.stringify([master && statusDot(master), master && statusLabel(master), workers.length, running, attention, remote, fmtCost(today), unpriced, usage, usageClock()]);
+  const key = JSON.stringify([master && statusDot(master), master && statusLabel(master), workers.length, running, attention, remote, fmtCost(today), unpriced, usage, snapshot.spend, usageClock()]);
   if (key === statusKey) return;
   statusKey = key;
 
@@ -458,6 +487,8 @@ function renderStatusbar(usage: UsageState | null): void {
   const gauges = usage ? usageGauges(usage, Date.now()) : [];
   if (gauges.length) right.push(h('span', 'sb-sep'), ...gauges.map((g) => usageItem(usage!, g)));
   else if (usage) cost.title += `\n\n${t('sb.noLimits')}\n${usageWhen(usage)}`;
+  // A bridged account has no plan figures to read: its real month consumption stands where the gauges would.
+  if (snapshot.spend) right.push(h('span', 'sb-sep'), spendItem(snapshot.spend));
   $('sb-right').replaceChildren(...right);
 }
 

@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { dayOf, decodeMission, decodeRecord, encodeMission, encodeRecord, sumUsage, type DayCost, type MissionEvent, type TurnRecord } from '../shared/costs';
+import { accountSpend, addUsage, dayOf, decodeMission, decodeRecord, encodeMission, encodeRecord, recordProvider, sumUsage, tokenCount, type AccountSpend, type DayCost, type MissionEvent, type TurnRecord } from '../shared/costs';
 import type { RateLimits } from '../shared/types';
 
 const FILE = /^turns-(\d{4})-(\d{2})\.jsonl$/;
@@ -27,11 +27,59 @@ export class CostLog {
   private day: DayCost;
   /** Last plan-limit figures written, per account: a reading that changes nothing is not written again. */
   private readonly lastLimits = new Map<string, string>();
+  /** One account's month spend: read from the log on the first ask of a month, then counted as turns are appended. */
+  private readonly spend = new Map<string, { month: number; rec: AccountSpend; known?: (model: string) => string | undefined }>();
 
   constructor(dataDir: string) {
     this.dir = join(dataDir, 'usage');
     this.since = this.readSince();
     this.day = this.readDay(Date.now());
+  }
+
+  /** The month `at` falls in, as a Date at its local first day. */
+  private static monthOf(at: number): Date {
+    const d = new Date(at);
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  }
+
+  /**
+   * What an account spent this calendar month (its turns under `provider`), for the status bar. The first ask of a
+   * month reads the log; the turns that follow are counted as they are appended, so a busy hub does no repeated IO.
+   * The subscription's own cycle (Alibaba resets on the subscription day) is not known to the hub: the month here
+   * is the calendar one, said as such wherever it is shown.
+   */
+  async monthSpend(account: { id: string; name: string; provider: string }, now = Date.now(), known?: (model: string) => string | undefined): Promise<AccountSpend> {
+    const start = CostLog.monthOf(now);
+    const kept = this.spend.get(account.id);
+    if (kept && kept.month === start.getTime() && kept.rec.name === account.name && kept.rec.provider === account.provider) {
+      return { ...kept.rec, to: Math.max(kept.rec.to, now) };
+    }
+    // The month's own turns all count, even ones written before this run of the log started (`since` bounds the
+    // cost panel's history, not a calendar month that has a start of its own).
+    const from = start.getTime();
+    const rec = { ...accountSpend(account, await this.read(from, now + 1), from, now + 1, known), to: now };
+    this.spend.set(account.id, { month: start.getTime(), rec, known });
+    return rec;
+  }
+
+  /** A turn just logged counts into the month spend already read, when it belongs to it: no re-read of the log. */
+  private countSpend(r: TurnRecord): void {
+    for (const kept of this.spend.values()) {
+      const rec = kept.rec;
+      if (CostLog.monthOf(r.at).getTime() !== kept.month || r.at < rec.from) continue;
+      if (recordProvider(r, kept.known) !== rec.provider) continue;
+      const unpriced = new Set(r.unpriced ?? []);
+      let unpricedTokens = 0;
+      for (const [model, u] of Object.entries(r.models)) if (unpriced.has(model)) unpricedTokens += tokenCount(u);
+      kept.rec = {
+        ...rec,
+        to: Math.max(rec.to, r.at),
+        usage: addUsage(rec.usage, sumUsage(r.models)),
+        turns: rec.turns + (r.kind ? 0 : 1),
+        unpricedTokens: rec.unpricedTokens + unpricedTokens,
+        priced: rec.priced && unpricedTokens === 0,
+      };
+    }
   }
 
   /** Today's cost, and how many of its turns have a part without a known price; 0 from midnight on. */
@@ -86,6 +134,7 @@ export class CostLog {
     const line = `${encodeRecord(record)}\n`;
     const today = this.today();
     if (dayOf(record.at) === today.day) this.day = { day: today.day, cost: today.cost + sumUsage(record.models).cost, unpriced: (today.unpriced ?? 0) + (record.unpriced?.length ? 1 : 0) };
+    this.countSpend(record);
     this.tail = this.tail
       .then(async () => {
         await mkdir(this.dir, { recursive: true });

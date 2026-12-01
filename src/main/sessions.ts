@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { z, type ZodRawShape } from 'zod';
 import { ContextWindows } from '../shared/contextWindow';
-import { addUsage, sumUsage, turnDelta, ZERO, type CostRole, type MissionEvent, type Totals, type TurnRecord, type Usage } from '../shared/costs';
+import { addUsage, sumUsage, turnDelta, ZERO, type AccountSpend, type CostRole, type MissionEvent, type Totals, type TurnRecord, type Usage } from '../shared/costs';
 import { capReached, isSafeBranch, topicOf, type KeepReason } from '../shared/parallel';
 import { pruneFolders } from '../shared/teamFolders';
 import { resolveTopicRepo } from '../shared/topicGroups';
@@ -619,6 +619,10 @@ export class SessionManager extends EventEmitter {
   private readonly usage = new Map<string, UsageRecord>();
   private readonly usageCheckedAt = new Map<string, number>();
   private readonly usageAsking = new Set<string>();
+  /** The bridged account's month spend for the status bar: read after a turn or a start, never on a timer of its own. */
+  private spend: AccountSpend | null = null;
+  private spendAsking = false;
+  private spendCheckedAt = 0;
   /** Which providers are connected, as the main process last checked them. */
   private providerStates: Record<string, ProviderState> = {};
   /** What is new at each provider (models, program version), as the main process read it. */
@@ -684,6 +688,8 @@ export class SessionManager extends EventEmitter {
     this.syncTeam();
     // The figure follows the user's other uses of the account too (a terminal, claude.ai): asked now and then, turn or not.
     setInterval(() => this.pollUsage(), USAGE_POLL_MS).unref();
+    // A bridged account's month spend shows from the first snapshot, before any turn.
+    void this.refreshSpend(true);
   }
 
   // ---------- lifecycle ----------
@@ -1373,6 +1379,7 @@ export class SessionManager extends EventEmitter {
       if (s.accountId && !isBuiltinAccount(s.accountId) && !cfg.accounts.some((a) => a.id === s.accountId)) Object.assign(s, { accountId: '', userAccount: false });
       if (s.query) this.applyAccount(s);
     }
+    void this.refreshSpend(true);
     this.changed();
   }
 
@@ -1889,7 +1896,8 @@ export class SessionManager extends EventEmitter {
     const catalogs: Record<string, ModelOption[]> = {};
     for (const a of this.opts.cfg.accounts) if (this.ownCatalog(a.id)) catalogs[a.id] = this.optionsOf(this.catalogOf(a.id));
     this.fileTopicsByRepo();
-    return { sessions, costToday: this.opts.costLog.today(), models: this.modelOptions(), catalogs, usage: this.kindOf(shown) === 'openai' || this.kindOf(shown) === 'anthropic-compatible' ? null : usageState(this.usage.get(shown), this.planOf(shown), this.providerOf(shown)), topics: this.topics.list(), accounts: this.accountBadges(), providers: this.providerBadges() };
+    const spend = this.spend && this.spend.id === shown && this.kindOf(shown) === 'openai' ? this.spend : null;
+    return { sessions, costToday: this.opts.costLog.today(), models: this.modelOptions(), catalogs, usage: this.kindOf(shown) === 'openai' || this.kindOf(shown) === 'anthropic-compatible' ? null : usageState(this.usage.get(shown), this.planOf(shown), this.providerOf(shown)), spend, topics: this.topics.list(), accounts: this.accountBadges(), providers: this.providerBadges() };
   }
 
   allItems(): [string, ChatItem[]][] {
@@ -2968,6 +2976,7 @@ export class SessionManager extends EventEmitter {
   private async refreshUsage(s: Session, q: AgentProcess, force = false): Promise<void> {
     const account = s.usageAccount || this.canon(s.runAccount || DEFAULT_ACCOUNT);
     const kind = this.kindOf(account);
+    if (kind === 'openai') void this.refreshSpend(force);
     if (kind === 'openai' || kind === 'anthropic-compatible' || this.usageAsking.has(account)) return;
     if (!force && Date.now() - (this.usageCheckedAt.get(account) ?? 0) < USAGE_MIN_GAP_MS) return;
     this.usageAsking.add(account);
@@ -2990,8 +2999,38 @@ export class SessionManager extends EventEmitter {
   private pollUsage(): void {
     if (this.quitting) return;
     const shown = this.shownUsageAccount();
+    if (this.kindOf(shown) === 'openai') void this.refreshSpend(true);
     const s = [...this.sessions.values()].find((x) => x.query && x.status !== 'starting' && x.usageAccount === shown);
     if (s?.query) void this.refreshUsage(s, s.query, true);
+  }
+
+  /**
+   * What the shown account spent this calendar month, for the status bar. Only a bridged (OpenAI-compatible) account
+   * has this: its server's plan (Alibaba's Token Plan, say) exposes no quota the hub's key can read, so the bar shows
+   * the real consumption from the turn log — never a percentage of a plan the hub cannot see. The log keeps the count
+   * as turns end; this asks it at a start, after a turn and on the usage poll, at most every 20 s.
+   */
+  private async refreshSpend(force = false): Promise<void> {
+    const shown = this.shownUsageAccount();
+    const a = this.opts.cfg.accounts.find((x) => x.id === shown);
+    if (this.quitting || !a || a.kind !== 'openai' || this.spendAsking) return;
+    if (!force && Date.now() - this.spendCheckedAt < USAGE_MIN_GAP_MS) return;
+    this.spendAsking = true;
+    this.spendCheckedAt = Date.now();
+    try {
+      const listed = new Map(this.opts.cfg.accounts.filter(isCustomAccount).flatMap((x) => x.models.map((m) => [m, x.slug] as const)));
+      const rec = await this.opts.costLog.monthSpend({ id: a.id, name: a.name, provider: costProviderOf(a) }, Date.now(), (m) => listed.get(m));
+      if (this.shownUsageAccount() !== shown) return; // The account changed while reading: the next ask counts the new one.
+      // `to` moves at every ask; only the figures changing is worth a new snapshot.
+      const figures = (r: AccountSpend | null) => r && JSON.stringify({ ...r, to: 0 });
+      const changed = figures(rec) !== figures(this.spend);
+      this.spend = rec;
+      if (changed) this.changed();
+    } catch {
+      // The log could not be read: the last count stays, with its date.
+    } finally {
+      this.spendAsking = false;
+    }
   }
 
   private askPermission(s: Session, req: PermissionRequest, inbox: Session['inbox']): Promise<PermissionAnswer> {

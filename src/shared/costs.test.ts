@@ -235,3 +235,39 @@ test('by provider: each at its own prices, the general total is their sum, a pri
   ]);
   assert.equal(ofProvider(records, 'anthropic').length, 1);
 });
+
+test('accountSpend: one account\'s real month consumption, no invented price', async () => {
+  const { accountSpend } = await import('./costs');
+  const qwen = { id: 'a-qwen0001', name: 'Qwen', provider: 'qwen' };
+  const from = at(2026, 12, 1);
+  const to = at(2026, 12, 31);
+  const w: TurnRecord = { at: from, id: 'm', name: 'hub-maitre', role: 'master', models: {} };
+  const records: TurnRecord[] = [
+    // A bridged Qwen turn: real tokens, cache reads counted apart, no price known.
+    { ...w, at: from + 3_600_000, models: { 'qwen4-max': u(0, 1000, 2000, 90_000) }, provider: 'qwen', unpriced: ['qwen4-max'] },
+    { ...w, at: from + 7_200_000, models: { 'glm-5.2': u(0, 500, 500, 10_000) }, provider: 'qwen', unpriced: ['glm-5.2'] },
+    // A video counts its tokens but is not a turn.
+    { ...w, at: from + 9_000_000, models: { 'wan-3.0': u(0.4) }, provider: 'qwen', kind: 'video' },
+    // Another provider, and outside the window: neither counts.
+    { ...w, at: from + 3_600_000, models: { 'claude-opus-5-5': u(9) }, provider: 'anthropic' },
+    { ...w, at: from - 86_400_000, models: { 'qwen4-max': u(0, 999) }, provider: 'qwen', unpriced: ['qwen4-max'] },
+  ];
+  const s = accountSpend(qwen, records, from, to);
+  assert.deepEqual([s.turns, s.usage.input, s.usage.output, s.usage.cacheRead, s.usage.cost], [2, 1500, 2500, 100_000, 0.4]);
+  assert.equal(s.unpricedTokens, 104_000);
+  assert.equal(s.priced, false, 'a part without a price: the cost is not a figure to claim');
+
+  // Everything priced: the cost stands for the whole.
+  const priced = accountSpend({ id: 'a-ven00001', name: 'Venice', provider: 'venice' }, [
+    { ...w, at: from + 1, models: { 'venice-uncensored': u(1.5, 1000, 100) }, provider: 'venice' },
+  ], from, to);
+  assert.deepEqual([priced.turns, priced.usage.cost, priced.unpricedTokens, priced.priced], [1, 1.5, 0, true]);
+
+  // A turn logged before its provider was kept: the model list resolves it.
+  const old = accountSpend(qwen, [{ ...w, at: from + 1, models: { 'qwen4-max': u(0, 10) } }], from, to, (m) => (m === 'qwen4-max' ? 'qwen' : undefined));
+  assert.equal(old.turns, 1);
+
+  // Nothing spent: zero is a real zero, still "priced" (there is nothing unpriced).
+  const none = accountSpend(qwen, [], from, to);
+  assert.deepEqual([none.turns, none.usage.cost, none.priced], [0, 0, true]);
+});

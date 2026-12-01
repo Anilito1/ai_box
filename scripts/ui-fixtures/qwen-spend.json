@@ -1,0 +1,14 @@
+{
+  "usage": null,
+  "spend": {
+    "id": "a-qwen0001",
+    "name": "Qwen",
+    "provider": "qwen",
+    "from": 1796079600000,
+    "to": 1796115600000,
+    "usage": { "cost": 0, "input": 357840, "output": 92013, "cacheRead": 12327936, "cacheWrite": 0 },
+    "turns": 12,
+    "unpricedTokens": 12777789,
+    "priced": false
+  }
+}

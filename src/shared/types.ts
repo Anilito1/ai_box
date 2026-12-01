@@ -1,7 +1,7 @@
 import type { AttachedFile, FileInput } from './attachments';
 import type { Capabilities, CapResult, ConnectResult, McpDraft, McpSource } from './capabilities';
 import type { PurgeLogEntry, PurgeProject, PurgeReport, PurgeRestoreResult, PurgeSettingsView, PurgeTrashResult } from './purge';
-import type { DayCost, MissionEvent, TurnRecord } from './costs';
+import type { AccountSpend, DayCost, MissionEvent, TurnRecord } from './costs';
 import type { DiagnosisView } from './diagnosis';
 import type { DictationEvent, DictationSettings, DictationSupport, SttPresetId } from './dictation';
 import type { ForumAction, ForumResult } from './forum';
@@ -593,6 +593,11 @@ export interface HubSnapshot {
   models: ModelOption[];
   /** Plan limits of the master's account; null when that account has none (API key, third-party server). */
   usage: UsageState | null;
+  /**
+   * What the master's account spent this calendar month, from the turn log, when it is a server the hub bridges
+   * (an OpenAI-compatible one) and its plan has no readable limits: real tokens and turns, never an invented quota.
+   */
+  spend: AccountSpend | null;
   /** The models of each account that has a list of its own (Codex), by account id. */
   catalogs: Record<string, ModelOption[]>;
   /** Topics of the master's conversation, most recent activity first. */

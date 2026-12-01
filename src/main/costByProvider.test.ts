@@ -91,3 +91,49 @@ test('each turn and video is logged under the provider it ran at, at that provid
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the status bar carries the bridged account\'s month spend, read from the log', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-spend-'));
+  const cfg = loadConfig(dir, 'en');
+  cfg.accounts = [account('a-qwen0001', { name: 'Qwen', baseUrl: 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1', slug: 'qwen', model: 'qwen4-max', models: ['qwen4-max', 'glm-5.2'] })];
+  cfg.masterAccount = 'a-qwen0001';
+  // The turn is on disk before the log starts: its `since` must not cut the month's own turns.
+  const now = Date.now();
+  const pre = new CostLog(dir);
+  pre.append({ at: now - 60_000, id: 'master', name: 'hub-maitre', role: 'master', models: { 'qwen4-max': u(0, 1000, 2000, 90_000) }, provider: 'qwen', unpriced: ['qwen4-max'] });
+  await pre.read(0, now + 1);
+  const log = new CostLog(dir);
+  const mgr = new SessionManager({
+    cfg, dataDir: dir, executable: () => '', codexExecutable: () => '', geminiExecutable: () => '',
+    mcpHub: {} as McpHub, sessionEnv: () => ({ set: {}, unset: [] }), persist() {}, costLog: log,
+    capabilities: async () => '',
+  });
+  const inner = mgr as unknown as Inner;
+  try {
+    // The master session exists (not launched): the status bar shows its account.
+    const s = inner.create('master', 'master', 'hub-maitre', '', dir, '', null);
+    await (mgr as unknown as { refreshSpend(force?: boolean): Promise<void> }).refreshSpend(true);
+    const snap = mgr.snapshot();
+    assert.equal(snap.usage, null, 'a bridged account has no plan limits to read');
+    assert.ok(snap.spend, 'its month spend stands where the gauges would');
+    assert.deepEqual([snap.spend!.id, snap.spend!.turns, snap.spend!.usage.input, snap.spend!.usage.cacheRead, snap.spend!.priced], ['a-qwen0001', 1, 1000, 90_000, false]);
+
+    // A turn of the session counts into the snapshot's spend without a new read of the log.
+    s.runAccount = 'a-qwen0001';
+    s.metrics = { contextTokens: 0, contextSize: 0, contextPct: null, costUsd: 0 } as never;
+    inner.countTurn(s, { cost: 0, models: { 'qwen4-max': u(0, 500, 500, 10_000) } });
+    await new Promise((r) => setTimeout(r, 0));
+    await (mgr as unknown as { refreshSpend(force?: boolean): Promise<void> }).refreshSpend(true);
+    const after = mgr.snapshot().spend!;
+    assert.deepEqual([after.turns, after.usage.input, after.usage.cacheRead], [2, 1500, 100_000]);
+
+    // The master back on Anthropic: no spend badge, the plan gauges' place again.
+    cfg.masterAccount = 'default';
+    mgr.accountsChanged();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(mgr.snapshot().spend, null);
+  } finally {
+    mgr.killAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

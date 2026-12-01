@@ -61,3 +61,42 @@ test('missions: logged apart from turns, read back by period, and each session\'
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('monthSpend: read once from the log, then counted as turns are appended; a new month starts afresh', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-costlog-'));
+  try {
+    const qwen = { id: 'a-qwen0001', name: 'Qwen', provider: 'qwen' };
+    const dec = new Date(2026, 11, 10, 12).getTime();
+    const turn = (at: number, cost: number, input: number, unpriced = false) => ({
+      at, id: 'm', name: 'hub-maitre', role: 'master' as const,
+      models: { 'qwen4-max': { cost, input, output: 0, cacheRead: 0, cacheWrite: 0 } },
+      provider: 'qwen', ...(unpriced ? { unpriced: ['qwen4-max'] } : {}),
+    });
+    const log = new CostLog(dir);
+    log.append(turn(dec - 86_400_000 * 20, 9, 999)); // last month: out of the window
+    log.append(turn(dec - 3_600_000, 0, 1000, true));
+    await log.read(0, dec + 1);
+
+    const first = await log.monthSpend(qwen, dec);
+    assert.deepEqual([first.turns, first.usage.input, first.unpricedTokens, first.priced], [1, 1000, 1000, false]);
+    assert.equal(first.from, new Date(2026, 11, 1).getTime(), 'the calendar month has its own start, whatever the log\'s');
+
+    // A turn appended after the reading counts without a re-read; another provider does not.
+    log.append(turn(dec + 60_000, 0, 500, true));
+    log.append({ at: dec + 60_000, id: 'w', name: 'hub-w', role: 'worker', models: { 'claude-opus-5-5': { cost: 3, input: 10, output: 0, cacheRead: 0, cacheWrite: 0 } }, provider: 'anthropic' });
+    const second = await log.monthSpend(qwen, dec + 120_000);
+    assert.deepEqual([second.turns, second.usage.input, second.unpricedTokens], [2, 1500, 1500]);
+    assert.equal(second.to, dec + 120_000);
+
+    // The next month starts from zero even though the cache holds the last one.
+    const jan = new Date(2027, 0, 2, 12).getTime();
+    const third = await log.monthSpend(qwen, jan);
+    assert.deepEqual([third.turns, third.usage.input], [0, 0]);
+
+    // A restart reads the same figures back from the files.
+    const again = await new CostLog(dir).monthSpend(qwen, dec + 120_000);
+    assert.deepEqual([again.turns, again.usage.input], [2, 1500]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

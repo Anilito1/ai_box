@@ -449,6 +449,55 @@ export interface DayCost {
   unpriced?: number;
 }
 
+/**
+ * What one account's turns spent since a moment: real tokens and turns, the cost only of what has a known price.
+ * A subscription billed in its own unit (Alibaba's Credits) has no per-token price the hub can claim: `priced`
+ * says whether the cost stands for anything, and no percentage of the plan is invented from it.
+ */
+export interface AccountSpend {
+  /** The account's id; its turns are the ones logged under its provider (costProviderOf). */
+  id: string;
+  name: string;
+  provider: string;
+  /** Epoch ms the count starts at (the window's start). */
+  from: number;
+  /** Epoch ms of the last count (the reading's time). */
+  to: number;
+  usage: Usage;
+  turns: number;
+  /** Tokens of the turns' parts without a known price: real, but in no cost. */
+  unpricedTokens: number;
+  /** False when nothing (or only a part) has a price: the cost is not a figure to show. */
+  priced: boolean;
+}
+
+/**
+ * One account's spending in [from, to), from the turn log. `known` resolves the provider of turns logged before it
+ * was kept (recordProvider). Turns of a video count their tokens and cost like any other; only real turns are counted.
+ */
+export function accountSpend(
+  account: { id: string; name: string; provider: string },
+  records: TurnRecord[],
+  from: number,
+  to: number,
+  known?: (model: string) => string | undefined,
+): AccountSpend {
+  let usage = ZERO;
+  let turns = 0;
+  let unpricedTokens = 0;
+  for (const r of records) {
+    if (r.at < from || r.at >= to || recordProvider(r, known) !== account.provider) continue;
+    usage = addUsage(usage, sumUsage(r.models));
+    if (!r.kind) turns++;
+    const unpriced = new Set(r.unpriced ?? []);
+    for (const [model, u] of Object.entries(r.models)) {
+      if (unpriced.has(model)) unpricedTokens += tokenCount(u);
+    }
+  }
+  // Every token has a known price: the cost stands for the whole of it (0 tokens, 0 dollars, still true).
+  return { ...account, from, to, usage, turns, unpricedTokens, priced: unpricedTokens === 0 };
+}
+
 /** Local midnight of the day of `at`. */
 export const dayOf = (at: number) => midnight(new Date(at));
 
