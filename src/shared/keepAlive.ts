@@ -29,9 +29,14 @@ export interface KeepAliveState {
   /** Pings since the last real reply. */
   pings: number;
   contextTokens: number;
+  /**
+   * When any session of the hub last made a request (a reply or a prompt taken). A ping only goes out while the hub
+   * is in use: a night of pings on workers nobody comes back to keeps warm what nothing will read. 0 = never.
+   */
+  hubActiveAt?: number;
 }
 
-export type KeepAliveVerdict = 'ping' | 'wait' | 'expired' | 'spent' | 'small';
+export type KeepAliveVerdict = 'ping' | 'wait' | 'expired' | 'spent' | 'small' | 'quiet';
 
 /**
  * What to do with an idle conversation now. `expired`: the time passed without a ping (the computer slept, the hub
@@ -42,7 +47,11 @@ export function keepAlive(s: KeepAliveState, now: number): KeepAliveVerdict {
   if (s.contextTokens < KEEP_ALIVE_MIN_TOKENS) return 'small';
   if (s.warmAt <= 0 || now - s.warmAt >= KEEP_ALIVE_TOO_LATE_MS) return 'expired';
   if (s.pings >= KEEP_ALIVE_MAX_PINGS[s.role]) return 'spent';
-  return now - s.warmAt >= KEEP_ALIVE_EVERY_MS ? 'ping' : 'wait';
+  if (now - s.warmAt < KEEP_ALIVE_EVERY_MS) return 'wait';
+  // The hub has been quiet since this conversation's last read: nothing will read what a ping keeps warm. The
+  // master is the exception — the user comes back to it from most pauses, whatever the hour.
+  if (s.role !== 'master' && (s.hubActiveAt ?? 0) <= s.warmAt) return 'quiet';
+  return 'ping';
 }
 
 /**

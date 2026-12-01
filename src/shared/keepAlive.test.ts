@@ -21,11 +21,11 @@ test('later than that the cache may be gone: no ping pays the full write for not
 test('a pause that outlasts its pings is left to expire: the master last, a post after one ping', () => {
   const at = NOW + KEEP_ALIVE_EVERY_MS;
   assert.equal(keepAlive(master({ pings: KEEP_ALIVE_MAX_PINGS.worker }), at), 'ping');
-  assert.equal(keepAlive(master({ role: 'worker', pings: KEEP_ALIVE_MAX_PINGS.worker }), at), 'spent');
+  assert.equal(keepAlive(master({ role: 'worker', pings: KEEP_ALIVE_MAX_PINGS.worker, hubActiveAt: NOW + MIN }), at), 'spent');
   assert.equal(keepAlive(master({ pings: KEEP_ALIVE_MAX_PINGS.master }), at), 'spent');
   for (const role of ['post', 'instance'] as const) {
-    assert.equal(keepAlive(master({ role }), at), 'ping');
-    assert.equal(keepAlive(master({ role, pings: 1 }), at), 'spent');
+    assert.equal(keepAlive(master({ role, hubActiveAt: NOW + MIN }), at), 'ping');
+    assert.equal(keepAlive(master({ role, pings: 1, hubActiveAt: NOW + MIN }), at), 'spent');
   }
 });
 
@@ -56,4 +56,19 @@ test('a ping starts only the Claude Code the session was launched with', () => {
   assert.equal(sameProgram('', ''), false);
   // The SDK's own program changes only with the app, which restarts the hub.
   assert.equal(sameProgram(programStamp('', stat(0, 0)), 'bundled'), true);
+});
+
+test('the gate: a worker is not pinged while the hub has been quiet since its last read; the master still is', () => {
+  const at = NOW + KEEP_ALIVE_EVERY_MS;
+  // No activity anywhere since the conversation's last read: a night of pings keeps warm what nothing will read.
+  assert.equal(keepAlive(master({ role: 'worker', hubActiveAt: NOW }), at), 'quiet');
+  assert.equal(keepAlive(master({ role: 'post', hubActiveAt: 0 }), at), 'quiet');
+  assert.equal(keepAlive(master({ role: 'worker' }), at), 'quiet', 'never active: quiet');
+  // Another session made a request since: the hub is in use, the ping goes out.
+  assert.equal(keepAlive(master({ role: 'worker', hubActiveAt: NOW + 10 * MIN }), at), 'ping');
+  // The master is the exception: the user comes back to it from most pauses.
+  assert.equal(keepAlive(master({ hubActiveAt: NOW }), at), 'ping');
+  // The gate never overrides the other verdicts.
+  assert.equal(keepAlive(master({ role: 'worker', hubActiveAt: NOW, contextTokens: 10 }), at), 'small');
+  assert.equal(keepAlive(master({ role: 'worker', hubActiveAt: NOW, pings: 4 }), at), 'spent');
 });

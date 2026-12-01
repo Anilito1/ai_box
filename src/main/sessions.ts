@@ -3519,6 +3519,9 @@ export class SessionManager extends EventEmitter {
    */
   private keepWarm(): void {
     if (this.quitting) return;
+    // The hub's last real request, any session: a ping only keeps warm what someone may come back to.
+    let hubActiveAt = 0;
+    for (const x of this.sessions.values()) hubActiveAt = Math.max(hubActiveAt, x.heardAt, x.askedAt);
     for (const s of this.sessions.values()) {
       const spec = s.warmSpec;
       // Closed by the master, or its handoff note written: what comes next, if anything, is another conversation.
@@ -3526,20 +3529,25 @@ export class SessionManager extends EventEmitter {
       if (!spec || s.pinging || !s.started || this.ended(s) || s.closeWhenDone || s.handoffDone || s.limit) continue;
       const startedAt = Date.now();
       const role = this.costRole(s);
-      if (keepAlive({ role, warmAt: s.warmAt, pings: s.pings, contextTokens: s.metrics?.contextTokens ?? 0 }, startedAt) !== 'ping') continue;
+      if (keepAlive({ role, warmAt: s.warmAt, pings: s.pings, contextTokens: s.metrics?.contextTokens ?? 0, hubActiveAt }, startedAt) !== 'ping') continue;
       if (!sameProgram(s.warmProgram, programStamp(spec.executable, statSync))) continue;
       if (this.pingsInFlight.size >= MAX_PINGS) break;
       s.pinging = true;
       const { sessionId, warmAt } = s;
       const abort = new AbortController();
       this.pingsInFlight.add(abort);
+      // What the conversation had spent when the ping forked it: the ping's own cost is the difference, never the
+      // fork's whole history (the result's totals are cumulative — logging them counted every earlier turn again).
+      // Nothing known (the first reading failed): nothing is logged rather than the whole history again.
+      const before = s.usageSeen;
       void adapterFor('claude')
         .keepAlive!({ ...spec, conversation: { id: sessionId, resume: true } }, abort.signal)
         .then(
           (result) => {
-            if (Object.keys(result.totals.models).length > 0) {
+            const delta = before ? turnDelta(before, result.totals) : null;
+            if (delta) {
               const at = Date.now();
-              this.opts.costLog.append({ at, id: s.id, name: s.name, role, ...this.spending(s.runAccount || this.accountOf(s), result.totals.models, at), repo: this.repoOfDir(s.cwd) ?? '', kind: 'keepAlive' });
+              this.opts.costLog.append({ at, id: s.id, name: s.name, role, ...this.spending(s.runAccount || this.accountOf(s), delta, at), repo: this.repoOfDir(s.cwd) ?? '', kind: 'keepAlive' });
             }
             return pingRead(result);
           },
