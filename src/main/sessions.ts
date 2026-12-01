@@ -103,6 +103,7 @@ import {
   masterPrompt,
   missionNote,
   PERMANENT_SLEEP_MIN,
+  STALE_WAKE_HOURS,
   postProvider,
   postUpdate,
   rosterBlock,
@@ -2805,6 +2806,11 @@ export class SessionManager extends EventEmitter {
     return s.status === 'idle' && !this.isWorking(s);
   }
 
+  /** A turn is actually running (or starting, compacting, retrying): never cut, even by the stale-sleep guard. */
+  private turnUnderWay(s: Session): boolean {
+    return s.status === 'busy' || s.status === 'starting' || s.status === 'attention' || !s.turnOver || s.compacting || s.retrying || !!s.faultTimer || s.queued > 0 || s.pending.size > 0;
+  }
+
   private isWorking(s: Session): boolean {
     return busyReasons(s).length > 0;
   }
@@ -3591,10 +3597,26 @@ export class SessionManager extends EventEmitter {
   /** Idle workers are closed, permanent ones sooner: their conversation stays on disk and the next message resumes them. */
   private closeIdle(): void {
     for (const s of this.sessions.values()) {
-      if (s.role !== 'worker' || !s.query || !this.settled(s)) continue;
-      // Driven from claude.ai or the Claude app: the user may be away from the hub, not from the session.
-      if (s.remote) continue;
-      if (Date.now() - s.activeAt < (s.roleId ? PERMANENT_SLEEP_MIN : IDLE_CLOSE_MIN) * 60_000) continue;
+      if (s.role !== 'worker' || !s.query) continue;
+      // A forgotten background task or a Remote Control nobody drives keeps a worker awake forever otherwise: past
+      // STALE_WAKE_HOURS without any message it sleeps anyway, told. Its tasks end with the process; the next
+      // message resumes the conversation. A turn under way is never cut — only what keeps it from settling.
+      const stale = Date.now() - s.activeAt >= STALE_WAKE_HOURS * 3_600_000 && !this.turnUnderWay(s);
+      if (!stale && !this.settled(s)) continue;
+      // Driven from claude.ai or the Claude app: the user may be away from the hub, not from the session — unless
+      // nobody has written for hours.
+      if (s.remote && !stale) continue;
+      if (!stale && Date.now() - s.activeAt < (s.roleId ? PERMANENT_SLEEP_MIN : IDLE_CLOSE_MIN) * 60_000) continue;
+      if (stale) {
+        this.notice(s, t('notice.staleSleep', { hours: STALE_WAKE_HOURS }), 'info');
+        if (s.roleId) this.sleep(s, PERMANENT_SLEEP_MIN);
+        else if (!s.userOpened && this.askHandoff(s)) continue;
+        else {
+          this.event(s, 'idle_closed');
+          this.stop(s.id);
+        }
+        continue;
+      }
       if (s.roleId) {
         this.sleep(s, PERMANENT_SLEEP_MIN);
         continue;

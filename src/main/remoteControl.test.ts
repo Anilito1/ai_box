@@ -176,7 +176,8 @@ test('a session driven from elsewhere is not put to sleep, nor closed by the mas
   await tick();
   calls[0].settle(URL);
   await tick();
-  s.activeAt = 0;
+  // Idle past the usual sleep delay, but written to recently: the user may be away from the hub, not the session.
+  s.activeAt = Date.now() - 30 * 60_000;
   let stopped = false;
   inner.stop = () => void (stopped = true);
   inner.closeIdle();
@@ -184,6 +185,21 @@ test('a session driven from elsewhere is not put to sleep, nor closed by the mas
   s.closeWhenDone = true;
   inner.closeIfDone(s, s.query);
   assert.equal(stopped, false);
+});
+
+test('a remote control nobody has written to for hours sleeps anyway, told: it would keep the worker awake forever', async () => {
+  const { m, inner, s } = hub();
+  const { calls } = claude(inner, s);
+  m.setRemote(s.id, true);
+  await tick();
+  calls[0].settle(URL);
+  await tick();
+  s.activeAt = Date.now() - 5 * 3_600_000;
+  let stopped = false;
+  inner.stop = () => void (stopped = true);
+  inner.closeIdle();
+  assert.equal(stopped, true);
+  assert.ok(notices(s).some((n: string) => /without a message/.test(n)));
 });
 
 test('a message written on claude.ai shows in the conversation as the user’s, marked so', () => {

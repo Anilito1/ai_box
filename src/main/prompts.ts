@@ -15,6 +15,12 @@ import { topicsSection } from './topics';
 export const IDLE_CLOSE_MIN = 15;
 /** A permanent worker idle this long falls asleep: nothing runs until a message wakes it. */
 export const PERMANENT_SLEEP_MIN = 5;
+/**
+ * A forgotten background task (a dev server left running) or a Remote Control nobody drives keeps a worker awake
+ * forever otherwise. Past this many hours with no message from anyone — user, master, peer — it sleeps anyway,
+ * told in its conversation; its next message resumes it. A task that really works keeps getting messages or turns.
+ */
+export const STALE_WAKE_HOURS = 4;
 
 /** Name a new master gets in a language. */
 export const defaultMasterName = (l: Lang = lang()) => (l === 'fr' ? 'hub-maitre' : 'hub-master');

@@ -169,3 +169,28 @@ test('a one-off worker that barely worked keeps its conversation', async () => {
     done();
   }
 });
+
+test('a forgotten background task keeps a worker awake only up to 4 h without a message; a turn under way is never cut', async () => {
+  const { inner, s, run, done } = await hub();
+  try {
+    const q = run('conv-1', 52_000, 90_000);
+    // A dev server left running: settled() is false, the usual idle sleep never fires.
+    Object.assign(s, { background: ['npm run dev'], activeAt: Date.now() - 3 * 3_600_000 });
+    let stopped = false;
+    const realStop = (inner as unknown as { stop(id: string): void }).stop;
+    (inner as unknown as { stop(id: string): void }).stop = () => void (stopped = true);
+    (inner as unknown as { closeIdle(): void }).closeIdle();
+    assert.equal(stopped, false, '3 h: still under the guard');
+    Object.assign(s, { activeAt: Date.now() - 5 * 3_600_000 });
+    (inner as unknown as { closeIdle(): void }).closeIdle();
+    assert.equal(stopped, true, '5 h without a message: sleeps anyway');
+    // A turn under way is never cut, however old the last message.
+    stopped = false;
+    Object.assign(s, { query: q, inbox: new Inbox(), status: 'busy', turnOver: false, background: [], activeAt: Date.now() - 10 * 3_600_000 });
+    (inner as unknown as { closeIdle(): void }).closeIdle();
+    assert.equal(stopped, false);
+    (inner as unknown as { stop(id: string): void }).stop = realStop;
+  } finally {
+    done();
+  }
+});
