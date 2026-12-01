@@ -424,7 +424,7 @@ function economySection(l: Lang): string {
   return l === 'fr'
     ? `## Sobriété tokens
 Chaque sortie d'outil est relue à tous les tours suivants.
-- Sorties bornées : \`head\`/\`tail\`, \`head_limit\` sur Grep, Read avec offset/limit sur un gros fichier, \`LIMIT\` en SQL. Jamais de relecture complète d'un fichier déjà lu.
+- Sorties bornées : \`head\`/\`tail\`, \`head_limit\` sur Grep, Read avec offset/limit, \`LIMIT\` en SQL. Jamais de relecture complète d'un fichier déjà lu. Plus de ~10k tokens : coupe avant de lire ; PDF, carnets, logs : par extraits.
 - Chaque appel d'outil isolé relit toute la conversation. Des actions indépendantes (lire plusieurs fichiers, lancer tests et lint, plusieurs modifications) partent dans le même message, en plusieurs appels d'outils ; une suite dont tu connais déjà les étapes tient en une commande (\`a && b\`).
 - Pas de \`sleep\` ni de boucle de polling : une tâche de fond, puis sa notification.
 - Audit ou revue : des sous-agents \`Agent\` à contexte neuf, brief ciblé, un seul modèle (Sonnet sauf besoin réel).
@@ -433,7 +433,7 @@ Chaque sortie d'outil est relue à tous les tours suivants.
 - Navigateur : pas de MCP Playwright chez les workers ; pour vérifier une page ou faire une capture, \`playwright-cli\` en ligne de commande (son skill s'il est installé).`
     : `## Token economy
 Every tool output is read again on every later turn.
-- Bounded outputs: \`head\`/\`tail\`, \`head_limit\` on Grep, Read with offset/limit on a large file, \`LIMIT\` in SQL. Never read a file you already read in full again.
+- Bounded outputs: \`head\`/\`tail\`, \`head_limit\` on Grep, Read with offset/limit, \`LIMIT\` in SQL. Never read a file you already read in full again. Over ~10k tokens: cut before reading; PDFs, notebooks, logs: in excerpts.
 - Each tool call made alone reads the whole conversation again. Independent actions (reading several files, running tests and lint, several edits) go in the same message, as several tool calls; a sequence whose steps you already know fits in one command (\`a && b\`).
 - No \`sleep\` and no polling loop: a background task, then its notification.
 - Audit or review: \`Agent\` subagents with a fresh context, a focused brief, a single model (Sonnet unless truly needed).
