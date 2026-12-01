@@ -417,12 +417,14 @@ function usageItem(usage: UsageState, gauge: UsageGauge): HTMLDivElement {
 
 /**
  * The month's real consumption of a bridged account (Qwen on Alibaba's Token Plan, say), whose plan exposes no quota
- * the hub can read: tokens and turns from the log, the cost only when every token has a known price. No percentage:
- * the plan's own counter (Credits) and cycle are the console's to tell.
+ * the hub can read: tokens and turns from the log, the cost only when every token has a known price. With a reading
+ * the user pasted from the plan's console, that percent shows — dated, marked as the console's, never derived from
+ * the tokens; a click opens the console page for the exact figure, or the settings to paste one.
  */
 function spendItem(spend: AccountSpend): HTMLButtonElement {
   const item = h('button', 'sb-item sb-cost sb-spend');
   const date = (ms: number) => new Date(ms).toLocaleDateString(LANG, { day: 'numeric', month: 'short' });
+  const when = (ms: number) => new Date(ms).toLocaleString(LANG, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const parts = [
     t('sb.spendTip', { name: spend.name }),
     t('sb.spendWindow', { from: date(spend.from), to: date(spend.to) }),
@@ -432,6 +434,20 @@ function spendItem(spend: AccountSpend): HTMLButtonElement {
   ];
   if (spend.priced) parts.push(`${t('sb.cost')}: ${fmtCost(spend.usage.cost)}`);
   else parts.push(t('sb.spendNoPrice'));
+  if (spend.anchor) {
+    const pct = spend.anchor.pct.toLocaleString(LANG, { maximumFractionDigits: 2 });
+    parts.push('', spend.anchorStale ? t('sb.spendAnchorStale', { pct, date: when(spend.anchor.at) }) : t('sb.spendAnchor', { pct, date: when(spend.anchor.at) }));
+    parts.push(t('sb.spendSince', { n: fmtTokens(spend.sinceTokens ?? 0) }));
+    if (spend.resetAt) parts.push(t('sb.spendReset', { date: when(spend.resetAt) }));
+    parts.push(spend.consoleUrl ? t('sb.spendOpenConsole') : t('sb.spendNoConsole'), t('cost.open'));
+    item.title = parts.join('\n');
+    item.setAttribute('aria-haspopup', spend.consoleUrl ? 'false' : 'dialog');
+    item.append(h('span', '', t('sb.month')), h('span', 'sb-num', `${pct}%`));
+    if (spend.anchorStale) item.append(h('span', 'sb-unpriced', t('sb.spendStaleMark')));
+    // With a console link the click goes there for the exact figure; without one, the cost breakdown as before.
+    item.addEventListener('click', () => (spend.consoleUrl ? hub.openExternal(spend.consoleUrl) : toggleCostPanel(hub, item, () => snapshot.providers)));
+    return item;
+  }
   parts.push(t('sb.spendConsole'), t('cost.open'));
   item.title = parts.join('\n');
   item.setAttribute('aria-haspopup', 'dialog');

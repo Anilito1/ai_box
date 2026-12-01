@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { accountSpend, addUsage, dayOf, decodeMission, decodeRecord, encodeMission, encodeRecord, recordProvider, sumUsage, tokenCount, type AccountSpend, type DayCost, type MissionEvent, type TurnRecord } from '../shared/costs';
+import { accountSpend, addUsage, dayOf, decodeMission, decodeRecord, encodeMission, encodeRecord, recordProvider, sumUsage, tokenCount, withQuotaAnchor, type AccountSpend, type DayCost, type MissionEvent, type TurnRecord } from '../shared/costs';
+import type { QuotaAnchor } from '../shared/types';
 import type { RateLimits } from '../shared/types';
 
 const FILE = /^turns-(\d{4})-(\d{2})\.jsonl$/;
@@ -12,6 +13,8 @@ const monthFile = (at: number, kind = 'turns') => {
 };
 /** A reset time (epoch seconds) to the nearest minute. */
 const minute = (s: number | null) => (s === null ? null : Math.round(s / 60) * 60);
+/** A turn as the anchor count knows it: the same turn appended twice (a replayed log line) counts once. */
+const recordKey = (r: TurnRecord) => `${r.at}:${r.id}:${r.name}:${tokenCount(sumUsage(r.models))}`;
 
 /**
  * What every turn of every session spent, one JSON line per turn appended to a file per month (UTC) in
@@ -29,6 +32,11 @@ export class CostLog {
   private readonly lastLimits = new Map<string, string>();
   /** One account's month spend: read from the log on the first ask of a month, then counted as turns are appended. */
   private readonly spend = new Map<string, { month: number; rec: AccountSpend; known?: (model: string) => string | undefined }>();
+  /**
+   * One account's turns since the moment its user read the plan's console (the quota anchor): read from the log when
+   * the anchor changes, then counted as turns are appended. Older than a month read, it is read again.
+   */
+  private readonly anchorSpend = new Map<string, { at: number; readAt: number; tokens: number; provider: string; known?: (model: string) => string | undefined; seen?: Set<string> }>();
 
   constructor(dataDir: string) {
     this.dir = join(dataDir, 'usage');
@@ -62,8 +70,39 @@ export class CostLog {
     return rec;
   }
 
+  /**
+   * The month spend with the plan reading the user pasted from the provider's console: the real tokens counted since
+   * that reading, and the reset day it announces. The percent stays the console's, never derived from the tokens.
+   */
+  async spendWithAnchor(
+    account: { id: string; name: string; provider: string },
+    anchor: QuotaAnchor | null | undefined,
+    consoleUrl: string | undefined,
+    now = Date.now(),
+    known?: (model: string) => string | undefined,
+  ): Promise<AccountSpend> {
+    const rec = await this.monthSpend(account, now, known);
+    if (!anchor) return withQuotaAnchor(rec, null, consoleUrl, 0, now);
+    let kept = this.anchorSpend.get(account.id);
+    if (!kept || kept.at !== anchor.at || kept.provider !== account.provider || now - kept.readAt > 30 * 86_400_000) {
+      const records = await this.read(anchor.at + 1, now + 1);
+      const tokens = records.reduce((n, r) => (recordProvider(r, known) === account.provider ? n + tokenCount(sumUsage(r.models)) : n), 0);
+      kept = { at: anchor.at, readAt: now, tokens, provider: account.provider, known, seen: new Set(records.map(recordKey)) };
+      this.anchorSpend.set(account.id, kept);
+    }
+    return withQuotaAnchor(rec, anchor, consoleUrl, kept.tokens, now);
+  }
+
   /** A turn just logged counts into the month spend already read, when it belongs to it: no re-read of the log. */
   private countSpend(r: TurnRecord): void {
+    for (const kept of this.anchorSpend.values()) {
+      // Turns after the reading, each counted once: one spent before the count was first read but logged after it
+      // (a turn still under way when the user read the console) must not slip through the gap.
+      const key = recordKey(r);
+      if (r.at <= kept.at || kept.seen?.has(key) || recordProvider(r, kept.known) !== kept.provider) continue;
+      kept.seen?.add(key);
+      kept.tokens += tokenCount(sumUsage(r.models));
+    }
     for (const kept of this.spend.values()) {
       const rec = kept.rec;
       if (CostLog.monthOf(r.at).getTime() !== kept.month || r.at < rec.from) continue;

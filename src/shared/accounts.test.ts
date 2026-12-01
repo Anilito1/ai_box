@@ -28,6 +28,35 @@ test('normalizeAccount: trims, defaults the OpenAI server, drops the OpenAI fiel
   assert.equal(normalizeAccount(null).name, '');
 });
 
+test('quota anchor: kept only whole and honest; the console link is https only', async () => {
+  const { normalizeQuota, parsePercent } = await import('./accounts');
+  const at = Date.UTC(2026, 11, 1, 4, 52);
+  assert.deepEqual(normalizeQuota({ pct: 11.17, at, resetDay: 2 }), { pct: 11.17, at, resetDay: 2 });
+  assert.deepEqual(normalizeQuota({ pct: 0, at, resetDay: 99 }), { pct: 0, at, resetDay: 0 }, 'a reset day out of range is unknown');
+  assert.equal(normalizeQuota({ pct: 101, at }), null);
+  assert.equal(normalizeQuota({ pct: -1, at }), null);
+  assert.equal(normalizeQuota({ pct: 11.17 }), null, 'a percent without its moment cannot be shown');
+  assert.equal(normalizeQuota({ pct: NaN, at }), null);
+  assert.equal(normalizeQuota(null), null);
+  assert.equal(normalizeQuota({ pct: 11.17, at: Date.now() + 3_600_000 }), null, 'a future moment (a mistyped year) is no reading');
+  assert.equal(parsePercent('11,17%'), 11.17);
+  assert.equal(parsePercent(' 11.17 '), 11.17);
+  assert.equal(parsePercent('0'), 0);
+  assert.ok(Number.isNaN(parsePercent('onze')));
+  const qwen = (over: Partial<Account>) => normalizeAccount({ kind: 'openai', name: 'Qwen', slug: 'qwen', models: ['qwen4-max'], baseUrl: 'https://token-plan.example/v1', ...over });
+  assert.deepEqual(qwen({ quota: { pct: 11.17, at, resetDay: 2 }, consoleUrl: ' https://console.example/plan ' }).quota, { pct: 11.17, at, resetDay: 2 });
+  assert.equal(qwen({ quota: { pct: 50 } as never }).quota, undefined, 'half an anchor is dropped');
+  assert.equal(normalizeAccount({ kind: 'openai', name: 'x', quota: { pct: 11.17, at, resetDay: 2 } }).quota, undefined, 'only a provider the user added has a plan page');
+  assert.deepEqual(checkAccount(qwen({ consoleUrl: 'http://console.example' }), []), { field: 'consoleUrl', problem: 'format' });
+  assert.deepEqual(checkAccount(qwen({ consoleUrl: 'https://' + 'x'.repeat(400) }), []), { field: 'consoleUrl', problem: 'format' });
+  assert.deepEqual(checkAccount(qwen({ consoleUrl: 'https://localhost/x' }), []), { field: 'consoleUrl', problem: 'format' }, 'no local address handed to the browser');
+  assert.deepEqual(checkAccount({ ...qwen({}), quota: { pct: 11.17, at: 0, resetDay: 2 } }, []), { field: 'quotaAt', problem: 'required' });
+  // normalizeQuota drops a reset day out of range (unknown); checkAccount guards a raw account that kept one.
+  assert.equal(qwen({ quota: { pct: 11.17, at, resetDay: 30 } }).quota?.resetDay, 0);
+  assert.deepEqual(checkAccount({ ...qwen({}), quota: { pct: 11.17, at, resetDay: 30 } }, []), { field: 'quotaReset', problem: 'format' });
+  assert.equal(checkAccount(qwen({ consoleUrl: 'https://console.example/plan', quota: { pct: 11.17, at, resetDay: 2 } }), []), null);
+});
+
 test('checkAccount: names', () => {
   const others = [claude('a-aaaaaaaa', 'Perso')];
   assert.deepEqual(checkAccount(claude('', ''), others), { field: 'name', problem: 'required' });

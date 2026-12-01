@@ -1,3 +1,5 @@
+import type { QuotaAnchor } from './types';
+
 /** Which kind of hub session spent it: the master, a post's own worker, an extra instance of a post, an ad-hoc worker. */
 export type CostRole = 'master' | 'post' | 'instance' | 'worker';
 export const COST_ROLES: CostRole[] = ['master', 'post', 'instance', 'worker'];
@@ -469,6 +471,41 @@ export interface AccountSpend {
   unpricedTokens: number;
   /** False when nothing (or only a part) has a price: the cost is not a figure to show. */
   priced: boolean;
+  /** The plan's usage the user pasted from its console, when there is one: an anchor, never a live figure. */
+  anchor?: QuotaAnchor;
+  /** Real tokens counted since the anchor was read (0 at the anchor); absent without one. */
+  sinceTokens?: number;
+  /** Epoch ms of the quota's next reset (midnight UTC+8 on the anchor's reset day), when that day is known. */
+  resetAt?: number;
+  /** The anchor's reset has passed: its percent is the last cycle's, shown as such until a new reading. */
+  anchorStale?: boolean;
+  /** The plan's own page, where the exact figure reads. */
+  consoleUrl?: string;
+}
+
+/** Alibaba's plan days run on UTC+8. */
+const CN_OFFSET = 8 * 3_600_000;
+
+/**
+ * When the quota resets next after `at`: midnight UTC+8 on day `resetDay` of the month (1–28, every month has it).
+ * The cycle's own start and end times may differ by hours; this is the reset the console announces, said as a day.
+ */
+export function nextQuotaReset(resetDay: number, at: number): number {
+  const d = new Date(at + CN_OFFSET);
+  const thisMonth = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), resetDay) - CN_OFFSET;
+  return at < thisMonth ? thisMonth : Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, resetDay) - CN_OFFSET;
+}
+
+/**
+ * The month spend with the user's pasted plan reading beside it: the tokens counted since that reading are given
+ * (never a percent derived from them — the plan bills in Credits the hub cannot convert), with the reset the reading
+ * announces. An anchor whose reset has passed is stale: its percent belongs to the cycle before.
+ */
+export function withQuotaAnchor(rec: AccountSpend, anchor: QuotaAnchor | null | undefined, consoleUrl: string | undefined, sinceTokens: number, now: number): AccountSpend {
+  if (consoleUrl) rec = { ...rec, consoleUrl };
+  if (!anchor) return rec;
+  const resetAt = anchor.resetDay > 0 ? nextQuotaReset(anchor.resetDay, anchor.at) : undefined;
+  return { ...rec, anchor, sinceTokens, ...(resetAt !== undefined ? { resetAt, anchorStale: now >= resetAt } : {}) };
 }
 
 /**

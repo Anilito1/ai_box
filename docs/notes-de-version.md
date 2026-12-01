@@ -19,8 +19,11 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - La mémoire d'un sujet n'est plus renvoyée à chaque message : une fois par conversation, puis seulement ce qui a changé.
 - Un worker qu'aucun message n'a visité depuis 4 h s'endort même s'il reste une tâche de fond oubliée ou un contrôle à distance actif ; un message le réveille.
 - Les petits appels internes sur deepseek et glm ne reviennent plus vides : leur budget de réponse laisse maintenant de la place au raisonnement.
+- Un fournisseur ajouté n'est plus annoncé « non connecté » sur un simple incident réseau : sa connexion est revérifiée, et tant que son compte est bien configuré, lancer ou déplacer un worker dessus reste possible.
 
 ### Ajouté
+
+- Pour un forfait dont l'app ne peut pas lire le quota (Token Plan d'Alibaba) : colle le pourcentage affiché dans sa console (Réglages › Fournisseurs › Quota du forfait), et la jauge « Mois » l'affiche avec sa date, les tokens consommés depuis et le jour de remise à zéro. Un clic ouvre la console pour le chiffre exact ; l'app ne calcule jamais de pourcentage elle-même.
 
 ### Ajouté
 

@@ -100,3 +100,53 @@ test('monthSpend: read once from the log, then counted as turns are appended; a 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('spendWithAnchor: tokens since the pasted console reading, counted as turns land; a new reading reads again', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-costlog-'));
+  try {
+    const qwen = { id: 'a-qwen0001', name: 'Qwen', provider: 'qwen' };
+    const dec = new Date(2026, 11, 10, 12).getTime();
+    const turn = (at: number, input: number, provider = 'qwen') => ({
+      at, id: 'm', name: 'hub-maitre', role: 'master' as const,
+      models: { 'qwen4-max': { cost: 0, input, output: 0, cacheRead: 0, cacheWrite: 0 } }, provider,
+    });
+    const log = new CostLog(dir);
+    log.append(turn(dec - 7_200_000, 1000)); // before the reading: not "since"
+    log.append(turn(dec - 3_600_000, 500));
+    log.append(turn(dec - 3_600_000, 9999, 'anthropic')); // another provider never counts
+    await log.read(0, dec + 1);
+    const anchor = { pct: 11.17, at: dec - 5_400_000, resetDay: 2 };
+
+    const first = await log.spendWithAnchor(qwen, anchor, 'https://console.example/plan', dec);
+    assert.deepEqual([first.anchor?.pct, first.sinceTokens, first.consoleUrl], [11.17, 500, 'https://console.example/plan']);
+    assert.equal(first.resetAt, new Date(Date.UTC(2027, 0, 1, 16)).getTime());
+    assert.equal(first.anchorStale, false);
+
+    // A turn after the reading counts without a re-read; one before it, or another provider's, does not.
+    log.append(turn(dec + 60_000, 200));
+    log.append(turn(dec - 7_200_000, 8888));
+    log.append(turn(dec + 90_000, 8888, 'anthropic'));
+    const second = await log.spendWithAnchor(qwen, anchor, undefined, dec + 120_000);
+    assert.equal(second.sinceTokens, 700);
+
+    // A turn spent after the reading but logged after the first count (it was still under way then): counts too.
+    log.append(turn(dec - 120_000, 300));
+    const late = await log.spendWithAnchor(qwen, anchor, undefined, dec + 180_000);
+    assert.equal(late.sinceTokens, 1000);
+
+    // A new reading (another moment) reads the log again from that moment.
+    const moved = await log.spendWithAnchor(qwen, { ...anchor, at: dec }, undefined, dec + 120_000);
+    assert.equal(moved.sinceTokens, 200);
+
+    // No anchor: the plain month spend, no since figure.
+    const none = await log.spendWithAnchor(qwen, null, undefined, dec + 120_000);
+    assert.deepEqual([none.anchor, none.sinceTokens], [undefined, undefined]);
+
+    // The reset has passed: the reading is the last cycle's, said as such.
+    const jan = new Date(2027, 0, 3, 12).getTime();
+    const stale = await log.spendWithAnchor(qwen, anchor, undefined, jan);
+    assert.equal(stale.anchorStale, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

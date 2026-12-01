@@ -271,3 +271,28 @@ test('accountSpend: one account\'s real month consumption, no invented price', a
   const none = accountSpend(qwen, [], from, to);
   assert.deepEqual([none.turns, none.usage.cost, none.priced], [0, 0, true]);
 });
+
+test('quota anchor: the console percent stays the console\'s; the reset is midnight UTC+8 on its day', async () => {
+  const { nextQuotaReset, withQuotaAnchor, accountSpend } = await import('./costs');
+  // Midnight on the 2nd, UTC+8: 16:00 UTC on the 1st. Before it, this month's; after it, next month's.
+  const reset = Date.UTC(2026, 11, 1, 16);
+  assert.equal(nextQuotaReset(2, reset - 1), reset);
+  assert.equal(nextQuotaReset(2, reset), Date.UTC(2027, 0, 1, 16));
+  assert.equal(nextQuotaReset(2, Date.UTC(2027, 0, 15, 0)), Date.UTC(2027, 1, 1, 16), 'a month whose 2nd has passed looks to the next');
+
+  const qwen = { id: 'a-qwen0001', name: 'Qwen', provider: 'qwen' };
+  const rec = accountSpend(qwen, [], at(2026, 12, 1), at(2026, 12, 2));
+  const anchor = { pct: 11.17, at: Date.UTC(2026, 11, 1, 20, 52), resetDay: 2 };
+  const now = Date.UTC(2026, 11, 2, 12);
+  const s = withQuotaAnchor(rec, anchor, 'https://console.example/plan', 123_456, now);
+  assert.deepEqual([s.anchor?.pct, s.sinceTokens, s.resetAt, s.anchorStale, s.consoleUrl], [11.17, 123_456, Date.UTC(2027, 0, 1, 16), false, 'https://console.example/plan']);
+  // The reset has passed: the percent belongs to the cycle before, said as such.
+  const stale = withQuotaAnchor(rec, anchor, undefined, 0, Date.UTC(2027, 0, 1, 16));
+  assert.equal(stale.anchorStale, true);
+  // No reset day known: no reset shown, never stale.
+  const noDay = withQuotaAnchor(rec, { ...anchor, resetDay: 0 }, undefined, 5, now);
+  assert.deepEqual([noDay.resetAt, noDay.anchorStale, noDay.sinceTokens], [undefined, undefined, 5]);
+  // No anchor: the spend is untouched, the console link still travels.
+  const none = withQuotaAnchor(rec, null, 'https://console.example/plan', 0, now);
+  assert.deepEqual([none.anchor, none.sinceTokens, none.consoleUrl], [undefined, undefined, 'https://console.example/plan']);
+});

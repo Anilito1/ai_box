@@ -3050,7 +3050,7 @@ export class SessionManager extends EventEmitter {
     this.spendCheckedAt = Date.now();
     try {
       const listed = new Map(this.opts.cfg.accounts.filter(isCustomAccount).flatMap((x) => x.models.map((m) => [m, x.slug] as const)));
-      const rec = await this.opts.costLog.monthSpend({ id: a.id, name: a.name, provider: costProviderOf(a) }, Date.now(), (m) => listed.get(m));
+      const rec = await this.opts.costLog.spendWithAnchor({ id: a.id, name: a.name, provider: costProviderOf(a) }, a.quota, a.consoleUrl, Date.now(), (m) => listed.get(m));
       if (this.shownUsageAccount() !== shown) return; // The account changed while reading: the next ask counts the new one.
       // `to` moves at every ask; only the figures changing is worth a new snapshot.
       const figures = (r: AccountSpend | null) => r && JSON.stringify({ ...r, to: 0 });

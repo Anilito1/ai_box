@@ -1,8 +1,8 @@
-import { OWN_ACCOUNT } from '../shared/accounts';
+import { OWN_ACCOUNT, parsePercent } from '../shared/accounts';
 import { CLI_PACKAGES } from '../shared/news';
 import { isProviderId, PROVIDER_DEFS, providerDef, type ProviderId, type ProviderMethod } from '../shared/providers';
 import { LIST_FRESH_MS, toggleFavorite } from '../shared/favorites';
-import type { CustomProviderAction, HubApi, ModelOption, ProviderAccountView, ProviderBadge, ProviderView } from '../shared/types';
+import type { CustomProviderAction, CustomProviderDraft, HubApi, ModelOption, ProviderAccountView, ProviderBadge, ProviderView } from '../shared/types';
 import { videoApiOf } from '../shared/video';
 import { errorNote, h, icon, ICONS } from './dom';
 import { t, type Key } from './i18n';
@@ -34,6 +34,11 @@ interface CustomForm {
   models: string;
   /** The light model for the harness's small calls; empty = the session's own. */
   smallModel: string;
+  /** The plan's console page, and the usage pasted from it: percent as typed, when it was read, reset day. */
+  consoleUrl: string;
+  quotaPct: string;
+  quotaAt: string;
+  quotaReset: string;
   /** The server's own list (the one kept from the last time, then asked for again): the models to star. */
   listed: string[];
   /** What is typed in the field over a long list: only the models it matches show. */
@@ -51,7 +56,14 @@ interface CustomForm {
   passed: string;
 }
 
-const blankForm = (id: string): CustomForm => ({ id, name: '', baseUrl: '', key: '', models: '', smallModel: '', listed: [], filter: '', videoListed: [], videoModels: [], videoTyped: '', busy: '', error: '', field: '', detail: '', passed: '' });
+const blankForm = (id: string): CustomForm => ({ id, name: '', baseUrl: '', key: '', models: '', smallModel: '', consoleUrl: '', quotaPct: '', quotaAt: '', quotaReset: '', listed: [], filter: '', videoListed: [], videoModels: [], videoTyped: '', busy: '', error: '', field: '', detail: '', passed: '' });
+
+/** A moment as an input[type=datetime-local] shows it, in the user's own time zone. */
+const localInput = (ms: number): string => {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
 
 /** The models typed in the form: one per line, or separated by commas or spaces. */
 const parseModels = (text: string) => [...new Set(text.split(/[\s,]+/).filter(Boolean))];
@@ -733,6 +745,7 @@ export class ProvidersPanel {
       field('models', t('provider.custom.models'), modelsRow, h('span', 'setup-hint', t('provider.custom.modelsHint'))),
       field('smallModel', t('provider.custom.smallModel'), small, h('span', 'setup-hint', t('provider.custom.smallModelHint'))),
     );
+    box.append(this.quotaSection(f, field, input, busy));
     if (f.listed.length > 0) box.append(this.modelChips(f));
     box.append(video);
 
@@ -753,6 +766,44 @@ export class ProvidersPanel {
     box.append(actions);
     if (f.error) box.append(errorNote('acct-note', this.customError(f), f.detail));
     else if (f.passed) box.append(h('p', 'acct-hint acct-ok', f.passed));
+    return box;
+  }
+
+  /**
+   * The plan's own figures, for a subscription whose quota the hub's key cannot read (Alibaba's Token Plan): the
+   * console page, and the usage the user pastes from it. The month gauge shows that reading with the tokens counted
+   * since — never a percent derived from them.
+   */
+  private quotaSection(
+    f: CustomForm,
+    field: (name: string, label: string, ...content: HTMLElement[]) => HTMLElement,
+    input: (value: string, set: (v: string) => void, type?: string) => HTMLInputElement,
+    busy: boolean,
+  ): HTMLElement {
+    const box = h('div', 'acct-quota');
+    box.append(h('span', 'setup-label', t('provider.custom.quota')), h('p', 'acct-hint', t('provider.custom.quotaHint')));
+    const consoleUrl = input(f.consoleUrl, (v) => (f.consoleUrl = v));
+    consoleUrl.placeholder = 'https://…';
+    const pct = input(f.quotaPct, (v) => (f.quotaPct = v));
+    pct.placeholder = '11,17';
+    pct.maxLength = 7;
+    const at = input(f.quotaAt, (v) => (f.quotaAt = v), 'datetime-local');
+    const now = this.button(t('provider.custom.quotaNow'), 'btn ghost small', () => {
+      f.quotaAt = localInput(Date.now());
+      this.host.rerender();
+    }, busy);
+    const atRow = h('div', 'acct-keyrow');
+    atRow.append(at, now);
+    const reset = input(f.quotaReset, (v) => (f.quotaReset = v), 'number');
+    reset.min = '1';
+    reset.max = '28';
+    reset.placeholder = '2';
+    box.append(
+      field('consoleUrl', t('provider.custom.consoleUrl'), consoleUrl),
+      field('quotaPct', t('provider.custom.quotaPct'), pct),
+      field('quotaAt', t('provider.custom.quotaAt'), atRow),
+      field('quotaReset', t('provider.custom.quotaReset'), reset, h('span', 'setup-hint', t('provider.custom.quotaResetHint'))),
+    );
     return box;
   }
 
@@ -863,6 +914,11 @@ export class ProvidersPanel {
       'videoModels:tooMany': 'provider.custom.err.videoMany',
       'smallModel:format': 'provider.custom.err.modelFormat',
       'accounts:tooMany': 'provider.custom.err.tooMany',
+      'consoleUrl:format': 'provider.custom.err.consoleUrl',
+      'quotaPct:format': 'provider.custom.err.quotaPct',
+      'quotaAt:required': 'provider.custom.err.quotaAt',
+      'quotaAt:format': 'provider.custom.err.quotaAt',
+      'quotaReset:format': 'provider.custom.err.quotaReset',
     };
     const known = byField[`${f.field}:${f.error}`];
     if (known) return t(known);
@@ -872,7 +928,7 @@ export class ProvidersPanel {
   }
 
   private editCustom(v: ProviderView, c: NonNullable<ProviderView['custom']>): void {
-    this.form = { ...blankForm(c.accountId), name: v.label, baseUrl: c.baseUrl, models: c.models.join('\n'), smallModel: c.smallModel, listed: c.listed, videoListed: c.video.listed, videoModels: [...c.video.manual] };
+    this.form = { ...blankForm(c.accountId), name: v.label, baseUrl: c.baseUrl, models: c.models.join('\n'), smallModel: c.smallModel, consoleUrl: c.consoleUrl, quotaPct: c.quota ? String(c.quota.pct).replace('.', ',') : '', quotaAt: c.quota ? localInput(c.quota.at) : '', quotaReset: c.quota && c.quota.resetDay > 0 ? String(c.quota.resetDay) : '', listed: c.listed, videoListed: c.video.listed, videoModels: [...c.video.manual] };
     this.confirming = '';
     delete this.errors[v.id];
     this.host.rerender();
@@ -897,7 +953,24 @@ export class ProvidersPanel {
     Object.assign(f, { busy: action, error: '', field: '', detail: '', passed: '' });
     this.host.rerender();
     const models = parseModels(f.models);
-    const r = await this.hub.customProvider(action, { id: f.id, name: f.name.trim(), baseUrl: f.baseUrl.trim(), models, videoModels: videoNamed(f), smallModel: f.smallModel.trim() }, f.key.trim() || null);
+    const draft: CustomProviderDraft = { id: f.id, name: f.name.trim(), baseUrl: f.baseUrl.trim(), models, videoModels: videoNamed(f), smallModel: f.smallModel.trim(), consoleUrl: f.consoleUrl.trim() };
+    if (action === 'save') {
+      // The pasted plan reading: a percent needs the moment it was read at, and nothing is kept half-typed.
+      const fail = (field: string) => {
+        Object.assign(f, { busy: '', error: 'format', field });
+        this.host.rerender();
+      };
+      if (f.quotaPct.trim()) {
+        const pct = parsePercent(f.quotaPct);
+        if (!(pct >= 0 && pct <= 100)) return fail('quotaPct');
+        const at = f.quotaAt ? new Date(f.quotaAt).getTime() : NaN;
+        if (!(at > 0) || at > Date.now() + 60_000) return fail('quotaAt');
+        const resetDay = f.quotaReset.trim() ? Number(f.quotaReset) : 0;
+        if (!(resetDay === 0 || (Number.isInteger(resetDay) && resetDay >= 1 && resetDay <= 28))) return fail('quotaReset');
+        draft.quota = { pct, at, resetDay };
+      } else draft.quota = null;
+    }
+    const r = await this.hub.customProvider(action, draft, f.key.trim() || null);
     f.busy = '';
     if (r.views.length > 0) this.views = r.views;
     if (this.form !== f) return this.host.rerender();

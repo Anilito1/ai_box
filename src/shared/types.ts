@@ -157,8 +157,25 @@ export interface Account {
   models: string[];
   /** A provider the user added: video models named by hand, beside the ones its API lists. They never run a session. */
   videoModels?: string[];
+  /** A provider the user added: the plan's own page (its console), where its quota reads; opened from the month gauge. */
+  consoleUrl?: string;
+  /** A provider the user added: the plan's usage the user pasted from its console, and when they read it. */
+  quota?: QuotaAnchor;
   /** codex only: signed in in a Codex folder of the hub's own (true), or the one the user's Codex already uses (false). */
   isolated: boolean;
+}
+
+/**
+ * A plan's usage as its console shows it, pasted by the user: the hub cannot read it with the plan's key. An anchor,
+ * not a live figure — the month gauge adds the tokens counted since, and never claims a percentage from them.
+ */
+export interface QuotaAnchor {
+  /** Percent of the plan's monthly quota used, as the console showed it (0–100). */
+  pct: number;
+  /** Epoch ms when the user read that figure (they may backdate it). */
+  at: number;
+  /** Day of the month the quota resets (1–28), at midnight UTC+8; 0 = unknown. */
+  resetDay: number;
 }
 
 /** What the composer and the sidebar show of an account. */
@@ -684,6 +701,10 @@ export interface ProviderView {
     models: string[];
     /** The light model its small calls (haiku, background work) run on; empty = the session's own. */
     smallModel: string;
+    /** The plan's own page (its console), where its quota reads; empty when none was named. */
+    consoleUrl: string;
+    /** The plan usage the user pasted from that console, and when; null when none. */
+    quota: QuotaAnchor | null;
     video: ProviderVideoView;
     /** The text models its address last listed, kept across starts, and when (epoch ms, 0 when never). */
     listed: string[];
@@ -702,6 +723,10 @@ export interface CustomProviderDraft {
   videoModels: string[];
   /** The light model for the harness's small calls; empty = the session's own. */
   smallModel?: string;
+  /** The plan's console page, https; empty = none. */
+  consoleUrl?: string;
+  /** The plan usage pasted from the console; null removes it. Absent on the actions that do not save. */
+  quota?: QuotaAnchor | null;
 }
 export type CustomProviderAction = 'models' | 'test' | 'save' | 'remove';
 /**

@@ -1,4 +1,4 @@
-import { ACCOUNT_KINDS, type Account, type AccountKind, type HarnessId } from './types';
+import { ACCOUNT_KINDS, type Account, type AccountKind, type HarnessId, type QuotaAnchor } from './types';
 import { VIDEO_MODELS_MAX, videoAmong } from './video';
 
 // Accounts sessions can run on: checks shared by the settings screen and the main process. No Node and no DOM.
@@ -41,6 +41,16 @@ export function isServerUrl(url: string): boolean {
   }
 }
 
+/** A page to open in the user's browser: https with a real host, never a local address. */
+export function isHttpsUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && u.hostname.includes('.');
+  } catch {
+    return false;
+  }
+}
+
 /** A readable id for a provider the user adds, made from its name once and kept: "Venice.ai" → "venice-ai". */
 export function customSlug(name: string, taken: string[]): string {
   const base =
@@ -77,6 +87,24 @@ export const isOpenAIHost = (url: string) => /^https:\/\/api\.openai\.com(\/|$)/
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 
+/** A percent as typed: "11,17" or "11.17%" → 11.17; anything else NaN. */
+export function parsePercent(text: string): number {
+  const m = /^\s*(\d{1,3})(?:[.,](\d{1,2}))?\s*%?\s*$/.exec(text);
+  return m ? Number(`${m[1]}.${m[2] ?? '0'}`) : NaN;
+}
+
+/** A pasted plan reading kept only when it can be shown honestly: a percent 0–100, read at a moment that has passed. */
+export function normalizeQuota(raw: unknown, now = Date.now()): QuotaAnchor | null {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
+  const pct = Math.round(num(o.pct) * 100) / 100;
+  const at = num(o.at);
+  // A future moment (a mistyped year) would show the percent as current while nothing counts since it.
+  if (!(pct >= 0 && pct <= 100) || !(at > 0) || at > now + 60_000) return null;
+  const day = Math.round(num(o.resetDay));
+  return { pct, at, resetDay: day >= 1 && day <= 28 ? day : 0 };
+}
+
 /** An account as the user typed it, trimmed; wrong types become empty values, an unknown kind a Claude account. */
 export function normalizeAccount(raw: unknown): Account {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -85,6 +113,8 @@ export function normalizeAccount(raw: unknown): Account {
   const slug = kind === 'openai' ? str(o.slug).trim().toLowerCase() : '';
   const models = slug && Array.isArray(o.models) ? [...new Set(o.models.map((m) => str(m).trim()).filter(Boolean))] : [];
   const videoModels = slug && Array.isArray(o.videoModels) ? [...new Set(o.videoModels.map((m) => str(m).trim()).filter(Boolean))] : [];
+  const consoleUrl = slug ? str(o.consoleUrl).trim() : '';
+  const quota = slug ? normalizeQuota(o.quota) : null;
   return {
     id: str(o.id),
     kind,
@@ -97,12 +127,14 @@ export function normalizeAccount(raw: unknown): Account {
     slug,
     models,
     ...(videoModels.length > 0 ? { videoModels } : {}),
+    ...(consoleUrl ? { consoleUrl } : {}),
+    ...(quota ? { quota } : {}),
     // A Gemini account always has a folder of its own: its sign-in and its conversations live there.
     isolated: kind === 'gemini' || kind === 'gemini-key' || (kind === 'codex' && o.isolated === true),
   };
 }
 
-export type AccountField = 'name' | 'baseUrl' | 'model' | 'smallModel' | 'models' | 'videoModels' | 'key' | 'accounts';
+export type AccountField = 'name' | 'baseUrl' | 'model' | 'smallModel' | 'models' | 'videoModels' | 'key' | 'accounts' | 'consoleUrl' | 'quotaPct' | 'quotaAt' | 'quotaReset';
 export type AccountProblem = 'required' | 'tooLong' | 'format' | 'taken' | 'tooMany' | 'reserved' | 'video';
 export interface AccountError {
   field: AccountField;
@@ -134,6 +166,13 @@ export function checkAccount(a: Account, others: Account[]): AccountError | null
     if (video.some((m) => !MODEL.test(m))) return fail('videoModels', 'format');
     // A video model makes videos: it never runs a session.
     if (videoAmong(a.models, video).length > 0) return fail('models', 'video');
+    // The plan's console link opens in the user's browser: a real https address, bounded like every stored one.
+    if (a.consoleUrl && (a.consoleUrl.length > ACCOUNT_LIMITS.baseUrl || !isHttpsUrl(a.consoleUrl))) return fail('consoleUrl', 'format');
+    if (a.quota) {
+      if (!(a.quota.pct >= 0 && a.quota.pct <= 100)) return fail('quotaPct', 'format');
+      if (!(a.quota.at > 0)) return fail('quotaAt', 'required');
+      if (a.quota.resetDay !== 0 && !(Number.isInteger(a.quota.resetDay) && a.quota.resetDay >= 1 && a.quota.resetDay <= 28)) return fail('quotaReset', 'format');
+    }
   }
   // An Anthropic-compatible server maps Claude's names itself: a model is optional there.
   if (!a.model && a.kind === 'openai') return fail('model', 'required');
