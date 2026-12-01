@@ -21,8 +21,15 @@ import { policyOf, PROVIDER_CAPABILITIES, refusedPolicy, type EffectivePolicy, t
 import type { AgentEvent, AgentModel, AgentProcess, HistoryMessage, KeepAliveResult, LaunchSpec, ProviderAdapter } from '../types';
 import { toCommands, translate } from './events';
 
-/** The largest autoCompactWindow the CLI accepts: a worker compacts only at the model's own limit. */
+/** The largest autoCompactWindow the CLI accepts: the master and the user's own conversations compact only at the model's own limit. */
 const FULL_WINDOW = 1_000_000;
+/**
+ * A mission worker compacts well before the model's limit: its context is re-sent on every request, and a mission
+ * rarely needs more than this much at once (measured: capping workers at 300k saves ~39% of their input tokens).
+ * The handoff note and short missions carry what a compaction drops. The master and the user's own conversations
+ * keep the whole window: no cap under 1M on what the user reads.
+ */
+const WORKER_WINDOW = 300_000;
 /**
  * Characters of skill descriptions a worker's skill list may take. Claude Code's own budget is 1% of the window: with
  * 1M, the list weighs about 8k tokens on every request of every worker. Each skill keeps its name and the start of its
@@ -30,11 +37,6 @@ const FULL_WINDOW = 1_000_000;
  */
 const WORKER_SKILL_LIST_CHARS = '8000';
 
-/**
- * The model as Claude Code is asked for it: a Fable id goes with its 1M variant. A Claude Code older than the model (the
- * SDK's own binary did not know Fable 5.2) otherwise gives it a 200k window and compacts it near 170k; Fable's window
- * is 1M wherever the model is available. Any other model, and a variant already chosen, go as they are.
- */
 /**
  * Whether a permission request comes from a permissions.ask rule alone, from the fields the CLI sends (not all in the
  * SDK's types). `rule`: the rule decided. A compound command (a loop, a `$(…)`) the CLI cannot check part by part keeps
@@ -58,7 +60,15 @@ export function askedByRule(o: { tool?: string; decisionReasonType?: string; dec
 export const hookAsks = (msg: { hook_event: string; stdout: string; output: string }): boolean =>
   msg.hook_event === 'PreToolUse' && /"permissionDecision"\s*:\s*"ask"/.test(msg.stdout || msg.output);
 
-export const fullWindow = (model: string) => (/^claude-fable-\d/i.test(model) && !model.includes('[') ? `${model}[1m]` : model);
+/**
+ * The model as Claude Code is asked for it. Fable's 1M variant is asked for the master and the user's own
+ * conversations only: a mission worker compacts at WORKER_WINDOW anyway, and the variant would only pay for a
+ * window it never fills. Any other model, and a variant already chosen, go as they are.
+ */
+export const fullWindow = (model: string, whole = true) => (whole && /^claude-fable-\d/i.test(model) && !model.includes('[') ? `${model}[1m]` : model);
+
+/** Whether a launch keeps the model's whole window: the master, and a conversation the user opened by hand. */
+const wholeWindow = (spec: Pick<LaunchSpec, 'role' | 'userOpened'>) => spec.role === 'master' || !!spec.userOpened;
 
 
 /**
@@ -74,9 +84,9 @@ export function disallowedTools(spec: Pick<LaunchSpec, 'role' | 'readOnly' | 'ul
 }
 
 /** The flag-level settings of a launch, over the user's own: a worker's window and connectors, the session's Ultracode. */
-export function launchSettings(spec: Pick<LaunchSpec, 'role' | 'ultracode'>): Settings {
+export function launchSettings(spec: Pick<LaunchSpec, 'role' | 'ultracode' | 'userOpened'>): Settings {
   return {
-    ...(spec.role === 'master' ? {} : { autoCompactWindow: FULL_WINDOW, deniedMcpServers: WORKER_DENIED_MCP.map((serverName) => ({ serverName })) }),
+    ...(spec.role === 'master' ? {} : { autoCompactWindow: wholeWindow(spec) ? FULL_WINDOW : WORKER_WINDOW, deniedMcpServers: WORKER_DENIED_MCP.map((serverName) => ({ serverName })) }),
     ...(spec.ultracode ? { ultracode: true } : {}),
   };
 }
@@ -91,15 +101,16 @@ function sessionOptions(spec: LaunchSpec): Options {
     cwd: spec.cwd,
     ...(spec.extraDirs.length > 0 ? { additionalDirectories: spec.extraDirs } : {}),
     // No model/effort = the CLI resolves them from settings.json, exactly like a normal session.
-    ...(spec.model ? { model: fullWindow(spec.model) } : {}),
+    ...(spec.model ? { model: fullWindow(spec.model, wholeWindow(spec)) } : {}),
     ...(spec.effort ? { effort: spec.effort } : {}),
     ...(spec.executable ? { pathToClaudeCodeExecutable: spec.executable } : {}),
     systemPrompt: { type: 'preset', preset: 'claude_code', append: spec.instructions, ...(spec.stableInstructions ? { snapshot: false } : {}) },
     // A worker gets no Workflow (its subagents would each inherit its whole context) and no self-paced wakeups,
     // unless it was asked to run in Ultracode: that mode is the Workflow tool, used for every task of weight.
     disallowedTools: disallowedTools(spec),
-    // Flag-level settings, over the user's own: a worker keeps the model's whole window (the user's own
-    // autoCompactWindow would cut it) and loads none of the unneeded connectors.
+    // Flag-level settings, over the user's own: a mission worker compacts at WORKER_WINDOW (the user's own
+    // autoCompactWindow would cut it elsewhere), the master and the user's conversations keep the whole window;
+    // a worker loads none of the unneeded connectors.
     ...(master && !spec.ultracode ? {} : { settings: launchSettings(spec) }),
     env: master ? spec.env : { SLASH_COMMAND_TOOL_CHAR_BUDGET: WORKER_SKILL_LIST_CHARS, ...spec.env },
   };
@@ -153,6 +164,8 @@ export class ClaudeProcess implements AgentProcess {
     conversationId: string,
     private readonly onSignal: () => void,
     private readonly policySpec: PolicySpec = { mode: null, readOnly: false, cwd: '', extraDirs: [], readDirs: [] },
+    /** The master and the user's own conversations keep the model's whole window; a mission worker does not. */
+    private readonly wholeWindow = true,
   ) {
     this.conversationId = conversationId;
     this.policyState = policyOf('claude', policySpec);
@@ -196,7 +209,7 @@ export class ClaudeProcess implements AgentProcess {
 
   interrupt = async (): Promise<void> => void (await this.q.interrupt());
   close = () => this.q.close();
-  setModel = (model: string) => this.q.setModel(fullWindow(model));
+  setModel = (model: string) => this.q.setModel(fullWindow(model, this.wholeWindow));
   // An effortLevel sent alone to a session in Ultracode turns it off: both keys go together.
   setEffort = (effort: Effort, ultracode = false) => this.q.applyFlagSettings({ effortLevel: effort, ...(ultracode ? { ultracode: true } : {}) });
   setUltracode = (on: boolean) => this.q.applyFlagSettings({ ultracode: on });
@@ -318,7 +331,7 @@ export const claudeAdapter: ProviderAdapter = {
     if (spec.onSpawn) Object.assign(options, { onProcessSpawned: spec.onSpawn });
     proc = new ClaudeProcess(query({ prompt: prompts, options }), spec.conversation.id, spec.onSignal, {
       mode: spec.mode, readOnly: spec.readOnly, cwd: spec.cwd, extraDirs: spec.extraDirs, readDirs: spec.readDirs,
-    });
+    }, wholeWindow(spec));
     return proc;
   },
 

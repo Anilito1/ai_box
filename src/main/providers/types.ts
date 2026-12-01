@@ -155,6 +155,8 @@ export type AgentEvent =
 
 export interface LaunchSpec {
   role: 'master' | 'worker';
+  /** A conversation the user opened by hand: it keeps the model's whole window, like the master's. */
+  userOpened?: boolean;
   /** The session's name: how other sessions address it. */
   name: string;
   cwd: string;

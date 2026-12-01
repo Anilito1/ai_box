@@ -309,11 +309,15 @@ export function escalate(cur: { model: string; effort: Effort | '' }, allowed: s
 
 // ---------- context of a worker ----------
 
-/** An ad-hoc worker settling with more than this share of its window starts its next mission afresh, like the master. */
+/** The master starts afresh only at this share of its window: its conversation is the user's, never cut short. */
 export const FRESH_START_PCT = 90;
 export const needsFreshStart = (m: Metrics | null) => (m?.contextPct ?? 0) >= FRESH_START_PCT;
 
-/** Tokens of work past the first reading of a conversation beyond which a permanent worker's next mission starts afresh. */
+/**
+ * Tokens of work past the first reading of a conversation beyond which a worker's next mission starts afresh, with
+ * its handoff note. Every worker, permanent or one-off: a one-off that resumes the same conversation mission after
+ * mission re-sends everything it ever did (measured: contexts of 480–640k, never compacted).
+ */
 export const FRESH_START_WORK = 20_000;
 
 /** Context of a conversation at its first reading: its prompts and first message, before any work. */
@@ -327,8 +331,8 @@ export const workTokens = (m: Metrics | null, base: ContextBase | null, sessionI
   base?.id === sessionId ? Math.max(0, (m?.contextTokens ?? 0) - base.tokens) : 0;
 
 /**
- * A permanent worker falling asleep after real work starts its next mission in a fresh conversation, with its handoff
- * note. Never while it works.
+ * A worker falling asleep after real work starts its next mission in a fresh conversation, with its handoff note.
+ * Never while it works. The user's own conversations are not workers: they go on with their whole history.
  */
 export const freshStartDue = (o: { working: boolean; worked: number }) => !o.working && o.worked > FRESH_START_WORK;
 

@@ -21,11 +21,19 @@ test('a permanent worker starts afresh after a mission past 20k tokens of work, 
   assert.equal(freshStartDue({ working: false, worked: workTokens(at(80_000), { id: 'c', tokens: 52_000 }, 'c') }), true);
 });
 
-test('an ad-hoc worker starts afresh at 90% of its window, like the master: 900k of 1M, not before', () => {
+test('the master starts afresh at 90% of its window: 900k of 1M, not before', () => {
   assert.equal(FRESH_START_PCT, 90);
   assert.equal(needsFreshStart(at(899_000)), false);
   assert.equal(needsFreshStart(at(900_000)), true);
   assert.equal(needsFreshStart(null), false);
+});
+
+test('a one-off worker starts afresh after real work too, like a permanent one: 20k of work, not 90% of the window', () => {
+  // The same rule for every mission worker (askHandoff): a one-off that resumes its conversation mission after
+  // mission re-sends everything it ever did.
+  assert.equal(freshStartDue({ working: false, worked: 20_001 }), true);
+  assert.equal(freshStartDue({ working: false, worked: 150_000 }), true, 'well below 90% of any window: still afresh');
+  assert.equal(freshStartDue({ working: false, worked: 5_000 }), false, 'a mission that barely worked keeps its conversation');
 });
 
 test('a permanent worker at work, or with background tasks, is never renewed', () => {

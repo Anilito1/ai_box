@@ -47,7 +47,6 @@ import {
   escalate,
   freshStartDue,
   fromTemplate,
-  needsFreshStart,
   resolveChoice,
   roleKey,
   sessionNameOf,
@@ -2065,6 +2064,7 @@ export class SessionManager extends EventEmitter {
     const job = `AIBox-${randomUUID()}`;
     const spec: LaunchSpec = {
       role: s.role,
+      ...(s.userOpened ? { userOpened: true } : {}),
       name: s.name,
       cwd: s.cwd,
       extraDirs: [...this.writableExtraDirs(s), ...(s.scratch && !this.insideDir(s.cwd, s.scratch) ? [s.scratch] : []), ...(s.diagOf?.dirs ?? [])],
@@ -3691,8 +3691,9 @@ export class SessionManager extends EventEmitter {
   /** A worker closing after real work first writes its handoff note, then closes. True while it writes it. */
   private askHandoff(s: Session): boolean {
     if (!s.query || s.handoffDone) return false;
-    // A permanent worker after real work; an ad-hoc one only with a well-filled context: it rarely gets another mission.
-    const due = s.roleId ? freshStartDue({ working: !this.settled(s), worked: this.worked(s) }) : needsFreshStart(s.metrics);
+    // Every mission worker after real work, permanent or one-off: the next mission starts afresh with the note.
+    // The user's own conversation goes on with its whole history (closeIdle handles it apart).
+    const due = freshStartDue({ working: !this.settled(s), worked: this.worked(s) });
     if (!due) return false;
     s.owesReport = false;
     s.closeWhenDone = true;

@@ -20,13 +20,19 @@ test('Ultracode goes to Claude Code in the flag settings of the launch, only whe
   assert.deepEqual(launchSettings({ role: 'master', ultracode: false }), {});
   const worker = launchSettings({ role: 'worker', ultracode: true });
   assert.equal(worker.ultracode, true);
-  assert.equal(worker.autoCompactWindow, 1_000_000);
   assert.ok(!('ultracode' in launchSettings({ role: 'worker', ultracode: false })));
 });
 
-test('Fable is asked for in its 1M variant: an older Claude Code would give it 200k and compact near 170k', () => {
+test('a mission worker compacts at 300k; the master and the user\'s own conversations keep the whole window', () => {
+  assert.equal(launchSettings({ role: 'worker', ultracode: false }).autoCompactWindow, 300_000);
+  assert.equal(launchSettings({ role: 'worker', ultracode: false, userOpened: true }).autoCompactWindow, 1_000_000);
+  assert.equal(launchSettings({ role: 'master', ultracode: false }).autoCompactWindow, undefined);
+});
+
+test('Fable is asked for in its 1M variant for the master and the user\'s conversations, not for a mission worker', () => {
   assert.equal(fullWindow('claude-fable-5-2'), 'claude-fable-5-2[1m]');
   assert.equal(fullWindow('claude-fable-5-2[1m]'), 'claude-fable-5-2[1m]');
+  assert.equal(fullWindow('claude-fable-5-2', false), 'claude-fable-5-2', 'a worker compacts at 300k: the 1M variant would only cost more');
   // Aliases are resolved by Claude Code itself, other models already run their whole window.
   for (const m of ['fable', 'opus', 'claude-opus-5-5', 'claude-sonnet-5-5', 'deepseek-v4-1-flash']) assert.equal(fullWindow(m), m);
 });
@@ -196,8 +202,8 @@ test('a keep-alive reads the session as it was launched, on a fork that leaves n
     input: (async function* () {})(), onSignal: () => undefined, onPermission: async () => ({ behavior: 'allow' }), onElicitation: async () => ({ action: 'decline' }),
   } as unknown as LaunchSpec;
   const o = keepAliveOptions(spec, new AbortController());
-  // What the cache is keyed on: the same as the launch.
-  assert.equal(o.model, 'claude-fable-5-2[1m]');
+  // What the cache is keyed on: the same as the launch (a mission worker: no 1M variant).
+  assert.equal(o.model, 'claude-fable-5-2');
   assert.equal(o.effort, 'high');
   assert.deepEqual(o.systemPrompt, { type: 'preset', preset: 'claude_code', append: 'hub rules', snapshot: false });
   assert.deepEqual(o.disallowedTools, disallowedTools(spec));

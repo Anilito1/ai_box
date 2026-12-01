@@ -141,3 +141,31 @@ test('woken after more than an hour, a worker that was not renewed resumes its w
     done();
   }
 });
+
+test('a one-off worker after real work writes its note too: the next mission starts afresh, not at 90% of the window', async () => {
+  const { inner, s, run, sent, done } = await hub();
+  try {
+    // An ad-hoc worker: no post, no user conversation. 150k of work — far below 90% of 1M, well past 20k.
+    Object.assign(s, { roleId: null, userOpened: false });
+    const q = run('conv-1', 52_000, 202_000);
+    assert.equal(inner.askHandoff(s), true, 'a one-off is asked for its note like a permanent one');
+    assert.match(sent().at(-1) ?? '', /handoff note/);
+    const note = '## Recent missions\n- One-off work done';
+    inner.onEvent(s, q, { type: 'turn', subtype: 'success', isError: false, result: note, queued: 0, contextWindows: {}, usage: { cost: 0, models: {} } });
+    assert.equal(s.note, note);
+    assert.equal(s.noteFresh, true);
+  } finally {
+    done();
+  }
+});
+
+test('a one-off worker that barely worked keeps its conversation', async () => {
+  const { inner, s, run, done } = await hub();
+  try {
+    Object.assign(s, { roleId: null, userOpened: false });
+    run('conv-1', 52_000, 60_000);
+    assert.equal(inner.askHandoff(s), false);
+  } finally {
+    done();
+  }
+});
