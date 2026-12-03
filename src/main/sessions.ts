@@ -97,6 +97,7 @@ import type { CostLog } from './costLog';
 import { assistantError, humanError } from './errors';
 import { lang, t, tn } from './i18n';
 import { AttachmentLimitError, AttachmentStore } from './attachments';
+import { ToolImageStore } from './toolImages';
 import {
   clientDataVariant,
   conversationPrompt,
@@ -681,6 +682,7 @@ export class SessionManager extends EventEmitter {
   /** The speedrun mode the running master was told about; a change comes with its next message. */
   private speedrunTold = false;
   private readonly attachDir: string;
+  private readonly toolImages: ToolImageStore;
   /** Posts whose worker the sidebar shows: one coming back from a disabled post gets its conversation sent again. */
   private readonly shownPosts = new Set<string>();
   /** Workers to relaunch at start, from the state saved when the hub last closed. */
@@ -708,6 +710,7 @@ export class SessionManager extends EventEmitter {
     this.net = opts.network ? new NetworkWatch(opts.network, () => this.needsNetwork(), () => this.networkChanged()) : null;
     this.stateFile = join(opts.dataDir, 'state.json');
     this.attachDir = join(opts.dataDir, 'attachments');
+    this.toolImages = new ToolImageStore(join(opts.dataDir, 'tool-images'));
     this.contextMemory = new TopicMemory(join(opts.dataDir, 'context-memory.sqlite'));
     this.restore();
     this.decisionStore = new DecisionStore(this.contextMemory.status.mode === 'sqlite' ? join(opts.dataDir, 'context-memory.sqlite') : null);
@@ -2085,6 +2088,12 @@ export class SessionManager extends EventEmitter {
     return { sessions, costToday: this.opts.costLog.today(), models: this.modelOptions(), catalogs, usage: this.kindOf(shown) === 'openai' || this.kindOf(shown) === 'anthropic-compatible' ? null : usageState(this.usage.get(shown), this.planOf(shown), this.providerOf(shown)), spend, topics: this.topics.list(), accounts: this.accountBadges(), providers: this.providerBadges(), decisions: this.decisions.list() };
   }
 
+  /** The file of a tool step's result image: only one main itself put on the step. */
+  toolImage(id: unknown, toolId: unknown, index: unknown): string | undefined {
+    const item = typeof id === 'string' && typeof toolId === 'string' ? this.sessions.get(id)?.items.get(toolId) : undefined;
+    return item?.kind === 'tool' && typeof index === 'number' ? item.images?.[index] : undefined;
+  }
+
   allItems(): [string, ChatItem[]][] {
     return this.visible().map((s) => [s.id, [...s.items.values()]]);
   }
@@ -2702,7 +2711,8 @@ export class SessionManager extends EventEmitter {
           const isError = b.is_error === true;
           const mission = isError ? this.missions.get(s.id) : undefined;
           if (mission) mission.errors++;
-          this.upsert(s, { ...item, result, isError });
+          const images = this.toolImages.paths(b.content, item.detail);
+          this.upsert(s, { ...item, result, isError, ...(images ? { images } : {}) });
           const outcome = item.name === 'Bash' || item.name === 'PowerShell' ? commandOutcome(item.detail, isError, result) : null;
           if (outcome) this.event(s, outcome);
           else if (isError) this.event(s, 'tool_error');
@@ -3599,6 +3609,7 @@ export class SessionManager extends EventEmitter {
   /** Only unfinished temporary copies expire. Published paths must survive transcript replay. */
   private pruneAttachments(): void {
     try { new AttachmentStore(this.attachDir).prune(); } catch { /* Admission will report storage errors. */ }
+    this.toolImages.prune();
   }
 
   /** Once per session: concurrent callers share the same read, and a failed read is retried next time. */
@@ -3628,7 +3639,9 @@ export class SessionManager extends EventEmitter {
           for (const b of blocks) {
             if (b.type !== 'tool_result') continue;
             const item = history.get(String(b.tool_use_id));
-            if (item?.kind === 'tool') history.set(item.id, { ...item, result: resultText(b.content), isError: b.is_error === true });
+            if (item?.kind !== 'tool') continue;
+            const images = this.toolImages.paths(b.content, item.detail);
+            history.set(item.id, { ...item, result: resultText(b.content), isError: b.is_error === true, ...(images ? { images } : {}) });
           }
           const text = userTextItem(blocks, m.id);
           if (!text) continue;

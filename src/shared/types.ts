@@ -753,7 +753,8 @@ export type ChatItem = (
   | { kind: 'peer'; id: string; from: string; text: string }
   | { kind: 'assistant'; id: string; text: string; live: boolean }
   | { kind: 'thinking'; id: string; text: string }
-  | { kind: 'tool'; id: string; name: string; summary: string; detail: string; diff: boolean; result: string | null; isError: boolean }
+  /** `images`: files main serves for the result's images (media:tool-image), shown only, never sent to the model. */
+  | { kind: 'tool'; id: string; name: string; summary: string; detail: string; diff: boolean; result: string | null; isError: boolean; images?: string[] }
   | {
       kind: 'permission';
       id: string;
@@ -1025,6 +1026,8 @@ export interface HubApi {
   openExternal(url: string): void;
   /** An image or a video a message names, for its session: a media-scheme URL once main allowed the file. */
   resolveMedia(id: string, path: string): Promise<import('./media').MediaResult>;
+  /** An image of a tool step's result, by its place in the step's `images`. */
+  toolImage(id: string, toolId: string, index: number): Promise<import('./media').MediaResult>;
   /** A web image or video, asked for by the user: fetched by main (https, public host). */
   remoteMedia(url: string): Promise<import('./media').MediaResult>;
   /** "Save as…" for a media-scheme URL: main asks where, then copies or downloads it. */
