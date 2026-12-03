@@ -63,6 +63,19 @@ const markdown = (text: string): string =>
   });
 
 // Rendered Markdown by item, so switching back to a conversation or re-sending an unchanged item skips the parser.
+/** Work done once an element first shows on screen (a closed step's body never does), then forgotten. */
+const seenWork = new WeakMap<Element, () => void>();
+const seen = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (!e.isIntersecting) continue;
+    seen.unobserve(e.target);
+    seenWork.get(e.target)?.();
+  }
+}, { rootMargin: '200px' });
+const whenSeen = (el: Element, work: () => void) => {
+  seenWork.set(el, work);
+  seen.observe(el);
+};
 const HTML_CACHE_MAX = 4000;
 const htmlCache = new Map<string, { text: string; html: string }>();
 
@@ -1076,9 +1089,14 @@ export class ChatView {
         sum.append(h('span', 'step-dot'), h('span', 'step-name', item.name), h('span', 'step-summary', item.summary));
         const body = h('div', 'step-body');
         if (item.detail && item.detail !== item.summary) body.append(this.code(item.detail, item.diff));
-        if (item.result) {
+        if (item.result || item.images) {
           body.append(h('div', 'step-label', item.isError ? t('chat.error') : t('chat.result')));
-          body.append(this.code(item.result, false, item.isError ? 'result error' : 'result'));
+          // The images take the place of their "[image]" marks.
+          const text = item.images ? (item.result ?? '').replace(/^\[image\]$/gm, '').trim() : item.result;
+          if (text) body.append(this.code(text, false, item.isError ? 'result error' : 'result'));
+          if (item.images) body.append(this.toolImages(item.id, item.images));
+        }
+        if (item.result) {
           // A file a tool made (generate_video's "[name](<path>)"): shown under its result too.
           const made = item.isError ? [] : [...item.result.matchAll(/\[[^\]\n]*\]\(<([^<>\n]+)>\)/g)].map((m) => m[1]).filter((path) => mediaType(path));
           if (made.length > 0) {
@@ -1139,6 +1157,36 @@ export class ChatView {
   }
 
   /** Hover row under a message; copies its raw text (markdown source for Claude's replies). */
+  /** A tool result's images as thumbnails, each asked of main only once in view (an open step); a click enlarges it. */
+  private toolImages(toolId: string, paths: string[]): HTMLElement {
+    const id = this.session?.id ?? '';
+    const box = h('div', 'tool-images');
+    paths.forEach((path, index) => {
+      const name = path.split(/[\\/]/).pop() ?? '';
+      const thumb = h('button', 'tool-thumb');
+      thumb.type = 'button';
+      thumb.title = `${t('chat.enlarge')} · ${name}`;
+      thumb.setAttribute('aria-label', thumb.title);
+      thumb.disabled = true;
+      const missing = () => thumb.replaceWith(h('div', 'tool-thumb missing', t('chat.imageMissing')));
+      whenSeen(thumb, () => {
+        void this.hub.toolImage(id, toolId, index).then((r) => {
+          if (!r.ok) return missing();
+          const img = h('img');
+          img.alt = name;
+          img.decoding = 'async';
+          img.addEventListener('error', missing);
+          img.src = r.url;
+          thumb.append(img);
+          thumb.disabled = false;
+          thumb.addEventListener('click', () => openLightbox(r.url, name));
+        }, missing);
+      });
+      box.append(thumb);
+    });
+    return box;
+  }
+
   /** The media of this conversation's messages: main resolves their paths for this session. */
   private mediaHost(): MediaHost {
     const id = this.session?.id ?? '';

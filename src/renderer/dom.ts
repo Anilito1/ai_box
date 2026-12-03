@@ -124,17 +124,30 @@ export function errorNote(cls: string, text: string, raw = ''): HTMLDivElement {
 /** A folder as the interface names it: its last part (the full path stays in a tooltip). */
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
-/** Full-size view of an image; closes on click or Escape. */
-export function openLightbox(src: string): void {
+/** Full-size view of an image, at most the window's size; closes on a click, Escape or its button, then gives focus back. */
+export function openLightbox(src: string, label = t('chat.image')): void {
+  const back = document.activeElement as HTMLElement | null;
   const overlay = h('div', 'lightbox');
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', label);
   const img = h('img');
   img.src = src;
-  overlay.append(img);
+  img.alt = label;
+  const shut = h('button', 'lightbox-close');
+  shut.type = 'button';
+  shut.title = t('sub.close');
+  shut.setAttribute('aria-label', t('sub.close'));
+  shut.append(icon(ICONS.remove));
+  overlay.append(img, shut);
   const close = () => {
     overlay.remove();
     document.removeEventListener('keydown', onKey, true);
+    back?.focus();
   };
   const onKey = (e: KeyboardEvent) => {
+    // The only control inside: Tab stays on it.
+    if (e.key === 'Tab') e.preventDefault();
     if (e.key !== 'Escape') return;
     e.stopPropagation();
     close();
@@ -142,6 +155,7 @@ export function openLightbox(src: string): void {
   overlay.addEventListener('click', close);
   document.addEventListener('keydown', onKey, true);
   document.body.append(overlay);
+  shut.focus();
 }
 
 export const fmtCost = (v: number | undefined) => (v === undefined ? '—' : `$${v.toFixed(2)}`);

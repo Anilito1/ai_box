@@ -64,6 +64,7 @@ const api: HubApi = {
   openLocalFile: (id, path, action, digest) => ipcRenderer.invoke('session:open-file', id, path, action, digest),
   openExternal: (url) => ipcRenderer.send('open-external', url),
   resolveMedia: (id, path) => ipcRenderer.invoke('media:resolve', id, path),
+  toolImage: (id, toolId, index) => ipcRenderer.invoke('media:tool-image', id, toolId, index),
   remoteMedia: (url) => ipcRenderer.invoke('media:remote', url),
   saveMedia: (url) => ipcRenderer.invoke('media:save', url),
   revealMedia: (url) => ipcRenderer.invoke('media:reveal', url),

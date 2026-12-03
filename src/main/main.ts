@@ -1,6 +1,7 @@
 import { launchDetached, openLocalFile, type LocalFileShell } from './localFiles';
 import { MediaFiles } from './media';
-import { MEDIA_SCHEME } from '../shared/media';
+import { MEDIA_SCHEME, type MediaResult } from '../shared/media';
+import { TOOL_IMAGE_EXT } from './toolImages';
 import { VideoService } from './video/service';
 import { textModels, videoAmong } from '../shared/video';
 import { isModelName, toggleFavorite } from '../shared/favorites';
@@ -238,6 +239,8 @@ function createWindow(mgr: SessionManager, lang: Lang): void {
 }
 
 const isStr = (v: unknown): v is string => typeof v === 'string';
+/** A tool result image larger than this is not shown (the API caps one near 5 MB; a file read may be bigger). */
+const TOOL_IMAGE_MAX = 20 * 1024 * 1024;
 
 /** A "New conversation" request from the window, checked field by field; null when anything is off. */
 function parseConversation(raw: unknown): NewConversation | null {
@@ -1231,6 +1234,14 @@ class Hub {
       const sessions = mgr.snapshot().sessions;
       const cwd = isStr(id) ? sessions.find((s) => s.id === id)?.cwd : undefined;
       return this.media.resolve(cwd, path, [videosDir(), join(this.dataDir, 'attachments'), ...sessions.map((s) => s.cwd).filter(Boolean)]);
+    });
+    // A tool result's image: only a file main put on that step (the bytes the model saw, or the image the call read),
+    // whatever folder it is in, an image extension and not too large. "missing" when it has gone since.
+    handle('media:tool-image', async (id, toolId, index): Promise<MediaResult> => {
+      const path = mgr.toolImage(id, toolId, index);
+      if (!path || !TOOL_IMAGE_EXT.test(path)) return { ok: false, error: 'invalid' };
+      const r = await this.media.resolve(dirname(path), path);
+      return r.ok && (r.kind !== 'image' || (r.size ?? 0) > TOOL_IMAGE_MAX) ? { ok: false, error: 'unsupported' } : r;
     });
     handle('media:remote', (url) => this.media.remote(url));
     handle('media:save', (url) =>

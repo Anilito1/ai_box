@@ -14,6 +14,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Ajouté
 
+- Quand un modèle lit une image, tu la vois en vignette dans l'étape au lieu de « [image] » ; un clic (ou Entrée) l'ouvre en grand.
 - Mode Speedrun : un bouton à gauche de l'en-tête du maître ne garde que les décisions à prendre, tranchées au clavier (O oui, N non, L plus tard, R répondre).
 - Speedrun : réponds à une carte à la voix. V ouvre la réponse micro allumé (maintiens V pour parler), tes mots restent modifiables, Entrée envoie, Échap annule. Sur une carte à choix, une option peut partir avec ton texte.
 - Skills : en dépliant un plugin, choisis qui l'a (le maître, des postes, les ponctuels, un worker) et pour qui un de ses skills est actif d'office, sans le taper ; les sessions ouvertes suivent dès leur prochain message.
