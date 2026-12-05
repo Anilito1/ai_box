@@ -24,6 +24,7 @@ import { TopicsView } from './topics';
 import './tooltip';
 import { initDictation } from './dictation';
 import { initNews } from './news';
+import { initSounds } from './sounds';
 import { initCliUpdates } from './cliUpdate';
 import { showReleaseNotes } from './releaseNotes';
 import { checkForUpdates, initUpdates } from './update';
@@ -809,6 +810,8 @@ hub.onPulse((pulses) => {
   }
 });
 hub.onEvent((id, kind) => clawdEvent(id, kind));
+// A click on a system notification: the master's conversation, or the worker's beside it.
+hub.onOpenSession((id) => openWorker(snapshot.sessions.find((s) => s.id === id)?.role === 'worker' ? id : null));
 reposRoot.append(repoPanel.root);
 hub.onRepo((status) => repoPanel.update(status));
 // The master changed the team: an open Team section shows it, the folders forget a post it deleted.
@@ -836,6 +839,7 @@ hub.onRepos((paths) => {
   $('repos-empty').hidden = paths.length > 0;
 });
 initNews(hub);
+initSounds(hub);
 initCliUpdates(hub);
 hub.ready();
 // An unattended restart waits while a message is being written or the settings are open.

@@ -30,6 +30,7 @@ import {
   type TeamGroup,
   type TeamRole,
 } from '../shared/types';
+import type { AlertSettings } from '../shared/alerts';
 import { DICTATION_KEYS, DICTATION_LANGUAGES, engineOf, STT_ENGINES, STT_PRESET_IDS, STT_PRESETS, type SttPresetId } from '../shared/dictation';
 import { keyLabel } from './dictation';
 import { copyButton, errorNote, folderName, h, icon, ICONS } from './dom';
@@ -558,6 +559,7 @@ export class SetupView {
     f.append(seg);
     el.append(f);
     if (this.mode !== 'onboarding') el.append(this.backgroundField(v.settings.background), this.seasonField(v.settings.seasonDecor));
+    if (this.mode !== 'onboarding') this.alertsBlock(el, v.settings.alerts);
     if (this.mode === 'onboarding') {
       const list = h('ul', 'setup-list');
       for (const key of ['setup.welcome.p1', 'setup.welcome.p2', 'setup.welcome.p3'] as const) list.append(h('li', '', t(key)));
@@ -578,6 +580,28 @@ export class SetupView {
     label.append(box, text);
     f.append(label);
     return f;
+  }
+
+  /** Sounds and system notifications: one switch each. */
+  private alertsBlock(el: HTMLElement, a: AlertSettings): void {
+    const group = this.field(t('setup.alerts'), t('setup.alerts.hint'));
+    const keys = [
+      ['permissionSound', 'setup.alerts.permissionSound'],
+      ['answerSound', 'setup.alerts.answerSound'],
+      ['notifications', 'setup.alerts.notifications'],
+    ] as const;
+    for (const [key, label] of keys) {
+      const toggle = h('label', 'setup-toggle');
+      const box = h('input');
+      box.type = 'checkbox';
+      box.checked = a[key];
+      box.addEventListener('change', () => void this.save({ alerts: { [key]: box.checked } }));
+      const text = h('span', 'setup-choice-text');
+      text.append(h('span', 'setup-choice-title', t(label)));
+      toggle.append(box, text);
+      group.append(toggle);
+    }
+    el.append(group);
   }
 
   /**

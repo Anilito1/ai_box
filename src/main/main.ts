@@ -20,6 +20,7 @@ import {
   Menu,
   nativeTheme,
   net,
+  Notification,
   powerMonitor,
   protocol,
   session,
@@ -29,6 +30,7 @@ import {
   type MenuItemConstructorOptions,
 } from 'electron';
 import { ACCOUNTS_MAX, canonAccount, checkAccount, CUSTOM_SLUG, customSlug, isAccountRef, isLocalUrl, isServerUrl, normalizeAccount, OPENAI_URL, OWN_ACCOUNT } from '../shared/accounts';
+import { alertFor, type AlertKind } from '../shared/alerts';
 import { backgroundTokens } from '../shared/background';
 import { parseFiles } from '../shared/attachments';
 import { capabilitiesText } from '../shared/capabilities';
@@ -1622,11 +1624,37 @@ async function start(): Promise<void> {
   mgr.on('changed', () => send('hub:snapshot', mgr.snapshot()));
   mgr.on('items', (id: string, items: ChatItem[], reset: boolean) => send('hub:items', id, items, reset));
   mgr.on('pulse', (pulses: [string, SessionPulse][]) => send('hub:pulse', pulses));
-  mgr.on('event', (id: string, kind: HubEventKind) => send('hub:event', id, kind));
-  mgr.on('team', (team: TeamRole[]) => send('hub:team', team));
-  mgr.on('attention', () => {
-    if (win && !win.isFocused()) win.flashFrame(true);
+  // The master's answer is worth a sound; the workers' turns end too often for one.
+  mgr.on('event', (id: string, kind: HubEventKind) => {
+    send('hub:event', id, kind);
+    if (kind === 'turn_done' && id === 'master') alert('answer', id);
   });
+  mgr.on('team', (team: TeamRole[]) => send('hub:team', team));
+  mgr.on('attention', (id: string) => {
+    if (win && !win.isFocused()) win.flashFrame(true);
+    alert('permission', id);
+  });
+  const notes = new Set<Notification>();
+  /** A sound (played by the window) and, the window not in front, a notification that brings it back on the session. */
+  const alert = (kind: AlertKind, id: string) => {
+    const { sound, notify } = alertFor(kind, hub.cfg.alerts, !!win && win.isFocused());
+    if (sound) send('hub:alert', kind);
+    if (!notify || !Notification.isSupported()) return;
+    const name = mgr.snapshot().sessions.find((s) => s.id === id)?.name ?? '';
+    const note = new Notification({ title: APP_NAME, body: kind === 'answer' ? t('alert.answer') : t('alert.permission', { name }), silent: true });
+    // Kept until it goes: a notification the garbage collector takes loses its click.
+    notes.add(note);
+    note.on('close', () => notes.delete(note));
+    note.on('click', () => {
+      notes.delete(note);
+      if (!win) return;
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+      send('hub:open-session', id);
+    });
+    note.show();
+  };
   hub.registerIpc();
   protocol.handle(MEDIA_SCHEME, (req) => hub.media.handle(req));
   // The microphone, for the hub's own page only and for sound only (dictation); the other permissions keep Electron's defaults.

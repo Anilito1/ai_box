@@ -104,6 +104,8 @@ const en = {
   'notice.freshStart': 'Context renewed: its next mission starts a new conversation, with the handoff note it just wrote.',
   'perm.cancelled': 'Request cancelled.',
   'perm.denied': 'The user denied this action.',
+  'alert.permission': '{name} is waiting for your approval.',
+  'alert.answer': 'The master answered.',
   'perm.confirm': 'Confirmation',
   'hub.restarted':
     'The hub restarted while you were working: check where you were (files, commands or background tasks that were cut), finish your mission and send me your report.',
@@ -832,6 +834,8 @@ const fr: Record<Key, string> = {
   'notice.freshStart': 'Contexte renouvelé : sa prochaine mission démarre une nouvelle conversation, avec la note de passation qu’il vient d’écrire.',
   'perm.cancelled': 'Demande annulée.',
   'perm.denied': "L'utilisateur a refusé cette action.",
+  'alert.permission': '{name} attend ton autorisation.',
+  'alert.answer': 'Le maître a répondu.',
   'perm.confirm': 'Confirmation',
   'hub.restarted':
     'Le hub a redémarré pendant ton travail : vérifie où tu en étais (fichiers, commandes ou tâches de fond coupées), termine ta mission et fais-moi ton rapport.',

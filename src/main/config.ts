@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { ACCOUNT_ID, checkAccount, DEFAULT_ACCOUNT, isAccountRef, isBuiltinAccount, normalizeAccount, ACCOUNTS_MAX } from '../shared/accounts';
 import { GROUPINGS, type DecisionGrouping } from '../shared/decisions';
+import { ALERT_DEFAULTS } from '../shared/alerts';
 import { DICTATION_DEFAULTS, isDictationKey, isDictationLanguage, isSttEngine, isSttModel, isSttPreset, isSttUrl } from '../shared/dictation';
 import { isLang, type Lang } from '../shared/i18n';
 import { FALLBACK_DEFAULTS, isFallback } from '../shared/fallback';
@@ -76,6 +77,7 @@ function defaults(lang: Lang): HubConfig {
     pluginRules: {},
     background: '',
     dictation: { ...DICTATION_DEFAULTS },
+    alerts: { ...ALERT_DEFAULTS },
   };
 }
 
@@ -142,6 +144,13 @@ function merge(cfg: HubConfig, raw: Raw): string | null {
     take('dictation.preset', d.preset, isSttPreset, (v) => (cfg.dictation.preset = v));
     take('dictation.model', d.model, isSttModel, (v) => (cfg.dictation.model = v));
     take('dictation.baseUrl', d.baseUrl, isSttUrl, (v) => (cfg.dictation.baseUrl = v));
+  }
+  if (raw.alerts !== undefined) {
+    const a = obj(raw.alerts);
+    const bool = (v: unknown): v is boolean => typeof v === 'boolean';
+    take('alerts.permissionSound', a.permissionSound, bool, (v) => (cfg.alerts.permissionSound = v));
+    take('alerts.answerSound', a.answerSound, bool, (v) => (cfg.alerts.answerSound = v));
+    take('alerts.notifications', a.notifications, bool, (v) => (cfg.alerts.notifications = v));
   }
   if (raw.github !== undefined) {
     const g = obj(raw.github);

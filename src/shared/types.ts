@@ -3,6 +3,7 @@ import type { Capabilities, CapResult, ConnectResult, McpDraft, McpSource } from
 import type { PurgeLogEntry, PurgeProject, PurgeReport, PurgeRestoreResult, PurgeSettingsView, PurgeTrashResult } from './purge';
 import type { AccountSpend, DayCost, MissionEvent, TurnRecord } from './costs';
 import type { DiagnosisView } from './diagnosis';
+import type { AlertKind, AlertSettings } from './alerts';
 import type { DictationEvent, DictationSettings, DictationSupport, SttPresetId } from './dictation';
 import type { ForumAction, ForumResult } from './forum';
 import type { Lang } from './i18n';
@@ -888,6 +889,7 @@ export interface HubSettings {
   /** Background colour of the window ("#rrggbb"), the surfaces derived from it; empty = the system's appearance. */
   background: string;
   dictation: DictationSettings;
+  alerts: AlertSettings;
 }
 
 /** Settings as the renderer sees them: secrets only as "set or not". */
@@ -910,8 +912,9 @@ export interface SettingsView {
 }
 
 /** Sections the renderer may replace; the main process validates each field. The team changes one post at a time (saveRole). */
-export type SettingsPatch = Partial<Omit<HubSettings, 'onboarded' | 'github' | 'claudePath' | 'codexPath' | 'team' | 'groups' | 'accounts' | 'anthropicActive' | 'dictation' | 'favoriteModels' | 'pluginRules'>> & {
+export type SettingsPatch = Partial<Omit<HubSettings, 'onboarded' | 'github' | 'claudePath' | 'codexPath' | 'team' | 'groups' | 'accounts' | 'anthropicActive' | 'dictation' | 'favoriteModels' | 'pluginRules' | 'alerts'>> & {
   dictation?: Partial<DictationSettings>;
+  alerts?: Partial<AlertSettings>;
   github?: Partial<Pick<HubSettings['github'], 'clientId' | 'shareWithSessions'>>;
 };
 
@@ -1181,6 +1184,9 @@ export interface HubApi {
   onUpdate(cb: (state: UpdateState) => void): void;
   /** A discovery at a connected provider (a new model, a newer program), told once. */
   onNews(cb: (toast: NewsToast) => void): void;
+  /** A sound to play (the settings allow it); `open`: a click on its system notification brought this session back. */
+  onAlert(cb: (kind: AlertKind) => void): void;
+  onOpenSession(cb: (id: string) => void): void;
   /** The user looked at a provider's news (opened its menu): the dots and the "New" tags go. */
   ackNews(provider: ProviderId): void;
   /** Updates a provider's program in one click (or moves it to another install): null when nothing started. */

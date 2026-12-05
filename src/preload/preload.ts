@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { AlertKind } from '../shared/alerts';
 import type { DictationEvent } from '../shared/dictation';
 import type { ChatItem, HubApi, HubEventKind, HubSnapshot, RepoStatus, SessionPulse, TeamRole } from '../shared/types';
 import type { NewsToast } from '../shared/news';
@@ -145,6 +146,12 @@ const api: HubApi = {
   },
   onNews: (cb) => {
     ipcRenderer.on('hub:news', (_e, toast: NewsToast) => cb(toast));
+  },
+  onAlert: (cb) => {
+    ipcRenderer.on('hub:alert', (_e, kind: AlertKind) => cb(kind));
+  },
+  onOpenSession: (cb) => {
+    ipcRenderer.on('hub:open-session', (_e, id: string) => cb(id));
   },
   ackNews: (provider) => ipcRenderer.send('providers:ack-news', provider),
   updateCli: (provider, action) => ipcRenderer.invoke('cli-update:start', provider, action),
