@@ -59,6 +59,7 @@ function defaults(lang: Lang): HubConfig {
     parallel: { ...PARALLEL_DEFAULTS },
     permissionMode: '',
     masterInstructions: '',
+    masterRemote: true,
     clientDataRule: true,
     allowAllFolders: false,
     github: { clientId: '', source: 'none', login: '', shareWithSessions: false },
@@ -113,6 +114,7 @@ function merge(cfg: HubConfig, raw: Raw): string | null {
   take('parallel', raw.parallel, isParallel, (v) => (cfg.parallel = { perPost: v.perPost, maxWorkers: v.maxWorkers }));
   take('permissionMode', raw.permissionMode, (v): v is Mode | '' => v === '' || MODES.includes(v as Mode), (v) => (cfg.permissionMode = v));
   take('masterInstructions', raw.masterInstructions, (v): v is string => isStr(v, 20_000), (v) => (cfg.masterInstructions = v));
+  take('masterRemote', raw.masterRemote, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.masterRemote = v));
   take('clientDataRule', raw.clientDataRule, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.clientDataRule = v));
   take('allowAllFolders', raw.allowAllFolders, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.allowAllFolders = v));
   take('updates', raw.updates, (v): v is UpdateMode => UPDATE_MODES.includes(v as UpdateMode), (v) => (cfg.updates = v));

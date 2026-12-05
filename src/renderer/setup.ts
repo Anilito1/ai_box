@@ -1,8 +1,9 @@
 import { effortsFor, splitRecent } from '../shared/models';
 import { providerOfAccount } from '../shared/providers';
 import { CHAIN_MAX, FALLBACK_BACKS, isPaid, type FallbackConfig } from '../shared/fallback';
-import { DEFAULT_ACCOUNT } from '../shared/accounts';
+import { DEFAULT_ACCOUNT, firstAccount } from '../shared/accounts';
 import { clientDataRule } from '../shared/clientData';
+import { remoteCapable } from '../shared/remote';
 import { parseHex } from '../shared/background';
 import { applyBackground } from './background';
 import { ProvidersPanel } from './providers';
@@ -1016,7 +1017,7 @@ export class SetupView {
       el.append(h('p', 'setup-fine', t('setup.sessions.later')));
       return;
     }
-    el.append(this.autoChoice(s));
+    el.append(this.autoChoice(s), this.masterRemoteField(s));
 
     const f = this.field(t('setup.sessions.instructions'), t('setup.sessions.instructions.hint'));
     const area = h('textarea', 'setup-textarea');
@@ -1031,6 +1032,25 @@ export class SetupView {
     f.append(area);
     this.instructionFile(f, area);
     el.append(f, this.clientDataField(s));
+  }
+
+  /**
+   * The master's Remote Control, turned on again at each start of its process. Its account must be a claude.ai one:
+   * otherwise the switch is greyed and says why, rather than failing at each start without a word.
+   */
+  private masterRemoteField(s: HubSettings): HTMLElement {
+    const kind = s.accounts.find((a) => a.id === firstAccount(s.accounts, s.masterAccount))?.kind ?? 'default';
+    const capable = remoteCapable(kind, s.provider);
+    const on = h('label', 'setup-toggle');
+    const box = h('input');
+    box.type = 'checkbox';
+    box.checked = s.masterRemote;
+    box.disabled = !capable;
+    box.addEventListener('change', () => void this.save({ masterRemote: box.checked }));
+    const text = h('span', 'setup-choice-text');
+    text.append(h('span', 'setup-choice-title', t('setup.sessions.masterRemote')), h('span', 'setup-choice-hint', t(capable ? 'setup.sessions.masterRemote.hint' : 'setup.sessions.masterRemote.unavailable')));
+    on.append(box, text);
+    return on;
   }
 
   /** The "client data" rule every session gets: on or off, and the exact text, as the master and the workers read it. */

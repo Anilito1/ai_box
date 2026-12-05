@@ -32,6 +32,7 @@ writeFileSync(
     onboarded: true,
     language: 'fr',
     updates: 'ask',
+    masterRemote: false,
     masterCwd: dir,
     accounts: [
       { id: 'a-venice01', kind: 'openai', name: 'Venice', baseUrl: 'http://127.0.0.1:9/api/v1', slug: 'venice', models: ['venice-uncensored', 'llama-4-maverick-xl'], isolated: false },

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { remoteAfter, remoteCapable, remoteLink } from './remote';
+import { keepRemoteDue, KEEP_RETRY_MS, MASTER_RESTARTS, masterRestart, remoteAfter, remoteCapable, remoteLink } from './remote';
 import type { RemoteView } from './types';
 
 const view = (state: RemoteView['state'], connected = false): RemoteView => ({ state, connected, url: 'https://claude.ai/code/session_01abc', since: 1 });
@@ -35,4 +35,23 @@ test('remoteAfter leaves a request under way to its answer', () => {
   assert.deepEqual(remoteAfter(view('starting'), 'failed'), view('starting'));
   assert.deepEqual(remoteAfter(view('starting'), 'connected'), view('starting', true));
   assert.deepEqual(remoteAfter(view('stopping', true), 'failed'), view('stopping', false));
+});
+
+test('keepRemoteDue: asked when wanted, possible, ready, off and not declined; a failure waits longer each time', () => {
+  const k = { wanted: true, capable: true, ready: true, active: false, declined: false, failures: 0, lastTry: 0 };
+  assert.equal(keepRemoteDue(k, 0), true);
+  for (const off of ['wanted', 'capable', 'ready'] as const) assert.equal(keepRemoteDue({ ...k, [off]: false }, 0), false, off);
+  for (const on of ['active', 'declined'] as const) assert.equal(keepRemoteDue({ ...k, [on]: true }, 0), false, on);
+  assert.equal(keepRemoteDue({ ...k, failures: 1, lastTry: 0 }, KEEP_RETRY_MS[0] - 1), false);
+  assert.equal(keepRemoteDue({ ...k, failures: 1, lastTry: 0 }, KEEP_RETRY_MS[0]), true);
+  assert.equal(keepRemoteDue({ ...k, failures: 2, lastTry: 0 }, KEEP_RETRY_MS[0]), false);
+  assert.equal(keepRemoteDue({ ...k, failures: 99, lastTry: 0 }, KEEP_RETRY_MS.at(-1)!), true);
+});
+
+test('masterRestart: 3 restarts in 10 minutes, then none until the oldest leaves the window', () => {
+  let h: number[] = [];
+  for (const at of [0, 1000, 2000]) h = masterRestart(h, at)!;
+  assert.deepEqual(h, [0, 1000, 2000]);
+  assert.equal(masterRestart(h, 3000), null);
+  assert.deepEqual(masterRestart(h, MASTER_RESTARTS.windowMs), [1000, 2000, MASTER_RESTARTS.windowMs]);
 });

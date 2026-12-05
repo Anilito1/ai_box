@@ -10,6 +10,14 @@ réécrire une ligne déjà publiée : modifiée, elle serait montrée à nouvea
 n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis la dernière modification de ce fichier ;
 `npm test` vérifie sa forme.
 
+## 2026-12-06
+
+### Ajouté
+
+- Le maître reste joignable depuis le téléphone : son contrôle à distance se rallume tout seul à chaque redémarrage (réglable dans Réglages › Sessions, avec un compte claude.ai).
+- Si le maître s'arrête de lui-même, il redémarre tout seul avec sa conversation (trois fois au plus en dix minutes).
+- Demande « état » au maître : il répond en quelques lignes lisibles sur un téléphone (workers au travail, bloqués, en attente de validation, sujets qui attendent ta réponse).
+
 ## 2026-12-01
 
 ### Modifié

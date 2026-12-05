@@ -15,7 +15,7 @@ import { isPostRef, leads, ledBy, memberOf, refName, refsOf, withoutPosts } from
 import { parseTopicCall, TopicTracker, workerName, type ReplayStep, type TopicInput } from '../shared/topics';
 import { parseSlash, visibleCli, type CliCommand } from '../shared/slash';
 import { FILE_LIMITS, type AttachedFile, type FileInput } from '../shared/attachments';
-import { remoteAfter, remoteCapable, remoteEnds } from '../shared/remote';
+import { keepRemoteDue, KEEP_RETRY_MS, MASTER_RESTART_DELAY_MS, masterRestart, remoteAfter, remoteCapable, remoteEnds } from '../shared/remote';
 import { canonAccount, DEFAULT_ACCOUNT, findAccount, firstAccount, harnessOf, isBuiltinAccount, modelStreams, OWN_ACCOUNT, pinsModel, runsClaude } from '../shared/accounts';
 import { effortsFor } from '../shared/models';
 import { NO_NEWS, type ProviderNews } from '../shared/news';
@@ -131,6 +131,7 @@ import {
   visibleText,
 } from './transcript';
 import { frameSteps, replayInput, spawnedName, TOPIC_TOOL, topicAnswer, topicBlock, topicErrors, topicToolSpec } from './topics';
+import { teamStatus, type WorkerState } from './teamStatus';
 import { installPlan, makeTrees, planText, retireTree, runInstall, type InstallPlan, type NewTree, type WorkTree } from './worktrees';
 import { adapterFor } from './providers';
 import { claudeLimit } from './providers/claude/events';
@@ -607,6 +608,11 @@ export class SessionManager extends EventEmitter {
   /** Processes that answered ready: Remote Control is asked of them only then. */
   private readonly readyProcs = new WeakSet<AgentProcess>();
   private readonly remoteCalls = new WeakMap<AgentProcess, Promise<string>>();
+  /** The master kept reachable from the phone (keepReachable): in memory, a new start of the app asks again. */
+  private readonly masterRemote = { declined: false, failures: 0, lastTry: 0, auto: false, announced: false };
+  /** When the master's process was started again after ending on its own (restartMaster), and the restart waiting. */
+  private masterRestarts: number[] = [];
+  private masterRestartTimer: NodeJS.Timeout | null = null;
   private readonly sessions = new Map<string, Session>();
   private modelInfos: AgentModel[] = [];
   /** The models of each Codex account, as Codex lists them. */
@@ -725,6 +731,7 @@ export class SessionManager extends EventEmitter {
       this.closeIdle();
       this.returnIdle();
       this.keepWarm();
+      this.keepReachable();
     }, 60_000);
     if (this.contextMemory.status.mode === 'unavailable') this.notice(master, this.contextMemory.status.reason!, 'error');
     this.pruneAttachments();
@@ -1132,7 +1139,12 @@ export class SessionManager extends EventEmitter {
   setRemote(id: string, on: boolean): void {
     const s = this.sessions.get(id);
     if (!s) return;
-    if (!on) return this.stopRemote(s);
+    if (s.id === MASTER_ID) Object.assign(this.masterRemote, { declined: !on, auto: false });
+    if (!on) {
+      // Kept on by the settings: off now, back at the next start of the app.
+      if (s.id === MASTER_ID && this.opts.cfg.masterRemote && s.remote) this.notice(s, t('notice.remoteKeptOff'), 'info');
+      return this.stopRemote(s);
+    }
     if (s.remote) return;
     if (!this.remoteAllowed(s)) return this.notice(s, t('notice.remoteUnavailable'), 'error');
     if (!s.inbox && (this.ended(s) || this.orphan(s))) return this.notice(s, t('notice.remoteClosed'), 'info');
@@ -1153,7 +1165,8 @@ export class SessionManager extends EventEmitter {
     return call;
   }
 
-  private startRemote(s: Session, q: AgentProcess): void {
+  /** `auto`: asked by the hub to keep the master reachable, not by the user (keepReachable). */
+  private startRemote(s: Session, q: AgentProcess, auto = false): void {
     if (!q.remoteControl) {
       s.remote = null;
       this.notice(s, t('notice.remoteUnavailable'), 'error');
@@ -1167,20 +1180,64 @@ export class SessionManager extends EventEmitter {
         // Ended before the answer came: no link to show for a connection that is gone.
         if (s.remoteLost !== null) {
           s.remote = null;
-          this.notice(s, t('notice.remoteLost'), 'error', s.remoteLost);
+          if (!auto || this.keptRemoteFailed()) this.notice(s, t('notice.remoteLost'), 'error', s.remoteLost);
           return this.changed();
         }
         s.remote = { ...s.remote, state: 'on', url };
-        this.notice(s, t('notice.remoteOn'), 'info');
+        // Turned on again after each restart of the master: said once per start of the app, the badge says it after.
+        if (!auto) this.notice(s, t('notice.remoteOn'), 'info');
+        else if (!this.masterRemote.announced) this.notice(s, t('notice.remoteKept'), 'info');
+        if (auto) Object.assign(this.masterRemote, { failures: 0, announced: true });
         this.changed();
       },
       (err: unknown) => {
         if (s.query !== q || s.remote?.state !== 'starting') return;
         s.remote = null;
-        this.notice(s, t('notice.remoteRefused'), 'error', errorText(err));
+        if (!auto) this.notice(s, t('notice.remoteRefused'), 'error', errorText(err));
+        else if (this.keptRemoteFailed()) this.notice(s, t('notice.remoteKeepRefused', { min: KEEP_RETRY_MS[0] / 60_000 }), 'error', errorText(err));
         this.changed();
       },
     );
+  }
+
+  /**
+   * Settings › Sessions, "Keep the master reachable from the phone" (on by default): its Remote Control is asked for
+   * whenever its process takes requests and has none (each start of the process, after a lost connection, the setting
+   * turned on), unless the user turned it off by hand. Called when the master is ready, by the minute sweep and when
+   * the setting changes; refusals wait longer each time (keepRemoteDue).
+   */
+  private keepReachable(): void {
+    const s = this.sessions.get(MASTER_ID);
+    if (!s || this.quitting) return;
+    const k = this.masterRemote;
+    const q = s.query;
+    const ready = !!q && this.readyProcs.has(q);
+    const now = Date.now();
+    if (!q || !keepRemoteDue({ wanted: this.opts.cfg.masterRemote, capable: this.remoteAllowed(s), ready, active: !!s.remote, ...k }, now)) return;
+    k.lastTry = now;
+    k.auto = true;
+    s.remote = { state: 'starting', connected: false, url: '', since: now };
+    s.remoteLost = null;
+    this.startRemote(s, q, true);
+    this.changed();
+  }
+
+  /** One more failure in a row of the kept Remote Control; true for the first, the only one the conversation shows. */
+  private keptRemoteFailed(): boolean {
+    return ++this.masterRemote.failures === 1;
+  }
+
+  /**
+   * The setting changed: on, the master is reachable again now (even if the user had turned it off); off, the Remote
+   * Control the hub turned on stops (one the user turned on by hand stays).
+   */
+  masterRemoteChanged(): void {
+    const s = this.sessions.get(MASTER_ID);
+    if (!s) return;
+    const auto = this.masterRemote.auto;
+    Object.assign(this.masterRemote, { declined: false, failures: 0, lastTry: 0 });
+    if (this.opts.cfg.masterRemote) this.keepReachable();
+    else if (auto) this.stopRemote(s);
   }
 
   private stopRemote(s: Session): void {
@@ -2170,7 +2227,31 @@ export class SessionManager extends EventEmitter {
     this.teardown(s);
     if (!this.quitting) this.reap(s, s.procs.splice(0));
     if (failure && !this.quitting) this.failed(s, failure, isMissing(failure), adapter.harness);
+    // Every stop the hub or the user asks for tears the session down first: here, the process ended on its own.
+    if (s.id === MASTER_ID && !isMissing(failure)) this.restartMaster(s);
     this.changed();
+  }
+
+  /**
+   * The master's process ended without anyone asking (a crash, a killed program): started again on its conversation,
+   * at most MASTER_RESTARTS.max times in MASTER_RESTARTS.windowMs, so the user (on the phone too) can still reach it.
+   * A cut turn is not taken up: a message from the user, queued or new, is. A missing program is never retried.
+   */
+  private restartMaster(s: Session): void {
+    if (this.quitting) return;
+    const next = masterRestart(this.masterRestarts, Date.now());
+    if (!next) return this.notice(s, t('notice.masterRestartSpent'), 'error');
+    this.masterRestarts = next;
+    const delay = MASTER_RESTART_DELAY_MS[next.length - 1];
+    this.notice(s, t('notice.masterRestart', { s: Math.round(delay / 1000) }), 'info');
+    // One restart waits at a time: an earlier one (its process started by a message, then ended) would come too soon.
+    if (this.masterRestartTimer) clearTimeout(this.masterRestartTimer);
+    this.masterRestartTimer = setTimeout(() => {
+      this.masterRestartTimer = null;
+      // Started meanwhile (a message from the user) or the app is quitting: nothing to do.
+      if (this.quitting || s.inbox || this.sessions.get(MASTER_ID) !== s) return;
+      void this.launch(s, s.started);
+    }, delay);
   }
 
   /** A session that stopped on an error: its card and conversation say why; the master hears about a worker. */
@@ -2223,7 +2304,9 @@ export class SessionManager extends EventEmitter {
     s.switchPending = false;
     s.ultracodePending = false;
     // Remote Control lives in the process: it ends with it, and nothing turns it back on but the user.
-    if ((s.remote?.state === 'on' || s.remote?.state === 'reconnecting') && !this.quitting) this.notice(s, t('notice.remoteEnded'), 'info');
+    // The master kept reachable gets it back with its next process (keepReachable).
+    const back = s.id === MASTER_ID && this.opts.cfg.masterRemote && !this.masterRemote.declined;
+    if ((s.remote?.state === 'on' || s.remote?.state === 'reconnecting') && !this.quitting && !back) this.notice(s, t('notice.remoteEnded'), 'info');
     s.remote = null;
     // Withdrawn, not refused: nobody answered them.
     for (const finish of [...s.pending.values()]) finish(null);
@@ -2462,7 +2545,11 @@ export class SessionManager extends EventEmitter {
         if (!s.remote) break;
         if (s.remote.state === 'starting' && remoteEnds(ev.state)) s.remoteLost = ev.detail;
         const next = remoteAfter(s.remote, ev.state);
-        if (!next) this.notice(s, t('notice.remoteLost'), 'error', ev.detail);
+        const kept = s.id === MASTER_ID && this.masterRemote.auto;
+        if (kept && ev.state === 'policy_disabled') this.masterRemote.declined = true;
+        if (kept && ev.state === 'connected') this.masterRemote.failures = 0;
+        // Kept on: asked again by the sweep, so a connection that keeps failing is said once.
+        if (!next && (!kept || this.keptRemoteFailed())) this.notice(s, t('notice.remoteLost'), 'error', ev.detail);
         s.remote = next;
         break;
       }
@@ -2870,7 +2957,9 @@ export class SessionManager extends EventEmitter {
       if (s.query !== q) return;
       this.teardown(s);
       q.close();
-      this.failed(s, errorText(err), this.adapterOf(s).isMissingProgram(errorText(err)), this.adapterOf(s).harness);
+      const missing = this.adapterOf(s).isMissingProgram(errorText(err));
+      this.failed(s, errorText(err), missing, this.adapterOf(s).harness);
+      if (s.id === MASTER_ID && !missing) this.restartMaster(s);
       this.changed();
       return;
     }
@@ -2883,6 +2972,7 @@ export class SessionManager extends EventEmitter {
     }
     // Asked while the session was starting (or asleep): turned on now that the process takes requests.
     if (s.remote?.state === 'starting') this.startRemote(s, q);
+    else if (s.id === MASTER_ID) this.keepReachable();
     await this.refreshContext(s, q);
     void this.refreshUsage(s, q);
     this.changed();
@@ -3799,6 +3889,7 @@ export class SessionManager extends EventEmitter {
     const byName = z.string().describe(t('tool.byName'));
     const listShape = { detail: z.boolean().nullish().describe(t('tool.listWorkers.detail')), name: z.string().nullish().describe(t('tool.listWorkers.name')) };
     const listWorkers = tool('list_workers', t('tool.listWorkers'), listShape, (a) => run(() => this.listWorkers(undefined, a as ListOptions)));
+    const teamStatus = tool('team_status', t('tool.teamStatus'), {}, () => run(() => this.teamStatus()));
     const listRepos = tool('list_repos', t('tool.listRepos', { roots: cfg.workspaces.join(', ') }), {}, () => run(() => this.listRepos()));
     const listCapabilities = tool('list_capabilities', t('tool.listCapabilities'), {}, () => run(async () => [await this.opts.capabilities(), modelsText(this.providerLines())].filter(Boolean).join('\n\n')));
     // Videos are made by the hub with a provider's video model, for any session that asks; such a model runs none.
@@ -3952,6 +4043,7 @@ export class SessionManager extends EventEmitter {
           (args) => run(() => this.messageWorker(args)),
         ),
         listWorkers,
+        teamStatus,
         listRepos,
         listCapabilities,
         tool('worker_report', t('tool.report'), { name: byName }, ({ name }) => run(() => this.workerReport(name))),
@@ -4975,6 +5067,22 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     const kept = tree.state === 'kept' ? t('workers.treeKept', { reasons: tree.kept.map((w) => t(`tree.why.${w}`)).join(' · ') }) : '';
     const install = s.installing ? t('workers.installing') : s.installFailed ? t('workers.installFailed') : '';
     return t('workers.tree', { branch: tree.branch, state: t(`tree.state.${tree.state}`) }) + kept + install;
+  }
+
+  /** The master's team_status: every worker by what it waits on, and the topics waiting for the user. */
+  private teamStatus(): string {
+    const workers = this.visible()
+      .filter((s) => s.role === 'worker' && !this.ended(s))
+      .map((s) => ({ name: s.name, state: this.briefState(s), minutes: s.busySince ? minutesSince(s.busySince) : null, error: s.error }));
+    return teamStatus(workers, this.topics.list().filter((topic) => topic.awaiting));
+  }
+
+  private briefState(s: Session): WorkerState {
+    if (s.status === 'attention' || s.pending.size > 0) return 'approval';
+    if (!s.inbox) return s.error ? 'error' : 'asleep';
+    // A turn over with background tasks still running is work too (busyWorkers' blind spot).
+    if (s.status === 'busy' || s.status === 'starting' || !s.turnOver || s.background.length > 0) return 'working';
+    return 'ready';
   }
 
   /** Every worker for the master (and the workers that coordinate); a lead's own tool shows its groups only. */

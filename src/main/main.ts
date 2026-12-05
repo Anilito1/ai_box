@@ -1245,6 +1245,7 @@ class Hub {
         repos: this.cfg.mainRepos.join('\n'),
         master: JSON.stringify([this.cfg.master, this.cfg.workspaces[0]]),
         allFolders: this.cfg.allowAllFolders,
+        masterRemote: this.cfg.masterRemote,
       };
       const bad = applyPatch(this.cfg, (patch ?? {}) as SettingsPatch);
       if (bad) return { ...this.view(), ok: false, error: bad };
@@ -1254,6 +1255,7 @@ class Hub {
       if (before.repos !== this.cfg.mainRepos.join('\n')) this.setWatchers();
       if (this.masterStarted && before.master !== JSON.stringify([this.cfg.master, this.cfg.workspaces[0]])) mgr.updateMaster();
       if (!before.allFolders && this.cfg.allowAllFolders) mgr.allowAskedFolders();
+      if (before.masterRemote !== this.cfg.masterRemote) mgr.masterRemoteChanged();
       // The master's or the workers' account may have changed.
       mgr.accountsChanged();
       // The page is built in one language: it is reloaded in the new one.

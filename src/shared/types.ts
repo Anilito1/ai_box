@@ -834,6 +834,8 @@ export interface HubSettings {
   masterInstructions: string;
   /** The "client data" rule in every session's system prompt (shared/clientData); on by default. */
   clientDataRule: boolean;
+  /** The master's Remote Control is turned on again whenever its process starts (claude.ai accounts only). */
+  masterRemote: boolean;
   /** The master starts workers and gives posts folders anywhere without asking the user first; off by default. */
   allowAllFolders: boolean;
   github: {

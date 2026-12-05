@@ -36,3 +36,43 @@ export function remoteAfter(view: RemoteView, state: string): RemoteView | null 
   const next = state === 'reconnecting' ? 'reconnecting' : state === 'connected' || state === 'ready' ? 'on' : view.state;
   return { ...view, connected, state: next };
 }
+
+// The master kept reachable from the phone (Settings › Sessions, on by default): its Remote Control is asked for again
+// each time its process can take it, and a master process that ends on its own is started again, within a budget.
+
+/** What the hub knows of the master when it decides to ask for its Remote Control. */
+export interface KeepRemote {
+  /** The setting is on. */
+  wanted: boolean;
+  /** Its account can have Remote Control (remoteCapable). */
+  capable: boolean;
+  /** Its process is up and takes requests. */
+  ready: boolean;
+  /** On, being turned on or off: nothing to ask. */
+  active: boolean;
+  /** The user turned it off by hand, or the organisation's policy forbids it: left off until the app starts again. */
+  declined: boolean;
+  /** Requests refused (or connections lost) in a row, and when the last was asked. */
+  failures: number;
+  lastTry: number;
+}
+
+/** After 1, 2, 3, 4+ failures in a row: the next request waits this long. */
+export const KEEP_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000];
+
+export function keepRemoteDue(k: KeepRemote, now: number): boolean {
+  if (!k.wanted || !k.capable || !k.ready || k.active || k.declined) return false;
+  if (k.failures === 0) return true;
+  return now - k.lastTry >= KEEP_RETRY_MS[Math.min(k.failures, KEEP_RETRY_MS.length) - 1];
+}
+
+/** At most this many restarts of a master process that ended on its own, within this window. */
+export const MASTER_RESTARTS = { max: 3, windowMs: 10 * 60_000 };
+/** Wait before the 1st, 2nd, 3rd restart of the window: a cause that lasts a little (network, sign-in) may pass. */
+export const MASTER_RESTART_DELAY_MS = [5_000, 30_000, 120_000];
+
+/** The restarts still in the window, the new one added; null when the budget is spent (no restart). */
+export function masterRestart(history: readonly number[], now: number): number[] | null {
+  const recent = history.filter((at) => now - at < MASTER_RESTARTS.windowMs);
+  return recent.length >= MASTER_RESTARTS.max ? null : [...recent, now];
+}

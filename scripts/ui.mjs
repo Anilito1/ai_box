@@ -15,7 +15,7 @@ const require = createRequire(import.meta.url);
 const { _electron } = require('playwright-core');
 
 const HELP = `Usage: npm run ui -- [options] <step> [+ <step> ...]   or   npm run ui -- [options] steps.json
-Options: --config <json|@file>  settings merged over {"onboarded":true,"language":"fr"}
+Options: --config <json|@file>  settings merged over {"onboarded":true,"language":"fr","masterRemote":false}
          --keep                 keep the temporary data folder (its path is printed)
          --data <dir>           run again on a folder an earlier --keep printed (a restart), never removed
          --show                 leave the window where it opens (default: moved off screen)
@@ -90,7 +90,7 @@ if (builtStamp(root) !== sourceStamp(root)) {
 
 // ---------- the isolated instance ----------
 const dataDir = opts.data ? resolve(opts.data) : mkdtempSync(join(tmpdir(), 'hub-ui-'));
-if (!opts.data) writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ onboarded: true, language: 'fr', ...opts.config }));
+if (!opts.data) writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ onboarded: true, language: 'fr', masterRemote: false, ...opts.config }));
 const electronPath = require('electron');
 const env = { ...process.env, AI_BOX_REBUILT: '1' };
 delete env.ELECTRON_RUN_AS_NODE;
