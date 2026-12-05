@@ -177,6 +177,28 @@ test('the setting turned off leaves a Remote Control the user turned on by hand'
   assert.equal(s.remote?.state, 'on');
 });
 
+test('pressed on while the hub\'s own is on its way: still the hub\'s, the setting turned off stops it', async () => {
+  const { m, inner, s, cfg } = hub();
+  const { calls } = await start(inner, s);
+  m.setRemote('master', true);
+  calls[0].settle(URL);
+  await tick();
+  cfg.masterRemote = false;
+  m.masterRemoteChanged();
+  await tick();
+  assert.deepEqual(calls.map((c) => c.on), [true, false]);
+});
+
+test('its next process cannot have it (moved off claude.ai): the end is said', async () => {
+  const { inner, s, cfg } = hub();
+  const { calls } = await start(inner, s);
+  calls[0].settle(URL);
+  await tick();
+  cfg.provider = 'api-key';
+  inner.teardown(s);
+  assert.ok(notices(s).some((n) => /ended with the session/.test(n)));
+});
+
 test('refused: said once, asked again after a wait that grows, never before', async () => {
   const { inner, s } = hub();
   const { calls } = await start(inner, s);

@@ -170,7 +170,7 @@ export function signalsOf(s: SessionView, last: ChatItem | undefined, workersBus
 // Tools by display name (MCP tools read "server · tool"). The throw of a message is its own one-shot (message_out).
 const TOOL_CLIPS: [RegExp, Clip][] = [
   [/^(Edit|MultiEdit|Write|NotebookEdit)$/, 'work_type'],
-  [/^(Read|Grep|Glob|LS|LSP|NotebookRead|ToolSearch|BashOutput|TaskOutput)$|^hub · (list_workers|list_repos|worker_report)$/, 'search_read'],
+  [/^(Read|Grep|Glob|LS|LSP|NotebookRead|ToolSearch|BashOutput|TaskOutput)$|^hub · (list_workers|team_status|list_repos|worker_report)$/, 'search_read'],
   [/^(WebSearch|WebFetch)$|^playwright · /, 'web_search'],
   [/^(Agent|Task)$/, 'delegate_juggle'],
   [/^(TodoWrite|TaskCreate|TaskUpdate|TaskList|ExitPlanMode)$/, 'checklist'],

@@ -14,9 +14,9 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Ajouté
 
-- Le maître reste joignable depuis le téléphone : son contrôle à distance se rallume tout seul à chaque redémarrage (réglable dans Réglages › Sessions, avec un compte claude.ai).
-- Si le maître s'arrête de lui-même, il redémarre tout seul avec sa conversation (trois fois au plus en dix minutes).
-- Demande « état » au maître : il répond en quelques lignes lisibles sur un téléphone (workers au travail, bloqués, en attente de validation, sujets qui attendent ta réponse).
+- Le maître reste joignable depuis l'app Claude sur ton téléphone, même après un redémarrage (Réglages › Sessions).
+- Un maître arrêté par erreur redémarre tout seul avec sa conversation.
+- Demande « état » au maître : un résumé court de l'équipe, lisible sur un téléphone.
 
 ## 2026-12-01
 

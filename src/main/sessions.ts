@@ -933,6 +933,7 @@ export class SessionManager extends EventEmitter {
   killAll(): void {
     this.quitting = true;
     if (this.sweepTimer) clearInterval(this.sweepTimer);
+    if (this.masterRestartTimer) clearTimeout(this.masterRestartTimer);
     this.net?.stop();
     try {
       this.save();
@@ -1139,13 +1140,16 @@ export class SessionManager extends EventEmitter {
   setRemote(id: string, on: boolean): void {
     const s = this.sessions.get(id);
     if (!s) return;
-    if (s.id === MASTER_ID) Object.assign(this.masterRemote, { declined: !on, auto: false });
+    const master = s.id === MASTER_ID;
     if (!on) {
+      if (master) Object.assign(this.masterRemote, { declined: true, auto: false });
       // Kept on by the settings: off now, back at the next start of the app.
-      if (s.id === MASTER_ID && this.opts.cfg.masterRemote && s.remote) this.notice(s, t('notice.remoteKeptOff'), 'info');
+      if (master && this.opts.cfg.masterRemote && s.remote) this.notice(s, t('notice.remoteKeptOff'), 'info');
       return this.stopRemote(s);
     }
+    // Already on (or on its way): the hub's own stays the hub's, the setting still governs it.
     if (s.remote) return;
+    if (master) Object.assign(this.masterRemote, { declined: false, auto: false });
     if (!this.remoteAllowed(s)) return this.notice(s, t('notice.remoteUnavailable'), 'error');
     if (!s.inbox && (this.ended(s) || this.orphan(s))) return this.notice(s, t('notice.remoteClosed'), 'info');
     s.remote = { state: 'starting', connected: false, url: '', since: Date.now() };
@@ -2240,7 +2244,7 @@ export class SessionManager extends EventEmitter {
   private restartMaster(s: Session): void {
     if (this.quitting) return;
     const next = masterRestart(this.masterRestarts, Date.now());
-    if (!next) return this.notice(s, t('notice.masterRestartSpent'), 'error');
+    if (!next) return this.notice(s, t(this.opts.cfg.masterRemote && this.remoteAllowed(s) ? 'notice.masterRestartSpentPhone' : 'notice.masterRestartSpent'), 'error');
     this.masterRestarts = next;
     const delay = MASTER_RESTART_DELAY_MS[next.length - 1];
     this.notice(s, t('notice.masterRestart', { s: Math.round(delay / 1000) }), 'info');
@@ -2305,7 +2309,8 @@ export class SessionManager extends EventEmitter {
     s.ultracodePending = false;
     // Remote Control lives in the process: it ends with it, and nothing turns it back on but the user.
     // The master kept reachable gets it back with its next process (keepReachable).
-    const back = s.id === MASTER_ID && this.opts.cfg.masterRemote && !this.masterRemote.declined;
+    // runAccount is cleared above: remoteAllowed reads the account its next process runs on (a fallback may leave claude.ai).
+    const back = s.id === MASTER_ID && this.opts.cfg.masterRemote && !this.masterRemote.declined && this.remoteAllowed(s);
     if ((s.remote?.state === 'on' || s.remote?.state === 'reconnecting') && !this.quitting && !back) this.notice(s, t('notice.remoteEnded'), 'info');
     s.remote = null;
     // Withdrawn, not refused: nobody answered them.
