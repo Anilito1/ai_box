@@ -29,7 +29,8 @@ function fake(script: string, run: (client: CodexClient, exits: number[]) => Pro
     } finally {
       process.off('uncaughtException', onUncaught);
       client.close();
-      rmSync(dir, { recursive: true, force: true });
+      // Windows: the killed server holds its folder until it has exited.
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   };
 }
@@ -46,7 +47,7 @@ test('a broken pipe under a write rejects start() instead of an uncaught EPIPE',
   await assert.rejects(started, /EPIPE/);
   assert.equal(exits.length, 1);
   await assert.rejects(client.request('x'), /closed/);
-}));
+}, 'process.stdin.resume();'));
 
 /** Deterministic pipe fixture: no executable, wall-clock timeout or real provider. */
 function pipeClient() {

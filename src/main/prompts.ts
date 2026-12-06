@@ -447,8 +447,8 @@ Chaque sortie d'outil est relue à tous les tours suivants.
 - Pas de \`sleep\` ni de boucle de polling : une tâche de fond, puis sa notification.
 - Audit ou revue : des sous-agents \`Agent\` à contexte neuf, brief ciblé, un seul modèle (Sonnet sauf besoin réel).
 - Relevé mécanique (liste, comptage, recherche dans le code ou les logs) : un sous-agent \`Agent\` avec \`model: "haiku"\` et \`run_in_background: false\`, la forme de la réponse imposée ; seule sa réponse reste dans ton contexte.
-- Comprendre comment marche une partie du code ou trouver où se trouve quelque chose, dès que ça prend plus d'une ou deux recherches : l'outil hub \`explore\` quand tu l'as, puis lis seulement les lignes à modifier.
-- Navigateur : pas de MCP Playwright chez les workers ; pour vérifier une page ou faire une capture, \`playwright-cli\` en ligne de commande (son skill s'il est installé).`
+- Comprendre comment marche une partie du code ou trouver où est quelque chose, dès que ça prend plus d'une ou deux recherches : l'outil hub \`explore\` quand tu l'as, puis lis seulement les lignes à modifier.
+- Navigateur : pas de MCP Playwright chez les workers ; pour vérifier ou capturer une page, \`playwright-cli\` en ligne de commande (son skill s'il est installé).`
     : `## Token economy
 Every tool output is read again on every later turn.
 - Bounded outputs: \`head\`/\`tail\`, \`head_limit\` on Grep, Read with offset/limit, \`LIMIT\` in SQL. Never read a file you already read in full again. Over ~10k tokens: cut before reading; PDFs, notebooks, logs: in excerpts.
