@@ -1,4 +1,4 @@
-import type { DictationEvent, DictationKey, DictationSettings } from '../shared/dictation';
+import { releasesHold, type DictationEvent, type DictationKey, type DictationSettings } from '../shared/dictation';
 import type { HubApi } from '../shared/types';
 import { h, icon, ICONS } from './dom';
 import { PLATFORM, t, type Key } from './i18n';
@@ -34,6 +34,10 @@ export interface DictationSource {
   note(text: string): void;
   /** The text changed: the send button follows. */
   changed(): void;
+  /** Escape dropped the dictation: the field's owner may close it too (a card's reply does). */
+  escaped?(): void;
+  /** Whether the field takes the focus back when the dictation gives it its text; without this, it always does. */
+  refocus?(): boolean;
 }
 
 export interface DictationUi {
@@ -72,6 +76,8 @@ let state: State = 'idle';
 let run: Run | null = null;
 /** The key went down and has not come up: its release ends a dictation that lasted HOLD_MS or more. */
 let keyDownAt: number | null = null;
+/** The `KeyboardEvent.code` of that key when it is not the dictation key: the one a field's owner started it with. */
+let heldCode: string | null = null;
 const uis: Ui[] = [];
 let lastFocused: Ui | null = null;
 
@@ -100,9 +106,6 @@ async function refresh(): Promise<void> {
   if (!supported && state !== 'idle') cancel();
 }
 
-/** `KeyboardEvent.key` of the modifier whose release ends a hold. */
-const modifierOf: Record<DictationKey, string> = { 'Alt+Space': 'Alt', 'Ctrl+Space': 'Control', F9: '' };
-
 function matches(e: KeyboardEvent, key: DictationKey): boolean {
   if (key === 'F9') return e.code === 'F9' && !e.altKey && !e.ctrlKey && !e.metaKey;
   if (e.code !== 'Space' || e.metaKey || e.shiftKey) return false;
@@ -121,7 +124,9 @@ function onKeyDown(e: KeyboardEvent): void {
     // The dictation goes, and so does this key: it must not also interrupt the session.
     e.preventDefault();
     e.stopImmediatePropagation();
+    const source = run?.ui.source;
     cancel();
+    source?.escaped?.();
     return;
   }
   if (!matches(e, settings.key)) return;
@@ -132,6 +137,7 @@ function onKeyDown(e: KeyboardEvent): void {
     const ui = target();
     if (!ui) return;
     keyDownAt = Date.now();
+    heldCode = null;
     void start(ui);
   } else if (state === 'starting' || state === 'listening') {
     // A tap started it: the next press ends it.
@@ -142,13 +148,13 @@ function onKeyDown(e: KeyboardEvent): void {
 
 function onKeyUp(e: KeyboardEvent): void {
   if (keyDownAt === null || !settings) return;
-  const released = settings.key === 'F9' ? e.code === 'F9' : e.code === 'Space' || e.key === modifierOf[settings.key];
-  if (released) endHold();
+  if (releasesHold(e, settings.key, heldCode)) endHold();
 }
 
 function endHold(): void {
   const held = keyDownAt !== null && Date.now() - keyDownAt >= HOLD_MS;
   keyDownAt = null;
+  heldCode = null;
   if (held) stop();
 }
 
@@ -288,7 +294,7 @@ function release(ui: Ui): void {
 function restoreCursor(current: Run, at: number): void {
   const input = current.ui.source.input;
   input.setSelectionRange(at, at);
-  input.focus();
+  if (current.ui.source.refocus?.() ?? true) input.focus();
 }
 
 /** What goes between the composer's text and the dictation: a space where two words would touch. */
@@ -358,6 +364,26 @@ export function stopDictation(input: HTMLTextAreaElement): void {
 /** Drops the dictation that writes into this field, if any. */
 export function cancelDictation(input: HTMLTextAreaElement): void {
   if (isDictating(input)) cancel();
+}
+
+/** The dictation is switched on and the machine can do it: its buttons show. */
+export const dictationReady = (): boolean => supported;
+
+/**
+ * Starts a dictation into this field (made by `createDictationUi`), as its button does. `heldKey`: the
+ * `KeyboardEvent.code` of the key that asked for it, still down; held HOLD_MS or more, its release ends the speech, as
+ * the dictation key's does, and a tap leaves it listening. `off`: switched off or not possible here; `busy`: a
+ * dictation is already going on.
+ */
+export function startDictation(input: HTMLTextAreaElement, heldKey?: string): 'started' | 'off' | 'busy' {
+  const ui = uis.find((u) => u.source.input === input);
+  if (!supported || !ui) return 'off';
+  if (state !== 'idle') return 'busy';
+  lastFocused = ui;
+  keyDownAt = heldKey ? Date.now() : null;
+  heldCode = heldKey ?? null;
+  void start(ui);
+  return 'started';
 }
 
 // ---------- the composer's side ----------
