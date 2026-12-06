@@ -219,7 +219,8 @@ export class ChatView {
       if (!a) return;
       e.preventDefault();
       const href = a.getAttribute('href');
-      if (!href) return;
+      // A double-click's second click opens nothing more (a keyboard Enter has no count).
+      if (!href || e.detail > 1) return;
       if (href.startsWith(LOCAL_FILE_PREFIX) && this.session) {
         let path: string;
         try { path = decodeURIComponent(href.slice(LOCAL_FILE_PREFIX.length)); } catch { return; }

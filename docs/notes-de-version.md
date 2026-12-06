@@ -21,6 +21,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Modifié
 
+- Un double-clic sur un lien ne l'ouvre plus deux fois.
 - Sous Linux, chaque session a sa propre limite de mémoire : un worker qui en prend trop est freiné, puis arrêté seul, sans faire tomber l'app ni les autres workers.
 - Les scripts qu'un worker laisse tourner seuls comptent comme du travail en cours : une mise à jour automatique attend leur fin, et fermer l'app demande confirmation.
 
