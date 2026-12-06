@@ -7,12 +7,12 @@ import { t } from './i18n';
 // is, shows its first lines when it is text, and offers what can be done. Running takes a click on its own button; the
 // main process checks each action again (main/localFiles.ts).
 
-let current: { close: () => void } | null = null;
+let isOpen = false;
 /** The second click of a double-click on the link lands in the window just opened: it neither runs nor closes it. */
 const SETTLE_MS = 500;
 
 /** The window is open: the app's own shortcuts wait. */
-export const fileActionsOpen = () => current !== null;
+export const fileActionsOpen = () => isOpen;
 
 function lead(file: LocalFileChoice): string {
   if (file.kind === 'protected') return t(file.reason === 'system' ? 'fileAction.lead.system' : 'fileAction.lead.private');
@@ -21,7 +21,7 @@ function lead(file: LocalFileChoice): string {
 
 /** `path`: as the link names it, sent back unchanged; main resolves and checks it again for each action. */
 export function openFileActions(hub: HubApi, session: string, path: string, file: LocalFileChoice): void {
-  if (current) return;
+  if (isOpen) return;
   const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const overlay = h('div', 'notes-overlay');
   const card = h('div', 'notes-card file-card');
@@ -74,12 +74,15 @@ export function openFileActions(hub: HubApi, session: string, path: string, file
   card.append(body, foot);
   overlay.append(card);
 
+  // Closed once: a reply that arrives after Escape neither reopens it nor closes the next one.
+  let closed = false;
   const done = () => {
-    if (!overlay.isConnected) return;
+    if (closed) return;
+    closed = true;
     overlay.classList.add('closing');
     document.removeEventListener('keydown', onKey, true);
     window.setTimeout(() => overlay.remove(), 240);
-    current = null;
+    isOpen = false;
     if (returnFocus?.isConnected) returnFocus.focus();
   };
   const onKey = (e: KeyboardEvent) => {
@@ -99,17 +102,24 @@ export function openFileActions(hub: HubApi, session: string, path: string, file
       e.stopPropagation();
     }
   };
-  cancel.addEventListener('click', done);
   const opened = performance.now();
   const settled = (e: MouseEvent) => e.detail <= 1 && performance.now() - opened >= SETTLE_MS;
+  cancel.addEventListener('click', (e) => settled(e) && done());
   overlay.addEventListener('mousedown', (e) => {
     if (e.target === overlay && settled(e)) done();
   });
-  copy.addEventListener('click', () => {
-    void navigator.clipboard.writeText(file.path).then(() => {
-      copy.textContent = t('fileAction.copied');
-      window.setTimeout(() => (copy.textContent = t('fileAction.copy')), 1200);
-    });
+  copy.addEventListener('click', (e) => {
+    if (!settled(e)) return;
+    void navigator.clipboard.writeText(file.path).then(
+      () => {
+        copy.textContent = t('fileAction.copied');
+        window.setTimeout(() => (copy.textContent = t('fileAction.copy')), 1200);
+      },
+      () => {
+        error.textContent = t('fileAction.copyFailed');
+        error.hidden = false;
+      },
+    );
   });
   let busy = false;
   for (const [action, b] of actions) {
@@ -120,6 +130,7 @@ export function openFileActions(hub: HubApi, session: string, path: string, file
       void hub.openLocalFile(session, path, action, action === 'run' ? file.digest : undefined).then(
         (result) => {
           busy = false;
+          if (closed) return;
           if (result.ok) return done();
           if (result.error === 'choose') {
             // The file changed since it was shown: the window shows it again, and nothing ran.
@@ -131,6 +142,7 @@ export function openFileActions(hub: HubApi, session: string, path: string, file
         },
         () => {
           busy = false;
+          if (closed) return;
           error.textContent = t('localFile.failed');
           error.hidden = false;
         },
@@ -138,7 +150,7 @@ export function openFileActions(hub: HubApi, session: string, path: string, file
     });
   }
   document.addEventListener('keydown', onKey, true);
-  current = { close: done };
+  isOpen = true;
   document.body.append(overlay);
   // Enter right after the click must not run anything.
   cancel.focus();

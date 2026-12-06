@@ -19,7 +19,7 @@ Les suffixes de source `:ligne`, `:ligne:colonne` et `#Lligne` sont retirés. Le
 
 Un clic ouvre avec l’application par défaut ce qui n’exécute rien (dossier, document) ; Alt-clic révèle l’élément dans le
 gestionnaire de fichiers. Le second clic d’un double-clic est ignoré : rien ne s’ouvre deux fois.
-`session:open-file(sessionId, path, open|reveal|edit|run)` est un invoke du preload typé, enregistré via le wrapper IPC existant
+`session:open-file(sessionId, path, open|reveal|edit|run[, digest])` est un invoke du preload typé, enregistré via le wrapper IPC existant
 qui vérifie le webContents et la page émettrice. Le renderer ne fournit jamais la racine autorisée : main la retrouve
 dans l’état de la session. Chaque clic refait la validation, sans cache d’autorisation.
 
@@ -36,14 +36,16 @@ Puis il classe le chemin (`classifyLocalFile`) :
   pour du texte, les 200 premières lignes (16 Kio au plus) ;
 - autre type (HTML, SVG, YAML…) : `choose` aussi, « Ouvrir » le passe à l’application par défaut sur demande ;
 - protégé : chemin caché, nom usuel de secret ou de clé (`.env`, `.ssh`, `id_rsa`, `*.pem`…), contenu d’un paquet, fichier
-  spécial, ou exécutable situé dans un dossier système (Windows, Program Files, ProgramData ; `/usr`, `/etc`…) : ni lu
+  spécial, ou exécutable ou type inconnu situé dans un dossier système (Windows, Program Files, ProgramData ; `/usr`, `/etc`…) : ni lu
   ni exécuté, seulement « Ouvrir le dossier » et « Copier le chemin ».
 
 La fenêtre d’actions (`src/renderer/fileActions.ts`) montre le chemin complet et l’aperçu, puis propose Exécuter, Ouvrir
 le dossier, Voir dans l’éditeur, Copier le chemin et Annuler (focus initial). Chaque action repasse par main, qui refait
-la validation et refuse une action non permise pour ce type. « Exécuter » ne lance que le contenu montré : main joint à l’aperçu
-l’empreinte SHA-256 du fichier et la recalcule au clic ; si le fichier a changé, rien ne s’exécute et la fenêtre réaffiche
-son nouveau contenu. Pendant 500 ms après l’ouverture, ses boutons et son fond ignorent les clics : le second clic d’un
+la validation et refuse une action non permise pour ce type ; « Exécuter » n’est proposé que si un programme sait lancer le
+fichier. « Exécuter » ne lance que le contenu montré : main joint à l’aperçu l’empreinte SHA-256 du fichier, tirée de la
+même lecture, et la recalcule au clic ; si le fichier a changé, rien ne s’exécute et la fenêtre réaffiche son nouveau
+contenu. Le programme lancé relit ensuite le fichier par son chemin (limite TOCTOU ci-dessous). Un `.bat` ou un `.cmd`
+est montré octet par octet, comme `cmd` le lit, jamais décodé en UTF-16. Pendant 500 ms après l’ouverture, ses boutons et son fond ignorent les clics : le second clic d’un
 double-clic sur le lien ne lance ni ne ferme rien. Un script est toujours montré en texte (un NUL y devient une marque),
 et le nom et le chemin affichés rendent visibles les caractères invisibles ou bidirectionnels. L’aperçu rend visibles les caractères de contrôle, un retour
 chariot isolé et les caractères invisibles ou bidirectionnels : ce qui est montré est ce qui s’exécuterait. « Exécuter »
@@ -86,4 +88,5 @@ Les partages réseau sont volontairement refusés. Les noms contenant `%`, `#`, 
 Les artefacts exportés sur le Bureau hors workspace restent refusés : les enregistrer ou les copier dans le
 workspace de la session avant de les lier. Aucun accès au Bureau n’est accordé implicitement.
 La validation précède immédiatement l’appel shell, mais une application externe reçoit un chemin, pas un descripteur :
-un processus local concurrent peut remplacer un fichier après validation (limite TOCTOU de l’API shell Electron).
+un processus local concurrent peut remplacer un fichier après validation, y compris entre l’empreinte vérifiée et le
+lancement d’« Exécuter » (limite TOCTOU de l’API shell Electron).

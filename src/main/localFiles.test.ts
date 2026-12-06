@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -105,7 +105,7 @@ test('local-file kinds: a click opens folders and documents only', () => {
   const home = 'C:\\Users\\u\\';
   assert.deepEqual(kind(`${home}samples`, { type: 'folder' }), { kind: 'folder' });
   for (const name of ['notes.md', 'paper.PDF', 'clip.mp4']) assert.deepEqual(kind(home + name), { kind: 'document' });
-  for (const name of ['aibox-test-data\\ouvrir.cmd', 'run.bat', 'tool.ps1', 'setup.exe', 'go.vbs', 'build.sh', 'tweak.reg', 'link.lnk']) assert.deepEqual(kind(home + name), { kind: 'executable' }, name);
+  for (const name of ['tools\\start.cmd', 'run.bat', 'tool.ps1', 'setup.exe', 'go.vbs', 'build.sh', 'tweak.reg', 'link.lnk']) assert.deepEqual(kind(home + name), { kind: 'executable' }, name);
   for (const name of ['query.iqy', 'macro.docm', 'disk.iso', 'shell.terminal', 'helper.xll']) assert.deepEqual(kind(home + name), { kind: 'executable' }, name);
   for (const name of ['data.yaml', 'page.html', 'Makefile']) assert.deepEqual(kind(home + name), { kind: 'other' }, name);
   // A folder named name.{CLSID} opens a Windows shell object, not a folder.
@@ -152,6 +152,10 @@ test('script preview: what is shown is what would run', () => {
   assert.deepEqual(show('@echo off\r\necho hi\r\n'), { text: '@echo off\necho hi', truncated: false });
   assert.deepEqual(show('\ufeffWrite-Host ok'), { text: 'Write-Host ok', truncated: false });
   assert.deepEqual(show(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('Write-Host ok', 'utf16le')])), { text: 'Write-Host ok', truncated: false });
+  // cmd reads bytes: U+0A0D, one character in UTF-16, is a line break for it, so a .bat or .cmd is shown as its bytes.
+  const hidden = Buffer.from([0xff, 0xfe, 0x41, 0x00, 0x0d, 0x0a, 0x42, 0x00]);
+  assert.equal(previewText(hidden, hidden.length, true)?.text, 'A਍B');
+  assert.equal(previewText(hidden, hidden.length, true, true)?.text, '��A␀\nB␀');
   // A lone carriage return, a bidirectional override, a zero-width space: shown, not obeyed.
   assert.equal(show('echo safe\rdel /q *')?.text, 'echo safe\u240ddel /q *');
   assert.equal(show('echo "\u202eexe.txt"')?.text, 'echo "⟨U+202E⟩exe.txt"');
@@ -168,9 +172,9 @@ test('script preview: what is shown is what would run', () => {
 
 test('run and edit commands: own folder, programs by full path, nothing interpolated', () => {
   const env = { SystemRoot: 'C:\\Windows' };
-  const script = 'C:\\Users\\u\\aibox-test-data\\ouvrir.cmd';
+  const script = 'C:\\Users\\u\\tools\\start.cmd';
   assert.deepEqual(runCommand(script, false, 'win32', env), {
-    file: 'C:\\Windows\\System32\\cmd.exe', args: ['/d', '/v:off', '/s', '/c', `"start "" "${script}""`], cwd: 'C:\\Users\\u\\aibox-test-data', verbatim: true,
+    file: 'C:\\Windows\\System32\\cmd.exe', args: ['/d', '/v:off', '/s', '/c', `"start "" "${script}""`], cwd: 'C:\\Users\\u\\tools', verbatim: true,
   });
   // Between quotes, & and ^ are text to cmd; % would still expand, so such a path is not run.
   assert.equal(runCommand('C:\\a&b^c\\x.bat', false, 'win32', env)?.args.at(-1), '"start "" "C:\\a&b^c\\x.bat""');
@@ -188,7 +192,7 @@ test('run and edit commands: own folder, programs by full path, nothing interpol
   assert.equal(mac.file, '/usr/bin/osascript');
   assert.deepEqual(mac.args.slice(-3), ["/Users/u/it's here", '/bin/bash', "/Users/u/it's here/go.command"]);
   assert.deepEqual(runCommand('/Users/u/Danger.app', true, 'darwin'), { file: '/usr/bin/open', args: ['/Users/u/Danger.app'], cwd: '/Users/u' });
-  assert.deepEqual(editCommand(script, 'win32', env), { file: 'C:\\Windows\\System32\\notepad.exe', args: [script], cwd: 'C:\\Users\\u\\aibox-test-data' });
+  assert.deepEqual(editCommand(script, 'win32', env), { file: 'C:\\Windows\\System32\\notepad.exe', args: [script], cwd: 'C:\\Users\\u\\tools' });
   assert.deepEqual(editCommand('/Users/u/go.command', 'darwin'), { file: '/usr/bin/open', args: ['-t', '/Users/u/go.command'], cwd: '/Users/u' });
   assert.equal(editCommand('/home/u/run.sh', 'linux'), null);
 });
@@ -202,23 +206,25 @@ test('local-file actions: each is checked again, only the one picked happens', a
     launch: async (c) => { calls.push(['launch', c]); },
   };
   try {
-    await mkdir(join(root, 'aibox-test-data'));
-    const script = join(root, 'aibox-test-data', 'ouvrir.cmd');
+    await mkdir(join(root, 'tools'));
+    const script = join(root, 'tools', 'start.cmd');
     await writeFile(script, '@echo off\r\necho synthetic\r\n');
+    // POSIX: its execute bit makes it runnable there too (nothing else runs a .cmd).
+    await chmod(script, 0o755);
     await writeFile(join(root, 'setup.exe'), Buffer.from([0x4d, 0x5a, 0x00, 0x00]));
     await writeFile(join(root, 'data.yaml'), 'key: synthetic');
     await writeFile(join(root, 'notes.md'), 'synthetic');
     const canonical = await realpath(script);
     const digest = sha256('@echo off\r\necho synthetic\r\n');
+    const run = runCommand(canonical, true);
     assert.deepEqual(await openLocalFile(root, script, 'open', shell), {
       ok: false, error: 'choose', file: { path: canonical, kind: 'executable', actions: ['run', 'reveal', 'edit'], preview: '@echo off\necho synthetic', truncated: false, digest },
     });
     assert.equal(calls.length, 0);
     assert.deepEqual(await openLocalFile(root, script, 'reveal', shell), { ok: true });
     assert.deepEqual(calls.pop(), ['reveal', canonical]);
-    // Run: in its own folder, as a double-click in the file manager would; or refused where nothing can run it.
-    const run = runCommand(canonical, false);
-    assert.deepEqual(await openLocalFile(root, script, 'run', shell, [], digest), run ? { ok: true } : { ok: false, error: 'failed' });
+    // Run: in its own folder, as a double-click in the file manager would.
+    assert.deepEqual(await openLocalFile(root, script, 'run', shell, [], digest), run ? { ok: true } : { ok: false, error: 'unsupported' });
     if (run) {
       assert.deepEqual(calls.pop(), ['launch', run]);
       assert.equal(run.cwd, dirname(canonical));
@@ -227,10 +233,12 @@ test('local-file actions: each is checked again, only the one picked happens', a
     const edited = calls.pop();
     const edit = editCommand(canonical);
     if (edit) assert.deepEqual(edited, ['launch', edit]);
-    else assert.equal(edited?.[0] === 'open' && String(edited[1]).endsWith('ouvrir.cmd.txt'), true);
-    // A program has no text to read; an unknown type opens with its application, on request only.
+    else assert.equal(edited?.[0] === 'open' && String(edited[1]).endsWith('start.cmd.txt'), true);
+    // A program has no text to read, and no Run where nothing can run it (a .exe on Linux); an unknown type opens with
+    // its application, on request only.
     const program = await openLocalFile(root, 'setup.exe', 'open', shell);
-    assert.deepEqual(program.ok === false && program.error === 'choose' && [program.file.actions, program.file.preview], [['run', 'reveal'], undefined]);
+    const runsExe = runCommand(await realpath(join(root, 'setup.exe')), false) !== null;
+    assert.deepEqual(program.ok === false && program.error === 'choose' && [program.file.actions, program.file.preview], [runsExe ? ['run', 'reveal'] : ['reveal'], undefined]);
     assert.deepEqual(await openLocalFile(root, 'setup.exe', 'edit', shell), { ok: false, error: 'unsupported' });
     const other = await openLocalFile(root, 'data.yaml', 'open', shell);
     assert.equal(other.ok === false && other.error === 'choose' && other.file.kind, 'other');
@@ -238,7 +246,7 @@ test('local-file actions: each is checked again, only the one picked happens', a
     assert.deepEqual(calls.pop(), ['open', await realpath(join(root, 'data.yaml'))]);
     // A document opens at a click and is not run; a folder opens too.
     assert.deepEqual(await openLocalFile(root, 'notes.md', 'run', shell), { ok: false, error: 'unsupported' });
-    assert.deepEqual(await openLocalFile(root, 'aibox-test-data', 'open', shell), { ok: true });
+    assert.deepEqual(await openLocalFile(root, 'tools', 'open', shell), { ok: true });
     assert.deepEqual(calls.pop(), ['open', dirname(canonical)]);
     assert.deepEqual(await openLocalFile(root, 'gone.cmd', 'open', shell), { ok: false, error: 'missing' });
     assert.equal(calls.length, 0);

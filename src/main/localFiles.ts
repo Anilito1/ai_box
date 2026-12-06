@@ -21,7 +21,8 @@ const scriptTypes = new Set([
 const executableTypes = new Set([
   ...scriptTypes, '.exe', '.com', '.msi', '.msp', '.msix', '.appx', '.scr', '.pif', '.cpl', '.lnk', '.msc', '.chm', '.application', '.appref-ms',
   '.xll', '.xlam', '.ppam', '.docm', '.dotm', '.xlsm', '.xltm', '.pptm', '.potm', '.themepack', '.diagcab', '.gadget', '.iso', '.img', '.vhd',
-  '.vhdx', '.appimage', '.run', '.scpt', '.pkg', '.dmg', '.deb', '.rpm', '.jar',
+  '.vhdx', '.appimage', '.run', '.scpt', '.pkg', '.dmg', '.deb', '.rpm', '.jar', '.appinstaller', '.msixbundle', '.appxbundle', '.xbap',
+  '.psc1', '.ps1xml', '.msh', '.shs', '.job', '.vsto',
 ]);
 const launchablePackage = /\.(?:app|workflow|bundle|plugin|prefpane|saver|service|wdgt|action)$/i;
 /** Windows: a folder named `name.{CLSID}` opens a shell object, not a folder. */
@@ -126,10 +127,12 @@ const PREVIEW_LINES = 200;
 /**
  * The first lines of a file, shown before running it; null when it is not text (a script always is). Controls (a lone
  * carriage return included) and invisible or bidirectional characters become visible marks: what is shown is what runs.
+ * `bytewise`: cmd reads a .bat or .cmd byte by byte, so it is never decoded as UTF-16 (a UTF-16 character can hide a
+ * line break there).
  */
-export function previewText(head: Buffer, size: number, script = false): { text: string; truncated: boolean } | null {
+export function previewText(head: Buffer, size: number, script = false, bytewise = false): { text: string; truncated: boolean } | null {
   let text: string;
-  if (head[0] === 0xff && head[1] === 0xfe) text = head.subarray(2).toString('utf16le');
+  if (head[0] === 0xff && head[1] === 0xfe && !bytewise) text = head.subarray(2).toString('utf16le');
   else if (head.includes(0) && !script) return null;
   else text = head.toString('utf8').replace(/^\ufeff/, '');
   const lines = text.replace(/\r\n/g, '\n').split('\n');
@@ -152,13 +155,24 @@ async function readHead(path: string): Promise<Buffer> {
 }
 
 const HASHED_BYTES = 64 * 1024 * 1024;
-/** The content as it is now: a hash of the file (its size and date past 64 MiB: a program then has no preview anyway). */
-export async function fingerprint(path: string, info: Stats): Promise<string> {
-  if (!info.isFile()) return 'folder';
-  if (info.size > HASHED_BYTES) return `size:${info.size}:${info.mtimeMs}`;
+/**
+ * The content as it is now, from a single reading: its first bytes (the preview) and a hash of the whole, so the digest
+ * covers what is shown. Past 64 MiB, the size and date (a program then has no preview anyway).
+ */
+async function readContent(path: string, info: Stats): Promise<{ head: Buffer; digest: string }> {
+  if (info.size > HASHED_BYTES) return { head: await readHead(path), digest: `size:${info.size}:${info.mtimeMs}` };
   const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
-  return hash.digest('hex');
+  const head: Buffer[] = [];
+  let kept = 0;
+  for await (const chunk of createReadStream(path)) {
+    hash.update(chunk as Buffer);
+    if (kept < PREVIEW_BYTES) {
+      const part = (chunk as Buffer).subarray(0, PREVIEW_BYTES - kept);
+      head.push(part);
+      kept += part.length;
+    }
+  }
+  return { head: Buffer.concat(head), digest: hash.digest('hex') };
 }
 
 /** Without the execute bit, a script still runs through its interpreter. */
@@ -244,11 +258,14 @@ export async function openLocalFile(
       if (action !== 'open') return { ok: false, error: 'unsupported' };
       return (await shell.openPath(path)) ? { ok: false, error: 'failed' } : { ok: true };
     }
-    // A protected file's content is never read, not even to show it.
-    const head = kind === 'protected' ? null : await readHead(path).catch(() => null);
-    const preview = head && previewText(head, info.size, scriptTypes.has(posix.extname(path).toLowerCase()));
-    const actions = localFileActions(kind, preview !== null);
-    const now = kind === 'protected' || action === 'edit' ? undefined : await fingerprint(path, info);
+    // A protected file's content is never read, not even to show it; a bundle (a folder) has none to show.
+    const content = kind === 'protected' ? null : !info.isFile() ? { head: null, digest: 'folder' } : action === 'edit' ? { head: await readHead(path).catch(() => null), digest: undefined } : await readContent(path, info);
+    const ext = posix.extname(path).toLowerCase();
+    const preview = content?.head ? previewText(content.head, info.size, scriptTypes.has(ext), ext === '.bat' || ext === '.cmd') : null;
+    // Run only where something can run it: not a .exe on Linux, nor a file without its execute bit or a known interpreter.
+    const runnable = kind !== 'executable' || runCommand(path, executable) !== null;
+    const actions = localFileActions(kind, preview !== null).filter((a) => a !== 'run' || runnable);
+    const now = content?.digest;
     const choose = (changed: boolean): LocalFileResult => ({
       ok: false, error: 'choose',
       file: { path, kind, ...(reason && { reason }), actions, ...(preview && { preview: preview.text, truncated: preview.truncated }), ...(now && { digest: now }), ...(changed && { changed }) },
