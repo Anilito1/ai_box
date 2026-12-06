@@ -14,6 +14,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Ajouté
 
+- Un clic sur le chemin d'un script ou d'un programme dans un message ouvre une petite fenêtre : son contenu, et le choix de l'exécuter, d'ouvrir son dossier, de le lire dans l'éditeur ou de copier son chemin.
 - Le maître reste joignable depuis l'app Claude sur ton téléphone, même après un redémarrage (Réglages › Sessions).
 - Un maître arrêté par erreur redémarre tout seul avec sa conversation.
 - Demande « état » au maître : un résumé court de l'équipe, lisible sur un téléphone.

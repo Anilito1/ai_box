@@ -1003,7 +1003,11 @@ export interface HubApi {
   stop(id: string): void;
   resume(id: string): void;
   remove(id: string): void;
-  openLocalFile(id: string, path: string, action: 'open' | 'reveal'): Promise<import('./localFiles').LocalFileResult>;
+  /**
+   * `open` opens a folder or a document; anything else comes back as `choose`, for the user to pick an action.
+   * `digest`: for `run`, the one `choose` gave, so that only the content shown runs.
+   */
+  openLocalFile(id: string, path: string, action: import('./localFiles').LocalFileAction, digest?: string): Promise<import('./localFiles').LocalFileResult>;
   openExternal(url: string): void;
   /** An image or a video a message names, for its session: a media-scheme URL once main allowed the file. */
   resolveMedia(id: string, path: string): Promise<import('./media').MediaResult>;
