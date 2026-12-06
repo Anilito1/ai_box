@@ -49,3 +49,23 @@ test('French and English prompts have the same sections and the same number of r
     a.forEach((s, i) => assert.equal(s.rules, b[i].rules, `${kind} "${s.title}" / "${b[i].title}": ${s.rules} rules in French, ${b[i].rules} in English`));
   }
 });
+
+test('speedrun mode adds the rules of the decisions queue to the master prompt, the same in both languages', () => {
+  const rules: number[] = [];
+  for (const l of ['fr', 'en'] as Lang[]) {
+    setLang(l);
+    const dir = mkdtempSync(join(tmpdir(), 'hub-prompts-'));
+    const cfg = loadConfig(dir, l);
+    const off = masterPrompt(cfg);
+    cfg.speedrun = true;
+    const on = masterPrompt(cfg);
+    rmSync(dir, { recursive: true, force: true });
+    assert.ok(!off.includes('ask_decision'), `${l}: the queue is named out of speedrun mode`);
+    assert.ok(on.length <= BUDGET.master, `${l} master in speedrun mode: ${on.length} > ${BUDGET.master}`);
+    assert.equal(sections(on).length, sections(off).length + 1);
+    const section = sections(on).find((s) => s.title.includes('speedrun'));
+    assert.ok(section && section.size <= BUDGET.section && section.rules > 0);
+    rules.push(section.rules);
+  }
+  assert.equal(rules[0], rules[1]);
+});

@@ -14,12 +14,17 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Ajouté
 
+- Speedrun : réponds à une carte à la voix. V ouvre la réponse micro allumé (maintiens V pour parler), tes mots restent modifiables, Entrée envoie, Échap annule. Sur une carte à choix, une option peut partir avec ton texte.
+- Mode Speedrun : un bouton à gauche de l'en-tête du maître ne garde que les décisions à prendre, tranchées au clavier (O oui, N non, L plus tard, R répondre).
+- Skills : en dépliant un plugin, choisis qui l'a (le maître, des postes, les ponctuels, un worker) et pour qui un de ses skills est actif d'office, sans le taper ; les sessions ouvertes suivent dès leur prochain message.
+- Un clic sur le chemin d'un script ou d'un programme dans un message ouvre une petite fenêtre : son contenu, et le choix de l'exécuter, d'ouvrir son dossier, de le lire dans l'éditeur ou de copier son chemin.
 - Le maître reste joignable depuis l'app Claude sur ton téléphone, même après un redémarrage (Réglages › Sessions).
 - Un maître arrêté par erreur redémarre tout seul avec sa conversation.
 - Demande « état » au maître : un résumé court de l'équipe, lisible sur un téléphone.
 
 ### Modifié
 
+- Un double-clic sur un lien ne l'ouvre plus deux fois.
 - Sous Linux, chaque session a sa propre limite de mémoire : un worker qui en prend trop est freiné, puis arrêté seul, sans faire tomber l'app ni les autres workers.
 - Les scripts qu'un worker laisse tourner seuls comptent comme du travail en cours : une mise à jour automatique attend leur fin, et fermer l'app demande confirmation.
 

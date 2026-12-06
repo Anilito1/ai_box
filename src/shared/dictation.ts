@@ -4,6 +4,18 @@
 export type DictationKey = 'Alt+Space' | 'Ctrl+Space' | 'F9';
 export const DICTATION_KEYS: DictationKey[] = ['Alt+Space', 'Ctrl+Space', 'F9'];
 
+/** `KeyboardEvent.key` of the modifier whose release ends a hold. */
+const MODIFIER_OF: Record<DictationKey, string> = { 'Alt+Space': 'Alt', 'Ctrl+Space': 'Control', F9: '' };
+
+/**
+ * Whether a key-up ends a hold, being the release of the key that started the dictation: the dictation key (its space
+ * or its modifier), or the key a field's owner started it with (`heldCode`, a `KeyboardEvent.code`: the speedrun's V).
+ */
+export function releasesHold(e: { code: string; key: string }, key: DictationKey, heldCode: string | null): boolean {
+  if (heldCode) return e.code === heldCode;
+  return key === 'F9' ? e.code === 'F9' : e.code === 'Space' || e.key === MODIFIER_OF[key];
+}
+
 /** Languages offered in the settings; the file may hold any well-formed tag. */
 export const DICTATION_LANGUAGES = ['fr-FR', 'en-US', 'en-GB', 'es-ES', 'de-DE', 'it-IT', 'pt-BR'];
 export const isDictationLanguage = (v: unknown): v is string => typeof v === 'string' && /^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2}$/.test(v);

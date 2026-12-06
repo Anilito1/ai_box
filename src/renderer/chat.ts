@@ -28,6 +28,7 @@ import { Avatar } from './avatar';
 import { cliUpdateBox } from './cliUpdate';
 import { copyButton, displayName, failed, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, openLightbox, openMenu, statusDot, statusLabel, techDetails } from './dom';
 import { cancelDictation, createDictationUi, isDictating, stopDictation } from './dictation';
+import { openFileActions } from './fileActions';
 import { effortLabel, PLATFORM, t } from './i18n';
 import { favoritePicker } from './favoritePicker';
 import { mascotMark, sessionMascot } from './mascot';
@@ -218,12 +219,17 @@ export class ChatView {
       if (!a) return;
       e.preventDefault();
       const href = a.getAttribute('href');
-      if (!href) return;
+      // A double-click's second click opens nothing more (a keyboard Enter has no count).
+      if (!href || e.detail > 1) return;
       if (href.startsWith(LOCAL_FILE_PREFIX) && this.session) {
         let path: string;
         try { path = decodeURIComponent(href.slice(LOCAL_FILE_PREFIX.length)); } catch { return; }
-        void this.hub.openLocalFile(this.session.id, path, e.altKey ? 'reveal' : 'open').then((result) => {
-          if (!result.ok) this.attachError(t(`localFile.${result.error}`), 8000);
+        const id = this.session.id;
+        void this.hub.openLocalFile(id, path, e.altKey ? 'reveal' : 'open').then((result) => {
+          if (result.ok) return;
+          // A script, a program, an unknown type, a protected path: what it is, and what can be done with it.
+          if (result.error === 'choose') openFileActions(this.hub, id, path, result.file);
+          else this.attachError(t(`localFile.${result.error}`), 8000);
         }).catch(() => this.attachError(t('localFile.failed'), 8000));
       } else if (/^https?:\/\//i.test(href)) this.hub.openExternal(href);
     });

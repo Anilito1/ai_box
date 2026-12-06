@@ -7,6 +7,7 @@ import type { DictationEvent, DictationSettings, DictationSupport, SttPresetId }
 import type { ForumAction, ForumResult } from './forum';
 import type { Lang } from './i18n';
 import type { NewsToast, ProviderNews } from './news';
+import type { GovView, PluginRules } from './pluginGovernance';
 import type { CliRun, UpdateAction } from './cliUpdate';
 import type { KeepReason } from './parallel';
 import type { Notes } from './releaseNotes';
@@ -15,6 +16,7 @@ import type { AgentDrop } from './team';
 import type { TeamFolderPrefs } from './teamFolders';
 import type { TopicGroupPrefs } from './topicGroups';
 import type { Topic } from './topics';
+import type { DecisionAction, DecisionCard, DecisionGrouping } from './decisions';
 import type { UltracodeAccess } from './ultracode';
 import type { UpdateChoice, UpdateMode, UpdateState } from './update';
 
@@ -623,6 +625,8 @@ export interface HubSnapshot {
   accounts: AccountBadge[];
   /** The providers, connected or not, with the models of each. */
   providers: ProviderBadge[];
+  /** The decisions queue: every card that waits for an answer, then the last closed ones (shared/decisions). */
+  decisions: DecisionCard[];
 }
 
 /** What the composer and the post editor show of a provider. */
@@ -849,6 +853,10 @@ export interface HubSettings {
   clientDataRule: boolean;
   /** The master's Remote Control is turned on again whenever its process starts (claude.ai accounts only). */
   masterRemote: boolean;
+  /** Speedrun mode: the master's pane shows the decisions queue instead of its conversation. Stays on across restarts. */
+  speedrun: boolean;
+  /** How the queue groups its cards. */
+  speedrunGroup: DecisionGrouping;
   /** The master starts workers and gives posts folders anywhere without asking the user first; off by default. */
   allowAllFolders: boolean;
   github: {
@@ -865,6 +873,8 @@ export interface HubSettings {
   topicGroups: TopicGroupPrefs;
   /** The sidebar's folders of posts: only how the Team section is arranged. */
   teamFolders: TeamFolderPrefs;
+  /** Who gets each Claude Code plugin, and for whom its skills are permanent (pluginGovernance.ts). */
+  pluginRules: PluginRules;
   /** Background colour of the window ("#rrggbb"), the surfaces derived from it; empty = the system's appearance. */
   background: string;
   dictation: DictationSettings;
@@ -890,7 +900,7 @@ export interface SettingsView {
 }
 
 /** Sections the renderer may replace; the main process validates each field. The team changes one post at a time (saveRole). */
-export type SettingsPatch = Partial<Omit<HubSettings, 'onboarded' | 'github' | 'claudePath' | 'codexPath' | 'team' | 'groups' | 'accounts' | 'anthropicActive' | 'dictation' | 'favoriteModels'>> & {
+export type SettingsPatch = Partial<Omit<HubSettings, 'onboarded' | 'github' | 'claudePath' | 'codexPath' | 'team' | 'groups' | 'accounts' | 'anthropicActive' | 'dictation' | 'favoriteModels' | 'pluginRules'>> & {
   dictation?: Partial<DictationSettings>;
   github?: Partial<Pick<HubSettings['github'], 'clientId' | 'shareWithSessions'>>;
 };
@@ -1000,10 +1010,18 @@ export interface HubApi {
   /** One choice: a provider and a model of it, applied together. */
   setProviderModel(id: string, provider: string, model: string): void;
   decide(id: string, requestId: string, decision: PermissionDecision): void;
+  /** One gesture on cards of the decisions queue; each result says whether its card took it, or why not. */
+  decisionsAct(targets: { id: number; action: DecisionAction }[]): Promise<DecisionActResult[]>;
+  /** The long form of a card and what its links show (a diff's stat); opening it counts as having looked. */
+  decisionDetail(id: number): Promise<DecisionDetail | null>;
   stop(id: string): void;
   resume(id: string): void;
   remove(id: string): void;
-  openLocalFile(id: string, path: string, action: 'open' | 'reveal'): Promise<import('./localFiles').LocalFileResult>;
+  /**
+   * `open` opens a folder or a document; anything else comes back as `choose`, for the user to pick an action.
+   * `digest`: for `run`, the one `choose` gave, so that only the content shown runs.
+   */
+  openLocalFile(id: string, path: string, action: import('./localFiles').LocalFileAction, digest?: string): Promise<import('./localFiles').LocalFileResult>;
   openExternal(url: string): void;
   /** An image or a video a message names, for its session: a media-scheme URL once main allowed the file. */
   resolveMedia(id: string, path: string): Promise<import('./media').MediaResult>;
@@ -1115,6 +1133,10 @@ export interface HubApi {
   pasteSkill(name: string, text: string): Promise<CapResult>;
   githubSkill(url: string, skill: string): Promise<CapResult>;
   setPlugin(id: string, on: boolean): Promise<CapResult>;
+  /** The plugin rules and who they can name: the master, the posts, the one-offs, the open workers. */
+  pluginGovernance(): Promise<GovView>;
+  /** Saves the plugin rules (open sessions apply them at their next message); false when they are not valid. */
+  savePluginRules(rules: PluginRules): Promise<GovView & { ok: boolean }>;
   /** The team changed outside the settings screen (the master's tools). */
   onTeam(cb: (team: TeamRole[]) => void): void;
   /** Ends the first-run setup and starts the master. */
@@ -1165,4 +1187,15 @@ export interface HubApi {
   /** Keeps (checked with the service first) or, with null, forgets the key of a transcription service. */
   dictationKey(preset: SttPresetId, key: string | null): Promise<SettingsView & Result>;
   onDictation(cb: (event: DictationEvent) => void): void;
+}
+
+/** What the queue answers to an action on a card. `failed`: its source could not carry it out, `detail` says why. */
+export type DecisionActResult = { id: number; ok: true } | { id: number; ok: false; error: 'gone' | 'closed' | 'busy' | 'option' | 'look' | 'empty' | 'source' | 'failed'; detail?: string };
+
+/** What a card shows on demand. */
+export interface DecisionDetail {
+  /** The long form its source gave: the command to allow, the edit to make. */
+  text: string;
+  /** What each git link of the card gives, in the order of its links: the stat, or why it could not be read. */
+  links: { ref: string; ok: boolean; text: string }[];
 }

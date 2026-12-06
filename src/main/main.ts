@@ -1,4 +1,4 @@
-import { openLocalFile } from './localFiles';
+import { launchDetached, openLocalFile, type LocalFileShell } from './localFiles';
 import { MediaFiles } from './media';
 import { MEDIA_SCHEME } from '../shared/media';
 import { VideoService } from './video/service';
@@ -30,7 +30,6 @@ import {
 import { ACCOUNTS_MAX, canonAccount, checkAccount, CUSTOM_SLUG, customSlug, isAccountRef, isLocalUrl, isServerUrl, normalizeAccount, OPENAI_URL, OWN_ACCOUNT } from '../shared/accounts';
 import { backgroundTokens } from '../shared/background';
 import { parseFiles } from '../shared/attachments';
-import { APP_ID } from '../shared/brand';
 import { capabilitiesText } from '../shared/capabilities';
 import { recordProvider } from '../shared/costs';
 import { costProviderOf, DEEPSEEK_URL, isCustomAccount, isProviderId, MANAGED_NAMES, pickOpenAIModel, chatModels, providerDef, providerOfAccount, type ProviderId, type ProviderMethod, type ProviderState } from '../shared/providers';
@@ -71,6 +70,7 @@ import { UPDATE_CHOICES, type UpdateChoice } from '../shared/update';
 import { accountDir, accountEnv, checkAnthropicCompatible, checkCustom, checkOpenAI, claudeLogout, isOpenAIKey, prepareClaudeDir, prepareCodexDir, prepareGeminiDir, removeClaudeDir, removeCodexDir, removeGeminiDir, testChat, type ListedStatus } from './accounts';
 import { agentFiles } from './agents';
 import { CapabilityStore } from './capabilities';
+import { forgetInstalled, govView, takeRules } from './pluginGovernance';
 import { Dictation } from './dictation';
 import { baseUrlOf, isSttPreset, STT_PRESET_IDS } from '../shared/dictation';
 import { Bridge, type BridgeAccount } from './bridge';
@@ -105,6 +105,7 @@ import { ReleaseNotes } from './releaseNotes';
 import { buildIfStale } from './selfBuild';
 import { installRunning, Updater } from './updater';
 import { winJobs } from './winJobs';
+import { appUserModelId, markWindow, windowOptions, windowTitle } from './testInstance';
 import { quitNeedsConfirm } from './updateLogic';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -173,7 +174,8 @@ function createWindow(mgr: SessionManager, lang: Lang): void {
     height: 920,
     minWidth: 960,
     minHeight: 600,
-    title: APP_NAME,
+    ...windowOptions(1480, 920),
+    title: windowTitle(),
     icon: join(here, '..', 'assets', process.platform === 'win32' ? 'icon.ico' : process.platform === 'darwin' ? 'icon-macos.png' : 'icon.png'),
     backgroundColor: chrome().color,
     titleBarStyle: 'hidden',
@@ -188,6 +190,7 @@ function createWindow(mgr: SessionManager, lang: Lang): void {
     },
   });
   win.removeMenu();
+  markWindow(win);
   nativeTheme.on('updated', paintWindow);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
@@ -1163,6 +1166,8 @@ class Hub {
     on('session:mode', (id, mode) => isStr(id) && MODES.includes(mode as Mode) && mgr.setMode(id, mode as Mode));
     on('session:remote', (id, on_) => isStr(id) && typeof on_ === 'boolean' && mgr.setRemote(id, on_));
     on('session:account', (id, account) => isStr(id) && (account === '' || isAccountRef(account)) && mgr.setAccount(id, account as string));
+    handle('decisions:act', (targets) => mgr.actOnDecisions(targets));
+    handle('decisions:detail', (id) => mgr.decisionDetail(id));
     on('session:decide', (id, requestId, decision) => {
       const d = decision as PermissionDecision | null;
       if (isStr(id) && isStr(requestId) && d && DECISIONS.includes(d.behavior) && (d.message === undefined || isStr(d.message))) {
@@ -1215,8 +1220,10 @@ class Hub {
       if (!parsed) throw new Error(t('repo.badAction'));
       return c.repo.act(c.path, parsed);
     });
-    handle('session:open-file', (id, path, action) =>
-      openLocalFile(isStr(id) ? mgr.snapshot().sessions.find((s) => s.id === id)?.cwd : undefined, path, action, shell, [videosDir()]),
+    // Looked up at each call: a test replaces shell's methods once the app is up.
+    const fileShell: LocalFileShell = { openPath: (p) => shell.openPath(p), showItemInFolder: (p) => shell.showItemInFolder(p), launch: launchDetached };
+    handle('session:open-file', (id, path, action, digest) =>
+      openLocalFile(isStr(id) ? mgr.snapshot().sessions.find((s) => s.id === id)?.cwd : undefined, path, action, fileShell, [videosDir()], digest),
     );
     // Shown in place: the file a message names, inside its session's folder, another session's, the generated videos or
     // the attachments. The folders come from the sessions' state, never from the renderer.
@@ -1340,7 +1347,19 @@ class Hub {
     handle('caps:skill-delete', (dir, disabled) => this.caps.deleteSkill(dir, disabled));
     handle('caps:skill-paste', (name, text) => this.caps.pasteSkill(name, text));
     handle('caps:skill-github', (url, skill) => this.caps.githubSkill(url, skill));
-    handle('caps:plugin', (id, on) => this.caps.setPlugin(id, on));
+    handle('caps:plugin', (id, on) => {
+      const result = this.caps.setPlugin(id, on);
+      forgetInstalled();
+      return result;
+    });
+    // Open sessions read the rules again at their next message, new ones at their launch.
+    handle('plugins:governance', () => govView(this.cfg, mgr.snapshot().sessions));
+    handle('plugins:rules', (rules) => {
+      const sessions = mgr.snapshot().sessions;
+      const ok = takeRules(this.cfg, rules, sessions);
+      if (ok) this.save();
+      return { ...govView(this.cfg, sessions), ok };
+    });
     handle('claude:check', async () => {
       const { executable, status } = await claudeStatus(this.cfg, mgr.environment());
       this.executable = executable;
@@ -1558,7 +1577,9 @@ async function start(): Promise<void> {
     app.quit();
     return;
   }
-  const built = app.isPackaged ? null : await buildIfStale(app.getAppPath());
+  // The checkout above dist/, not the app path: started from an entry script (scripts/ui-entry.cjs), Electron takes the
+  // script's folder for the app's.
+  const built = app.isPackaged ? null : await buildIfStale(join(here, '..'));
   if (built?.kind === 'rebuilt') {
     app.relaunch();
     app.exit(0);
@@ -1625,7 +1646,7 @@ async function start(): Promise<void> {
 }
 
 // Groups the taskbar button under the app's own identity and icon instead of Electron's.
-if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
+if (process.platform === 'win32') app.setAppUserModelId(appUserModelId());
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();

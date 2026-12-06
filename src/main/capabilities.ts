@@ -104,14 +104,38 @@ function frontmatter(file: string): { name: string; description: string } | null
 }
 
 /** Skill folders of a place: each child holding a SKILL.md. */
-function skillsIn(dir: string): { dir: string; name: string; description: string }[] {
+function skillsIn(dir: string): { dir: string; name: string; description: string; file: string }[] {
   const found = [];
   for (const name of listDir(dir)) {
-    const meta = frontmatter(join(dir, name, 'SKILL.md'));
-    if (meta) found.push({ dir: name, name: meta.name || name, description: meta.description });
+    const file = join(dir, name, 'SKILL.md');
+    const meta = frontmatter(file);
+    if (meta) found.push({ dir: name, name: meta.name || name, description: meta.description, file });
   }
   return found;
 }
+
+/** A SKILL.md without its front matter, as a session is given it; '' when absent, unreadable or over `max` bytes. */
+export function skillBody(file: string, max: number): string {
+  try {
+    const info = lstatSync(file);
+    if (!info.isFile() || info.size > max) return '';
+    return readFileSync(file, 'utf8')
+      .replace(/^﻿/, '')
+      .replace(/\r\n/g, '\n')
+      .replace(/^---\n[\s\S]*?\n---[ \t]*(?:\n|$)/, '')
+      .trim();
+  } catch {
+    return '';
+  }
+}
+
+const sizeOf = (file: string) => {
+  try {
+    return statSync(file).size;
+  } catch {
+    return 0;
+  }
+};
 
 function serversOf(json: Obj | null): [string, Obj][] {
   if (!json) return [];
@@ -163,11 +187,46 @@ function pluginSkills(p: Plugin): ReturnType<typeof skillsIn> {
   const dirs = paths.map((rel) => resolve(p.path, rel)).filter((abs) => under(p.path, abs));
   if (dirs.length === 0) return skillsIn(join(p.path, 'skills'));
   return dirs.flatMap((dir) => {
-    const own = frontmatter(join(dir, 'SKILL.md'));
+    const file = join(dir, 'SKILL.md');
+    const own = frontmatter(file);
     if (!own) return skillsIn(dir);
     const name = dir.split(/[\\/]/).pop() ?? dir;
-    return [{ dir: name, name: own.name || name, description: own.description }];
+    return [{ dir: name, name: own.name || name, description: own.description, file }];
   });
+}
+
+/** The plugin adds text to every session it is in when it starts (a SessionStart hook): an output style, a primer. */
+function startHook(p: Plugin): boolean {
+  const declared = readJson(join(p.path, '.claude-plugin', 'plugin.json'))?.hooks;
+  const files = (Array.isArray(declared) ? declared : [declared]).filter(isStr).map((rel) => resolve(p.path, rel)).filter((abs) => under(p.path, abs));
+  const sets = [...(isObj(declared) ? [declared] : []), ...[...files, join(p.path, 'hooks', 'hooks.json')].map(readJson)];
+  return sets.some((json) => {
+    const hooks = isObj(json?.hooks) ? json.hooks : json;
+    return Array.isArray(hooks?.SessionStart) && hooks.SessionStart.length > 0;
+  });
+}
+
+/** An installed plugin as the plugin rules read it (pluginGovernance.ts): its switch and its skills' files. */
+export interface InstalledPlugin {
+  id: string;
+  enabled: boolean;
+  /** Its skills' names, without "plugin:". */
+  skills: string[];
+  /** SKILL.md by skill name. */
+  files: Record<string, string>;
+}
+
+export function governedPlugins(): InstalledPlugin[] {
+  return plugins().map((p) => {
+    const own = pluginSkills(p);
+    return { id: p.id, enabled: p.enabled, skills: own.map((s) => s.name), files: Object.fromEntries(own.map((s) => [s.name, s.file])) };
+  });
+}
+
+/** The output style the user set for every session (settings.json), '' when none or the default one. */
+function outputStyle(): string {
+  const style = readJson(SETTINGS)?.outputStyle;
+  return isStr(style) && style.toLowerCase() !== 'default' ? style.slice(0, 80) : '';
 }
 
 function pluginServers(p: Plugin): [string, Obj][] {
@@ -346,9 +405,9 @@ export class CapabilityStore {
       }
       const own = pluginSkills(p);
       for (const s of own) {
-        skills.push({ name: `${p.name}:${s.name}`, dir: s.dir, description: s.description, source: 'plugin', project: '', plugin: p.id, reach: p.enabled ? 'everywhere' : 'nowhere' });
+        skills.push({ name: `${p.name}:${s.name}`, dir: s.dir, description: s.description, source: 'plugin', project: '', plugin: p.id, reach: p.enabled ? 'everywhere' : 'nowhere', bytes: sizeOf(s.file) });
       }
-      pluginRows.push({ id: p.id, name: p.name, enabled: p.enabled, skills: own.length, mcp: servers.length });
+      pluginRows.push({ id: p.id, name: p.name, enabled: p.enabled, skills: own.length, mcp: servers.length, startHook: startHook(p) });
     }
     for (const row of this.listed) {
       if (known.has(row.name)) continue;
@@ -364,7 +423,7 @@ export class CapabilityStore {
     add('disabled', DIRS.skillsOff);
     for (const repo of repos) add('project', join(repo, '.claude', 'skills'), repo);
 
-    return { mcp, skills, plugins: pluginRows, repos: [...cfg.mainRepos], checkedAt: this.checkedAt, checkError: this.checkError };
+    return { mcp, skills, plugins: pluginRows, outputStyle: outputStyle(), repos: [...cfg.mainRepos], checkedAt: this.checkedAt, checkError: this.checkError };
   }
 
   /**

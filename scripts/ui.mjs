@@ -99,9 +99,18 @@ const child = app.process();
 let exitCode = 0;
 const cleanup = async () => {
   await Promise.race([app.close().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
-  child.kill('SIGKILL');
+  // A busy master makes the quit ask first, in a box nobody sees off screen. Windows: the whole tree (the app's helper
+  // processes and the sessions' programs), or the window stays open off screen and keeps the data folder in use.
+  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+  else child.kill('SIGKILL');
   if (opts.keep || opts.data) say(`data kept: ${dataDir}`);
-  else rmSync(dataDir, { recursive: true, force: true });
+  else {
+    try {
+      rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    } catch (e) {
+      say(`warn: data left in ${dataDir} (${e.code ?? e.message})`);
+    }
+  }
 };
 
 try {

@@ -39,6 +39,8 @@ export interface SkillEntry {
   project: string;
   plugin: string;
   reach: Reach;
+  /** Size of a plugin's SKILL.md: what making it permanent adds to a session's instructions. */
+  bytes?: number;
 }
 
 export interface PluginEntry {
@@ -47,12 +49,16 @@ export interface PluginEntry {
   enabled: boolean;
   skills: number;
   mcp: number;
+  /** It adds text to every session it is in when it starts (a SessionStart hook): an output style, a primer. */
+  startHook: boolean;
 }
 
 export interface Capabilities {
   mcp: McpEntry[];
   skills: SkillEntry[];
   plugins: PluginEntry[];
+  /** The output style settings.json sets for every session; '' when none. */
+  outputStyle?: string;
   /** Repos a project server can be added to. */
   repos: string[];
   /** When Claude Code last checked the servers' state; 0 = never. */
