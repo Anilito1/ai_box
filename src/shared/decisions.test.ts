@@ -6,9 +6,11 @@ import {
   groupCards,
   isGitRef,
   keyIntent,
+  micFate,
   needsLook,
   optionsOf,
   parseAsk,
+  replyKey,
   riskOf,
   sortCards,
   type DecisionCard,
@@ -164,6 +166,65 @@ test('O says yes even when the master recommends no', () => {
   assert.deepEqual(keyIntent(c, 'o'), { do: 'choose', option: 'yes' });
   assert.deepEqual(keyIntent(c, 'n'), { do: 'choose', option: 'no' });
   assert.deepEqual(batchTargets([c], 'yes'), [{ card: c, option: 'yes' }]);
+});
+
+test('V answers by voice, on any card still to decide, options or not', () => {
+  assert.deepEqual(keyIntent(card(), 'v'), { do: 'voice' });
+  assert.deepEqual(keyIntent(card(), 'V'), { do: 'voice' });
+  assert.deepEqual(keyIntent(card({ options: optionsOf(['Attendre', 'Relancer', 'Abandonner'], '', ''), recommended: 'o2' }), 'v'), { do: 'voice' });
+  assert.deepEqual(keyIntent(card({ status: 'deferred' }), 'v'), { do: 'voice' });
+  // An answer in words is never locked: only approving a high-risk card waits for its detail.
+  assert.deepEqual(keyIntent(card({ risk: 'high' }), 'v'), { do: 'voice' });
+  assert.equal(keyIntent(card({ status: 'decided' }), 'v'), null);
+  assert.equal(keyIntent(card({ status: 'expired' }), 'v'), null);
+});
+
+test('V takes no key from the queue', () => {
+  const c = card({ kind: 'permission', options: [...optionsOf([], 'Autoriser', 'Refuser'), { id: 'always', label: 'Toujours' }] });
+  for (const k of ['o', 'n', 'a', '1', '2', '3', 'l', 'r', 'd']) {
+    const intent = keyIntent(c, k);
+    assert.ok(intent && intent.do !== 'voice', k);
+  }
+  // The queue's own keys (move, group, look at the master) are not the card's.
+  for (const k of ['j', 'k', 'g', 'm', 'arrowdown', ' ']) assert.equal(keyIntent(c, k), null, k);
+});
+
+const press = (key: string, over: Partial<Parameters<typeof replyKey>[0]> = {}) => ({ key, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false, isComposing: false, ...over });
+
+test('in the reply field: Enter sends, Shift+Enter breaks the line, Escape closes, letters are typed', () => {
+  assert.equal(replyKey(press('Enter'), false), 'send');
+  assert.equal(replyKey(press('Enter', { shiftKey: true }), false), null);
+  assert.equal(replyKey(press('Escape'), false), 'close');
+  assert.equal(replyKey(press('v'), false), null);
+  assert.equal(replyKey(press('o'), false), null);
+  // A held Enter repeats: one answer leaves, not one per repeat.
+  assert.equal(replyKey(press('Enter', { repeat: true }), false), 'swallow');
+  // A word being composed (accents, IME) keeps its Enter.
+  assert.equal(replyKey(press('Enter', { isComposing: true }), false), null);
+});
+
+test('while a dictation writes in the reply, Enter and V end the speech and send nothing', () => {
+  assert.equal(replyKey(press('Enter'), true), 'end-speech');
+  assert.equal(replyKey(press('v'), true), 'end-speech');
+  assert.equal(replyKey(press('V'), true), 'end-speech');
+  // V held to talk repeats into the field: it is not a second press.
+  assert.equal(replyKey(press('v', { repeat: true }), true), 'swallow');
+  assert.equal(replyKey(press('Enter', { repeat: true }), true), 'swallow');
+  assert.equal(replyKey(press('v', { ctrlKey: true }), true), null);
+  assert.equal(replyKey(press('V', { shiftKey: true }), true), null);
+  assert.equal(replyKey(press('Escape'), true), 'close');
+});
+
+test('the microphone follows the card being answered', () => {
+  assert.equal(micFate({ replying: 3, selected: 3, covering: true }), 'keep');
+  // Another card is current: the speech ends, its words stay in the reply.
+  assert.equal(micFate({ replying: 3, selected: 4, covering: true }), 'stop');
+  assert.equal(micFate({ replying: 3, selected: null, covering: true }), 'stop');
+  // The queue left the pane: mode off, or the master's conversation looked at (M).
+  assert.equal(micFate({ replying: 3, selected: 3, covering: false }), 'stop');
+  // The reply closed (Escape, sent, card gone): the dictation goes with it.
+  assert.equal(micFate({ replying: null, selected: 3, covering: true }), 'drop');
+  assert.equal(micFate({ replying: null, selected: null, covering: false }), 'drop');
 });
 
 test('a high-risk card is not approved before its detail was opened', () => {

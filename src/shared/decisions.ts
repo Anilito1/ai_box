@@ -251,16 +251,20 @@ export const noOption = (c: DecisionCard): DecisionOption | undefined => c.optio
 export const needsLook = (c: Pick<DecisionCard, 'risk' | 'viewed' | 'options'>, option: string): boolean =>
   c.risk === 'high' && !c.viewed && c.options.find((o) => o.id === option)?.role !== 'no';
 
-/** What a key asks of a card. `locked`: the option needs the detail opened first. */
+/** What a key asks of a card. `locked`: the option needs the detail opened first. `voice`: a reply, the microphone on. */
 export type KeyIntent =
   | { do: 'choose'; option: string }
   | { do: 'locked'; option: string }
   | { do: 'later' }
   | { do: 'reopen' }
   | { do: 'reply' }
+  | { do: 'voice' }
   | { do: 'detail' };
 
-/** One key, one card: O yes, N no, 1-4 an option, A always, L later (or back), R reply, D detail. Null: not for this card. */
+/**
+ * One key, one card: O yes, N no, 1-4 an option, A always, L later (or back), R reply, V reply by voice, D detail.
+ * Null: not for this card.
+ */
 export function keyIntent(card: DecisionCard, key: string): KeyIntent | null {
   if (!isActive(card)) return key.toLowerCase() === 'd' ? { do: 'detail' } : null;
   const pick = (o: DecisionOption | undefined): KeyIntent | null => (o ? { do: needsLook(card, o.id) ? 'locked' : 'choose', option: o.id } : null);
@@ -271,8 +275,36 @@ export function keyIntent(card: DecisionCard, key: string): KeyIntent | null {
   if (/^[1-4]$/.test(k)) return pick(card.options[Number(k) - 1]);
   if (k === 'l') return { do: card.status === 'deferred' ? 'reopen' : 'later' };
   if (k === 'r') return { do: 'reply' };
+  if (k === 'v') return { do: 'voice' };
   if (k === 'd') return { do: 'detail' };
   return null;
+}
+
+/** What a key does in a card's reply field; null: it is the field's (typing). `swallow`: eaten, nothing happens. */
+export type ReplyKey = 'send' | 'end-speech' | 'close' | 'swallow';
+
+/**
+ * A key in a card's reply field: Enter sends, Escape closes. While a dictation writes there, Enter and V end the speech
+ * and send nothing: the words settle in the field, to be read (and changed) before they leave. A held Enter repeats,
+ * and must not send what a dictation has just settled.
+ */
+export function replyKey(e: { key: string; shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean; repeat: boolean; isComposing: boolean }, dictating: boolean): ReplyKey | null {
+  if (e.isComposing) return null;
+  if (e.key === 'Escape') return 'close';
+  if (e.key === 'Enter' && !e.shiftKey) return e.repeat ? 'swallow' : dictating ? 'end-speech' : 'send';
+  const plain = !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
+  if (dictating && plain && e.key.toLowerCase() === 'v') return e.repeat ? 'swallow' : 'end-speech';
+  return null;
+}
+
+/**
+ * What becomes of a dictation into the reply of a card as the queue moves: it goes on while that card is the current
+ * one of a queue in view; it ends, its words kept in the field, when another card becomes current or the queue leaves
+ * the pane (off, or the master's conversation looked at); it goes with a reply that closed.
+ */
+export function micFate(v: { replying: number | null; selected: number | null; covering: boolean }): 'keep' | 'stop' | 'drop' {
+  if (v.replying === null) return 'drop';
+  return v.covering && v.selected === v.replying ? 'keep' : 'stop';
 }
 
 /** The cards of a group a batch "yes" (or "no") settles: the open ones that have the option, high-risk ones left out. */

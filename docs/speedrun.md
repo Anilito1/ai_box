@@ -31,7 +31,7 @@ côté (c'est ainsi qu'on lit son rapport).
 │ ┃  · 14 fichiers, tests verts, une migration incluse                                     │
 │ ┃  · Le worker front attend ce merge pour continuer                                      │
 │ ┃ Reco du maître : Oui — tests verts, revue faite par hub-qa                             │
-│ ┃ [O Oui] [N Non] [L Plus tard] [R Répondre]        D diff --stat · rapport de hub-back  │
+│ ┃ [O Oui] [N Non] [L Plus tard] [R Répondre] [V Dicter]    D diff · rapport de hub-back  │
 │ ┃ ▲ Ouvre le détail (D) avant de valider                                                 │
 │                                                                                          │
 │   #13  QUESTION     risque faible                         Paiements · hub-front · 2 min  │
@@ -126,7 +126,7 @@ d'où elle vient, et `ref` nomme l'objet d'origine dans cette source. Les action
 | Action | Touche | Sens générique |
 | --- | --- | --- |
 | `choose` | O, N, 1 à 4, A | choisir une option (O : celle de rôle `yes`, sinon la recommandée ; N : celle de rôle `no`) |
-| `reply` | R | répondre par un texte libre |
+| `reply` | R, V | répondre par un texte libre, tapé (R) ou dicté au micro (V) |
 | `later` | L | reporter (la carte reste dans la file, en bas) ; L de nouveau la rouvre |
 
 La file ne sait rien du métier : elle vérifie l'état de la carte, l'option, le verrou « risque élevé », puis passe
@@ -177,6 +177,7 @@ Actif quand le mode est allumé, hors champ de saisie, fenêtre de réglages ou 
 | A | toujours autoriser (permission qui le permet) |
 | L | plus tard ; sur une carte reportée : la rouvrir |
 | R | répondre : un champ s'ouvre dans la carte, Entrée envoie, Échap annule |
+| V | répondre à la voix : le champ s'ouvre micro allumé (voir plus bas) ; maintenue, V est un talkie-walkie |
 | D | détail : contexte complet, commande ou modification demandée, `git diff --stat` ou commit des liens |
 | G | regroupement : aucun → repo → type |
 | ⇧O, ⇧N | tout le groupe de la carte courante, regroupement actif (les cartes à risque élevé restent) |
@@ -186,6 +187,35 @@ Actif quand le mode est allumé, hors champ de saisie, fenêtre de réglages ou 
 Les lettres sont lues par caractère (`e.key`), pas par position : AZERTY et QWERTY donnent les mêmes touches. Les
 chiffres sont lus par position (rangée du haut ou pavé), comme les autres raccourcis à chiffres de l'app. Une touche
 tenue enfoncée ne tranche qu'une carte ; O ne dit jamais non, même quand le maître recommande le refus.
+
+### Répondre à la voix
+
+La dictée est celle du composer : même moteur (`src/renderer/dictation.ts`), mêmes réglages (Réglages › Fournisseurs ›
+« Dicter avec le micro », langue, moteur, touche) et mêmes permissions du micro. Il n'y en a pas une seconde : le champ
+de réponse est inscrit auprès d'elle comme le composer, avec son calque de mots en cours de reconnaissance.
+
+- **Bouton.** Dans la zone de réponse, à gauche : le micro du composer, avec ses mots (« Dicter », puis « Écoute… » ou
+  « Transcription… ») et sa touche V. En écoute, il bat en rouge comme celui du composer, et le cadre du champ passe au
+  rouge. Réponse pas encore ouverte, la rangée de boutons de la carte a aussi « Dicter V », avec le micro (masqué quand
+  la dictée est coupée).
+- **V, depuis la file.** Ouvre la réponse de la carte courante et lance le micro. Appui bref : le micro écoute jusqu'au
+  prochain V (ou Entrée, ou le bouton). V maintenu au moins 350 ms : on parle tant qu'il est enfoncé, le relâcher
+  termine. C'est la règle de la touche de dictée du composer (appui bref ou maintien), qui marche aussi dans ce champ.
+  V était libre : il ne heurte ni O N L R A D, ni 1 à 4, ni J K G M, ni les flèches, ni ⇧O ⇧N.
+- **Le texte.** Les mots arrivent dans le champ, au curseur, et restent modifiables. Entrée pendant l'écoute termine la
+  parole et n'envoie rien : on relit, puis Entrée envoie. Échap ferme la réponse et coupe le micro d'un coup.
+- **Le micro suit la carte.** Il s'arrête quand une autre carte devient courante (clic, flèches) ou quand la file quitte
+  le panneau (mode éteint, conversation du maître avec M) : les mots déjà dits atterrissent dans le champ, qui les garde,
+  sans reprendre le clavier à la file. Une réponse qui se ferme (Échap, envoyée, carte disparue) emporte la dictée.
+- **Cartes à options.** La réponse libre s'ajoute aux options, elle ne les remplace pas : dans la zone de réponse, « Avec
+  le texte : » suivi des options de la carte envoie l'option choisie avec le texte comme précision (`choose` avec
+  `reply`, que la file transmet déjà : une permission autorisée ou refusée avec un message, par exemple). Le verrou du
+  risque élevé vaut aussi là. « Envoyer » (Entrée) reste la réponse libre seule.
+- **Dictée coupée ou indisponible.** V ouvre quand même la réponse et la carte dit où l'allumer ; une dictée déjà en
+  cours ailleurs (composer d'un worker) le dit aussi.
+
+Le choix des touches et le sort du micro sont des fonctions pures de `src/shared/decisions.ts` (`keyIntent`, `replyKey`,
+`micFate`) ; la fin d'un maintien, de `src/shared/dictation.ts` (`releasesHold`).
 
 ## Persistance de l'interrupteur
 
@@ -247,7 +277,8 @@ dans la conversation et allume le compteur du bouton.
 
 ## Vérification
 
-`src/shared/decisions.test.ts` (schéma, risque, dédoublonnage, tri, regroupement, touches), `src/main/decisions.test.ts`
+`src/shared/decisions.test.ts` (schéma, risque, dédoublonnage, tri, regroupement, touches, dont V, les touches du champ de
+réponse et le sort du micro), `src/shared/dictation.test.ts` (fin d'un maintien, V compris), `src/main/decisions.test.ts`
 (base, migration additive, reprise, file en mémoire, gestionnaires), `src/main/decisionDesk.test.ts` (outil du maître,
 permissions, sujets en attente, messages, mémoire, détail), `src/main/prompts.test.ts` (section du prompt). La vue
 (`src/renderer/speedrun.ts`) n'a pas de test automatique : elle se vérifie dans l'instance isolée.

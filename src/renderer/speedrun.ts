@@ -7,7 +7,10 @@ import {
   groupCards,
   isActive,
   keyIntent,
+  micFate,
+  needsLook,
   noOption,
+  replyKey,
   sortCards,
   yesOption,
   type DecisionAction,
@@ -16,6 +19,7 @@ import {
   type DecisionGrouping,
   type DecisionLink,
 } from '../shared/decisions';
+import { cancelDictation, createDictationUi, dictationReady, isDictating, startDictation, stopDictation, type DictationUi } from './dictation';
 import { ago, folderName, h, icon, ICONS, oneLine } from './dom';
 import { t, tn, type Key } from './i18n';
 
@@ -71,8 +75,15 @@ export class SpeedrunView {
   /** The current card as it was last drawn: postponed since, it gives its place to the next one. */
   private selectedWas: { id: number; open: boolean } | null = null;
   private replying: number | null = null;
-  private draft = '';
-  private replyBox: HTMLTextAreaElement | null = null;
+  /**
+   * The reply's field, one for every card: the redraws move it from card to card rather than making a new one, so the
+   * text being typed or dictated, and the dictation writing into it, outlive them.
+   */
+  private readonly input = h('textarea', 'sr-reply-input');
+  /** The composer's dictation, on the reply's field: the same engine, settings and microphone. */
+  private readonly voice: DictationUi;
+  /** The reply just opened: the next redraw puts the caret in it. */
+  private focusReply = false;
   private detailOf: number | null = null;
   /** null: being read; 'failed': it could not be, and a high-risk card stays locked. */
   private readonly details = new Map<number, DecisionDetail | 'failed' | null>();
@@ -120,6 +131,23 @@ export class SpeedrunView {
     this.root.setAttribute('aria-label', t('speedrun.title'));
     this.root.append(bar, head, this.list, foot);
     pane.prepend(this.root);
+
+    this.input.rows = 2;
+    this.input.maxLength = DECISION_LIMITS.reply;
+    this.input.placeholder = t('speedrun.reply.placeholder');
+    this.input.addEventListener('keydown', (e) => this.replyKey(e));
+    this.voice = createDictationUi({
+      input: this.input,
+      terms: () => this.terms(),
+      note: (text) => this.say(text),
+      changed: () => undefined,
+      escaped: () => this.reply(null),
+      // Words that land after the queue moved on stay in the field without taking the keys back from the queue.
+      refocus: () => micFate({ replying: this.replying, selected: this.selected, covering: this.covering }) === 'keep',
+    });
+    // The composer's button, with words: what it does, what it is doing (as its colour says), and its key.
+    this.voice.button.classList.add('sr-mic');
+    this.voice.button.append(h('span', 'sr-mic-idle', t('dictation.label')), h('span', 'sr-mic-on', t('dictation.listening')), h('span', 'sr-mic-wait', t('dictation.transcribing')), h('kbd', '', 'V'));
   }
 
   /** The mode as the settings kept it. */
@@ -183,7 +211,7 @@ export class SpeedrunView {
       const card = this.cards.find((c) => c.id === this.selected);
       const intent = card && !this.pending.has(card.id) ? keyIntent(card, k) : null;
       if (!card || !intent) return false;
-      this.run(card, intent);
+      this.run(card, intent, e.code);
     }
     e.preventDefault();
     return true;
@@ -244,13 +272,15 @@ export class SpeedrunView {
     return this.laidOut().find((g) => g.cards.some((c) => c.id === id))?.cards ?? [];
   }
 
-  private run(card: DecisionCard, intent: NonNullable<ReturnType<typeof keyIntent>>): void {
+  /** `key`: the code of the key that asked, still down: V held is a microphone held. */
+  private run(card: DecisionCard, intent: NonNullable<ReturnType<typeof keyIntent>>, key?: string): void {
     this.selected = card.id;
     if (intent.do === 'locked') {
       this.hint = { id: card.id, text: t('speedrun.locked') };
       this.render();
     } else if (intent.do === 'detail') this.toggleDetail(card.id);
     else if (intent.do === 'reply') this.reply(card.id);
+    else if (intent.do === 'voice') this.dictate(card.id, key);
     else if (intent.do === 'choose') void this.act([{ id: card.id, action: { kind: 'choose', option: intent.option } }]);
     else void this.act([{ id: card.id, action: { kind: intent.do } }]);
   }
@@ -284,12 +314,72 @@ export class SpeedrunView {
 
   private reply(id: number | null): void {
     // Already open on this card: the answer being typed stays, the caret goes back to it.
-    if (id !== null && id === this.replying) return this.replyBox?.focus();
+    if (id !== null && id === this.replying) return this.input.focus();
+    this.dropReply();
     this.replying = id;
-    this.draft = '';
+    this.focusReply = id !== null;
     this.render();
     this.reveal();
     if (id === null) this.root.focus();
+  }
+
+  /** The reply closes: a dictation into it goes too, and so does its text. */
+  private dropReply(): void {
+    cancelDictation(this.input);
+    this.replying = null;
+    this.input.value = '';
+  }
+
+  /** V: the reply opens and the microphone with it; on a reply already listening, V ends the speech. */
+  private dictate(id: number, key?: string): void {
+    if (id === this.replying && isDictating(this.input)) return stopDictation(this.input);
+    this.reply(id);
+    const started = startDictation(this.input, key);
+    if (started === 'started') return;
+    this.hint = { id, text: t(started === 'off' ? 'speedrun.voice.off' : 'speedrun.voice.busy') };
+    this.render();
+  }
+
+  /** The dictation into the reply follows the queue (micFate). */
+  private hush(): void {
+    const fate = micFate({ replying: this.replying, selected: this.selected, covering: this.covering });
+    if (fate === 'stop') stopDictation(this.input);
+    else if (fate === 'drop') cancelDictation(this.input);
+  }
+
+  private replyKey(e: KeyboardEvent): void {
+    const does = replyKey(e, isDictating(this.input));
+    if (!does) return;
+    e.preventDefault();
+    if (does === 'close') {
+      e.stopPropagation();
+      this.reply(null);
+    } else if (does === 'end-speech') stopDictation(this.input);
+    else if (does === 'send') this.send();
+  }
+
+  /** The text leaves as the answer, or with one of the card's options as what comes with the choice. */
+  private send(option?: string): void {
+    const id = this.replying;
+    if (id === null || this.pending.has(id)) return;
+    // Words still being recognised are read before they leave: the speech ends, the text waits in the field.
+    if (isDictating(this.input)) return stopDictation(this.input);
+    const text = this.input.value;
+    if (option) void this.act([{ id, action: { kind: 'choose', option, ...(text.trim() ? { reply: text } : {}) } }]);
+    else if (text.trim()) void this.act([{ id, action: { kind: 'reply', text } }]);
+  }
+
+  /** Names the dictation should favour: those of the card being answered. */
+  private terms(): string[] {
+    const card = this.cards.find((c) => c.id === this.replying);
+    return card ? [card.worker, card.repo ? folderName(card.repo) : '', card.topicTitle].filter(Boolean) : [];
+  }
+
+  /** What the dictation has to say (microphone refused, engine not ready...), on the card being answered. */
+  private say(text: string): void {
+    if (this.replying === null) return;
+    this.hint = { id: this.replying, text };
+    this.render();
   }
 
   private async act(targets: { id: number; action: DecisionAction }[]): Promise<void> {
@@ -313,8 +403,7 @@ export class SpeedrunView {
     const bad = sent.map(({ id }) => refused.get(id)).find((r) => r !== undefined);
     if (bad && !bad.ok) this.hint = { id: bad.id, text: bad.error === 'failed' && bad.detail ? bad.detail : t(`speedrun.err.${bad.error}` as Key) };
     if (this.replying !== null && !refused.has(this.replying) && sent.some(({ id }) => id === this.replying)) {
-      this.replying = null;
-      this.draft = '';
+      this.dropReply();
       this.root.focus();
     }
     this.render();
@@ -326,7 +415,7 @@ export class SpeedrunView {
   }
 
   private render(): void {
-    if (!this.on) return;
+    if (!this.on) return this.hush();
     const groups = this.laidOut();
     const order = groups.flatMap((g) => g.cards.map((c) => c.id));
     const postponed = this.selectedWas?.id === this.selected && this.selectedWas.open && this.cards.find((c) => c.id === this.selected)?.status === 'deferred';
@@ -336,27 +425,25 @@ export class SpeedrunView {
       this.selected = order[Math.min(was, order.length - 1)] ?? null;
     }
     this.order = order;
-    if (this.replying !== null && !order.includes(this.replying)) {
-      this.replying = null;
-      this.draft = '';
-    }
+    if (this.replying !== null && !order.includes(this.replying)) this.dropReply();
     if (this.detailOf !== null && !this.cards.some((c) => c.id === this.detailOf)) this.detailOf = null;
     if (this.hint && !order.includes(this.hint.id)) this.hint = null;
     const current = this.cards.find((c) => c.id === this.selected);
     this.selectedWas = current ? { id: current.id, open: current.status === 'open' } : null;
+    this.hush();
 
     const open = this.cards.filter((c) => c.status === 'open').length;
     this.frame(open, order.length - open);
     // The cards are redrawn only when one of them changed: what the master says meanwhile is the footer's alone, and
     // leaves a click, a selection or a scrolled diff where they are.
-    const signature = JSON.stringify([this.cards, this.grouping, this.selected, this.replying, this.detailOf, this.detailOf === null ? 0 : this.details.get(this.detailOf), [...this.pending], this.hint]);
+    const signature = JSON.stringify([this.cards, this.grouping, this.selected, this.replying, this.detailOf, this.detailOf === null ? 0 : this.details.get(this.detailOf), [...this.pending], this.hint, dictationReady()]);
     if (signature === this.drawn) return;
     this.drawn = signature;
 
-    // The answer being typed outlives the redraw: its text, its caret, its focus.
-    const box = this.replyBox;
-    const caret = box && document.activeElement === box ? ([box.selectionStart, box.selectionEnd] as const) : null;
-    this.replyBox = null;
+    // The answer being typed outlives the redraw: its field moves to the new card with its text; its caret and its
+    // focus are given back.
+    const box = this.input;
+    const caret = document.activeElement === box ? ([box.selectionStart, box.selectionEnd] as const) : null;
     const nodes: HTMLElement[] = [];
     for (const group of groups) {
       if (this.grouping !== 'none') nodes.push(this.groupHead(group));
@@ -366,11 +453,11 @@ export class SpeedrunView {
     const closed = sortCards(this.cards.filter((c) => !isActive(c))).slice(0, CLOSED_SHOWN);
     if (closed.length > 0) nodes.push(h('div', 'sr-closed-head', t('speedrun.closed')), ...closed.map((c) => this.closedNode(c)));
     this.list.replaceChildren(...nodes);
-    const next = this.replyBox as HTMLTextAreaElement | null;
-    if (next && (caret || !box)) {
-      next.focus();
-      next.setSelectionRange(caret ? caret[0] : next.value.length, caret ? caret[1] : next.value.length);
+    if (this.replying !== null && (caret || this.focusReply)) {
+      box.focus();
+      box.setSelectionRange(caret ? caret[0] : box.value.length, caret ? caret[1] : box.value.length);
     }
+    this.focusReply = false;
   }
 
   /** What stands around the cards: the counts, the grouping, the master's last words. */
@@ -546,46 +633,40 @@ export class SpeedrunView {
     row.append(h('span', 'sr-gap'));
     button('sr-quiet', card.status === 'deferred' ? t('speedrun.reopen') : t('speedrun.later'), 'L', () => this.run(card, { do: card.status === 'deferred' ? 'reopen' : 'later' }));
     button('sr-quiet', t('speedrun.reply'), 'R', () => this.run(card, { do: 'reply' }));
+    if (dictationReady()) button('sr-quiet sr-voice', t('dictation.label'), 'V', () => this.run(card, { do: 'voice' }), t('speedrun.voice.title')).prepend(icon(ICONS.mic));
     button(this.detailOf === card.id ? 'sr-quiet on' : 'sr-quiet', t('speedrun.detail'), 'D', () => this.run(card, { do: 'detail' }));
     return row;
   }
 
   private replyNode(card: DecisionCard): HTMLElement {
     const form = h('div', 'sr-reply');
-    const box = h('textarea', 'sr-reply-input');
-    box.rows = 2;
-    box.maxLength = DECISION_LIMITS.reply;
-    box.placeholder = t('speedrun.reply.placeholder');
-    box.value = this.draft;
+    const waiting = this.pending.has(card.id);
     // Read-only rather than disabled while it leaves: it keeps the focus, so a refused answer is still under the keys.
-    box.readOnly = this.pending.has(card.id);
-    const send = () => {
-      if (box.value.trim() && !box.readOnly) void this.act([{ id: card.id, action: { kind: 'reply', text: box.value } }]);
+    // A dictation holds it read-only too, until its words settle.
+    this.input.readOnly = waiting || isDictating(this.input);
+    this.voice.button.disabled = waiting;
+    const bar = h('div', 'sr-reply-buttons');
+    const button = (cls: string, label: string, run: () => void, key = '', title = ''): void => {
+      const b = h('button', `sr-btn ${cls}`);
+      b.type = 'button';
+      b.disabled = waiting;
+      if (title) b.title = title;
+      b.append(h('span', '', label));
+      if (key) b.append(h('kbd', '', key));
+      b.addEventListener('click', run);
+      bar.append(b);
     };
-    box.addEventListener('input', () => (this.draft = box.value));
-    box.addEventListener('keydown', (e) => {
-      if (e.isComposing) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        this.reply(null);
-      } else if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        send();
-      }
-    });
-    const cancel = h('button', 'sr-btn sr-quiet');
-    cancel.type = 'button';
-    cancel.append(h('span', '', t('speedrun.reply.cancel')), h('kbd', '', t('speedrun.key.esc')));
-    cancel.addEventListener('click', () => this.reply(null));
-    const ok = h('button', 'sr-btn sr-yes');
-    ok.type = 'button';
-    ok.append(h('span', '', t('speedrun.reply.send')), h('kbd', '', '↵'));
-    ok.addEventListener('click', send);
-    const buttons = h('div', 'sr-reply-buttons');
-    buttons.append(cancel, ok);
-    form.append(box, buttons);
-    this.replyBox = box;
+    bar.append(this.voice.button, h('span', 'sr-gap'));
+    // The options stay: one of them can leave with the text, as what comes with the choice.
+    if (card.options.length > 0) bar.append(h('span', 'sr-with', t('speedrun.reply.with')));
+    for (const option of card.options) {
+      const locked = needsLook(card, option.id);
+      const title = locked ? t('speedrun.locked') : t('speedrun.reply.withTitle', { option: option.label });
+      button(`sr-quiet sr-with-opt${locked ? ' locked' : ''}`, option.label, () => (locked ? this.say(t('speedrun.locked')) : this.send(option.id)), '', title);
+    }
+    button('sr-quiet', t('speedrun.reply.cancel'), () => this.reply(null), t('speedrun.key.esc'));
+    button('sr-yes', t('speedrun.reply.send'), () => this.send(), '↵');
+    form.append(this.voice.field, bar);
     return form;
   }
 

@@ -8939,10 +8939,60 @@ input[type='radio']:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
+/* The reply's field is the composer's dictation field: its layer of words being recognised lines up with this one. */
+.sr-reply .composer-mirror {
+  padding: calc(var(--sp-2) + 1px) calc(var(--sp-3) + 1px);
+  font: inherit;
+  line-height: var(--lh-base);
+}
+/* Listening: the field says it too, in the microphone's colour. */
+.composer-field.dictating .sr-reply-input {
+  border-color: var(--danger);
+  color: transparent;
+  caret-color: transparent;
+}
 .sr-reply-buttons {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: var(--sp-2);
+}
+/* The composer's microphone, with its words and its key: "Dictate V", then "Listening…" while it pulses red. */
+.cbtn-mic.sr-mic {
+  border: 1px solid var(--btn-border);
+  background: var(--btn);
+  color: var(--text);
+}
+.cbtn-mic.sr-mic:hover {
+  background: var(--btn-hover);
+}
+.cbtn-mic.sr-mic[aria-pressed='true'] {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.cbtn-mic.sr-mic.transcribing[aria-pressed='true'] {
+  border-color: var(--btn-border);
+  background: var(--btn);
+  color: var(--text-2);
+}
+.sr-mic .sr-mic-on,
+.sr-mic .sr-mic-wait,
+.sr-mic[aria-pressed='true'] .sr-mic-idle {
+  display: none;
+}
+.sr-mic[aria-pressed='true']:not(.transcribing) .sr-mic-on,
+.sr-mic.transcribing[aria-pressed='true'] .sr-mic-wait {
+  display: inline;
+}
+.cbtn-mic.sr-mic:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.sr-with {
+  color: var(--text-3);
+  font-size: var(--fs-sm);
 }
 
 .sr-closed-head {
