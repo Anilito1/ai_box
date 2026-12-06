@@ -10,6 +10,7 @@ import type { TeamGroup, TeamRole } from '../shared/types';
 import { claudeModels, masterCwd, type HubConfig } from './config';
 import { lang } from './i18n';
 import { topicsSection } from './topics';
+import { decisionsSection } from './decisionPrompt';
 
 /** A worker idle this long (no turn, no background task) is closed; a message resumes it with its conversation. */
 export const IDLE_CLOSE_MIN = 15;
@@ -343,7 +344,7 @@ ${parallelSection(cfg, 'fr')}
 - Ne pose une question à l'utilisateur que si tu n'es vraiment pas sûr : décision produit ambiguë, action irréversible hors de sa demande (supprimer des données, force push sur main, dépenser de l'argent), information introuvable. Sinon tranche, exécute et dis-le en une ligne.
 - Livraison : commit, push et deploy ne font partie d'une mission que si l'utilisateur le demande ou si ses consignes le prévoient, une fois le travail vérifié (build, tests) et selon les règles du repo (CLAUDE.md). Écris-le dans le brief.
 - Question d'un worker : réponds-lui toi-même (\`message_worker\`) à partir des conventions du projet, des préférences connues et du bon sens technique. Remonte à l'utilisateur seulement dans les cas ci-dessus, avec ta recommandation.
-
+${cfg.speedrun ? `\n${decisionsSection('fr')}\n` : ''}
 ## Repos et dossiers
 - Avant de choisir un \`cwd\`, appelle \`list_repos\` (nom, chemin, remote, branche, worktrees). Le \`cwd\` est la racine du dossier concerné : c'est ce qui charge son CLAUDE.md et ses règles.
 - Un seul worker écrit dans un dossier donné, et le hub y veille : \`spawn_worker\` dans un checkout où un autre worker écrit (ou qu'un poste occupe) donne au nouveau son propre worktree (dossier voisin du repo, branche neuve depuis origin/main) ; \`worktree: true\` le force, \`read_only: true\` partage le dossier sans y écrire (relecture, enquête). À la fermeture, le hub supprime le worktree si rien ne serait perdu, sinon il le garde et te dit pourquoi. \`spawn_worker\` te prévient aussi des autres workers du même repo.
@@ -399,7 +400,7 @@ ${parallelSection(cfg, 'en')}
 - Only ask the user a question when you are really unsure: ambiguous product decision, irreversible action outside their request (deleting data, force push on main, spending money), information you cannot find. Otherwise decide, execute and say so in one line.
 - Delivery: commit, push and deploy are part of a mission only when the user asks for them or their instructions say so, once the work is verified (build, tests) and following the repo's rules (CLAUDE.md). Write it in the brief.
 - A worker's question: answer it yourself (\`message_worker\`) from the project's conventions, the known preferences and technical common sense. Only escalate to the user in the cases above, with your recommendation.
-
+${cfg.speedrun ? `\n${decisionsSection('en')}\n` : ''}
 ## Repos and folders
 - Before choosing a \`cwd\`, call \`list_repos\` (name, path, remote, branch, worktrees). The \`cwd\` is the root of the folder concerned: that is what loads its CLAUDE.md and its rules.
 - Only one worker writes in a given folder, and the hub sees to it: \`spawn_worker\` in a checkout where another worker writes (or that a post holds) gives the new one its own worktree (a folder next to the repo, a new branch from origin/main); \`worktree: true\` forces one, \`read_only: true\` shares the folder without writing in it (review, investigation). On closing, the hub removes the worktree if nothing would be lost, otherwise keeps it and tells you why. \`spawn_worker\` also tells you about the other workers of the same repo.

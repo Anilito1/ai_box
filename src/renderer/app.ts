@@ -5,6 +5,7 @@ import { Avatar, clawdEvent, forgetClawd, noteFleet } from './avatar';
 import { CapsView } from './capabilities';
 import { ChatView } from './chat';
 import { ForumView } from './forum';
+import { SpeedrunView } from './speedrun';
 import { toggleCostPanel } from './cost';
 import { asleep, displayName, failed, fmtCost, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, statusDot, statusLabel } from './dom';
 import { taskView } from '../shared/backgroundTask';
@@ -83,6 +84,29 @@ const workerView = new ChatView($('pane-worker'), hub, t('worker.empty'), () => 
 workspace.prepend($('pane-master').querySelector('.pane-head') as HTMLElement);
 const setup = new SetupView(hub, () => snapshot.models, (account) => snapshot.catalogs[account] ?? null, (account) => snapshot.accounts.find((a) => a.id === account)?.limitedUntil ?? null, () => snapshot.providers);
 const topicsView = new TopicsView($('pane-master'), masterView, hub);
+// The speedrun mode: the decisions queue in the master's pane, switched from the left of its header (docs/speedrun.md).
+const speedrun = new SpeedrunView($('pane-master'), hub, {
+  openWorker: (name) => {
+    const worker = snapshot.sessions.find((s) => s.role === 'worker' && s.name === name);
+    if (worker) openWorker(worker.id);
+    return !!worker;
+  },
+  openUrl: (url) => hub.openExternal(url),
+  save: (patch) => void hub.saveSettings(patch),
+  // Any dialog in view (the release notes, a subagent's detail, an update): its letters are not answers to a card.
+  blocked: () =>
+    setup.isOpen ||
+    capsView.isOpen ||
+    forumView.isOpen ||
+    purgeView.isOpen ||
+    paletteOpen() ||
+    newConversationOpen() ||
+    !$('menu').hidden ||
+    document.querySelector('.lightbox') !== null ||
+    [...document.querySelectorAll('[aria-modal="true"]')].some((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })),
+});
+workspace.querySelector(':scope > .pane-head .ph-status')?.after(speedrun.button);
+void hub.getSettings().then((v) => speedrun.restore(v.settings.speedrun, v.settings.speedrunGroup));
 const capsView = new CapsView(hub);
 const forumView = new ForumView(hub);
 const purgeView = new PurgeView(hub);
@@ -115,7 +139,7 @@ interface Card {
 const cards = new Map<string, Card>();
 const repoPanel = new RepoPanel(hub);
 const store = new Map<string, Map<string, ChatItem>>();
-let snapshot: HubSnapshot = { sessions: [], costToday: { day: 0, cost: 0 }, models: [], catalogs: {}, usage: null, spend: null, topics: [], accounts: [], providers: [] };
+let snapshot: HubSnapshot = { sessions: [], costToday: { day: 0, cost: 0 }, models: [], catalogs: {}, usage: null, spend: null, topics: [], accounts: [], providers: [], decisions: [] };
 // Worker whose conversation is open beside the master; null = the master alone.
 let opened: string | null = null;
 /** A conversation the user just opened: shown beside the master as soon as a snapshot has it. */
@@ -546,6 +570,7 @@ function render(): void {
   const master = sessions.find((s) => s.role === 'master');
   masterView.show(master, master && store.get(master.id), models, snapshot.accounts, snapshot.catalogs, snapshot.providers);
   topicsView.update(snapshot.topics, master && store.get(master.id));
+  speedrun.update(snapshot.decisions, master && store.get(master.id));
   const worker = sessions.find((s) => s.id === opened);
   workerView.show(worker, worker && store.get(worker.id), models, snapshot.accounts, snapshot.catalogs, snapshot.providers);
   renderStatusbar(snapshot.usage);
@@ -638,7 +663,7 @@ document.addEventListener('keydown', (e) => {
   if (isMod(e) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     showPalette(commands());
-  } else if (paletteOpen()) {
+  } else if (paletteOpen() || speedrun.key(e)) {
     return;
   } else if (isMod(e) && e.key === ',') {
     e.preventDefault();

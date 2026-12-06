@@ -36,6 +36,10 @@ import { busyReasons, type BusyReason } from './busy';
 import { Subagents } from './subagents';
 import { memoryTopicOf, TopicMemory, type Provenance } from './topicMemory';
 import { git } from './git';
+import { DecisionQueue, DecisionStore } from './decisions';
+import { DecisionDesk, type DeskHost } from './decisionDesk';
+import { speedrunNote } from './decisionPrompt';
+import { ASK_KINDS, RISKS } from '../shared/decisions';
 import { HookFailures } from './hookFailures';
 import { fetchRemote } from './scm';
 import { announcedCommits } from '../shared/pushCheck';
@@ -77,6 +81,8 @@ import {
   type PickerGroup,
   type ProviderBadge,
   type PermissionDecision,
+  type DecisionActResult,
+  type DecisionDetail,
   type RateLimits,
   type Role,
   type SessionPulse,
@@ -666,6 +672,11 @@ export class SessionManager extends EventEmitter {
   /** Per worker, its current mission (missions log) and the tool calls and failures of its turn in progress. */
   private readonly missions = new Map<string, { id: string; tools: number; errors: number; since: number }>();
   private memoryTopic: string | null = null;
+  /** The decisions queue and what feeds it (decisionDesk.ts), in the topic memory's file. */
+  private readonly decisionStore: DecisionStore;
+  private readonly decisions: DecisionDesk;
+  /** The speedrun mode the running master was told about; a change comes with its next message. */
+  private speedrunTold = false;
   private readonly attachDir: string;
   /** Posts whose worker the sidebar shows: one coming back from a disabled post gets its conversation sent again. */
   private readonly shownPosts = new Set<string>();
@@ -696,6 +707,8 @@ export class SessionManager extends EventEmitter {
     this.attachDir = join(opts.dataDir, 'attachments');
     this.contextMemory = new TopicMemory(join(opts.dataDir, 'context-memory.sqlite'));
     this.restore();
+    this.decisionStore = new DecisionStore(this.contextMemory.status.mode === 'sqlite' ? join(opts.dataDir, 'context-memory.sqlite') : null);
+    this.decisions = new DecisionDesk(new DecisionQueue(this.decisionStore, () => this.changed()), this.deskHost());
     // Each session's current mission, from the log: a restart keeps adding its turns to it.
     for (const [id, mission] of opts.costLog.lastMissions?.() ?? []) if (this.sessions.has(id)) this.missions.set(id, { id: mission, tools: 0, errors: 0, since: 0 });
     this.syncTeam();
@@ -945,6 +958,7 @@ export class SessionManager extends EventEmitter {
       // State not saved (disk full, file locked): the sessions must still be closed.
     }
     this.contextMemory.close();
+    this.decisionStore.close();
     for (const ping of this.pingsInFlight) ping.abort();
     for (const s of this.sessions.values()) {
       s.inbox?.close();
@@ -1306,6 +1320,59 @@ export class SessionManager extends EventEmitter {
 
   decide(id: string, requestId: string, decision: PermissionDecision): void {
     this.sessions.get(id)?.pending.get(requestId)?.(decision);
+  }
+
+  // ---------- decisions queue ----------
+
+  /** One gesture of the user on cards of the queue. */
+  actOnDecisions(targets: unknown): Promise<DecisionActResult[]> {
+    return this.decisions.act(targets);
+  }
+
+  /** The long form of a card and the stat of its git links. */
+  decisionDetail(id: unknown): Promise<DecisionDetail | null> {
+    return this.decisions.detail(id);
+  }
+
+  /** What the decisions desk may ask of the sessions, the topics and the memory. */
+  private deskHost(): DeskHost {
+    const worker = (name: string) => {
+      try {
+        return this.findWorker(name);
+      } catch {
+        return null;
+      }
+    };
+    return {
+      masterDown: () => (this.sessions.has(MASTER_ID) ? '' : t('decision.masterDown')),
+      tellMaster: (text, topic) => this.send(MASTER_ID, text, [], topic || null),
+      tellWorker: (name, text) => this.messageWorker({ name, message: text }),
+      worker: (name) => {
+        const s = worker(name);
+        return s ? { name: s.name, cwd: s.cwd, alive: !this.ended(s) } : null;
+      },
+      answerPermission: (request, decision) => {
+        const s = [...this.sessions.values()].find((x) => x.pending.has(request));
+        if (s) this.decide(s.id, request, decision);
+        return !!s;
+      },
+      topics: () => this.topics.list(),
+      topicOf: (name) => this.topics.linkOf(name) ?? '',
+      currentTopic: () => this.memoryTopic ?? '',
+      repoOf: (cwd) => this.repoOfDir(cwd) ?? '',
+      note: (text) => {
+        const master = this.sessions.get(MASTER_ID);
+        if (master) this.notice(master, text, 'info');
+      },
+      speedrun: () => this.opts.cfg.speedrun,
+      remember: (topic, text, source) => {
+        if (this.contextMemory.status.mode !== 'sqlite') return;
+        const provenance: Provenance = { actor: 'user', source, anonymized: true };
+        const state = this.contextMemory.get(topic) ?? this.contextMemory.update(topic, {}, provenance, 0);
+        this.contextMemory.decision(topic, text, provenance, state.version);
+      },
+      git: (cwd, args) => git(cwd, args, { timeout: 10_000 }),
+    };
   }
 
   // ---------- accounts ----------
@@ -2012,7 +2079,7 @@ export class SessionManager extends EventEmitter {
     for (const a of this.opts.cfg.accounts) if (this.ownCatalog(a.id)) catalogs[a.id] = this.optionsOf(this.catalogOf(a.id));
     this.fileTopicsByRepo();
     const spend = this.spend && this.spend.id === shown && this.kindOf(shown) === 'openai' ? this.spend : null;
-    return { sessions, costToday: this.opts.costLog.today(), models: this.modelOptions(), catalogs, usage: this.kindOf(shown) === 'openai' || this.kindOf(shown) === 'anthropic-compatible' ? null : usageState(this.usage.get(shown), this.planOf(shown), this.providerOf(shown)), spend, topics: this.topics.list(), accounts: this.accountBadges(), providers: this.providerBadges() };
+    return { sessions, costToday: this.opts.costLog.today(), models: this.modelOptions(), catalogs, usage: this.kindOf(shown) === 'openai' || this.kindOf(shown) === 'anthropic-compatible' ? null : usageState(this.usage.get(shown), this.planOf(shown), this.providerOf(shown)), spend, topics: this.topics.list(), accounts: this.accountBadges(), providers: this.providerBadges(), decisions: this.decisions.list() };
   }
 
   allItems(): [string, ChatItem[]][] {
@@ -2157,6 +2224,7 @@ export class SessionManager extends EventEmitter {
     // The master's and a post's prompts change between launches (team, post, handoff note): rendered at each launch,
     // never the copy recorded with the conversation. Changes made while they run come with their next message.
     s.seen = isMaster ? rosterKey(cfg) : post ? roleKey(post) : '';
+    if (isMaster) this.speedrunTold = cfg.speedrun;
     const base = isMaster
       ? masterPrompt(cfg)
       : s.userOpened
@@ -3225,6 +3293,8 @@ export class SessionManager extends EventEmitter {
   /** Shows an approval card and waits for the user's answer; null once the CLI withdraws the request. */
   private ask(s: Session, item: PermissionItem, signal: AbortSignal): Promise<PermissionDecision | null> {
     this.upsert(s, item);
+    // The same request, as a card of the decisions queue: answered there or here, it is settled once.
+    this.decisions.permissionAsked({ id: item.id, session: s.name, worker: s.role === 'worker', cwd: s.cwd, tool: item.tool, summary: item.summary, detail: item.detail, reason: item.reason, canAlways: item.canAlways });
     s.status = 'attention';
     this.emit('attention', s.id);
     this.changed();
@@ -3232,6 +3302,7 @@ export class SessionManager extends EventEmitter {
       const settle = (d: PermissionDecision | null) => {
         if (!s.pending.delete(item.id)) return;
         this.upsert(s, { ...item, state: !d ? 'expired' : d.behavior === 'deny' ? 'denied' : 'allowed' });
+        this.decisions.permissionSettled(item.id, d);
         // Asked after its turn ended (a background subagent): no end of turn would ever bring a "busy" back.
         if (s.status === 'attention' && s.pending.size === 0) {
           if (!s.turnOver) s.status = 'busy';
@@ -3371,10 +3442,18 @@ export class SessionManager extends EventEmitter {
     const { cfg } = this.opts;
     const post = this.postOf(s);
     const key = s.role === 'master' ? rosterKey(cfg) : post ? roleKey(post) : '';
-    if (prompt.command || key === s.seen || !s.query) return prompt;
-    s.seen = key;
-    const news = s.role === 'master' ? rosterBlock(cfg) : post ? postUpdate(post, undefined, !!s.instanceOf) : '';
-    return { ...prompt, text: `${prompt.text}\n\n${news}` };
+    if (prompt.command || !s.query) return prompt;
+    const news: string[] = [];
+    if (key !== s.seen) {
+      s.seen = key;
+      news.push(s.role === 'master' ? rosterBlock(cfg) : post ? postUpdate(post, undefined, !!s.instanceOf) : '');
+    }
+    // The same for the speedrun mode: the master asks through the decisions queue, or in its conversation again.
+    if (s.role === 'master' && !!cfg.speedrun !== !!this.speedrunTold) {
+      this.speedrunTold = cfg.speedrun;
+      news.push(speedrunNote(cfg.speedrun, lang()));
+    }
+    return news.length > 0 ? { ...prompt, text: [prompt.text, ...news].join('\n\n') } : prompt;
   }
 
   private trackTopicEvent(s: Session, declared?: string): void {
@@ -4163,6 +4242,33 @@ export class SessionManager extends EventEmitter {
             this.masterSaw(known);
             return t('group.deleted', { name: g.name });
           }),
+        ),
+        tool(
+          'ask_decision',
+          t('tool.askDecision'),
+          {
+            kind: z.enum(ASK_KINDS).describe(t('tool.askDecision.kind')),
+            title: z.string().describe(t('tool.askDecision.title')),
+            context: z.array(z.string()).describe(t('tool.askDecision.context')),
+            options: z.array(z.string()).nullish().describe(t('tool.askDecision.options')),
+            recommended: z.number().int().describe(t('tool.askDecision.recommended')),
+            reason: z.string().describe(t('tool.askDecision.reason')),
+            risk: z.enum(RISKS).describe(t('tool.askDecision.risk')),
+            topic: z.string().nullish().describe(t('tool.askDecision.topic')),
+            worker: z.string().nullish().describe(t('tool.askDecision.worker')),
+            answer_to: z.enum(['master', 'worker']).nullish().describe(t('tool.askDecision.answerTo')),
+            links: z
+              .array(z.object({ kind: z.enum(['report', 'diff', 'commit', 'url']), worker: z.string().nullish(), ref: z.string().nullish(), url: z.string().nullish() }))
+              .nullish()
+              .describe(t('tool.askDecision.links')),
+          },
+          (args) => run(() => this.decisions.ask(args)),
+        ),
+        tool(
+          'withdraw_decision',
+          t('tool.withdrawDecision'),
+          { id: z.number().int().describe(t('tool.withdrawDecision.id')), reason: z.string().nullish().describe(t('tool.withdrawDecision.reason')) },
+          ({ id, reason }) => run(() => this.decisions.withdraw(id, reason ?? '')),
         ),
         tool(
           'topic',
@@ -5817,6 +5923,8 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
 
   private changed(): void {
     this.emitTimer ??= setTimeout(() => {
+      // A topic that waits for the user has its card in the queue before the window hears of the change.
+      this.decisions?.syncTopics();
       this.emitTimer = null;
       this.emit('changed');
     }, 80);

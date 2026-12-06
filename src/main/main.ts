@@ -1163,6 +1163,8 @@ class Hub {
     on('session:mode', (id, mode) => isStr(id) && MODES.includes(mode as Mode) && mgr.setMode(id, mode as Mode));
     on('session:remote', (id, on_) => isStr(id) && typeof on_ === 'boolean' && mgr.setRemote(id, on_));
     on('session:account', (id, account) => isStr(id) && (account === '' || isAccountRef(account)) && mgr.setAccount(id, account as string));
+    handle('decisions:act', (targets) => mgr.actOnDecisions(targets));
+    handle('decisions:detail', (id) => mgr.decisionDetail(id));
     on('session:decide', (id, requestId, decision) => {
       const d = decision as PermissionDecision | null;
       if (isStr(id) && isStr(requestId) && d && DECISIONS.includes(d.behavior) && (d.message === undefined || isStr(d.message))) {
