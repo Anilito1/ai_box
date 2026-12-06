@@ -43,7 +43,7 @@ côté (c'est ainsi qu'on lit son rapport).
 │   Bash : npm publish --dry-run                                                           │
 │   [O Autoriser] [A Toujours] [N Refuser] [L] [R]                                         │
 │                                                                                          │
-│ ▸ Reportées (1)     ▸ Tranchées récemment (5)                                            │
+│ Tranchées récemment : #11 Oui · #10 Non · #9 Toujours                                    │
 ├──────────────────────────────────────────────────────────────────────────────────────────┤
 │ Maître : « Les trois workers ont livré, je lance la QA… »   2 nouveaux   M conversation  │
 └──────────────────────────────────────────────────────────────────────────────────────────┘
@@ -54,8 +54,8 @@ côté (c'est ainsi qu'on lit son rapport).
 ```
                  ✓
           Rien à trancher
-   Le maître avance avec 3 workers.
-   Les décisions arriveront ici.   M : voir la conversation
+   Le maître continue de travailler.
+   Les prochaines décisions arriveront ici.
 ```
 
 ### Les comptes rendus du maître
@@ -151,8 +151,8 @@ cartes par la même porte (`DecisionQueue.add`) : rien à changer dans la file n
      Pas de reflet si une carte du maître est déjà ouverte sur ce sujet.
    - Question d'un worker : le maître y répond lui-même ; s'il doit remonter, il crée la carte avec `worker` et, s'il veut
      que la réponse parte droit au worker, `answer_to: "worker"`.
-2. **Tri.** Ouvertes d'abord, risque élevé en tête, puis les plus anciennes ; reportées en bas ; tranchées récentes
-   repliées. Regroupement au choix : aucun, par repo, par type.
+2. **Tri.** Ouvertes d'abord, risque élevé en tête, puis les plus anciennes ; reportées en bas, marquées « Reportée » ;
+   les six dernières tranchées suivent en lignes courtes (« Tranchées récemment »). Regroupement au choix : aucun, par repo, par type.
 3. **Décision.** Une touche. Le gestionnaire applique, la carte passe à `decided` (ou `deferred`).
 4. **Retour.** Pour une carte du maître, un message de l'utilisateur, classé dans le sujet de la carte :
    ```
@@ -209,7 +209,7 @@ de réponse est inscrit auprès d'elle comme le composer, avec son calque de mot
   sans reprendre le clavier à la file. Une réponse qui se ferme (Échap, envoyée, carte disparue) emporte la dictée.
 - **Cartes à options.** La réponse libre s'ajoute aux options, elle ne les remplace pas : dans la zone de réponse, « Avec
   le texte : » suivi des options de la carte envoie l'option choisie avec le texte comme précision (`choose` avec
-  `reply`, que la file transmet déjà : une permission autorisée ou refusée avec un message, par exemple). Le verrou du
+  `reply`). Sur une permission, seul le refus en propose : le programme ne prend pas de message avec une autorisation. Le verrou du
   risque élevé vaut aussi là. « Envoyer » (Entrée) reste la réponse libre seule.
 - **Dictée coupée ou indisponible.** V ouvre quand même la réponse et la carte dit où l'allumer ; une dictée déjà en
   cours ailleurs (composer d'un worker) le dit aussi.
@@ -221,7 +221,7 @@ Le choix des touches et le sort du micro sont des fonctions pures de `src/shared
 
 `speedrun: boolean` et `speedrunGroup: 'none' | 'repo' | 'type'` dans les réglages (`config.json`), écrits par
 `settings:save` à chaque bascule : l'état survit au redémarrage. Le renderer les lit au lancement ; la vue se met en place
-avant le premier rendu des cartes.
+dès qu'il les a lus (un tout premier rendu peut montrer la conversation un instant).
 
 Le maître l'apprend sans tour supplémentaire : son prompt de lancement contient la section « File de décisions » quand le
 mode est allumé ; une bascule en cours de route lui est annoncée avec son prochain message (note du hub, comme les
@@ -246,7 +246,7 @@ dans la conversation et allume le compteur du bouton.
 
 - Permission retirée par le programme (tour coupé, session arrêtée) : la carte passe à `expired`. Au démarrage, toute
   carte de permission encore ouverte est périmée (plus aucun programme ne l'attend).
-- Permission reportée (L) : le worker reste bloqué ; la carte le dit.
+- Permission reportée (L) : le worker reste bloqué jusqu'à la réponse ; la carte ne porte que sa marque « Reportée ».
 - Carte dont le worker a disparu : `answer_to: worker` retombe sur le maître.
 - Maître fermé ou injoignable au moment de trancher : la carte reste ouverte, l'erreur s'affiche dessus.
 - Réponse tapée dans le chat pendant qu'une carte du maître est ouverte : le maître la retire (`withdraw_decision`).

@@ -11,6 +11,10 @@ import {
   type DecisionCard,
   type DecisionDraft,
 } from '../shared/decisions';
+import type { DecisionActResult } from '../shared/types';
+
+/** A card's row: without a permission's detail (a whole command, a file's content), whose card ends with the run anyway. */
+const body = (card: Omit<StoredCard, 'id'>) => JSON.stringify(card.source === 'permission' ? { ...card, detail: '' } : card);
 
 /** A card as the hub keeps it: with its long detail and the key that makes it unique while it is open. */
 export interface StoredCard extends DecisionCard {
@@ -57,6 +61,8 @@ export class DecisionStore {
       for (const row of rows) {
         try {
           const card = { ...(JSON.parse(String(row.body)) as StoredCard), id: Number(row.id), status: String(row.status) as StoredCard['status'] };
+          // A row cut short (a write that failed half way) is no card to show.
+          if (typeof card.title !== 'string' || !Array.isArray(card.context) || !Array.isArray(card.options)) continue;
           this.cards.set(card.id, card);
         } catch {
           /* an unreadable row is left where it is */
@@ -86,7 +92,7 @@ export class DecisionStore {
       try {
         const r = this.db
           .prepare('INSERT INTO decisions(kind, source, ref, status, topic, worker, dedupe, risk, body, created_at, decided_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-          .run(card.kind, card.source, card.ref, card.status, card.topic, card.worker, card.dedupe, card.riskScore, '{}', card.createdAt, card.decidedAt);
+          .run(card.kind, card.source, card.ref, card.status, card.topic, card.worker, card.dedupe, card.riskScore, body(card), card.createdAt, card.decidedAt);
         id = Number(r.lastInsertRowid);
       } catch {
         this.forget();
@@ -96,7 +102,6 @@ export class DecisionStore {
     this.next = id + 1;
     const stored: StoredCard = { ...card, id };
     this.cards.set(id, stored);
-    this.write(stored);
     return stored;
   }
 
@@ -123,7 +128,7 @@ export class DecisionStore {
   private write(card: StoredCard): void {
     if (!this.db) return;
     try {
-      this.db.prepare('UPDATE decisions SET status=?, risk=?, body=?, decided_at=? WHERE id=?').run(card.status, card.riskScore, JSON.stringify(card), card.decidedAt, card.id);
+      this.db.prepare('UPDATE decisions SET status=?, risk=?, body=?, decided_at=? WHERE id=?').run(card.status, card.riskScore, body(card), card.decidedAt, card.id);
     } catch {
       this.forget();
     }
@@ -156,8 +161,8 @@ export interface DecisionHandler {
 export const plainResult = (action: DecisionAction): HandlerResult => ({ status: action.kind === 'later' ? 'deferred' : action.kind === 'reopen' ? 'open' : 'decided' });
 
 /** Why an action was not taken. `failed`: the handler threw, `detail` says what. */
-export type ActError = 'gone' | 'closed' | 'busy' | 'option' | 'look' | 'empty' | 'source' | 'failed';
-export type ActResult = { id: number; ok: true } | { id: number; ok: false; error: ActError; detail?: string };
+export type ActResult = DecisionActResult;
+export type ActError = Extract<ActResult, { ok: false }>['error'];
 
 export class DecisionQueue {
   private readonly handlers = new Map<string, DecisionHandler>();

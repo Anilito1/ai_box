@@ -659,7 +659,8 @@ export class SpeedrunView {
     bar.append(this.voice.button, h('span', 'sr-gap'));
     // The options stay: one of them can leave with the text, as what comes with the choice.
     if (card.options.length > 0) bar.append(h('span', 'sr-with', t('speedrun.reply.with')));
-    for (const option of card.options) {
+    // A permission carries a message only when refused: the program has nowhere to put one with an approval.
+    for (const option of card.options.filter((o) => card.source !== 'permission' || o.id === 'no')) {
       const locked = needsLook(card, option.id);
       const title = locked ? t('speedrun.locked') : t('speedrun.reply.withTitle', { option: option.label });
       button(`sr-quiet sr-with-opt${locked ? ' locked' : ''}`, option.label, () => (locked ? this.say(t('speedrun.locked')) : this.send(option.id)), '', title);

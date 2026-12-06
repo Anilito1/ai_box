@@ -82,6 +82,22 @@ test('cards survive a restart, beside the topic memory and without touching its 
     again.close();
   }));
 
+test('a permission keeps its detail in memory only, and a row cut short is no card', () =>
+  fixture(async (path) => {
+    let store = new DecisionStore(path);
+    const queue = new DecisionQueue(store);
+    const asked = queue.add(draft({ source: 'permission', ref: 'req-1', kind: 'permission', detail: 'rm -rf build && echo synthetic' })).card;
+    assert.equal(store.get(asked.id)?.detail, 'rm -rf build && echo synthetic');
+    store.close();
+    const db = new (createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite')).DatabaseSync(path);
+    assert.equal(JSON.parse(String(db.prepare('SELECT body FROM decisions WHERE id=?').get(asked.id)?.body)).detail, '');
+    db.prepare("INSERT INTO decisions(kind, source, status, dedupe, body, created_at) VALUES('question', 'master', 'open', 'cut', '{}', 1)").run();
+    db.close();
+    store = new DecisionStore(path);
+    assert.deepEqual(store.all().map((c) => c.id), [asked.id]);
+    store.close();
+  }));
+
 test('a file from a newer schema is left alone and the queue lives in memory', () =>
   fixture((path) => {
     const sqlite = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');

@@ -3300,8 +3300,13 @@ export class SessionManager extends EventEmitter {
   /** Shows an approval card and waits for the user's answer; null once the CLI withdraws the request. */
   private ask(s: Session, item: PermissionItem, signal: AbortSignal): Promise<PermissionDecision | null> {
     this.upsert(s, item);
-    // The same request, as a card of the decisions queue: answered there or here, it is settled once.
-    this.decisions.permissionAsked({ id: item.id, session: s.name, worker: s.role === 'worker', cwd: s.cwd, tool: item.tool, summary: item.summary, detail: item.detail, reason: item.reason, canAlways: item.canAlways });
+    // The same request, as a card of the decisions queue: answered there or here, it is settled once. The queue is a
+    // mirror: a failure there never keeps the program waiting for its answer.
+    try {
+      this.decisions.permissionAsked({ id: item.id, session: s.name, worker: s.role === 'worker', cwd: s.cwd, tool: item.tool, summary: item.summary, detail: item.detail, reason: item.reason, canAlways: item.canAlways });
+    } catch {
+      /* the card is missing; the request still waits in its conversation */
+    }
     s.status = 'attention';
     this.emit('attention', s.id);
     this.changed();
@@ -3309,7 +3314,11 @@ export class SessionManager extends EventEmitter {
       const settle = (d: PermissionDecision | null) => {
         if (!s.pending.delete(item.id)) return;
         this.upsert(s, { ...item, state: !d ? 'expired' : d.behavior === 'deny' ? 'denied' : 'allowed' });
-        this.decisions.permissionSettled(item.id, d);
+        try {
+          this.decisions.permissionSettled(item.id, d);
+        } catch {
+          /* the card stays open in the queue; the answer still goes to the program */
+        }
         // Asked after its turn ended (a background subagent): no end of turn would ever bring a "busy" back.
         if (s.status === 'attention' && s.pending.size === 0) {
           if (!s.turnOver) s.status = 'busy';
@@ -5943,9 +5952,13 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
 
   private changed(): void {
     this.emitTimer ??= setTimeout(() => {
-      // A topic that waits for the user has its card in the queue before the window hears of the change.
-      this.decisions?.syncTopics();
       this.emitTimer = null;
+      // A topic that waits for the user has its card in the queue before the window hears of the change.
+      try {
+        this.decisions?.syncTopics();
+      } catch {
+        /* the window still hears of the change */
+      }
       this.emit('changed');
     }, 80);
     this.saveTimer ??= setTimeout(() => {
