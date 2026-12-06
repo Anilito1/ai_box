@@ -23,7 +23,7 @@ You talk to one master. It delegates to workers that run in parallel, and report
 
 <p align="center"><img src="docs/readme/team.png" width="760" alt="Settings › Team: the posts, their groups and the instances per post"></p>
 
-**4. A chat filed by topic.** The master's conversation is split into topics, grouped by repo. A badge shows the ones where it is waiting for your answer.
+**4. A chat filed by topic.** The master's conversation is split into topics, grouped by repo. A badge shows the ones where it is waiting for your answer, and the [speedrun mode](docs/speedrun.md) keeps only the decisions to take, one key per card, or your voice.
 
 **5. A master that stays light.** It orchestrates and produces nothing: it cannot edit files, only brief and route. The work, and its context, stays in the workers, so the master keeps its head across long days.
 

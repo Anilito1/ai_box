@@ -21,7 +21,7 @@ node scripts/test-instance.mjs --dictation # en plus : la dictée de la vraie AI
 - **Bac à sable** : `~/aibox-test-sandbox`, seul dossier de travail du maître et des postes. Le `config.json` est au
   format courant (`version: 2`) ; sans ce champ, l'app le lirait comme une première version : toutes les sessions en
   bypass, sur le Bureau.
-- **Repère** : `--aibox-label=TEST` (ou `AI_BOX_LABEL`) met le nom dans le titre (« AI Box · TEST »), donne à la
+- **Repère** : `--aibox-label=TEST` met le nom dans le titre (« AI Box · TEST »), donne à la
   fenêtre son propre bouton dans la barre des tâches, l'encadre d'orange et l'affiche à côté de « AI Box » en haut de
   la barre latérale (`src/main/testInstance.ts`). Sans lui, rien ne change.
 - **À l'écran, sans prendre le focus** : une instance nommée s'affiche avec `showInactive` (jamais `focus()` ni mise

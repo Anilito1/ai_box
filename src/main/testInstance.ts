@@ -4,8 +4,8 @@
 import { app, screen, type BrowserWindow, type BrowserWindowConstructorOptions } from 'electron';
 import { APP_ID, APP_NAME } from '../shared/brand';
 
-/** A switch (--aibox-label=TEST) or, failing that, the environment (AI_BOX_LABEL). */
-const setting = (name: string) => app.commandLine.getSwitchValue(`aibox-${name}`) || process.env[`AI_BOX_${name.toUpperCase()}`] || '';
+/** A switch only (--aibox-label=TEST): an environment variable would reach the real instance started from that shell. */
+const setting = (name: string) => app.commandLine.getSwitchValue(`aibox-${name}`);
 
 /** The instance's name ("TEST"), shown everywhere; empty for the user's own instance. */
 export const instanceLabel = setting('label').replace(/[^\w .-]/g, '').trim().slice(0, 24);
