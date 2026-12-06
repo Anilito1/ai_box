@@ -109,6 +109,7 @@ const sessions = [
   view({ id: 'hub-fix-42', name: 'hub-fix-42' }),
   view({ id: 'hub-codex', name: 'hub-codex', account: 'codex1' }),
   view({ id: 'hub-diag', name: 'hub-diag', diagFor: 'hub-fix-42' }),
+  view({ id: 'hub-front-2', name: 'hub-front-2', instance: { postId: FRONT, post: 'Front', topic: '2' } }),
 ];
 
 test('the panel can name the master, the one-offs, every post and each open worker without a post', () => {

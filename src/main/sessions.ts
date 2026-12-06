@@ -2268,7 +2268,8 @@ export class SessionManager extends EventEmitter {
       ultracode,
       mode: defaultMode ?? 'default',
       instructions: append + governed.instructions,
-      stableInstructions: isMaster || !!post,
+      // A resumed conversation would otherwise keep the prompt of its first launch, without the permanent skills given since.
+      stableInstructions: isMaster || !!post || governed.instructions !== '',
       ...(Object.keys(governed.plugins).length > 0 ? { plugins: governed.plugins } : {}),
       tools,
       mcp: s.mcpLease ? { url: s.mcpLease.url, token: s.mcpLease.token } : null,

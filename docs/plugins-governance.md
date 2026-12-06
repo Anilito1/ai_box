@@ -27,7 +27,7 @@ modifié, et le hook « always-on » d'un plugin comme i-have-adhd reste inerte 
 
 - **Disponible pour** : « Tous » enfoncé = la règle d'aujourd'hui (l'interrupteur global décide). Cliquer une autre
   pastille passe en liste choisie ; aucune pastille = personne. L'interrupteur reste le maître-bouton : éteint, le
-  plugin ne sert à personne et la gouvernance est masquée.
+  plugin ne sert à personne et une note remplace ses choix.
 - **Permanent pour** : par skill du plugin. Une cible pour qui le plugin n'est pas disponible est grisée.
 - Cibles : le maître, les **postes** (par id, donc un renommage ne casse rien ; une instance suit son poste), les
   **ponctuels** (workers sans poste, et conversations ouvertes à la main), et chaque **worker actif** sans poste.
@@ -69,7 +69,7 @@ Une session Codex ou Gemini ne reçoit rien.
 **Disponibilité : réglages de niveau « flag » du SDK.** Au lancement, l'option `settings` de `query()` porte
 `enabledPlugins: { "<id>": true|false }`. Ce niveau passe devant `~/.claude/settings.json` et les réglages du dépôt
 (user < project < local < flag < policy). Il éteint donc le plugin entier (skills, hooks, agents, serveurs MCP) pour
-cette session seulement, ou allume pour elle seule un plugin installé.
+cette session seulement ; il n'allume jamais un plugin que l'interrupteur global de l'utilisateur laisse éteint.
 
 **Permanent : injection dans les consignes de la session.** Le corps du SKILL.md (sans son en-tête YAML) est ajouté à
 `systemPrompt.append`, sous un court chapeau : appliquer dès le premier message comme si l'utilisateur avait tapé la
@@ -129,7 +129,7 @@ d'accroche dans `sessions.ts` (lancement, message suivant) et le panneau `src/re
   et rejoint les consignes système au lancement suivant.
 - **Fournisseurs non Claude** : Codex et Gemini ne chargent pas les plugins de Claude Code ; leurs cibles sont grisées
   et la résolution ne leur donne rien. Un worker passé sur un tel compte par repli ne reçoit rien jusqu'à son retour.
-- **Plugin éteint globalement** : personne ne l'a ; la gouvernance est masquée mais conservée.
+- **Plugin éteint globalement** : personne ne l'a ; une note remplace ses choix, qui sont conservés.
 
 ## Vérifier dans l'app
 

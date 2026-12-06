@@ -163,7 +163,7 @@ export function govView(cfg: HubConfig, sessions: SessionView[]): GovView {
     { kind: 'oneOffs', id: '', label: '', harness: null },
     ...cfg.team.map((r): GovTarget => ({ kind: 'post', id: r.id, label: r.name, harness: harnessIn(cfg, r.account || cfg.workerAccount) })),
     ...sessions
-      .filter((s) => s.role === 'worker' && !s.post && !s.diagFor)
+      .filter((s) => s.role === 'worker' && !s.post && !s.instance && !s.diagFor)
       .map((s): GovTarget => ({ kind: 'worker', id: s.id, label: s.name, harness: harnessIn(cfg, s.account) })),
   ];
   return { rules: cfg.pluginRules, targets };

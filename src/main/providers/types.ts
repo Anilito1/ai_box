@@ -179,7 +179,7 @@ export interface LaunchSpec {
   mode: Mode | null;
   /** The hub's instructions for this session, added to the program's own. */
   instructions: string;
-  /** Instructions that never change between launches of this session (a post, the master). */
+  /** Instructions rendered afresh at each launch rather than recorded once (the master, a post, permanent skills). */
   stableInstructions: boolean;
   tools: HubTool[];
   /** Where a program that cannot take in-process tools reaches the hub's tools: a local MCP server and its token. */

@@ -77,7 +77,7 @@ export interface GovView {
   targets: GovTarget[];
 }
 
-export const GOV_LIMITS ={ plugins: 200, skills: 100, ids: 200, id: 120, name: 200 } as const;
+const GOV_LIMITS = { plugins: 200, skills: 100, ids: 200, id: 120, name: 200 } as const;
 /** A SKILL.md longer than this is not made permanent: it would weigh on every turn of every session it is in. */
 export const PERMANENT_BYTES_MAX = 24 * 1024;
 export const NOBODY: Audience = { master: false, oneOffs: false, posts: [], workers: [] };
@@ -88,7 +88,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const isIds = (v: unknown): v is string[] =>
   Array.isArray(v) && v.length <= GOV_LIMITS.ids && v.every((k) => typeof k === 'string' && k !== '' && k.length <= GOV_LIMITS.id);
 
-export function isAudience(v: unknown): v is Audience {
+function isAudience(v: unknown): v is Audience {
   return isObj(v) && typeof v.master === 'boolean' && typeof v.oneOffs === 'boolean' && isIds(v.posts) && isIds(v.workers);
 }
 
