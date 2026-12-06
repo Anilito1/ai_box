@@ -14,6 +14,7 @@ import { isFolderPrefs, pruneFolders } from '../shared/teamFolders';
 import { checkRole, normalizeRole, TEAM_MAX, type RoleError } from '../shared/team';
 import { EFFORTS, PROVIDERS, type Account, type Effort, type HubSettings, type Mode, type SettingsPatch, type TeamGroup, type TeamRole } from '../shared/types';
 import { UPDATE_MODES, type UpdateMode } from '../shared/update';
+import { isMemoryCaps, MEMORY_CAPS_DEFAULTS } from './scopes';
 
 export type HubConfig = HubSettings;
 
@@ -57,6 +58,7 @@ function defaults(lang: Lang): HubConfig {
     anthropicActive: '',
     fallback: structuredClone(FALLBACK_DEFAULTS),
     parallel: { ...PARALLEL_DEFAULTS },
+    memoryCaps: { ...MEMORY_CAPS_DEFAULTS },
     permissionMode: '',
     masterInstructions: '',
     masterRemote: true,
@@ -112,6 +114,7 @@ function merge(cfg: HubConfig, raw: Raw): string | null {
   take('workerAccount', raw.workerAccount, isAccountRef, (v) => (cfg.workerAccount = v));
   take('fallback', raw.fallback, isFallback, (v) => (cfg.fallback = v));
   take('parallel', raw.parallel, isParallel, (v) => (cfg.parallel = { perPost: v.perPost, maxWorkers: v.maxWorkers }));
+  take('memoryCaps', raw.memoryCaps, isMemoryCaps, (v) => (cfg.memoryCaps = { sessionHigh: v.sessionHigh, sessionMax: v.sessionMax, allHigh: v.allHigh, allMax: v.allMax }));
   take('permissionMode', raw.permissionMode, (v): v is Mode | '' => v === '' || MODES.includes(v as Mode), (v) => (cfg.permissionMode = v));
   take('masterInstructions', raw.masterInstructions, (v): v is string => isStr(v, 20_000), (v) => (cfg.masterInstructions = v));
   take('masterRemote', raw.masterRemote, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.masterRemote = v));

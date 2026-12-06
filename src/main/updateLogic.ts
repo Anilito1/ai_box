@@ -158,14 +158,22 @@ export function redact(text: string): string {
 
 /**
  * A session with nothing under way: no turn, approval, start, background task, subagent, compaction, retry or install,
- * and no Remote Control (the user drives it from elsewhere: being away from the hub says nothing of them then).
+ * no script it started still running alone (`detached`, by id), and no Remote Control (the user drives it from
+ * elsewhere: being away from the hub says nothing of them then).
  */
-const quietOne = (s: SessionView) =>
-  (s.status === 'idle' || s.status === 'exited') && s.background.length === 0 && s.agents === 0 && !s.compacting && !s.retrying && s.tree?.install !== 'running' && !s.remote;
+const quietOne = (s: SessionView, detached: ReadonlySet<string>) =>
+  (s.status === 'idle' || s.status === 'exited') &&
+  s.background.length === 0 &&
+  s.agents === 0 &&
+  !s.compacting &&
+  !s.retrying &&
+  s.tree?.install !== 'running' &&
+  !s.remote &&
+  !detached.has(s.id);
 
-export const sessionsQuiet = (sessions: SessionView[]) => sessions.every(quietOne);
+export const sessionsQuiet = (sessions: SessionView[], detached: ReadonlySet<string>) => sessions.every((s) => quietOne(s, detached));
 /** Sessions an install now would interrupt. */
-export const sessionsAtWork = (sessions: SessionView[]) => sessions.filter((s) => !quietOne(s)).length;
+export const sessionsAtWork = (sessions: SessionView[], detached: ReadonlySet<string>) => sessions.filter((s) => !quietOne(s, detached)).length;
 
 /**
  * Whether closing the hub asks first: sessions at work would be cut. Not for a restart the user asked for with a click

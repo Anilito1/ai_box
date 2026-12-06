@@ -26,7 +26,7 @@ const ANSWER_GRACE_MS = 30_000;
 interface Options {
   dataDir: string;
   cfg: HubConfig;
-  sessions: { snapshot(): HubSnapshot; on(event: 'changed', fn: () => void): unknown };
+  sessions: { snapshot(): HubSnapshot; detachedWork(maxAgeMs?: number): ReadonlySet<string>; on(event: 'changed', fn: () => void): unknown };
   /** A git action of the panel is running. */
   repoBusy: () => boolean;
   /** Environment of the hub's own tools: without the Claude access and GitHub sign-in it adds to sessions. */
@@ -133,7 +133,7 @@ export class Updater {
 
   /** Sessions an update now would interrupt, counted while one is on offer. */
   private atWork(): number {
-    return this.state.kind === 'available' ? sessionsAtWork(this.opts.sessions.snapshot().sessions) : 0;
+    return this.state.kind === 'available' ? sessionsAtWork(this.opts.sessions.snapshot().sessions, this.opts.sessions.detachedWork()) : 0;
   }
 
   /** The hub is closing for the update the user confirmed: its close has nothing left to ask. */
@@ -203,8 +203,9 @@ export class Updater {
 
   // ---------- when to install ----------
 
-  private quiet(): boolean {
-    return sessionsQuiet(this.opts.sessions.snapshot().sessions) && !this.opts.repoBusy();
+  /** `fresh`: looked at now for the scripts sessions left running alone, rather than a few seconds ago. */
+  private quiet(fresh = false): boolean {
+    return sessionsQuiet(this.opts.sessions.snapshot().sessions, this.opts.sessions.detachedWork(fresh ? 0 : undefined)) && !this.opts.repoBusy();
   }
 
   /** A session that starts working resets the quiet time (checked at most once a second, only with an update waiting). */
@@ -249,7 +250,7 @@ export class Updater {
   answer(go: boolean): void {
     if (this.state.countdown === null || this.applying || this.launched) return;
     this.state.countdown = null;
-    if (go && this.quiet()) {
+    if (go && this.quiet(true)) {
       void this.apply('ff');
       return;
     }
@@ -279,7 +280,7 @@ export class Updater {
       void this.realign();
       return this.view();
     }
-    const atWork = sessionsAtWork(this.opts.sessions.snapshot().sessions);
+    const atWork = sessionsAtWork(this.opts.sessions.snapshot().sessions, this.opts.sessions.detachedWork(0));
     if (atWork > 0 && choice === 'ask') s.confirm = atWork;
     else if (atWork > 0 && choice === 'when-quiet') {
       Object.assign(s, { confirm: 0, waiting: true });
@@ -300,7 +301,7 @@ export class Updater {
     this.asking = true;
     try {
       const options = { type: 'warning' as const, title: t('update.realign.title'), noLink: true };
-      if (!this.quiet()) {
+      if (!this.quiet(true)) {
         await dialog.showMessageBox(win, { ...options, message: t('update.realign.busy'), buttons: [t('update.ok')] });
         return;
       }
@@ -419,10 +420,10 @@ export class Updater {
       const result: UpdateResult = { ok: true, step: '', at: Date.now(), restored: false, detail: '', to: p.to };
       writeFileSync(join(this.dir, 'result.json'), JSON.stringify(result));
       this.launched = true;
-      if (now || this.quiet()) this.restartNow();
+      if (now || this.quiet(true)) this.restartNow();
       else {
         s.progress = 'ready';
-        this.readyTimer = setInterval(() => this.quiet() && this.restartNow(), 2000);
+        this.readyTimer = setInterval(() => this.quiet(true) && this.restartNow(), 2000);
       }
     } catch (err) {
       Object.assign(s, { problem: 'start', detail: redact(String(err)) });

@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { inScope, isMemoryCaps, MEMORY_CAPS_DEFAULTS, scopeArgs, scopeName, SESSIONS_SLICE, sliceArgs } from './scopes';
+
+const GB = 1024 ** 3;
+
+test('memory caps: whole percents of the memory, 0 for none; anything else keeps the defaults', () => {
+  assert.equal(isMemoryCaps(MEMORY_CAPS_DEFAULTS), true);
+  assert.equal(isMemoryCaps({ sessionHigh: 0, sessionMax: 0, allHigh: 0, allMax: 100 }), true);
+  for (const bad of [null, [], {}, { ...MEMORY_CAPS_DEFAULTS, allMax: 101 }, { ...MEMORY_CAPS_DEFAULTS, sessionHigh: -1 }, { ...MEMORY_CAPS_DEFAULTS, sessionMax: 12.5 }, { ...MEMORY_CAPS_DEFAULTS, allHigh: '70' }]) {
+    assert.equal(isMemoryCaps(bad), false, JSON.stringify(bad));
+  }
+  // On a 15 GB computer, a session's build is slowed past 6 GB and all of them past 10.5 GB: the desktop keeps 3 GB.
+  const { sessionHigh, sessionMax, allHigh, allMax } = MEMORY_CAPS_DEFAULTS;
+  assert.ok(sessionHigh <= sessionMax && sessionMax <= allMax && allHigh <= allMax && allMax <= 85);
+});
+
+test('scope: the running program moved by its PID into the sessions\' slice, with its caps in bytes', () => {
+  const args = scopeArgs('aibox-42-x.scope', 42, MEMORY_CAPS_DEFAULTS, 10 * GB);
+  assert.deepEqual(args.slice(0, 2), ['--user', 'call']);
+  const props = args.slice(args.indexOf('StartTransientUnit') + 1);
+  assert.deepEqual(props.slice(0, 4), ['ssa(sv)a(sa(sv))', 'aibox-42-x.scope', 'fail', '5']);
+  // busctl's count of properties matches the properties given, and no auxiliary unit follows.
+  assert.equal(props.at(-1), '0');
+  const body = props.slice(4, -1).join(' ');
+  assert.equal(body, `PIDs au 1 42 Slice s ${SESSIONS_SLICE} CollectMode s inactive-or-failed MemoryHigh t ${4 * GB} MemoryMax t ${5 * GB}`);
+  // No cap: systemd's infinity, not 0 bytes (which would leave nothing).
+  const open = scopeArgs('u.scope', 1, { ...MEMORY_CAPS_DEFAULTS, sessionHigh: 0 }, 10 * GB).join(' ');
+  assert.match(open, /MemoryHigh t 18446744073709551615 /);
+});
+
+test('slice: both caps of all sessions, for this boot only', () => {
+  const args = sliceArgs({ ...MEMORY_CAPS_DEFAULTS, allMax: 0 }, 10 * GB);
+  const props = args.slice(args.indexOf('SetUnitProperties') + 1);
+  assert.deepEqual(props, ['sba(sv)', SESSIONS_SLICE, 'true', '2', 'MemoryHigh', 't', String(7 * GB), 'MemoryMax', 't', '18446744073709551615']);
+});
+
+test('scope names are unique per program and found at the end of its control group', () => {
+  const name = scopeName(4242, 1_700_000_000_000);
+  assert.match(name, /^aibox-4242-[0-9a-z]+\.scope$/);
+  assert.notEqual(name, scopeName(4242, 1_700_000_000_001));
+  const cg = `0::/user.slice/user-1000.slice/user@1000.service/app.slice/${SESSIONS_SLICE}/${name}\n`;
+  assert.equal(inScope(cg, name), true);
+  assert.equal(inScope(`0::/user.slice/app.slice/x-${name}\n`, name), false, 'only the whole last part');
+  assert.equal(inScope('0::/user.slice/app-claude-hub-1.scope\n', name), false);
+  assert.equal(inScope('', name), false);
+});

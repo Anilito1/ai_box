@@ -186,8 +186,9 @@ const session = (over: Partial<SessionView>): SessionView =>
   ({ status: 'idle', background: [], agents: 0, compacting: false, retrying: false, tree: null, ...over }) as SessionView;
 
 test('sessionsQuiet: any work under way keeps the hub awake', () => {
-  assert.equal(sessionsQuiet([]), true);
-  assert.equal(sessionsQuiet([session({}), session({ status: 'exited' })]), true);
+  const none = new Set<string>();
+  assert.equal(sessionsQuiet([], none), true);
+  assert.equal(sessionsQuiet([session({}), session({ status: 'exited' })], none), true);
   for (const busy of [
     session({ status: 'busy' }),
     session({ status: 'attention' }),
@@ -200,10 +201,20 @@ test('sessionsQuiet: any work under way keeps the hub awake', () => {
     // Driven from the phone while the hub's window sits unused: a restart would cut it.
     session({ remote: { state: 'on', connected: true, url: 'https://claude.ai/code/session_1', since: 0 } }),
   ]) {
-    assert.equal(sessionsQuiet([session({}), busy]), false, JSON.stringify(busy));
-    assert.equal(sessionsAtWork([session({}), busy, busy]), 2);
+    assert.equal(sessionsQuiet([session({}), busy], none), false, JSON.stringify(busy));
+    assert.equal(sessionsAtWork([session({}), busy, busy], none), 2);
   }
-  assert.equal(sessionsAtWork([session({}), session({ status: 'exited' })]), 0);
+  assert.equal(sessionsAtWork([session({}), session({ status: 'exited' })], none), 0);
+});
+
+test('sessionsQuiet: a script a session left running alone, its turn over, is work under way', () => {
+  // A build started with `&` from a worker that ended its turn: an install now would kill it.
+  const idle = [session({ id: 'w1' }), session({ id: 'w2' })];
+  assert.equal(sessionsQuiet(idle, new Set(['w2'])), false);
+  assert.equal(sessionsAtWork(idle, new Set(['w2'])), 1);
+  assert.equal(sessionsQuiet(idle, new Set(['gone'])), true, 'a session no longer listed');
+  // Counted once, whatever else it does.
+  assert.equal(sessionsAtWork([session({ id: 'w1', status: 'busy' })], new Set(['w1'])), 1);
 });
 
 test('closing the hub asks only while sessions work, and never for a restart the user clicked', () => {

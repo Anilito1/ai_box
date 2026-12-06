@@ -791,6 +791,17 @@ export const PROVIDERS: Provider[] = ['claude-code', 'api-key'];
 /** `oauth`: device flow sign-in; `token`: personal access token; `gh`: the GitHub CLI's own sign-in. */
 export type GithubSource = 'none' | 'oauth' | 'token' | 'gh';
 
+/**
+ * In % of the computer's memory: one session (its program and all it starts), then all sessions together. Above `high`
+ * the kernel slows them down to take memory back, above `max` it ends their largest process. 0: no cap.
+ */
+export interface MemoryCaps {
+  sessionHigh: number;
+  sessionMax: number;
+  allHigh: number;
+  allMax: number;
+}
+
 export interface HubSettings {
   language: Lang;
   /** False until the first-run setup is finished: the master only starts after it. */
@@ -828,6 +839,8 @@ export interface HubSettings {
   fallback: FallbackConfig;
   /** Instances of one post at the same time (its own worker included), and workers running at the same time. */
   parallel: { perPost: number; maxWorkers: number };
+  /** Linux: how much memory the sessions' programs, and what they start, may take (scopes.ts). */
+  memoryCaps: MemoryCaps;
   /** Permission mode of every session at launch; empty = Claude Code's own default (settings, else auto or manual). */
   permissionMode: Mode | '';
   /** The user's own guidance, appended to the master's system prompt. */

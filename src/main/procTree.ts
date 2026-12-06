@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { inScope } from './scopes';
 import { alive } from './updateExec';
 import { winJobs } from './winJobs';
 
@@ -24,6 +25,8 @@ export interface CliProc {
   job?: string;
   /** Linux: the control group it was started in (the hub's), which its processes keep (JOB_ENV). */
   cgroup?: string;
+  /** Linux: the systemd scope it was moved to a moment after, with what it starts from then on (scopes.ts). */
+  scope?: string;
 }
 
 /** The hub stamps a program when spawn() returns, a moment after Windows created it. */
@@ -127,9 +130,46 @@ export function cgroupOf(pid: number | 'self', procDir = '/proc'): string {
   }
 }
 
-interface Marked {
+export interface Marked {
   pid: number;
   cgroup: string;
+  ppid: number;
+  /** CPU time used so far, in clock ticks; and when it started, in ticks since the computer started. */
+  cpu: number;
+  started: number;
+}
+
+/** Linux counts processes' times in ticks of 10 ms (USER_HZ). */
+const TICK_MS = 10;
+
+export interface Stat {
+  ppid: number;
+  cpu: number;
+  started: number;
+}
+
+/** /proc/<pid>/stat, read after the name (which may hold spaces and parentheses); zeros when unknown. */
+export function parseStat(stat: string): Stat {
+  // After the name: state, ppid (2nd), ..., utime and stime (12th, 13th), ..., starttime (20th).
+  const f = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  return { ppid: Number(f[1]) || 0, cpu: (Number(f[11]) || 0) + (Number(f[12]) || 0), started: Number(f[19]) || 0 };
+}
+
+const readStat = (pid: number | string, procDir = '/proc'): Stat => {
+  try {
+    return parseStat(readFileSync(join(procDir, String(pid), 'stat'), 'utf8'));
+  } catch {
+    return { ppid: 0, cpu: 0, started: 0 };
+  }
+};
+
+/** Milliseconds since the computer started (the clock of the processes' start times), 0 when unknown. */
+export function uptimeMs(procDir = '/proc'): number {
+  try {
+    return Math.round(Number(readFileSync(join(procDir, 'uptime'), 'utf8').split(' ')[0]) * 1000) || 0;
+  } catch {
+    return 0;
+  }
 }
 
 /** Every process that carries a job's mark, by job, in one pass over /proc; never the hub itself. Synchronous: it also runs while the hub quits. */
@@ -145,7 +185,7 @@ export function markedProcs(procDir = '/proc'): Map<string, Marked[]> {
     if (!/^\d+$/.test(name) || Number(name) === process.pid) continue;
     try {
       const job = jobOf(readFileSync(join(procDir, name, 'environ')));
-      if (job) jobs.set(job, [...(jobs.get(job) ?? []), { pid: Number(name), cgroup: cgroupOf(Number(name), procDir) }]);
+      if (job) jobs.set(job, [...(jobs.get(job) ?? []), { pid: Number(name), cgroup: cgroupOf(Number(name), procDir), ...readStat(name, procDir) }]);
     } catch {
       // Ended meanwhile, or another account's.
     }
@@ -153,9 +193,54 @@ export function markedProcs(procDir = '/proc'): Map<string, Marked[]> {
   return jobs;
 }
 
-/** The processes of a program's job: its mark, in its control group when it was known. */
+const inJob = (m: Marked, root: CliProc) => !root.cgroup || m.cgroup === root.cgroup || (!!root.scope && inScope(m.cgroup, root.scope));
+
+/** The processes of a program's job: its mark, in its control group (or its scope) when it was known. */
 export const jobPids = (marked: Map<string, Marked[]>, root: CliProc) =>
-  root.job ? (marked.get(root.job) ?? []).filter((m) => !root.cgroup || m.cgroup === root.cgroup).map((m) => m.pid) : [];
+  root.job ? (marked.get(root.job) ?? []).filter((m) => inJob(m, root)).map((m) => m.pid) : [];
+
+/**
+ * The processes of a running program's job that no longer descend from it: what a session started with `&`, nohup or
+ * setsid, its shell gone. Work under way that the program does not list as its own (its background tasks it does).
+ * None once the program has ended: what it left is ended with it. A parent outside the job (one whose environment
+ * cannot be read, as ssh's or sudo's) is looked up in /proc.
+ */
+export function detachedProcs(marked: Map<string, Marked[]>, root: CliProc, parentOf = (pid: number) => readStat(pid).ppid): Marked[] {
+  const job = root.job ? (marked.get(root.job) ?? []).filter((m) => inJob(m, root)) : [];
+  if (!job.some((m) => m.pid === root.pid)) return [];
+  const parent = new Map(job.map((m) => [m.pid, m.ppid]));
+  const underRoot = (pid: number) => {
+    const seen = new Set<number>();
+    for (let p = parent.get(pid) ?? 0; p > 1 && !seen.has(p); p = parent.get(p) ?? parentOf(p)) {
+      if (p === root.pid) return true;
+      seen.add(p);
+    }
+    return false;
+  };
+  return job.filter((m) => m.pid !== root.pid && !underRoot(m.pid));
+}
+
+/** How long a detached process counts as work whatever it does: a script that waits a moment before it builds. */
+export const DETACHED_FRESH_MS = 15 * 60_000;
+/** Past that, the share of one CPU it must have used since it was last looked at (else since it started). */
+const ACTIVE_SHARE = 0.02;
+
+/** A detached process as last looked at: its CPU time, and when (uptimeMs). */
+export interface Sample {
+  cpu: number;
+  uptime: number;
+}
+
+/**
+ * Whether a detached process is work under way: started lately, or using the CPU. A daemon a session started and that
+ * waits (gpg-agent, an ssh master connection, a build tool's server) does not keep the hub from updating for good.
+ */
+export function detachedBusy(p: Pick<Marked, 'cpu' | 'started'>, before: Sample | undefined, uptime: number): boolean {
+  const age = uptime - p.started * TICK_MS;
+  if (age < DETACHED_FRESH_MS) return true;
+  const [cpu, span] = before && uptime > before.uptime ? [p.cpu - before.cpu, uptime - before.uptime] : [p.cpu, age];
+  return (cpu * TICK_MS) / span >= ACTIVE_SHARE;
+}
 
 const signal = (pids: number[], sig: NodeJS.Signals) => {
   for (const pid of pids) {

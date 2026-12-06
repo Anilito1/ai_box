@@ -137,7 +137,8 @@ import { adapterFor } from './providers';
 import { claudeLimit } from './providers/claude/events';
 import { Inbox, type InboxEntry } from './providers/inbox';
 import { builtinRate, priceTurn, type Rate } from './providers/pricing';
-import { cgroupOf, endJobs, EXIT_WAIT_MS, JOB_ENV, leftBehind, listProcs, reapTrees, type CliProc } from './procTree';
+import { cgroupOf, detachedBusy, detachedProcs, endJobs, EXIT_WAIT_MS, JOB_ENV, leftBehind, listProcs, markedProcs, reapTrees, uptimeMs, type CliProc, type Sample } from './procTree';
+import { contain, scopeName } from './scopes';
 import { winJobs } from './winJobs';
 import { explore, type ExploreHost } from './providers/claude/explore';
 import { textModels } from '../shared/video';
@@ -481,6 +482,8 @@ const DIAG_EFFORT: Effort = 'medium';
 const PORT_SCAN_MS = [1_500, 3_000, 6_000, 15_000, 30_000];
 // Deltas can come by the hundred per second: what they say reaches the windows at this pace.
 const PULSE_MS = 1000;
+/** How old the look for scripts the sessions left running alone may be, for the update's quiet time. */
+const DETACHED_CHECK_MS = 10_000;
 // Session costs (USD) the mascot celebrates when a turn crosses them.
 const COST_MILESTONES = [5, 10, 25, 50, 100, 250, 500, 1000];
 const IMAGE_EXT: Record<ImageInput['mediaType'], string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
@@ -673,6 +676,7 @@ export class SessionManager extends EventEmitter {
   private readonly folderQuestions = new Set<string>();
   /** Programs closed and waiting to be cleared, by session: gathered for a moment, so closing several takes one listing. */
   private toReap = new Map<string, CliProc[]>();
+  private detached: { at: number; ids: ReadonlySet<string>; samples: Map<string, Sample> } = { at: 0, ids: new Set(), samples: new Map() };
   private reapTimer: NodeJS.Timeout | null = null;
   /** One clearing at a time. */
   private reapRun: Promise<void> = Promise.resolve();
@@ -1000,7 +1004,32 @@ export class SessionManager extends EventEmitter {
 
   /** Sessions whose work a close would cut: a turn in progress, or background tasks left running after one. */
   busySessions(): number {
-    return [...this.sessions.values()].filter((s) => s.query && this.isWorking(s)).length;
+    const detached = this.detachedWork(0);
+    return [...this.sessions.values()].filter((s) => (s.query && this.isWorking(s)) || detached.has(s.id)).length;
+  }
+
+  /**
+   * Sessions whose running program has something it started going on alone (Linux), at work (procTree's detachedBusy):
+   * a script run with `&`, nohup or setsid, that neither its turn nor its background tasks show. Looked for at most
+   * every `maxAgeMs`, and never twice within a second (the CPU it used is measured between two looks).
+   */
+  detachedWork(maxAgeMs = DETACHED_CHECK_MS): ReadonlySet<string> {
+    if (process.platform !== 'linux') return new Set();
+    const now = Date.now();
+    if (now - this.detached.at < Math.max(maxAgeMs, 1000)) return this.detached.ids;
+    const marked = markedProcs();
+    const uptime = uptimeMs();
+    const ids = new Set<string>();
+    const samples = new Map<string, Sample>();
+    for (const s of this.sessions.values()) {
+      for (const p of s.procs.flatMap((root) => detachedProcs(marked, root))) {
+        const key = `${p.pid}:${p.started}`;
+        if (detachedBusy(p, this.detached.samples.get(key), uptime)) ids.add(s.id);
+        samples.set(key, { cpu: p.cpu, uptime });
+      }
+    }
+    this.detached = { at: now, ids, samples };
+    return ids;
   }
 
   /** Sessions whose process runs this program: they keep the version they started with until they start again. */
@@ -2189,7 +2218,13 @@ export class SessionManager extends EventEmitter {
         if (s.inbox !== inbox) return this.reap(s, [{ ...proc, endedAt: proc.startedAt }]); // Replaced while it started: closed already.
         s.procs.push(proc);
         this.changed();
-        if (process.platform === 'linux') return;
+        if (process.platform === 'linux') {
+          // Named before the move, and kept whatever busctl answers (it may move it after giving up): a process is found
+          // in either control group.
+          proc.scope = scopeName(pid, proc.startedAt);
+          void contain(proc.scope, pid, this.opts.cfg.memoryCaps);
+          return;
+        }
         void winJobs.assign(job, pid).then((held) => {
           if (!held) return;
           proc.job = job;
