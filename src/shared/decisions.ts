@@ -242,8 +242,8 @@ export function groupCards<T extends DecisionCard>(cards: T[], by: DecisionGroup
   return [...groups].map(([key, list]) => ({ key, cards: list }));
 }
 
-/** The option O picks: the recommended one, else the one that says yes. */
-export const yesOption = (c: DecisionCard): DecisionOption | undefined => c.options.find((o) => o.id === c.recommended) ?? c.options.find((o) => o.role === 'yes');
+/** The option O picks: the one that says yes, else (a choice between named options) the recommended one. */
+export const yesOption = (c: DecisionCard): DecisionOption | undefined => c.options.find((o) => o.role === 'yes') ?? c.options.find((o) => o.id === c.recommended);
 /** The option N picks. */
 export const noOption = (c: DecisionCard): DecisionOption | undefined => c.options.find((o) => o.role === 'no');
 

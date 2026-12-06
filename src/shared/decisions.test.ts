@@ -159,6 +159,13 @@ test('O follows the recommendation when the options are not yes or no', () => {
   assert.deepEqual(keyIntent(c, '3'), { do: 'choose', option: 'o3' });
 });
 
+test('O says yes even when the master recommends no', () => {
+  const c = card({ recommended: 'no' });
+  assert.deepEqual(keyIntent(c, 'o'), { do: 'choose', option: 'yes' });
+  assert.deepEqual(keyIntent(c, 'n'), { do: 'choose', option: 'no' });
+  assert.deepEqual(batchTargets([c], 'yes'), [{ card: c, option: 'yes' }]);
+});
+
 test('a high-risk card is not approved before its detail was opened', () => {
   const c = card({ risk: 'high' });
   assert.deepEqual(keyIntent(c, 'o'), { do: 'locked', option: 'yes' });
