@@ -7,6 +7,7 @@ import type { DictationEvent, DictationSettings, DictationSupport, SttPresetId }
 import type { ForumAction, ForumResult } from './forum';
 import type { Lang } from './i18n';
 import type { NewsToast, ProviderNews } from './news';
+import type { GovView, PluginRules } from './pluginGovernance';
 import type { CliRun, UpdateAction } from './cliUpdate';
 import type { KeepReason } from './parallel';
 import type { Notes } from './releaseNotes';
@@ -852,6 +853,8 @@ export interface HubSettings {
   topicGroups: TopicGroupPrefs;
   /** The sidebar's folders of posts: only how the Team section is arranged. */
   teamFolders: TeamFolderPrefs;
+  /** Who gets each Claude Code plugin, and for whom its skills are permanent (pluginGovernance.ts). */
+  pluginRules: PluginRules;
   /** Background colour of the window ("#rrggbb"), the surfaces derived from it; empty = the system's appearance. */
   background: string;
   dictation: DictationSettings;
@@ -877,7 +880,7 @@ export interface SettingsView {
 }
 
 /** Sections the renderer may replace; the main process validates each field. The team changes one post at a time (saveRole). */
-export type SettingsPatch = Partial<Omit<HubSettings, 'onboarded' | 'github' | 'claudePath' | 'codexPath' | 'team' | 'groups' | 'accounts' | 'anthropicActive' | 'dictation' | 'favoriteModels'>> & {
+export type SettingsPatch = Partial<Omit<HubSettings, 'onboarded' | 'github' | 'claudePath' | 'codexPath' | 'team' | 'groups' | 'accounts' | 'anthropicActive' | 'dictation' | 'favoriteModels' | 'pluginRules'>> & {
   dictation?: Partial<DictationSettings>;
   github?: Partial<Pick<HubSettings['github'], 'clientId' | 'shareWithSessions'>>;
 };
@@ -1102,6 +1105,10 @@ export interface HubApi {
   pasteSkill(name: string, text: string): Promise<CapResult>;
   githubSkill(url: string, skill: string): Promise<CapResult>;
   setPlugin(id: string, on: boolean): Promise<CapResult>;
+  /** The plugin rules and who they can name: the master, the posts, the one-offs, the open workers. */
+  pluginGovernance(): Promise<GovView>;
+  /** Saves the plugin rules (open sessions apply them at their next message); false when they are not valid. */
+  savePluginRules(rules: PluginRules): Promise<GovView & { ok: boolean }>;
   /** The team changed outside the settings screen (the master's tools). */
   onTeam(cb: (team: TeamRole[]) => void): void;
   /** Ends the first-run setup and starts the master. */
