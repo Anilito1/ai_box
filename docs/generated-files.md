@@ -17,28 +17,52 @@ espaces, employer `[rapport](<docs/mon rapport.pdf>)` ou un chemin en code en li
 Markdown partent du workspace de la conversation ; le survol et le nom accessible indiquent le chemin complet.
 Les suffixes de source `:ligne`, `:ligne:colonne` et `#Lligne` sont retirés. Les blocs de code restent du code.
 
-Un clic ouvre avec l’application par défaut ; Alt-clic révèle l’élément dans le gestionnaire de fichiers.
-`session:open-file(sessionId, path, open|reveal)` est un invoke du preload typé, enregistré via le wrapper IPC existant
+Un clic ouvre avec l’application par défaut ce qui n’exécute rien (dossier, document) ; Alt-clic révèle l’élément dans le
+gestionnaire de fichiers. Le second clic d’un double-clic est ignoré : rien ne s’ouvre deux fois.
+`session:open-file(sessionId, path, open|reveal|edit|run)` est un invoke du preload typé, enregistré via le wrapper IPC existant
 qui vérifie le webContents et la page émettrice. Le renderer ne fournit jamais la racine autorisée : main la retrouve
 dans l’état de la session. Chaque clic refait la validation, sans cache d’autorisation.
 
 Main exige un chemin local, contrôle l’appartenance lexicale puis les chemins réels (racine et cible), et refuse :
 
 - chemins hors workspace, préfixes voisins, liens symboliques sortants ;
-- URL, chemins réseau UNC, lecteurs relatifs, caractères de contrôle et encodages ambigus ;
-- chemins cachés et noms usuels de secrets, paquets exécutables (`.app`, `.workflow`…), types non autorisés et fichiers spéciaux.
+- URL, chemins réseau UNC, lecteurs relatifs, caractères de contrôle et encodages ambigus.
 
-Les documents texte/Markdown/CSV/JSON/PDF, images raster, médias courants et dossiers ordinaires sont autorisés.
-HTML, SVG, scripts et raccourcis exécutables restent refusés. Aucun fichier n’est lu, envoyé au renderer ou téléversé.
-Les résultats d’erreur sont des codes fixes (invalide, hors périmètre, absent, type refusé, échec d’ouverture) traduits
+Puis il classe le chemin (`classifyLocalFile`) :
+
+- dossier ordinaire, document texte/Markdown/CSV/JSON/PDF, image raster, média courant : ouvert au clic ;
+- exécutable ou script (`.cmd`, `.bat`, `.ps1`, `.exe`, `.sh`, `.vbs`, `.lnk`, `.reg`, paquet `.app`…, ou sans extension
+  avec le bit d’exécution sous POSIX) : rien ne s’ouvre, main renvoie `choose` avec le chemin, les actions permises et,
+  pour du texte, les 200 premières lignes (16 Kio au plus) ;
+- autre type (HTML, SVG, YAML…) : `choose` aussi, « Ouvrir » le passe à l’application par défaut sur demande ;
+- protégé : chemin caché, nom usuel de secret ou de clé (`.env`, `.ssh`, `id_rsa`, `*.pem`…), contenu d’un paquet, fichier
+  spécial, ou exécutable situé dans un dossier système (Windows, Program Files, ProgramData ; `/usr`, `/etc`…) : ni lu
+  ni exécuté, seulement « Ouvrir le dossier » et « Copier le chemin ».
+
+La fenêtre d’actions (`src/renderer/fileActions.ts`) montre le chemin complet et l’aperçu, puis propose Exécuter, Ouvrir
+le dossier, Voir dans l’éditeur, Copier le chemin et Annuler (focus initial). Chaque action repasse par main, qui refait
+la validation et refuse une action non permise pour ce type. « Exécuter » ne lance que le contenu montré : main joint à l’aperçu
+l’empreinte SHA-256 du fichier et la recalcule au clic ; si le fichier a changé, rien ne s’exécute et la fenêtre réaffiche
+son nouveau contenu. Pendant 500 ms après l’ouverture, ses boutons et son fond ignorent les clics : le second clic d’un
+double-clic sur le lien ne lance ni ne ferme rien. Un script est toujours montré en texte (un NUL y devient une marque),
+et le nom et le chemin affichés rendent visibles les caractères invisibles ou bidirectionnels. L’aperçu rend visibles les caractères de contrôle, un retour
+chariot isolé et les caractères invisibles ou bidirectionnels : ce qui est montré est ce qui s’exécuterait. « Exécuter »
+lance le fichier depuis son propre dossier, comme un double-clic dans l’explorateur : sous Windows `cmd /c start` (un
+`.ps1` passe par PowerShell, dont l’action par défaut serait de l’éditer), chaque programme nommé par son chemin complet ;
+un chemin réel contenant `%` n’est pas exécuté. « Voir dans l’éditeur » ouvre le fichier dans le Bloc-notes (Windows),
+`open -t` (macOS) ou une copie `.txt` en lecture seule (Linux). Seul l’aperçu d’un fichier non protégé est lu et
+envoyé au renderer ; rien n’est téléversé.
+Les résultats d’erreur sont des codes fixes (invalide, hors périmètre, absent, action refusée, échec d’ouverture) traduits
 dans l’interface ; les exceptions et messages système ne traversent pas l’IPC.
 Cette règle ne peut pas reconnaître tous les secrets dans un document ordinaire : elle évite les emplacements
-sensibles usuels et ne lit jamais le contenu. Elle n’est pas un scanner de documents.
+sensibles usuels et n’en lit jamais le contenu. Elle n’est pas un scanner de documents.
 
 ## Vérification et limites
 
 `src/main/localFiles.test.ts` teste les cinq catégories, révélation, disparition, erreurs système, traversées,
 préfixes voisins, symlinks sortants, URL, UNC, NUL, secrets et paquets exécutables ; aucun appel shell sur les refus.
+Il teste aussi le classement (dossier, document, exécutable, autre, protégé, dossiers système), les actions permises
+par type, l’aperçu assaini et les commandes Exécuter / Voir dans l’éditeur par plateforme, sans rien lancer.
 `src/renderer/localFiles.test.ts` lance Electron avec profil/HOME temporaires : clics sur les cinq liens, Alt-clic,
 chemins avec espaces, code en ligne, chemin absolu, vrais invoke IPC et refus d’émetteur étranger.
 Une correction Markdown synthétique dans un dossier `Desktop` vérifie aussi le clic et Alt-clic ; les tests main

@@ -27,6 +27,7 @@ import { initCliUpdates } from './cliUpdate';
 import { showReleaseNotes } from './releaseNotes';
 import { checkForUpdates, initUpdates } from './update';
 import { activityOf, lastOf } from './working';
+import { fileActionsOpen } from './fileActions';
 import { newConversationOpen, openNewConversation } from './newConversation';
 import { openSubagent, refreshSubagent, renderSubagentRows, setSubagentSource } from './subagents';
 import { onPresence, presence } from './presence';
@@ -772,7 +773,7 @@ initNews(hub);
 initCliUpdates(hub);
 hub.ready();
 // An unattended restart waits while a message is being written or the settings are open.
-initUpdates(hub, () => setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || paletteOpen() || newConversationOpen() || [...document.querySelectorAll('textarea')].some((el) => el.value.trim() !== ''), updateSlot);
+initUpdates(hub, () => setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || paletteOpen() || newConversationOpen() || fileActionsOpen() || [...document.querySelectorAll('textarea')].some((el) => el.value.trim() !== ''), updateSlot);
 masterView.focus();
 // A first run opens the setup; so does a language change made in the middle of it (the page reloads).
 if (!setup.resume()) {
@@ -781,4 +782,4 @@ if (!setup.resume()) {
   });
 }
 // What changed since the last start (none on a new install): over the window once.
-void showReleaseNotes(hub, () => setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || paletteOpen() || newConversationOpen());
+void showReleaseNotes(hub, () => setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || paletteOpen() || newConversationOpen() || fileActionsOpen());

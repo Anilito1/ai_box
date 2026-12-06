@@ -1,4 +1,4 @@
-import { openLocalFile } from './localFiles';
+import { launchDetached, openLocalFile, type LocalFileShell } from './localFiles';
 import { MediaFiles } from './media';
 import { MEDIA_SCHEME } from '../shared/media';
 import { VideoService } from './video/service';
@@ -1220,8 +1220,10 @@ class Hub {
       if (!parsed) throw new Error(t('repo.badAction'));
       return c.repo.act(c.path, parsed);
     });
-    handle('session:open-file', (id, path, action) =>
-      openLocalFile(isStr(id) ? mgr.snapshot().sessions.find((s) => s.id === id)?.cwd : undefined, path, action, shell, [videosDir()]),
+    // Looked up at each call: a test replaces shell's methods once the app is up.
+    const fileShell: LocalFileShell = { openPath: (p) => shell.openPath(p), showItemInFolder: (p) => shell.showItemInFolder(p), launch: launchDetached };
+    handle('session:open-file', (id, path, action, digest) =>
+      openLocalFile(isStr(id) ? mgr.snapshot().sessions.find((s) => s.id === id)?.cwd : undefined, path, action, fileShell, [videosDir()], digest),
     );
     // Shown in place: the file a message names, inside its session's folder, another session's, the generated videos or
     // the attachments. The folders come from the sessions' state, never from the renderer.

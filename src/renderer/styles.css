@@ -3656,6 +3656,49 @@ kbd,
   font-size: var(--fs-md);
   line-height: 1.5;
 }
+/* A local link a click did not open: what it is, its first lines, what can be done. */
+.file-card {
+  width: min(620px, 100%);
+  max-height: min(600px, 100%);
+}
+.file-title {
+  overflow-wrap: anywhere;
+}
+.file-path {
+  margin: 0 0 var(--sp-4);
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--code-bg);
+  font: var(--fs-sm) / 1.45 var(--font-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.file-preview {
+  max-height: 240px;
+  margin: 0;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--code-bg);
+  font: var(--fs-xs) / 1.5 var(--font-mono);
+  /* Wrapped, never scrolled sideways: a command pushed far right by spaces still shows. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.file-note {
+  margin: 6px 0 0;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+.file-foot {
+  flex-wrap: wrap;
+}
+.file-cancel {
+  margin-left: auto;
+}
 /* The update confirmation reuses the notes card: versions, then what the new one adds. */
 .update-modal {
   position: relative;
