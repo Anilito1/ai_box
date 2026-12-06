@@ -31,7 +31,7 @@ You talk to one master. It delegates to workers that run in parallel, and report
 
 <p align="center"><img src="docs/readme/models.png" width="300" alt="The model menu: provider, model and effort"></p>
 
-**7. Git, MCP and skills, built in.** A git panel per repo (graph, branches, commit, push) and automatic worktrees. Manage your MCP servers and skills from the **MCP** and **Skills** buttons, and update each provider's CLI in one click.
+**7. Git, MCP and skills, built in.** A git panel per repo (graph, branches, commit, push) and automatic worktrees. Manage your MCP servers and skills from the **MCP** and **Skills** buttons, choose who gets each plugin and for whom one of its skills is always on ([plugin governance](docs/plugins-governance.md)), and update each provider's CLI in one click.
 
 **8. A simple, consistent UI.** One window: the master, its team, its topics. Light and dark, English and French. Every session wears the mascot of its provider and shows what it is doing.
 

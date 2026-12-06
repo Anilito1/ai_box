@@ -14,6 +14,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Ajouté
 
+- Skills : en dépliant un plugin, choisis qui l'a (le maître, des postes, les ponctuels, un worker) et pour qui un de ses skills est actif d'office, sans le taper ; les sessions ouvertes suivent dès leur prochain message.
 - Le maître reste joignable depuis l'app Claude sur ton téléphone, même après un redémarrage (Réglages › Sessions).
 - Un maître arrêté par erreur redémarre tout seul avec sa conversation.
 - Demande « état » au maître : un résumé court de l'équipe, lisible sur un téléphone.
