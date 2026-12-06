@@ -83,13 +83,21 @@ export function disallowedTools(spec: Pick<LaunchSpec, 'role' | 'readOnly' | 'ul
   return spec.readOnly ? ['Edit', 'Write', 'NotebookEdit', 'AskUserQuestion', ...workflow, 'ScheduleWakeup', ...peers] : ['AskUserQuestion', ...workflow, 'ScheduleWakeup', ...peers];
 }
 
-/** The flag-level settings of a launch, over the user's own: a worker's window and connectors, the session's Ultracode. */
-export function launchSettings(spec: Pick<LaunchSpec, 'role' | 'ultracode' | 'userOpened'>): Settings {
+/**
+ * The flag-level settings of a launch, over the user's own: a worker's window and connectors, the session's Ultracode,
+ * the plugins switched for it alone (this level comes before the user's and the repo's settings).
+ */
+export function launchSettings(spec: Pick<LaunchSpec, 'role' | 'ultracode' | 'userOpened' | 'plugins'>): Settings {
   return {
     ...(spec.role === 'master' ? {} : { autoCompactWindow: wholeWindow(spec) ? FULL_WINDOW : WORKER_WINDOW, deniedMcpServers: WORKER_DENIED_MCP.map((serverName) => ({ serverName })) }),
     ...(spec.ultracode ? { ultracode: true } : {}),
+    ...(hasPlugins(spec) ? { enabledPlugins: { ...spec.plugins } } : {}),
   };
 }
+
+const hasPlugins = (spec: Pick<LaunchSpec, 'plugins'>) => Object.keys(spec.plugins ?? {}).length > 0;
+/** How long a prompt waits for a plugin reload the program does not answer. */
+const PLUGIN_SYNC_MS = 30_000;
 
 /**
  * What a launch tells Claude Code about the session itself: its folder, model, prompt, tools and settings. A
@@ -111,7 +119,7 @@ function sessionOptions(spec: LaunchSpec): Options {
     // Flag-level settings, over the user's own: a mission worker compacts at WORKER_WINDOW (the user's own
     // autoCompactWindow would cut it elsewhere), the master and the user's conversations keep the whole window;
     // a worker loads none of the unneeded connectors.
-    ...(master && !spec.ultracode ? {} : { settings: launchSettings(spec) }),
+    ...(master && !spec.ultracode && !hasPlugins(spec) ? {} : { settings: launchSettings(spec) }),
     env: master ? spec.env : { SLASH_COMMAND_TOOL_CHAR_BUDGET: WORKER_SKILL_LIST_CHARS, ...spec.env },
   };
 }
@@ -213,6 +221,21 @@ export class ClaudeProcess implements AgentProcess {
   // An effortLevel sent alone to a session in Ultracode turns it off: both keys go together.
   setEffort = (effort: Effort, ultracode = false) => this.q.applyFlagSettings({ effortLevel: effort, ...(ultracode ? { ultracode: true } : {}) });
   setUltracode = (on: boolean) => this.q.applyFlagSettings({ ultracode: on });
+  /** The plugin switches sent so far, until the program has reloaded its plugins (or failed to, or not answered). */
+  private pluginSync: Promise<void> = Promise.resolve();
+  pluginsSettled = () => this.pluginSync;
+  setPlugins(enabled: Record<string, boolean>): void {
+    const apply = async () => {
+      await this.q.applyFlagSettings({ enabledPlugins: enabled });
+      await this.q.reloadPlugins();
+    };
+    this.pluginSync = this.pluginSync.then(() => {
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, PLUGIN_SYNC_MS)));
+      // A refusal leaves the session as it was: its message goes all the same.
+      return Promise.race([apply().catch(() => undefined), late]).finally(() => clearTimeout(timer));
+    });
+  }
   async setMode(mode: Mode): Promise<void> {
     const previous = this.policyState;
     const requested = policyOf('claude', { ...this.policySpec, mode });
@@ -283,6 +306,8 @@ export const claudeAdapter: ProviderAdapter = {
     // The prompts the hub queues, as the SDK takes them: under the conversation's id as the process reports it.
     const prompts = (async function* (): AsyncGenerator<SDKUserMessage> {
       for await (const m of spec.input) {
+        // Plugins switched just before this prompt: it reaches the program once they are reloaded.
+        await proc?.pluginsSettled();
         yield { type: 'user', message: { role: 'user', content: m.content as never }, parent_tool_use_id: null, session_id: proc?.id() ?? spec.conversation.id };
       }
     })();

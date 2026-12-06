@@ -31,6 +31,7 @@ import { tokensOf, TurnTokens } from '../shared/pulse';
 import { portOf } from '../shared/backgroundTask';
 import { SCRATCH_DIR, SCRATCH_ENV, SCRATCH_PARENT, scratchName } from '../shared/purge';
 import type { ActivityRecord } from './purgeIndex';
+import { atLaunch, atMessage } from './pluginGovernance';
 import { outputFileOf, portOfRun, runFor, runOf, type BackgroundRun } from './backgroundPorts';
 import { busyReasons, type BusyReason } from './busy';
 import { Subagents } from './subagents';
@@ -510,6 +511,8 @@ const SHOWN_INPUT = /^(Bash|PowerShell|Edit|MultiEdit|Write|NotebookEdit)$/;
 
 /** A worker's name as the user reads it: without its "hub-" prefix. */
 const displayName = (s: { name: string }) => s.name.replace(/^hub-/, '');
+/** A session as the plugin rules name it: the master, a post (its own worker or an instance), or itself. */
+const ruleSubject = (s: Session) => ({ id: s.id, master: s.role === 'master', post: s.roleId ?? s.instanceOf });
 const pulseOf = (s: Session): SessionPulse => ({ signalAt: s.signalAt, tokens: s.tokens.count, estimated: s.tokens.estimated });
 
 /** A model as the interface names it: Claude Code's name, its "default" choice said in the user's language. */
@@ -2138,6 +2141,8 @@ export class SessionManager extends EventEmitter {
     const memoryRules = this.memoryRules(s);
     // A program without Claude Code's SendMessage writes to the others through the hub's tool of the same job.
     const append = (harness === 'claude' ? base : base.replace(/SendMessage/g, 'send_message')) + scratchRules + memoryRules + (s.diagOf ? `\n${diagPrompt(lang())}\n` : '');
+    // Its plugins and permanent skills, from the user's rules (pluginGovernance.ts).
+    const governed = atLaunch(s, cfg.pluginRules, ruleSubject(s), harness === 'claude', resume);
     // What the session asked for, if its account has it (a fallback step's own model first).
     const picked = s.home !== null && s.fallbackModel ? s.fallbackModel : this.modelFits(account, s.fixedModel) ? s.fixedModel : '';
     const tools = this.hubTools(s, harness);
@@ -2165,8 +2170,9 @@ export class SessionManager extends EventEmitter {
       effort: s.fixedEffort ?? (isMaster ? null : this.workerEffort()),
       ultracode,
       mode: defaultMode ?? 'default',
-      instructions: append,
+      instructions: append + governed.instructions,
       stableInstructions: isMaster || !!post,
+      ...(Object.keys(governed.plugins).length > 0 ? { plugins: governed.plugins } : {}),
       tools,
       mcp: s.mcpLease ? { url: s.mcpLease.url, token: s.mcpLease.token } : null,
       executable,
@@ -3259,7 +3265,7 @@ export class SessionManager extends EventEmitter {
     }
     prompt = this.withTopicMemory(s, prompt);
     prompt = this.withNote(s, prompt);
-    if (s.inbox) return this.pushUser(s, this.withNews(s, prompt));
+    if (s.inbox) return this.pushUser(s, this.withNews(s, this.withPlugins(s, prompt)));
     // A worker closed before its CLI took the mission gets it back, ahead of the new message (a post's missions come one by one).
     // The user's own conversation has no mission: its first message was the user's, delivered like this one.
     const lostMission = s.role === 'worker' && !s.roleId && !s.userOpened && !s.started && s.mission && !s.deliveries.some(e => e.state === 'queued' || e.state === 'unknown');
@@ -3340,6 +3346,19 @@ export class SessionManager extends EventEmitter {
     s.seen = key;
     const news = s.role === 'master' ? rosterBlock(cfg) : post ? postUpdate(post, undefined, !!s.instanceOf) : '';
     return { ...prompt, text: `${prompt.text}\n\n${news}` };
+  }
+
+  /** An open session whose plugin rules changed applies them with its next message (pluginGovernance.ts). */
+  private withPlugins(s: Session, prompt: Prompt): Prompt {
+    if (!s.query) return prompt;
+    const news = atMessage(s, this.opts.cfg.pluginRules, ruleSubject(s), this.adapterOf(s).harness === 'claude', !!prompt.command);
+    if (!news) return prompt;
+    if (news.plugins) {
+      s.query.setPlugins?.(news.plugins);
+      // A keep-alive reads the cache of what the session now runs with.
+      if (s.warmSpec) s.warmSpec = { ...s.warmSpec, plugins: news.plugins };
+    }
+    return news.text ? { ...prompt, text: `${prompt.text}\n\n${news.text}` } : prompt;
   }
 
   private trackTopicEvent(s: Session, declared?: string): void {

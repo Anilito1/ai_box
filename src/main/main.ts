@@ -71,6 +71,7 @@ import { UPDATE_CHOICES, type UpdateChoice } from '../shared/update';
 import { accountDir, accountEnv, checkAnthropicCompatible, checkCustom, checkOpenAI, claudeLogout, isOpenAIKey, prepareClaudeDir, prepareCodexDir, prepareGeminiDir, removeClaudeDir, removeCodexDir, removeGeminiDir, testChat, type ListedStatus } from './accounts';
 import { agentFiles } from './agents';
 import { CapabilityStore } from './capabilities';
+import { forgetInstalled, govView, takeRules } from './pluginGovernance';
 import { Dictation } from './dictation';
 import { baseUrlOf, isSttPreset, STT_PRESET_IDS } from '../shared/dictation';
 import { Bridge, type BridgeAccount } from './bridge';
@@ -1340,7 +1341,19 @@ class Hub {
     handle('caps:skill-delete', (dir, disabled) => this.caps.deleteSkill(dir, disabled));
     handle('caps:skill-paste', (name, text) => this.caps.pasteSkill(name, text));
     handle('caps:skill-github', (url, skill) => this.caps.githubSkill(url, skill));
-    handle('caps:plugin', (id, on) => this.caps.setPlugin(id, on));
+    handle('caps:plugin', (id, on) => {
+      const result = this.caps.setPlugin(id, on);
+      forgetInstalled();
+      return result;
+    });
+    // Open sessions read the rules again at their next message, new ones at their launch.
+    handle('plugins:governance', () => govView(this.cfg, mgr.snapshot().sessions));
+    handle('plugins:rules', (rules) => {
+      const sessions = mgr.snapshot().sessions;
+      const ok = takeRules(this.cfg, rules, sessions);
+      if (ok) this.save();
+      return { ...govView(this.cfg, sessions), ok };
+    });
     handle('claude:check', async () => {
       const { executable, status } = await claudeStatus(this.cfg, mgr.environment());
       this.executable = executable;
