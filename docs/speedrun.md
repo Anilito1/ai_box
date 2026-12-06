@@ -61,9 +61,10 @@ côté (c'est ainsi qu'on lit son rapport).
 ### Les comptes rendus du maître
 
 Un compte rendu n'est pas une décision : il n'entre pas dans la file (sinon elle redevient un chat). Choix retenu : un
-**flux replié**. Le pied de la vue montre la dernière phrase du maître et le nombre de messages arrivés depuis le dernier
-coup d'œil ; `M` (ou un clic) rouvre la conversation complète, avec son composer, sans quitter le mode ; `Échap` ou `M`
-revient à la file. Rien n'est dupliqué : c'est la vraie conversation qui se montre.
+**flux replié**. Le pied de la vue montre la dernière phrase du maître, avec un point quand il a parlé depuis le dernier
+coup d'œil ; `M` (ou un clic) rouvre la conversation complète, avec son composer, sans quitter le mode : une barre reste
+en haut, avec le nombre de cartes à trancher et le retour à la file (`M` hors champ de saisie, ou le bouton ; `Échap`
+garde son rôle dans la conversation, arrêter le tour). Rien n'est dupliqué : c'est la vraie conversation qui se montre.
 
 ## Modèle de données
 
@@ -124,7 +125,7 @@ d'où elle vient, et `ref` nomme l'objet d'origine dans cette source. Les action
 
 | Action | Touche | Sens générique |
 | --- | --- | --- |
-| `choose` | O, N, 1 à 4, A | choisir une option (O : la recommandée ou celle de rôle `yes` ; N : celle de rôle `no`) |
+| `choose` | O, N, 1 à 4, A | choisir une option (O : celle de rôle `yes`, sinon la recommandée ; N : celle de rôle `no`) |
 | `reply` | R | répondre par un texte libre |
 | `later` | L | reporter (la carte reste dans la file, en bas) ; L de nouveau la rouvre |
 
@@ -156,7 +157,7 @@ cartes par la même porte (`DecisionQueue.add`) : rien à changer dans la file n
 4. **Retour.** Pour une carte du maître, un message de l'utilisateur, classé dans le sujet de la carte :
    ```
    [Décision #12 · validation] Merger la branche paiements dans main ?
-   → Oui (recommandation suivie)
+   → Oui (ta recommandation)
    ```
    Plusieurs cartes tranchées d'un coup (lot) partent en **un seul** message par destinataire et par sujet. Vers un
    worker, le texte part comme une consigne du maître, et le maître reçoit une note du hub. La mémoire du sujet reçoit
@@ -170,7 +171,7 @@ Actif quand le mode est allumé, hors champ de saisie, fenêtre de réglages ou 
 | Touche | Effet |
 | --- | --- |
 | ↑ ↓ (ou K J) | carte précédente, suivante |
-| O | oui : l'option recommandée, sinon celle de rôle `yes` (Autoriser pour une permission) |
+| O | oui : l'option de rôle `yes` (Autoriser pour une permission) ; entre des options nommées, la recommandée |
 | N | non : l'option de rôle `no` (Refuser) |
 | 1 à 4 | l'option de ce rang |
 | A | toujours autoriser (permission qui le permet) |
@@ -178,10 +179,13 @@ Actif quand le mode est allumé, hors champ de saisie, fenêtre de réglages ou 
 | R | répondre : un champ s'ouvre dans la carte, Entrée envoie, Échap annule |
 | D | détail : contexte complet, commande ou modification demandée, `git diff --stat` ou commit des liens |
 | G | regroupement : aucun → repo → type |
-| ⇧O, ⇧N | tout le groupe de la carte courante (les cartes à risque élevé restent) |
-| M | conversation du maître ; Échap ou M : retour à la file |
+| ⇧O, ⇧N | tout le groupe de la carte courante, regroupement actif (les cartes à risque élevé restent) |
+| M | conversation du maître ; M de nouveau : retour à la file |
+| Échap | referme le détail ou l'avertissement de la carte |
 
-Les lettres sont lues par caractère (`e.key`), pas par position : AZERTY et QWERTY donnent les mêmes touches.
+Les lettres sont lues par caractère (`e.key`), pas par position : AZERTY et QWERTY donnent les mêmes touches. Les
+chiffres sont lus par position (rangée du haut ou pavé), comme les autres raccourcis à chiffres de l'app. Une touche
+tenue enfoncée ne tranche qu'une carte ; O ne dit jamais non, même quand le maître recommande le refus.
 
 ## Persistance de l'interrupteur
 
@@ -244,9 +248,19 @@ dans la conversation et allume le compteur du bouton.
 ## Vérification
 
 `src/shared/decisions.test.ts` (schéma, risque, dédoublonnage, tri, regroupement, touches), `src/main/decisions.test.ts`
-(base, migration additive, reprise, file en mémoire, gestionnaires). Instance de test isolée, à ne lancer qu'avec
-l'accord de l'utilisateur :
+(base, migration additive, reprise, file en mémoire, gestionnaires), `src/main/decisionDesk.test.ts` (outil du maître,
+permissions, sujets en attente, messages, mémoire, détail), `src/main/prompts.test.ts` (section du prompt). La vue
+(`src/renderer/speedrun.ts`) n'a pas de test automatique : elle se vérifie dans l'instance isolée.
+
+Instance de test isolée, à ne lancer qu'avec l'accord de l'utilisateur. La première commande écrit un dossier de données
+à part (`hub-ui-speedrun` dans le dossier temporaire) : mode allumé et neuf cartes de tous les types, vraies lignes de
+la table `decisions`. La seconde ouvre l'app dessus, fenêtre visible, dix minutes :
 
 ```
-npm run ui -- --show --config @scripts/ui-fixtures/speedrun-config.json snapshot @scripts/ui-fixtures/speedrun.json + wait 600000
+node scripts/ui-fixtures/speedrun-seed.mjs
+npm run ui -- --show --data "<le dossier affiché>" wait 600000
 ```
+
+Les réponses passent par les vrais gestionnaires : si le maître de cette instance tourne, il reçoit le message de la
+décision ; sinon la carte dit pourquoi elle n'a pas pu partir. Le lien « Diff HEAD~1 » de la première carte se lit dans
+ce repo.
