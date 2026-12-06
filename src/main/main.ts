@@ -105,7 +105,7 @@ import { ReleaseNotes } from './releaseNotes';
 import { buildIfStale } from './selfBuild';
 import { installRunning, Updater } from './updater';
 import { winJobs } from './winJobs';
-import { appUserModelId, markWindow, windowPlace, windowTitle } from './testInstance';
+import { appUserModelId, markWindow, windowOptions, windowTitle } from './testInstance';
 import { quitNeedsConfirm } from './updateLogic';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -174,7 +174,7 @@ function createWindow(mgr: SessionManager, lang: Lang): void {
     height: 920,
     minWidth: 960,
     minHeight: 600,
-    ...windowPlace(1480, 920),
+    ...windowOptions(1480, 920),
     title: windowTitle(),
     icon: join(here, '..', 'assets', process.platform === 'win32' ? 'icon.ico' : process.platform === 'darwin' ? 'icon-macos.png' : 'icon.png'),
     backgroundColor: chrome().color,
@@ -1575,7 +1575,9 @@ async function start(): Promise<void> {
     app.quit();
     return;
   }
-  const built = app.isPackaged ? null : await buildIfStale(app.getAppPath());
+  // The checkout above dist/, not the app path: started from an entry script (scripts/ui-entry.cjs), Electron takes the
+  // script's folder for the app's.
+  const built = app.isPackaged ? null : await buildIfStale(join(here, '..'));
   if (built?.kind === 'rebuilt') {
     app.relaunch();
     app.exit(0);
