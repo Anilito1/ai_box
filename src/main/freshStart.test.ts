@@ -194,3 +194,27 @@ test('a forgotten background task keeps a worker awake only up to 4 h without a 
     done();
   }
 });
+
+test('a permanent worker whose conversation is gone goes on in a new one: its note joins the waiting message, said once', async () => {
+  const { inner, s, done } = await hub();
+  try {
+    const told: string[] = [];
+    (inner as unknown as { notifyMaster(shown: string): void }).notifyMaster = (shown) => void told.push(shown);
+    const deliveries = (s as unknown as { deliveries: [] }).deliveries;
+    const inbox = new Inbox<{ content: unknown }>(deliveries);
+    inbox.pause(); // As at a launch: nothing goes before ready().
+    inbox.push({ content: 'Check the totals' });
+    Object.assign(s, { note: '## Recent missions\n- Fixed the totals', sessionId: 'thread-gone', started: true, status: 'starting', inbox });
+    // Codex could not resume it ("no rollout found") and started a new thread: ready() says so.
+    const unknown = async () => { throw new Error('unknown'); };
+    const q = { ready: async () => ({ models: [], commands: [], conversationLost: true }), close: () => undefined, context: unknown, totals: unknown, rateLimits: unknown };
+    s.query = q;
+    await (inner as unknown as { onReady(s: Fake, q: unknown): Promise<void> }).onReady(s, q);
+    const first = String(inbox.entries[0].value.content);
+    assert.match(first, /<handoff-note>\n## Recent missions\n- Fixed the totals[\s\S]*Check the totals$/);
+    assert.equal(told.length, 1);
+    assert.match(told[0], /lost its previous conversation/);
+  } finally {
+    done();
+  }
+});

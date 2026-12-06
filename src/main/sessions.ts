@@ -913,6 +913,19 @@ export class SessionManager extends EventEmitter {
     return !s.inbox && s.tree?.state === 'removed';
   }
 
+  /**
+   * The conversation to resume is gone from the program's store (Codex: "no rollout found"): it goes on in a new one,
+   * seeded like after a renewal. The launch renders its post's prompt; the note joins the first message waiting.
+   */
+  private conversationLost(s: Session): void {
+    if (s.id === MASTER_ID) this.topics.reset(); // Its conversation is gone, and its topics with it.
+    if (s.metrics) s.metrics = { ...s.metrics, contextTokens: 0, contextPct: 0 };
+    if (s.note && !s.noteSending && this.prefixQueued(s, handoffBlock(s.note))) Object.assign(s, { noteSending: true, noteDue: false });
+    else if (s.note && !s.noteSending) s.noteDue = true;
+    this.notice(s, t('notice.conversationLost'), 'info');
+    if (s.role === 'worker') this.notifyMaster(t('hub.conversationLost', { name: displayName(s) }), t('hub.conversationLost.note'), s);
+  }
+
   /** A worker that wrote its handoff note: its next launch is a new conversation, seeded with the note. */
   private freshStart(s: Session): void {
     Object.assign(s, { sessionId: randomUUID(), started: false, historyLoad: null, noteFresh: false });
@@ -2210,7 +2223,7 @@ export class SessionManager extends EventEmitter {
     if (resume && !hasConversation) {
       resume = false;
       s.sessionId = randomUUID();
-      if (s.id === MASTER_ID) this.topics.reset(); // Its conversation is gone, and its topics with it.
+      this.conversationLost(s);
     }
     if (!resume) s.geminiUsage = undefined;
     if (resume) await this.loadHistory(s);
@@ -3070,6 +3083,8 @@ export class SessionManager extends EventEmitter {
       const init = await q.ready();
       if (s.query !== q) return;
       requireAppliedPolicy(q.policy);
+      // The check before the launch missed it: the program started a new conversation itself. Said before any prompt goes.
+      if (init.conversationLost) this.conversationLost(s);
       s.inbox?.resume();
       // A bridged session lists Claude's models mapped onto its account's: only a Claude access names them truly.
       if (init.models.length > 0 && runsClaude(this.kindOf(s.runAccount)) && !this.pinned(s.runAccount)) this.modelInfos = init.models;

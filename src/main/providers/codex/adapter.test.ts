@@ -190,9 +190,41 @@ test('unexpected process exit emits a failed terminal once', async () => {
 
 test('only explicit thread absence discards a conversation link', () => {
   assert.ok(isMissingThread(new RpcError('thread not found', -32602)));
+  // Codex 0.174: thread/read and thread/resume of a thread without rollout.
+  assert.ok(isMissingThread(new RpcError('thread not loaded: 01a1ee3a-57fe-7e80-8233-1448e45bc494', -32600)));
+  assert.ok(isMissingThread(new RpcError('no rollout found for thread id 01a1ee3a-57fe-7e80-8233-1448e45bc494', -32600)));
   assert.ok(isMissingThread(new RpcError('thread with id abc was not found', -32602)));
   for (const error of [new RpcError('invalid request', -32602), new RpcError('unauthorized', -32000), new RpcError('failed to read thread: permission denied', -32603), new Error('connection closed')]) {
     assert.equal(isMissingThread(error), false);
+  }
+});
+
+test('a thread whose rollout is gone is replaced by a new one instead of failing the launch', async () => {
+  const client = new FakeClient();
+  const asked: string[] = [];
+  const request = client.request.bind(client);
+  client.request = (method: string, params: Json) => {
+    asked.push(method);
+    if (method === 'thread/resume') return Promise.reject(new RpcError(`no rollout found for thread id ${String(params.threadId)}`, -32600));
+    return request(method, params);
+  };
+  const input = new EventQueue<AgentInput>();
+  const process = new CodexProcess({
+    role: 'worker', name: 'test', cwd: '/tmp', extraDirs: [], readDirs: [], readOnly: true,
+    model: '', effort: null, ultracode: false, mode: null, instructions: 'post', stableInstructions: true,
+    tools: [], mcp: null, executable: '', env: {}, conversation: { id: 'gone', resume: true }, input,
+    onSignal: () => undefined, onPermission: async () => ({ behavior: 'deny', message: '' }),
+    onElicitation: async () => ({ action: 'decline' }),
+  }, client as unknown as CodexClient);
+  const events: AgentEvent[] = [];
+  const ended = (async () => { for await (const event of process.events) events.push(event); })();
+  try {
+    assert.equal((await process.ready()).conversationLost, true);
+    assert.deepEqual(asked.filter((m) => m.startsWith('thread/')), ['thread/resume', 'thread/start']);
+    await flush();
+    assert.deepEqual(events.filter((e) => e.type === 'conversation').map((e) => (e as { id: string }).id), ['thread']);
+  } finally {
+    process.close(); input.close(); await ended.catch(() => undefined);
   }
 });
 

@@ -113,6 +113,9 @@ const en = {
   'hub.fallback': '{name} goes on on {to}: {from} reached a limit',
   'hub.fallback.note': 'Reason: {reason}. It starts a new conversation there with a summary, and goes back to its own account when that opens again.',
   'hub.fallbackBack': '{name} is back on {to}',
+  'notice.conversationLost': 'Its previous conversation could no longer be found: it goes on in a new one, with its handoff note.',
+  'hub.conversationLost': '{name} lost its previous conversation: it goes on in a new one',
+  'hub.conversationLost.note': 'Its program no longer had it. It received its post instructions and its handoff note again, and the waiting message.',
   'hub.fallbackBack.note': 'Its own account is open again.',
   'hub.silent': '{name} ended its turn without writing to you.',
   'hub.silent.note':
@@ -820,6 +823,9 @@ const fr: Record<Key, string> = {
   'hub.fallback': '{name} continue sur {to} : {from} a atteint une limite',
   'hub.fallback.note': 'Raison : {reason}. Il y ouvre une nouvelle conversation avec un résumé, et revient sur son compte quand il rouvre.',
   'hub.fallbackBack': '{name} est de retour sur {to}',
+  'notice.conversationLost': 'Sa conversation précédente est introuvable : il continue dans une nouvelle, avec sa note de passation.',
+  'hub.conversationLost': '{name} a perdu sa conversation précédente : il continue dans une nouvelle',
+  'hub.conversationLost.note': "Son programme ne l'avait plus. Il a reçu de nouveau les consignes de son poste, sa note de passation et le message en attente.",
   'hub.fallbackBack.note': 'Son compte est de nouveau ouvert.',
   'hub.silent': "{name} a fini son tour sans t'écrire.",
   'hub.silent.note':

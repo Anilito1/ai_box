@@ -113,7 +113,7 @@ export class CodexProcess implements AgentProcess {
   readonly events: AsyncIterable<AgentEvent> = this.queue;
   private readonly client: CodexClient;
   private readonly stream: CodexStream;
-  private readonly readyP: Promise<{ models: AgentModel[]; commands: [] }>;
+  private readonly readyP: Promise<{ models: AgentModel[]; commands: []; conversationLost?: boolean }>;
   private models: AgentModel[] = [];
   private threadId = '';
   private model = '';
@@ -172,7 +172,7 @@ export class CodexProcess implements AgentProcess {
     };
   }
 
-  private async run(): Promise<{ models: AgentModel[]; commands: [] }> {
+  private async run(): Promise<{ models: AgentModel[]; commands: []; conversationLost?: boolean }> {
     const { client } = this;
     client.onNotification = (method, params) => this.onNotification(method, params);
     client.onRequest = (req) => this.onRequest(req);
@@ -188,7 +188,13 @@ export class CodexProcess implements AgentProcess {
       if (this.closed) throw new Error('codex process closed');
       const listed = await client.request('model/list', {}).catch(() => ({}));
       this.models = modelsOf(obj(listed));
-      const opened = obj(await this.openThread());
+      // A thread whose rollout is gone (removed account folder, another CODEX_HOME) would fail every launch: a new one.
+      let lost = false;
+      const opened = obj(await this.openThread().catch((err: unknown) => {
+        if (!this.spec.conversation.resume || !isMissingThread(err) || this.closed) throw err;
+        lost = true;
+        return this.openThread(false);
+      }));
       if (this.closed) throw new Error('codex process closed');
       this.acknowledgePolicy(opened);
       this.threadId = str(obj(opened.thread).id);
@@ -202,7 +208,7 @@ export class CodexProcess implements AgentProcess {
         model: this.model,
       });
       void this.pump();
-      return { models: this.models, commands: [] };
+      return { models: this.models, commands: [], ...(lost ? { conversationLost: true } : {}) };
     } catch (err) {
       this.policyState = refusedPolicy(this.policyState, this.policyState.requested, err instanceof Error ? err.message : String(err));
       if (!this.closed) this.queue.fail(err);
@@ -533,9 +539,12 @@ async function withServer<T>(ctx: AdapterContext, fn: (client: CodexClient) => P
   }
 }
 
-/** Generic invalid-request/auth/transport failures must preserve the stored conversation link. */
+/**
+ * Generic invalid-request/auth/transport failures must preserve the stored conversation link. "thread not loaded" is
+ * how `thread/read` on a fresh app-server says a thread has no rollout (0.174; a stored one reads without being loaded).
+ */
 export function isMissingThread(error: unknown): boolean {
-  return error instanceof RpcError && /\b(?:thread|conversation)(?:\s+(?:with\s+)?id)?(?:\s+["']?[\w-]+["']?)?\s+(?:not found|does not exist|was not found)\b|\bno rollout found for thread\b|\bthread_not_found\b/i.test(error.message);
+  return error instanceof RpcError && /\bthread not loaded\b|\b(?:thread|conversation)(?:\s+(?:with\s+)?id)?(?:\s+["']?[\w-]+["']?)?\s+(?:not found|does not exist|was not found)\b|\bno rollout found for thread\b|\bthread_not_found\b/i.test(error.message);
 }
 
 export const codexAdapter: ProviderAdapter = {
