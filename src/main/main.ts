@@ -30,7 +30,6 @@ import {
 import { ACCOUNTS_MAX, canonAccount, checkAccount, CUSTOM_SLUG, customSlug, isAccountRef, isLocalUrl, isServerUrl, normalizeAccount, OPENAI_URL, OWN_ACCOUNT } from '../shared/accounts';
 import { backgroundTokens } from '../shared/background';
 import { parseFiles } from '../shared/attachments';
-import { APP_ID } from '../shared/brand';
 import { capabilitiesText } from '../shared/capabilities';
 import { recordProvider } from '../shared/costs';
 import { costProviderOf, DEEPSEEK_URL, isCustomAccount, isProviderId, MANAGED_NAMES, pickOpenAIModel, chatModels, providerDef, providerOfAccount, type ProviderId, type ProviderMethod, type ProviderState } from '../shared/providers';
@@ -106,6 +105,7 @@ import { ReleaseNotes } from './releaseNotes';
 import { buildIfStale } from './selfBuild';
 import { installRunning, Updater } from './updater';
 import { winJobs } from './winJobs';
+import { appUserModelId, markWindow, windowPlace, windowTitle } from './testInstance';
 import { quitNeedsConfirm } from './updateLogic';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -174,7 +174,8 @@ function createWindow(mgr: SessionManager, lang: Lang): void {
     height: 920,
     minWidth: 960,
     minHeight: 600,
-    title: APP_NAME,
+    ...windowPlace(1480, 920),
+    title: windowTitle(),
     icon: join(here, '..', 'assets', process.platform === 'win32' ? 'icon.ico' : process.platform === 'darwin' ? 'icon-macos.png' : 'icon.png'),
     backgroundColor: chrome().color,
     titleBarStyle: 'hidden',
@@ -189,6 +190,7 @@ function createWindow(mgr: SessionManager, lang: Lang): void {
     },
   });
   win.removeMenu();
+  markWindow(win);
   nativeTheme.on('updated', paintWindow);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
@@ -1640,7 +1642,7 @@ async function start(): Promise<void> {
 }
 
 // Groups the taskbar button under the app's own identity and icon instead of Electron's.
-if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
+if (process.platform === 'win32') app.setAppUserModelId(appUserModelId());
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();

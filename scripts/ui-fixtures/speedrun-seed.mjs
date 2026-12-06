@@ -179,7 +179,8 @@ const cards = [
 
 rmSync(dir, { recursive: true, force: true });
 mkdirSync(dir, { recursive: true });
-writeFileSync(join(dir, 'config.json'), JSON.stringify({ onboarded: true, language: 'fr', masterRemote: false, speedrun: true, speedrunGroup: 'none' }));
+// version: the current format; a file without it is read as a first-version one (every session in bypass, on the Desktop).
+writeFileSync(join(dir, 'config.json'), JSON.stringify({ version: 2, onboarded: true, language: 'fr', masterRemote: false, speedrun: true, speedrunGroup: 'none' }));
 const db = new DatabaseSync(join(dir, 'context-memory.sqlite'));
 db.exec(`CREATE TABLE IF NOT EXISTS decisions(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
