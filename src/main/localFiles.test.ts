@@ -26,10 +26,10 @@ test('local-file boundary: five types, source lines, reveal, deleted files and s
     assert.deepEqual(await openLocalFile(root, join(videos, 'clip.mp4'), 'open', shell), { ok: false, error: 'outside' });
     assert.deepEqual(await openLocalFile(root, join(videos, 'clip.mp4'), 'open', shell, [videos]), { ok: true });
     assert.equal(opened.pop()?.endsWith('clip.mp4'), true);
-    // A program is not opened: the click gets what it is and what can be done with it.
+    // A program is not opened: the click gets what it is and what can be done with it (Run only where Windows can run a .exe).
     assert.deepEqual(await openLocalFile(root, join(videos, 'run.exe'), 'open', shell, [videos]), {
       ok: false, error: 'choose',
-      file: { path: await realpath(join(videos, 'run.exe')), kind: 'executable', actions: ['run', 'reveal', 'edit'], preview: 'synthetic fixture', truncated: false, digest: sha256('synthetic fixture') },
+      file: { path: await realpath(join(videos, 'run.exe')), kind: 'executable', actions: process.platform === 'win32' ? ['run', 'reveal', 'edit'] : ['reveal', 'edit'], preview: 'synthetic fixture', truncated: false, digest: sha256('synthetic fixture') },
     });
     assert.deepEqual(await openLocalFile(root, join(videos, '..', 'elsewhere.mp4'), 'open', shell, [videos]), { ok: false, error: 'outside' });
     await rm(videos, { recursive: true, force: true });

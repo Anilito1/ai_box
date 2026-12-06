@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { appendFile, cp, mkdir, mkdtemp, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -142,7 +142,8 @@ test('purge trash: only offered files move, a full folder goes whole, a scan is 
     for (const rel of ['qc/cited.png', 'qc/touched.png', 'renders/final/hero.png', 'KIT-DEMO.zip', 'qc/tracked.png', 'notes/idée.txt']) assert.ok(existsSync(join(fx.root, rel)), rel);
     assert.ok(existsSync(join(fx.outside, 'capture.png')));
     // Folders whose every file was chosen went as one item; never the root, nor .aibox or .aibox/scratch.
-    const names = fx.trashed.map((p) => p.slice(fx.root.length + 1).replace(/\\/g, '/'));
+    const real = await realpath(fx.root); // The trash gets real paths: macOS reaches its temporary folder through a link.
+    const names = fx.trashed.map((p) => p.slice(real.length + 1).replace(/\\/g, '/'));
     assert.ok(names.includes('qc/frames'), names.join());
     assert.ok(names.includes('.aibox/scratch/hub-qa'), names.join());
     assert.ok(!names.some((n) => n === '' || n === '.aibox' || n === '.aibox/scratch'));
@@ -281,7 +282,8 @@ test('purge trash: a folder that holds a scratch area never goes whole', async (
     const ids = r.entries.filter((x) => x.rel.startsWith('app/')).map((x) => x.id);
     assert.equal(ids.length, 1);
     await fx.svc.trash(r.scanId, ids);
-    const names = fx.trashed.map((p) => p.slice(fx.root.length + 1).replace(/\\/g, '/'));
+    const real = await realpath(fx.root); // The trash gets real paths: macOS reaches its temporary folder through a link.
+    const names = fx.trashed.map((p) => p.slice(real.length + 1).replace(/\\/g, '/'));
     assert.ok(!names.includes('app') && !names.includes('app/.aibox') && !names.includes('app/.aibox/scratch'), names.join());
     assert.ok(existsSync(join(fx.root, 'app', '.aibox', 'scratch')));
   } finally {

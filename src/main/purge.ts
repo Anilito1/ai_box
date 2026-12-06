@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { cp, lstat, mkdir, readdir, realpath, rename, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -128,6 +128,15 @@ export class PurgeService {
   key(p: string): string {
     const k = resolve(p).replace(/\\/g, '/').replace(/(.)\/+$/, '$1').normalize('NFC');
     return this.caseBlind ? k.toLowerCase() : k;
+  }
+
+  /** The key of where a path really is: scans and logs hold real paths, callers may name one through a link. */
+  private realKey(p: string): string {
+    try {
+      return this.key(realpathSync(p));
+    } catch {
+      return this.key(p);
+    }
   }
 
   private within(parentKey: string, k: string): boolean {
@@ -286,9 +295,9 @@ export class PurgeService {
     const walk = await this.walk(realRoot);
     const tracked = await this.trackedSets(realRoot, walk.repos);
     const facts = await this.opts.index.all();
-    const prov = this.provenance(realRoot, facts);
+    const prov = this.provenance(realRoot, facts, project.root);
     const tests = (this.settings.exclude[this.key(project.root)] ?? []).map((p) => globTest(p, this.caseBlind)).filter((t): t is (rel: string) => boolean => !!t);
-    const busy = this.opts.busyScratch().map((d) => this.key(d));
+    const busy = this.opts.busyScratch().map((d) => this.realKey(d));
     const now = this.now();
 
     const scan: Scan = { id: randomUUID(), root: realRoot, appScratch, repos: walk.repos, files: new Map(), dirty: walk.dirty, entries: new Map() };
@@ -434,8 +443,12 @@ export class PurgeService {
   }
 
   /** What the transcripts and the journal say about the files of this root. */
-  private provenance(root: string, facts: TranscriptFacts[]) {
+  private provenance(root: string, facts: TranscriptFacts[], logical = root) {
     const rootKey = this.key(root);
+    // Transcripts name the project by the path the agent used: through a link (macOS /tmp, /var), it maps to the real root.
+    const logicalKey = this.key(logical);
+    const real = (k: string) => (k === logicalKey || k.startsWith(`${logicalKey}/`) ? rootKey + k.slice(logicalKey.length) : k);
+    const lowerLogical = logicalKey.toLowerCase();
     const writes = new Map<string, { first: number; last: number; session: string }>();
     const targets = new Map<string, { start: number; end: number; session: string }[]>();
     const patterns: { dir: string; rx: RegExp; start: number; end: number; session: string }[] = [];
@@ -444,16 +457,17 @@ export class PurgeService {
     const lowerRoot = rootKey.toLowerCase();
     for (const f of facts) {
       const cwdKeys = f.cwds.map((c) => this.key(c));
-      const inside = cwdKeys.some((c) => this.within(rootKey, c));
-      const around = cwdKeys.some((c) => this.within(c, rootKey));
-      const touches = f.acts.some((a) => a.paths.some((p) => this.within(rootKey, this.key(p))));
-      if (inside || around) for (const c of f.cites) cites.add(c);
-      else for (const c of f.cites) if (c.startsWith(lowerRoot)) cites.add(c); // A full path into this project, from anywhere.
+      const inside = cwdKeys.some((c) => this.within(rootKey, real(c)));
+      const around = cwdKeys.some((c) => this.within(c, rootKey) || this.within(c, logicalKey));
+      const touches = f.acts.some((a) => a.paths.some((p) => this.within(rootKey, real(this.key(p)))));
+      const citesHere = f.cites.map((c) => (c === lowerLogical || c.startsWith(`${lowerLogical}/`) ? lowerRoot + c.slice(lowerLogical.length) : c));
+      if (inside || around) for (const c of citesHere) cites.add(c);
+      else for (const c of citesHere) if (c.startsWith(lowerRoot)) cites.add(c); // A full path into this project, from anywhere.
       if (!inside && !touches) continue;
       for (const a of f.acts) {
         windows.push({ start: a.start, end: a.end, session: f.session });
         for (const p of a.paths) {
-          const k = this.key(p);
+          const k = real(this.key(p));
           if (!this.within(rootKey, k) || k === rootKey) continue;
           if (a.kind === 'write') {
             const w = writes.get(k);
@@ -515,7 +529,7 @@ export class PurgeService {
     const rootKey = this.key(scan.root);
     const entry: LogEntry = { id: randomUUID(), at: this.now(), root: scan.root, bytes: 0, items: [] };
     // A worker that started since the scan: its scratch is in use again.
-    const busy = this.opts.busyScratch().map((d) => this.key(d));
+    const busy = this.opts.busyScratch().map((d) => this.realKey(d));
     const inUse = (k: string) => busy.some((b) => this.within(b, k) || this.within(k, b));
 
     const keep = (rel: string, why: PurgeSkip) => result.skipped.push({ rel, why });
@@ -658,7 +672,7 @@ export class PurgeService {
 
   history(root?: string): PurgeLogEntry[] {
     this.expire();
-    const k = root ? this.key(root) : '';
+    const k = root ? this.realKey(root) : '';
     return this.log
       .filter((e) => !k || this.key(e.root) === k)
       .slice(-50)
