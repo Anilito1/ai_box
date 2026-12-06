@@ -1,0 +1,19 @@
+{
+  "rules": {
+    "i-have-adhd@i-have-adhd": {
+      "available": null,
+      "permanent": { "i-have-adhd": { "master": true, "oneOffs": false, "posts": ["r-aaaaaaaa"], "workers": [] } }
+    },
+    "adhd@adhd": {
+      "available": { "master": true, "oneOffs": false, "posts": [], "workers": ["hub-fix-42"] },
+      "permanent": {}
+    }
+  },
+  "targets": [
+    { "kind": "master", "id": "", "label": "", "harness": "claude" },
+    { "kind": "oneOffs", "id": "", "label": "", "harness": null },
+    { "kind": "post", "id": "r-aaaaaaaa", "label": "Front", "harness": "claude" },
+    { "kind": "post", "id": "r-bbbbbbbb", "label": "Back", "harness": "codex" },
+    { "kind": "worker", "id": "hub-fix-42", "label": "hub-fix-42", "harness": "claude" }
+  ]
+}

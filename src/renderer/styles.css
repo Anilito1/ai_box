@@ -5928,6 +5928,83 @@ kbd,
 .caps-more-gap {
   width: 24px;
 }
+
+/* plugin governance: who has an unfolded plugin, for whom a skill of it is permanent (docs/plugins-governance.md) */
+.caps-gov {
+  display: grid;
+  grid-template-columns: 30% minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 2px var(--sp-2) 8px;
+}
+.caps-gov-label {
+  padding: 3px 0 0 22px;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.caps-gov-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.caps-gov-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.caps-gov-chip {
+  max-width: 180px;
+  height: 22px;
+  padding: 0 9px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-2),
+    border-color var(--dur-2),
+    color var(--dur-2);
+}
+/* an open worker, not a standing target: it goes away with its session */
+.caps-gov-chip.worker {
+  border-style: dashed;
+}
+.caps-gov-chip:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.caps-gov-chip[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.caps-gov-chip:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.caps-gov-chip:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.caps-gov-note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-base);
+}
+.caps-gov-note.warn {
+  color: var(--warn);
+}
 .caps-more {
   opacity: 0;
 }

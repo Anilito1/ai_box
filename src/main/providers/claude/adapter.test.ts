@@ -219,3 +219,36 @@ test('a keep-alive reads the session as it was launched, on a fork that leaves n
   const hook = await o.hooks!.PreToolUse![0].hooks[0]({} as never, undefined, { signal: new AbortController().signal });
   assert.equal((hook as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision, 'deny');
 });
+
+test('plugins switched for one session go in its flag-level settings, the master included', () => {
+  const plugins = { 'adhd@adhd': false, 'i-have-adhd@i-have-adhd': true };
+  assert.deepEqual(launchSettings({ role: 'master', ultracode: false, plugins }), { enabledPlugins: plugins });
+  assert.deepEqual(launchSettings({ role: 'worker', ultracode: false, plugins }).enabledPlugins, plugins);
+  // No rule: no key, the user's own settings decide as before.
+  assert.ok(!('enabledPlugins' in launchSettings({ role: 'worker', ultracode: false, plugins: {} })));
+  assert.deepEqual(launchSettings({ role: 'master', ultracode: false }), {});
+});
+
+test('a live plugin switch is applied, then the plugins reloaded, before the next prompt goes', async () => {
+  const calls: string[] = [];
+  let reloaded = () => undefined as void;
+  const q = {
+    applyFlagSettings: async (settings: unknown) => void calls.push(`apply ${JSON.stringify(settings)}`),
+    reloadPlugins: () => new Promise<void>((resolve) => (reloaded = () => (calls.push('reload'), resolve()))),
+  } as unknown as Query;
+  const proc = new ClaudeProcess(q, 'conv', () => undefined);
+  proc.setPlugins({ 'adhd@adhd': false });
+  const prompt = proc.pluginsSettled().then(() => calls.push('prompt'));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, ['apply {"enabledPlugins":{"adhd@adhd":false}}'], 'the prompt waits for the reload');
+  reloaded();
+  await prompt;
+  assert.deepEqual(calls, ['apply {"enabledPlugins":{"adhd@adhd":false}}', 'reload', 'prompt']);
+});
+
+test('a refused plugin switch does not hold the prompt', async () => {
+  const q = { applyFlagSettings: async () => { throw new Error('not in streaming mode'); }, reloadPlugins: async () => undefined } as unknown as Query;
+  const proc = new ClaudeProcess(q, 'conv', () => undefined);
+  proc.setPlugins({ 'adhd@adhd': true });
+  await proc.pluginsSettled();
+});

@@ -171,6 +171,11 @@ export interface LaunchSpec {
   effort: Effort | null;
   /** Ultracode on from the start (Claude Code only; the others ignore it). */
   ultracode: boolean;
+  /**
+   * Claude Code plugins switched for this session alone, over the user's own settings (pluginGovernance.ts); absent or
+   * empty = none. The other programs load no Claude Code plugin and ignore it.
+   */
+  plugins?: Record<string, boolean>;
   mode: Mode | null;
   /** The hub's instructions for this session, added to the program's own. */
   instructions: string;
@@ -209,6 +214,11 @@ export interface AgentProcess {
   setEffort(effort: Effort, ultracode?: boolean): Promise<void>;
   /** Turns Ultracode on or off in the running process; rejects when the program cannot (or the model, the plan). */
   setUltracode(on: boolean): Promise<void>;
+  /**
+   * Switches plugins for this session alone (the whole set it should have over the user's settings), then reloads
+   * them; the next prompt reaches the program once they are. Absent: the program loads no Claude Code plugin.
+   */
+  setPlugins?(enabled: Record<string, boolean>): void;
   setMode(mode: Mode): Promise<void>;
   context(): Promise<{ tokens: number; size: number; model: string }>;
   /** Running totals of the conversation so far (a resumed one carries its earlier turns); rejects when unknown. */

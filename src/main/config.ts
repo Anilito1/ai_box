@@ -9,6 +9,7 @@ import { isLang, type Lang } from '../shared/i18n';
 import { FALLBACK_DEFAULTS, isFallback } from '../shared/fallback';
 import { isFavoriteMap } from '../shared/favorites';
 import { isParallel, PARALLEL_DEFAULTS } from '../shared/parallel';
+import { isPluginRules } from '../shared/pluginGovernance';
 import { checkGroup, GROUP_ID, GROUPS_MAX, normalizeGroup, withoutPosts, type GroupError } from '../shared/groups';
 import { isGroupPrefs } from '../shared/topicGroups';
 import { isFolderPrefs, pruneFolders } from '../shared/teamFolders';
@@ -71,6 +72,7 @@ function defaults(lang: Lang): HubConfig {
     updates: 'auto',
     topicGroups: { order: [], collapsed: [] },
     teamFolders: { folders: [], root: [] },
+    pluginRules: {},
     background: '',
     dictation: { ...DICTATION_DEFAULTS },
   };
@@ -184,6 +186,8 @@ function mergeOwn(cfg: HubConfig, raw: Raw): void {
     }
     cfg.accounts = accounts;
   }
+  // A hand edit that broke the plugin rules leaves none: every plugin goes back to the user's own settings.
+  if (isPluginRules(raw.pluginRules)) cfg.pluginRules = raw.pluginRules;
   if (raw.claudePath === '' || isPath(raw.claudePath)) cfg.claudePath = raw.claudePath;
   if (raw.codexPath === '' || isPath(raw.codexPath)) cfg.codexPath = raw.codexPath;
   const g = obj(raw.github);

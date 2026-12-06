@@ -13,9 +13,23 @@ import {
   type PluginEntry,
   type SkillEntry,
 } from '../shared/capabilities';
+import {
+  holds,
+  isEmpty,
+  NOBODY,
+  PERMANENT_BYTES_MAX,
+  toggled,
+  tokensOf,
+  withAvailable,
+  withPermanent,
+  type Audience,
+  type GovTarget,
+  type GovView,
+  type PluginRules,
+} from '../shared/pluginGovernance';
 import { parseAgentFile } from '../shared/team';
-import type { HubApi } from '../shared/types';
-import { ago, errorNote, folderName, h, icon, ICONS, openMenu, techDetails } from './dom';
+import type { HarnessId, HubApi } from '../shared/types';
+import { ago, errorNote, fmtTokens, folderName, h, icon, ICONS, openMenu, techDetails } from './dom';
 import { t, tn, type Key } from './i18n';
 
 type Kind = 'mcp' | 'skills';
@@ -30,6 +44,7 @@ const NOTE_MS = 5000;
 const MCP_ORDER: McpStatus[] = ['on', 'todo', 'error'];
 
 const pluginName = (id: string) => id.split('@')[0];
+const PROGRAMS: Record<HarnessId, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
 const removable = (m: McpEntry) => m.source === 'user' || m.source === 'project' || m.source === 'local';
 const mcpKey = (m: McpEntry) => `m:${m.source}:${m.project}:${m.name}`;
 /** Without the on/off source: a switch flip keeps the row's detail open. */
@@ -114,6 +129,8 @@ export class CapsView {
   private kind: Kind = 'mcp';
   private adding = false;
   private caps: Capabilities | null = null;
+  /** The plugin rules and who they can name; null until read (or when they could not be). */
+  private gov: GovView | null = null;
   private loadFailed = false;
   private checking = false;
   private busy = false;
@@ -200,7 +217,9 @@ export class CapsView {
     this.loadFailed = false;
     this.render();
     try {
-      this.caps = await this.hub.capabilities();
+      const [caps, gov] = await Promise.all([this.hub.capabilities(), this.hub.pluginGovernance().catch(() => null)]);
+      this.caps = caps;
+      this.gov = gov;
     } catch {
       this.loadFailed = true;
     }
@@ -1113,7 +1132,116 @@ export class CapsView {
       e.preventDefault();
       flip();
     });
-    return open ? [head, ...skills.slice(0, ROWS_MAX).flatMap((s) => this.skillRow(s, true))] : [head];
+    if (!open) return [head];
+    return [head, ...this.govAvailable(p), ...skills.slice(0, ROWS_MAX).flatMap((s) => [...this.skillRow(s, true), ...this.govPermanent(p, s)])];
+  }
+
+  /** Under an unfolded plugin: who it is available to (docs/plugins-governance.md). */
+  private govAvailable(p: PluginEntry): HTMLElement[] {
+    const gov = this.gov;
+    if (!gov) return [];
+    if (!p.enabled) return [this.govLine('', '', [], [this.govNote(t('caps.gov.off'))])];
+    const available = gov.rules[p.id]?.available ?? null;
+    const set = (a: Audience | null) => void this.saveRules(withAvailable(gov.rules, p.id, a));
+    const chips = [
+      this.govChip(t('caps.gov.everyone'), available === null, t('caps.gov.everyoneHint'), `gov:${p.id}:all`, () => available !== null && set(null)),
+      ...gov.targets.map((tg) => this.targetChip(tg, available !== null && holds(available, tg), `gov:${p.id}`, () => set(toggled(available ?? NOBODY, tg)))),
+    ];
+    const notes = [...(available && isEmpty(available) ? [this.govNote(t('caps.gov.nobody'), true)] : []), this.govNote(t('caps.gov.when'))];
+    return [this.govLine(t('caps.gov.available'), '', chips, notes)];
+  }
+
+  /** Under a plugin's skill: for whom it is permanent, what that costs, what else speaks at those sessions' start. */
+  private govPermanent(p: PluginEntry, s: SkillEntry): HTMLElement[] {
+    const gov = this.gov;
+    if (!gov || !p.enabled) return [];
+    const skill = skillName(s);
+    const available = gov.rules[p.id]?.available ?? null;
+    const permanent = gov.rules[p.id]?.permanent[skill] ?? NOBODY;
+    const tooLong = (s.bytes ?? 0) > PERMANENT_BYTES_MAX;
+    const set = (a: Audience) => void this.saveRules(withPermanent(gov.rules, p.id, skill, a));
+    const chips = gov.targets.map((tg) =>
+      this.targetChip(tg, holds(permanent, tg), `perm:${p.id}:${skill}`, () => set(toggled(permanent, tg)), tooLong ? t('caps.gov.tooLong') : holds(available, tg) ? '' : t('caps.gov.unavailable')),
+    );
+    const notes: HTMLElement[] = [];
+    if (tooLong) notes.push(this.govNote(t('caps.gov.tooLong'), true));
+    else if (s.bytes) notes.push(this.govNote(t('caps.gov.cost', { n: fmtTokens(tokensOf(s.bytes)) })));
+    if (!isEmpty(permanent)) {
+      // The sessions it is permanent for, among those that load Claude Code plugins at all.
+      const covered = gov.targets.filter((tg) => holds(permanent, tg) && (tg.harness === null || tg.harness === 'claude'));
+      const others = (this.caps?.plugins ?? []).filter((o) => o.id !== p.id && o.enabled && o.startHook && covered.some((tg) => holds(gov.rules[o.id]?.available ?? null, tg)));
+      if (others.length > 0) notes.push(this.govNote(t('caps.gov.startHooks', { names: others.map((o) => o.name).join(', ') }), true));
+      if (this.caps?.outputStyle) notes.push(this.govNote(t('caps.gov.outputStyle', { style: this.caps.outputStyle }), true));
+    }
+    return [this.govLine(t('caps.gov.permanent'), t('caps.gov.permanentHint'), chips, notes)];
+  }
+
+  private govLine(label: string, hint: string, chips: HTMLElement[], notes: HTMLElement[]): HTMLElement {
+    const line = h('div', 'caps-gov');
+    const name = h('span', 'caps-gov-label', label);
+    if (hint) name.title = hint;
+    const body = h('div', 'caps-gov-body');
+    if (chips.length > 0) {
+      const group = h('div', 'caps-gov-chips');
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', label);
+      group.append(...chips);
+      body.append(group);
+    }
+    body.append(...notes);
+    line.append(name, body);
+    return line;
+  }
+
+  private govNote(text: string, warn = false): HTMLElement {
+    return h('p', `caps-gov-note${warn ? ' warn' : ''}`, text);
+  }
+
+  /** A target's chip: greyed, with the reason, when it runs on another program or the rule cannot name it there. */
+  private targetChip(target: GovTarget, pressed: boolean, focus: string, run: () => void, blocked = ''): HTMLButtonElement {
+    const label = target.kind === 'master' ? t('caps.gov.master') : target.kind === 'oneOffs' ? t('caps.gov.oneOffs') : target.label.replace(/^hub-/, '');
+    const hint =
+      target.kind === 'oneOffs'
+        ? t('caps.gov.oneOffsHint')
+        : target.kind === 'post'
+          ? t('caps.gov.post', { name: target.label })
+          : target.kind === 'worker'
+            ? t('caps.gov.worker', { name: target.label })
+            : '';
+    const why = target.harness && target.harness !== 'claude' ? t('caps.gov.otherProgram', { program: PROGRAMS[target.harness] }) : blocked;
+    const chip = this.govChip(label, pressed, why || hint, `${focus}:${target.kind}:${target.id}`, why && !pressed ? null : run);
+    if (target.kind === 'worker') chip.classList.add('worker');
+    return chip;
+  }
+
+  /** A pressed or released chip; `run` null = it cannot be pressed here (its title says why); a pressed one can always be released. */
+  private govChip(label: string, pressed: boolean, title: string, focus: string, run: (() => void) | null): HTMLButtonElement {
+    const chip = h('button', 'caps-gov-chip', label);
+    chip.type = 'button';
+    chip.setAttribute('aria-pressed', String(pressed));
+    if (title) chip.title = title;
+    chip.dataset.focus = focus;
+    chip.disabled = this.busy || run === null;
+    chip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      run?.();
+    });
+    return chip;
+  }
+
+  /** Shown at once, saved behind; open sessions read the rules again at their next message. */
+  private async saveRules(rules: PluginRules): Promise<void> {
+    if (!this.gov) return;
+    this.gov = { ...this.gov, rules };
+    this.render();
+    try {
+      const saved = await this.hub.savePluginRules(rules);
+      this.gov = { rules: saved.rules, targets: saved.targets };
+      if (!saved.ok) this.setNote({ text: t('caps.gov.saveFailed'), tone: 'error' });
+    } catch {
+      this.setNote({ text: t('caps.gov.saveFailed'), tone: 'error' });
+    }
+    if (!this.root.hidden) this.render();
   }
 
   private skillErrors(): Partial<Record<'url' | 'skill' | 'name' | 'text', string>> {
