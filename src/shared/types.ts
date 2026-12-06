@@ -15,6 +15,7 @@ import type { AgentDrop } from './team';
 import type { TeamFolderPrefs } from './teamFolders';
 import type { TopicGroupPrefs } from './topicGroups';
 import type { Topic } from './topics';
+import type { DecisionAction, DecisionCard, DecisionGrouping } from './decisions';
 import type { UltracodeAccess } from './ultracode';
 import type { UpdateChoice, UpdateMode, UpdateState } from './update';
 
@@ -623,6 +624,8 @@ export interface HubSnapshot {
   accounts: AccountBadge[];
   /** The providers, connected or not, with the models of each. */
   providers: ProviderBadge[];
+  /** The decisions queue: every card that waits for an answer, then the last closed ones (shared/decisions). */
+  decisions: DecisionCard[];
 }
 
 /** What the composer and the post editor show of a provider. */
@@ -836,6 +839,10 @@ export interface HubSettings {
   clientDataRule: boolean;
   /** The master's Remote Control is turned on again whenever its process starts (claude.ai accounts only). */
   masterRemote: boolean;
+  /** Speedrun mode: the master's pane shows the decisions queue instead of its conversation. Stays on across restarts. */
+  speedrun: boolean;
+  /** How the queue groups its cards. */
+  speedrunGroup: DecisionGrouping;
   /** The master starts workers and gives posts folders anywhere without asking the user first; off by default. */
   allowAllFolders: boolean;
   github: {
@@ -987,6 +994,10 @@ export interface HubApi {
   /** One choice: a provider and a model of it, applied together. */
   setProviderModel(id: string, provider: string, model: string): void;
   decide(id: string, requestId: string, decision: PermissionDecision): void;
+  /** One gesture on cards of the decisions queue; each result says whether its card took it, or why not. */
+  decisionsAct(targets: { id: number; action: DecisionAction }[]): Promise<DecisionActResult[]>;
+  /** The long form of a card and what its links show (a diff's stat); opening it counts as having looked. */
+  decisionDetail(id: number): Promise<DecisionDetail | null>;
   stop(id: string): void;
   resume(id: string): void;
   remove(id: string): void;
@@ -1152,4 +1163,15 @@ export interface HubApi {
   /** Keeps (checked with the service first) or, with null, forgets the key of a transcription service. */
   dictationKey(preset: SttPresetId, key: string | null): Promise<SettingsView & Result>;
   onDictation(cb: (event: DictationEvent) => void): void;
+}
+
+/** What the queue answers to an action on a card. `failed`: its source could not carry it out, `detail` says why. */
+export type DecisionActResult = { id: number; ok: true } | { id: number; ok: false; error: 'gone' | 'closed' | 'busy' | 'option' | 'look' | 'empty' | 'source' | 'failed'; detail?: string };
+
+/** What a card shows on demand. */
+export interface DecisionDetail {
+  /** The long form its source gave: the command to allow, the edit to make. */
+  text: string;
+  /** What each git link of the card gives, in the order of its links: the stat, or why it could not be read. */
+  links: { ref: string; ok: boolean; text: string }[];
 }

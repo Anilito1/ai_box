@@ -274,7 +274,7 @@ export class DecisionQueue {
 
   /** Closes active cards nobody answered: the request went away, the topic moved on, the master withdrew it. */
   expire(which: (card: StoredCard) => boolean, note = ''): number {
-    const gone = this.store.all().filter((c) => isActive(c) && which(c));
+    const gone = this.store.all().filter((c) => isActive(c) && which(c) && !this.busy.has(c.id));
     for (const card of gone) this.store.update({ ...card, status: 'expired', decidedAt: this.now(), note });
     if (gone.length > 0) this.changed();
     return gone.length;

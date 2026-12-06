@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, readFileSync, renameSync, statSync, writeFile
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { ACCOUNT_ID, checkAccount, DEFAULT_ACCOUNT, isAccountRef, isBuiltinAccount, normalizeAccount, ACCOUNTS_MAX } from '../shared/accounts';
+import { GROUPINGS, type DecisionGrouping } from '../shared/decisions';
 import { DICTATION_DEFAULTS, isDictationKey, isDictationLanguage, isSttEngine, isSttModel, isSttPreset, isSttUrl } from '../shared/dictation';
 import { isLang, type Lang } from '../shared/i18n';
 import { FALLBACK_DEFAULTS, isFallback } from '../shared/fallback';
@@ -60,6 +61,8 @@ function defaults(lang: Lang): HubConfig {
     permissionMode: '',
     masterInstructions: '',
     masterRemote: true,
+    speedrun: false,
+    speedrunGroup: 'none',
     clientDataRule: true,
     allowAllFolders: false,
     github: { clientId: '', source: 'none', login: '', shareWithSessions: false },
@@ -115,6 +118,8 @@ function merge(cfg: HubConfig, raw: Raw): string | null {
   take('permissionMode', raw.permissionMode, (v): v is Mode | '' => v === '' || MODES.includes(v as Mode), (v) => (cfg.permissionMode = v));
   take('masterInstructions', raw.masterInstructions, (v): v is string => isStr(v, 20_000), (v) => (cfg.masterInstructions = v));
   take('masterRemote', raw.masterRemote, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.masterRemote = v));
+  take('speedrun', raw.speedrun, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.speedrun = v));
+  take('speedrunGroup', raw.speedrunGroup, (v): v is DecisionGrouping => GROUPINGS.includes(v as DecisionGrouping), (v) => (cfg.speedrunGroup = v));
   take('clientDataRule', raw.clientDataRule, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.clientDataRule = v));
   take('allowAllFolders', raw.allowAllFolders, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.allowAllFolders = v));
   take('updates', raw.updates, (v): v is UpdateMode => UPDATE_MODES.includes(v as UpdateMode), (v) => (cfg.updates = v));

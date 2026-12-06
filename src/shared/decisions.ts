@@ -99,12 +99,6 @@ export const YES_NO: DecisionOption[] = [
   { id: 'no', label: '', role: 'no' },
 ];
 
-const flat = (v: unknown, max: number): string => {
-  if (typeof v !== 'string') return '';
-  const text = v.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim();
-  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
-};
-
 /** A git reference or range the hub may hand to git: no option, no shell character. */
 export const isGitRef = (v: unknown): v is string => typeof v === 'string' && /^\w[\w./@^~{}-]{0,199}$/.test(v);
 
