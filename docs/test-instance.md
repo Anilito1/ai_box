@@ -8,6 +8,7 @@ qu'avec son accord, et une seule fois : chaque fenêtre qui s'ouvre peut le sort
 npm ci
 node scripts/test-instance.mjs --dry-run   # prépare les données et affiche la commande, n'ouvre rien
 node scripts/test-instance.mjs             # --data <dossier> --sandbox <dossier> --label TEST --screen secondary|main --reset
+node scripts/test-instance.mjs --dictation # en plus : la dictée de la vraie AI Box (réglages et clé), voir plus bas
 ```
 
 - **Lancement** : comme la vraie instance, `electron <checkout>` (jamais `scripts/ui-entry.cjs` : Electron prendrait
@@ -30,6 +31,15 @@ node scripts/test-instance.mjs             # --data <dossier> --sandbox <dossier
 - **Détachée** : sous Windows, le Planificateur de tâches lance `electron.exe` lui-même (tâche unique, supprimée
   aussitôt), hors de l'objet job du lanceur, qu'une session du hub ferme avec tout ce qu'il contient. L'environnement
   est celui de l'utilisateur. `ouvrir.cmd`, dans le dossier de données, la rouvre d'un double-clic.
+- **Dictée (`--dictation`)** : recopie depuis la vraie instance le bloc `dictation` de `config.json` (fournisseur,
+  modèle, langue, touche) et la seule clé qu'il utilise (`stt:<fournisseur>` de `secrets.json`), telle quelle, chiffrée.
+  Sous Windows, Electron chiffre avec une clé propre au dossier de données (`os_crypt.encrypted_key` de `Local State`,
+  scellée par DPAPI pour l'utilisateur Windows) : le dossier de test reprend cette clé scellée, si bien que la clé de
+  dictée s'y déchiffre comme dans la vraie, pour le même utilisateur Windows seulement. Rien n'est déchiffré par le
+  lanceur, aucune autre clé ne passe, rien n'est écrit dans le dépôt ni affiché à part le nom du fournisseur. Les
+  secrets propres au dossier de test (sous son ancienne clé) sont retirés, sans quoi l'app les perdrait tous. Refusé si
+  la fenêtre de test est ouverte (elle réécrirait sa clé en se fermant), sans dictée ou sans clé dans la vraie instance.
+  À relancer après un changement de clé dans la vraie. Code : `scripts/testInstanceDictation.mjs`.
 - **Partagé avec la vraie instance** : `~/.claude` (compte, plugins installés) ; le maître de test consomme le vrai
   abonnement.
 

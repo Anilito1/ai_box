@@ -1,10 +1,11 @@
 // A test AI Box the user drives by hand, beside the real one (docs/test-instance.md): its own data folder, its master
 // in an empty sandbox, the speedrun cards and the plugin rules of the fixtures, "TEST" in its title and window, open on
 // screen (the second screen when there is one) without taking the focus, and detached from whoever launched it.
-//   node scripts/test-instance.mjs [--data <dir>] [--sandbox <dir>] [--label TEST] [--screen secondary|main] [--reset] [--dry-run]
-// Without --reset an existing data folder is reopened as it is (cards answered, rules changed). Run from the checkout
-// to test: the instance runs its dist/, built here first when the sources changed. --dry-run prepares the folder and
-// prints the command, without opening anything.
+//   node scripts/test-instance.mjs [--data <dir>] [--sandbox <dir>] [--label TEST] [--screen secondary|main] [--reset] [--dictation] [--dry-run]
+// Without --reset an existing data folder is reopened as it is (cards answered, rules changed). --dictation carries the
+// real AI Box's dictation over: its settings and its key, still encrypted (scripts/testInstanceDictation.mjs). Run from
+// the checkout to test: the instance runs its dist/, built here first when the sources changed. --dry-run prepares the
+// folder and prints the command, without opening anything.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -12,6 +13,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { builtStamp, sourceStamp } from './sourceStamp.mjs';
+import { carryDictation } from './testInstanceDictation.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -67,6 +69,14 @@ if (args.includes('--reset') || !existsSync(join(data, 'config.json'))) {
   writeFileSync(join(data, 'config.json'), JSON.stringify(config, null, 2));
   console.log(`data: ${data} (9 cards, rules for ${Object.keys(rules).join(', ')})`);
 } else console.log(`data: ${data} (kept)`);
+
+if (args.includes('--dictation')) {
+  try {
+    console.log(carryDictation(join(appData, 'claude-hub'), data));
+  } catch (e) {
+    fail(`--dictation: ${e instanceof Error ? e.message : e}`);
+  }
+}
 
 // Started like the real instance (`electron <checkout>`), the settings as switches: nothing to pass through the
 // environment, so no shell and no console window in between.
