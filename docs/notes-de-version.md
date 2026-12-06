@@ -14,6 +14,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Ajouté
 
+- Mode Speedrun : un bouton à gauche de l'en-tête du maître ne garde que les décisions à prendre, tranchées au clavier (O oui, N non, L plus tard, R répondre).
 - Le maître reste joignable depuis l'app Claude sur ton téléphone, même après un redémarrage (Réglages › Sessions).
 - Un maître arrêté par erreur redémarre tout seul avec sa conversation.
 - Demande « état » au maître : un résumé court de l'équipe, lisible sur un téléphone.
