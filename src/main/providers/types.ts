@@ -205,8 +205,8 @@ export interface AgentProcess {
   readonly policy?: EffectivePolicy;
   /** Iterated once, by the manager; ends when the process ends, throws when it fails. */
   readonly events: AsyncIterable<AgentEvent>;
-  /** Answers once the process is ready for prompts. */
-  ready(): Promise<{ models: AgentModel[]; commands: AgentCommand[] }>;
+  /** Answers once the process is ready for prompts. `conversationLost`: the one to resume was gone, a new one started. */
+  ready(): Promise<{ models: AgentModel[]; commands: AgentCommand[]; conversationLost?: boolean }>;
   interrupt(): Promise<void>;
   close(): void;
   setModel(model: string): Promise<void>;
