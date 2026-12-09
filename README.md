@@ -3,7 +3,8 @@
 <h1 align="center">AI Box</h1>
 
 <p align="center"><b>One chat. A whole team.</b><br>
-You talk to one master. It splits the work, runs AI workers in parallel and reports back.</p>
+You talk to one master. It splits the work, runs AI workers in parallel and reports back.
+https://ai-box.fr/</p>
 
 <p align="center">
   <img alt="Windows · macOS · Linux" src="https://img.shields.io/badge/Windows%20·%20macOS%20·%20Linux-0d1117?style=flat-square">
