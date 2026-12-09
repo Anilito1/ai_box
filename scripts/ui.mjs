@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { privateDisplay } from './privateDisplay.mjs';
 import { builtStamp, sourceStamp } from './sourceStamp.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -18,7 +19,8 @@ const HELP = `Usage: npm run ui -- [options] <step> [+ <step> ...]   or   npm ru
 Options: --config <json|@file>  settings merged over {"onboarded":true,"language":"fr","masterRemote":false}
          --keep                 keep the temporary data folder (its path is printed)
          --data <dir>           run again on a folder an earlier --keep printed (a restart), never removed
-         --show                 leave the window where it opens (default: moved off screen)
+         --show                 show the window on the screen, with the GPU (to measure CPU or frame rate); by default
+                                it opens in a private X server on Linux (off screen elsewhere) and never takes the focus
          --dark                 dark theme, whatever the system's (light otherwise follows the system)
          --light                light theme, whatever the system's
 Steps (separated by "+"; the app starts once, whatever the number of steps):
@@ -93,17 +95,19 @@ if (builtStamp(root) !== sourceStamp(root)) {
 const dataDir = opts.data ? resolve(opts.data) : mkdtempSync(join(tmpdir(), 'hub-ui-'));
 if (!opts.data) writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ onboarded: true, language: 'fr', masterRemote: false, ...opts.config }));
 const electronPath = require('electron');
+const display = opts.show ? null : await privateDisplay();
 const env = { ...process.env, AI_BOX_REBUILT: '1' };
 delete env.ELECTRON_RUN_AS_NODE;
-const app = await _electron.launch({ executablePath: electronPath, args: ['scripts/ui-entry.cjs', `--user-data-dir=${dataDir}`], cwd: root, env, timeout: 60_000 });
+const app = await _electron.launch({ executablePath: electronPath, args: ['scripts/ui-entry.cjs', `--user-data-dir=${dataDir}`, ...(display?.args ?? [])], cwd: root, env: display ? display.env(env) : env, timeout: 60_000 });
 const child = app.process();
 let exitCode = 0;
 const cleanup = async () => {
   await Promise.race([app.close().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
-  // A busy master makes the quit ask first, in a box nobody sees off screen. Windows: the whole tree (the app's helper
-  // processes and the sessions' programs), or the window stays open off screen and keeps the data folder in use.
+  // A busy master makes the quit ask first, in a box nobody sees. Windows: the whole tree (the app's helper processes
+  // and the sessions' programs), or the window stays open off screen and keeps the data folder in use.
   if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
   else child.kill('SIGKILL');
+  display?.stop();
   if (opts.keep || opts.data) say(`data kept: ${dataDir}`);
   else {
     try {
@@ -118,8 +122,8 @@ try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(5000);
   await page.waitForSelector('.composer-input', { timeout: 20_000 }).catch(() => say('warn: composer not shown after 20s'));
-  // Without min size the window can go as narrow as a test asks; off screen so the check does not take over the desktop.
-  await app.evaluate(({ BrowserWindow, app: a }, show) => {
+  // Without min size the window can go as narrow as a test asks. Off screen without a private display (macOS, Windows).
+  await app.evaluate(({ BrowserWindow, app: a }, offScreen) => {
     const w = BrowserWindow.getAllWindows()[0];
     w.setMinimumSize(1, 1);
     // Seen as focused, as by a user at it: a window started by a script may never be activated, and out of focus the
@@ -127,11 +131,11 @@ try {
     w.isFocused = () => true;
     w.on('blur', () => w.webContents.send('hub:focus', true));
     w.webContents.send('hub:focus', true);
-    if (!show) {
+    if (offScreen) {
       w.setPosition(-4000, -4000);
       a.dock?.hide();
     }
-  }, opts.show);
+  }, !opts.show && !display);
   if (opts.dark || opts.light) await page.emulateMedia({ colorScheme: opts.dark ? 'dark' : 'light' });
   // The real snapshot, kept by the page to merge a fake state into it.
   await page.evaluate(() => {

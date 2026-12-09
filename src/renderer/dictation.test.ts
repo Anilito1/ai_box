@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import type { ElectronApplication, Page } from 'playwright-core';
+import { privateDisplay } from '../../scripts/privateDisplay.mjs';
 
 // The composer's real code in the built app, isolated as `npm run ui` is, with a fake engine and microphone. What leaves
 // the window is read where it arrives, in the main process. Waits are on facts, never on a delay: this runs under load.
@@ -16,6 +17,7 @@ const TIMEOUT_MS = 15_000;
 let app: ElectronApplication;
 let page: Page;
 let dataDir = '';
+let display: Awaited<ReturnType<typeof privateDisplay>> = null;
 
 interface Spy {
   sent: string[];
@@ -92,7 +94,9 @@ before(async () => {
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ onboarded: true, language: 'fr', masterRemote: false }));
   const env = { ...process.env, AI_BOX_REBUILT: '1' } as Record<string, string>;
   delete env.ELECTRON_RUN_AS_NODE;
-  app = await _electron.launch({ executablePath: load('electron') as unknown as string, args: ['scripts/ui-entry.cjs', `--user-data-dir=${dataDir}`], cwd: root, env, timeout: 60_000 });
+  // Its own screen, never the user's (Linux); moved off screen below elsewhere.
+  display = await privateDisplay();
+  app = await _electron.launch({ executablePath: load('electron') as unknown as string, args: ['scripts/ui-entry.cjs', `--user-data-dir=${dataDir}`, ...(display?.args ?? [])], cwd: root, env: (display ? display.env(env) : env) as Record<string, string>, timeout: 60_000 });
   page = await app.firstWindow();
   page.setDefaultTimeout(TIMEOUT_MS);
   await page.waitForSelector('.composer-input', { timeout: 30_000 });
@@ -118,6 +122,7 @@ after(async () => {
   const child = app?.process();
   await Promise.race([app?.close().catch(() => undefined), new Promise((r) => setTimeout(r, 5000))]);
   child?.kill('SIGKILL');
+  display?.stop();
   rmSync(dataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 });
 

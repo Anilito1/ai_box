@@ -39,4 +39,5 @@ npm run ui -- --help                      # every step
   into the hub snapshot; `send hub:items '[id, items, true]'` fills a conversation; `mock <channel> <json>` then `reload`
   answers an invoke channel (`providers:state`, `settings:get`...). `--config '{...}'` adds settings. See `scripts/ui-fixtures/`.
 - Selectors: look in `src/renderer/*.ts` (`h('div', 'composer-box')`) rather than dumping the DOM.
-- The window is moved off screen: it does not take over the desktop. `--show` keeps it in place.
+- On Linux the window opens in a private X server (Xvfb): never on the user's screen, never their focus; it renders,
+  animates and is captured, without the GPU. `--show` puts it on the real screen, the only way to measure CPU or frame rate.
