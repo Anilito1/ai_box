@@ -175,7 +175,8 @@ export class SeasonDecor {
       if (!host) continue;
       const one = sky(flakes);
       host.classList.add('snow-host');
-      host.append(one.canvas);
+      // First: it inherits the band's drag area, and a later one would cover the buttons' no-drag areas (no more clicks).
+      host.prepend(one.canvas);
       this.parts.push(one.canvas);
       this.skies.push(one);
       // Device pixels: the flakes stay sharp at any zoom or screen scale, and a change of either redraws them.
