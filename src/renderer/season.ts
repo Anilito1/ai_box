@@ -1,47 +1,23 @@
 import { h } from './dom';
-import { nextLook, seasonOn } from './seasonDate';
+import { type Flake, FLURRY_EVERY, HEAD, SIDE, flurryLength, nextLook, seasonOn } from './seasonDate';
 
 // December's decoration: snow falling behind the top band of the window, a thin layer of it on the master's composer,
 // a snowman at the foot of the topics' column. CSS animations of transform and opacity only (the compositor runs them,
-// no script per frame); out of December, or switched off in the settings, nothing of it is in the page.
-
-/** One flake: left (%), fall time (s), how far into its fall it starts (s), sway time (s), glyph, small or not. */
-type Flake = [left: number, fall: number, ahead: number, sway: number, glyph: '❅' | '❆', small?: true];
-
-// Fourteen in all, spread so that no two fall in step: four over the sidebar, ten over the master's header.
-const SIDE: Flake[] = [
-  [12, 9.5, 1.2, 3.4, '❅'],
-  [38, 11, 6.8, 4.1, '❆', true],
-  [63, 8.5, 3.9, 3, '❅', true],
-  [88, 10.5, 8.1, 3.7, '❆'],
-];
-const HEAD: Flake[] = [
-  [4, 10, 4.4, 3.2, '❆', true],
-  [13, 8.8, 0.6, 4, '❅'],
-  [22, 11.5, 7.3, 3.5, '❅', true],
-  [31, 9.2, 2.5, 2.9, '❆'],
-  [42, 10.8, 5.9, 3.8, '❅', true],
-  [51, 8.6, 1.7, 3.1, '❅'],
-  [60, 11.2, 9.4, 4.3, '❆', true],
-  [70, 9.6, 3.2, 3.3, '❅'],
-  [80, 10.4, 6.6, 3.6, '❆', true],
-  [91, 9, 0.2, 4.2, '❅'],
-];
+// no script per frame), in short flurries: while an animation runs the window redraws every frame, between flurries
+// nothing moves. Out of December, or switched off in the settings, nothing of it is in the page.
 
 // After CSSnowflakes (https://github.com/pajasevi/CSSnowflakes, MIT, © 2014 Pavel Ševčík): each flake a glyph that
 // falls on one element and sways on the one inside it, every flake with its own times. Rewritten for a 40-pixel band.
 function snowfall(flakes: Flake[]): HTMLElement {
   const sky = h('div', 'snowfall');
   sky.setAttribute('aria-hidden', 'true');
-  for (const [left, fall, ahead, sway, glyph, small] of flakes) {
+  for (const [left, fall, delay, sway, glyph, small] of flakes) {
     const flake = h('i', small ? 'flake small' : 'flake');
     flake.style.left = `${left}%`;
     flake.style.animationDuration = `${fall}s`;
-    // Already on its way at the first paint, and a paused animation (reduced motion) shows it there.
-    flake.style.animationDelay = `-${ahead}s`;
+    flake.style.animationDelay = `${delay}s`;
     const inner = h('b', '', glyph);
     inner.style.animationDuration = `${sway}s`;
-    inner.style.animationDelay = `-${(ahead * 0.7).toFixed(1)}s`;
     flake.append(inner);
     sky.append(flake);
   }
@@ -155,7 +131,9 @@ interface Hosts {
 export class SeasonDecor {
   private enabled = false;
   private timer = 0;
+  private flurryTimer = 0;
   private parts: HTMLElement[] = [];
+  private skies: HTMLElement[] = [];
 
   constructor(private readonly hosts: Hosts) {}
 
@@ -180,11 +158,32 @@ export class SeasonDecor {
     const pairs: [HTMLElement | null, HTMLElement][] = [[brand, snowfall(SIDE)], [head, snowfall(HEAD)], [master, snowman()], [box, composerCap()]];
     for (const [host, part] of pairs) {
       if (!host) continue;
-      if (part.classList.contains('snowfall')) host.classList.add('snow-host');
+      if (part.classList.contains('snowfall')) {
+        host.classList.add('snow-host');
+        this.skies.push(part);
+      }
       host.append(part);
       this.parts.push(part);
     }
     document.documentElement.classList.add('season');
+    this.flurry();
+  }
+
+  /** Snow falls for a few seconds, then nothing moves until the next flurry; none while the window is hidden, nobody
+   * looks at it, or with reduced motion. */
+  private flurry(): void {
+    const away = document.hidden || document.documentElement.classList.contains('away');
+    const still = away || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (still) {
+      this.flurryTimer = window.setTimeout(() => this.flurry(), FLURRY_EVERY);
+      return;
+    }
+    const length = flurryLength([...SIDE, ...HEAD]);
+    for (const sky of this.skies) sky.classList.add('shower');
+    this.flurryTimer = window.setTimeout(() => {
+      for (const sky of this.skies) sky.classList.remove('shower');
+      this.flurryTimer = window.setTimeout(() => this.flurry(), FLURRY_EVERY - length);
+    }, length);
   }
 
   private unmount(): void {
@@ -193,6 +192,8 @@ export class SeasonDecor {
       part.remove();
     }
     this.parts = [];
+    this.skies = [];
+    window.clearTimeout(this.flurryTimer);
     document.documentElement.classList.remove('season');
   }
 }

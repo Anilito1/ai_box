@@ -9258,13 +9258,18 @@ input[type='radio']:focus-visible {
   position: absolute;
   top: 0;
   opacity: 0;
-  animation: snow-fall 10s linear infinite;
 }
 .flake > b {
   display: block;
   color: var(--snow-flake);
   font: 400 11px/1 system-ui, sans-serif;
   font-variant-emoji: text;
+}
+/* Only during a flurry (season.ts): the rest of the time no animation runs, and the window does not redraw for it. */
+.shower .flake {
+  animation: snow-fall 10s linear both;
+}
+.shower .flake > b {
   animation: snow-sway 3.5s ease-in-out infinite alternate;
 }
 .flake.small > b {

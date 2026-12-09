@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
-import { isDecember, nextLook, seasonOn, untilTomorrow } from './seasonDate';
+import { FLURRY_EVERY, HEAD, SIDE, flurryLength, isDecember, nextLook, seasonOn, untilTomorrow } from './seasonDate';
 
 describe('season decoration', () => {
   it('shows from the first to the last of December, in local time, and never the other months', () => {
@@ -28,5 +28,13 @@ describe('season decoration', () => {
   it('looks again within the hour, so a machine that slept past midnight does not keep the snow for a day', () => {
     assert.equal(nextLook(new Date(2026, 11, 31, 9, 0)), 3_600_000);
     assert.equal(nextLook(new Date(2026, 11, 31, 23, 30)), 1_801_000);
+  });
+
+  it('lets snow fall in short flurries, the window still most of the time, with fifteen flakes at most', () => {
+    const flakes = [...SIDE, ...HEAD];
+    assert.ok(flakes.length <= 15);
+    assert.ok(flakes.every(([, fall, delay]) => fall > 0 && delay >= 0));
+    assert.equal(flurryLength(flakes), 14_000);
+    assert.ok(flurryLength(flakes) / FLURRY_EVERY < 0.17, 'a flurry takes a sixth of the time at most');
   });
 });
