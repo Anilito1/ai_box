@@ -463,6 +463,8 @@ type PermissionItem = Extract<ChatItem, { kind: 'permission' }>;
 type ListOptions = { detail?: boolean | null; name?: string | null };
 
 const MASTER_ID = 'master';
+/** The master's tool that answers a waiting request for the user, from the phone: asked of the user at every call. */
+const REMOTE_ANSWER = 'answer_confirmation';
 /** Effort of a worker when nobody fixed one: the user's own default (settings.json) is for their own sessions. */
 const WORKER_EFFORT: Effort = 'medium';
 /** A handoff note longer than this is cut: it goes into every later prompt of the post. */
@@ -679,6 +681,8 @@ export class SessionManager extends EventEmitter {
   /** The decisions queue and what feeds it (decisionDesk.ts), in the topic memory's file. */
   private readonly decisionStore: DecisionStore;
   private readonly decisions: DecisionDesk;
+  /** Calls of `answer_confirmation` the user is asked to confirm, by Claude Code's tool-use id. */
+  private readonly phoneAnswers = new Map<string, { s: Session; item: string; card: number; choice: string }>();
   /** The speedrun mode the running master was told about; a change comes with its next message. */
   private speedrunTold = false;
   private readonly attachDir: string;
@@ -1267,7 +1271,7 @@ export class SessionManager extends EventEmitter {
   }
 
   /**
-   * Settings › Sessions, "Keep the master reachable from the phone" (on by default): its Remote Control is asked for
+   * Settings › Sessions, "Keep the master reachable from the phone" (off by default): its Remote Control is asked for
    * whenever its process takes requests and has none (each start of the process, after a lost connection, the setting
    * turned on), unless the user turned it off by hand. Called when the master is ready, by the minute sweep and when
    * the setting changes; refusals wait longer each time (keepRemoteDue).
@@ -3297,6 +3301,8 @@ export class SessionManager extends EventEmitter {
   private askPermission(s: Session, req: PermissionRequest, inbox: Session['inbox']): Promise<PermissionAnswer> {
     // A process that was replaced or stopped: no one is left to answer it, and the session is no longer its own.
     if (req.signal.aborted || s.inbox !== inbox) return Promise.resolve({ behavior: 'deny', message: t('perm.cancelled') });
+    // Before anything else: never allowed by a mode or a rule, whatever the session runs in.
+    if (req.tool === `mcp__hub__${REMOTE_ANSWER}`) return this.askRemoteAnswer(s, req);
     // "Allow everything": Claude Code still stops on a repo's permissions.ask rule (a deploy, `gh api`), but the user
     // chose not to be asked. Its own safety checks and the hooks that ask still come to the user; deny rules never ask.
     if (req.byRule && s.mode === 'bypassPermissions') {
@@ -3322,13 +3328,94 @@ export class SessionManager extends EventEmitter {
     });
   }
 
+  // ---------- requests answered from the phone (Remote Control) ----------
+
+  /** The master's Remote Control is on: only then may it list the requests or answer one for the user. */
+  private remoteOn(s: Session): boolean {
+    return s.id === MASTER_ID && (s.remote?.state === 'on' || s.remote?.state === 'reconnecting');
+  }
+
+  /** `pending_confirmations`: what waits for the user, as data. */
+  private remotePending(s: Session): string {
+    if (!this.remoteOn(s)) throw new Error(t('remote.answer.off'));
+    const cards = this.decisions.remoteCards();
+    return cards.length === 0 ? t('remote.pending.none') : `${t('remote.pending.head', { n: String(cards.length) })}\n${JSON.stringify(cards, null, 1)}`;
+  }
+
+  /**
+   * `answer_confirmation`, asked of the user before it runs (Claude Code's prompt, in the Claude app and here): a call
+   * that names no waiting request, or names it wrong, is refused without asking. Its card here gives way when the
+   * request is answered elsewhere, or when Remote Control goes off.
+   */
+  private askRemoteAnswer(s: Session, req: PermissionRequest): Promise<PermissionAnswer> {
+    const deny = (message: string): Promise<PermissionAnswer> => Promise.resolve({ behavior: 'deny', message });
+    if (!this.remoteOn(s)) return deny(t('remote.answer.off'));
+    const checked = this.decisions.remoteCheck(req.input);
+    if (!checked.ok) return deny(checked.error);
+    const { card, choice } = checked;
+    const label = card.choices.find((o) => o.id === choice)?.label || choice;
+    const item: PermissionItem = {
+      kind: 'permission',
+      id: `perm-${randomUUID()}`,
+      tool: t('remote.answer.tool'),
+      summary: t('remote.answer.summary', { id: String(card.id), choice: label, from: card.from, request: card.request }),
+      detail: '',
+      diff: false,
+      reason: '',
+      canAlways: false,
+      state: 'pending',
+    };
+    const call = req.toolUseId ?? '';
+    if (call) {
+      this.phoneAnswers.set(call, { s, item: item.id, card: card.id, choice });
+      // Refused on the phone, a call leaves its entry until its request closes (remoteSweep); a bound all the same.
+      for (const old of [...this.phoneAnswers.keys()].slice(0, -50)) this.phoneAnswers.delete(old);
+    }
+    return this.ask(s, item, req.signal, false).then((d): PermissionAnswer => {
+      if (!d) return { behavior: 'deny', message: t('perm.cancelled') };
+      if (d.behavior === 'deny') {
+        this.phoneAnswers.delete(call);
+        return { behavior: 'deny', message: d.message?.trim() || t('perm.denied') };
+      }
+      return { behavior: 'allow', always: false };
+    });
+  }
+
+  /** The call runs: only one that went through the user's confirmation, for a request still waiting. */
+  private async remoteAnswer(s: Session, args: unknown, extra: unknown): Promise<string> {
+    if (!this.remoteOn(s)) throw new Error(t('remote.answer.off'));
+    const call = (extra as { _meta?: Record<string, unknown> } | undefined)?._meta?.['claudecode/toolUseId'];
+    const gate = typeof call === 'string' ? this.phoneAnswers.get(call) : undefined;
+    // The very answer the user confirmed, not other arguments under the same call.
+    const a = (args ?? {}) as { id?: unknown; choice?: unknown };
+    if (!gate || gate.s !== s || a.id !== gate.card || a.choice !== gate.choice) throw new Error(t('remote.answer.ungated'));
+    this.phoneAnswers.delete(call as string);
+    // Confirmed on the phone: the card here no longer waits for anything.
+    s.pending.get(gate.item)?.(null);
+    return this.decisions.answerRemote(args);
+  }
+
+  /** A confirmation still shown here whose request was answered elsewhere, or whose Remote Control went off: refused. */
+  private remoteSweep(): void {
+    for (const [call, gate] of this.phoneAnswers) {
+      const settle = gate.s.pending.get(gate.item);
+      if (!settle) {
+        // Its request is closed: whatever the phone said, the call can no longer answer it.
+        if (!this.decisions.isOpen(gate.card)) this.phoneAnswers.delete(call);
+        continue;
+      }
+      if (!this.remoteOn(gate.s)) settle({ behavior: 'deny', message: t('remote.answer.off') });
+      else if (!this.decisions.isOpen(gate.card)) settle({ behavior: 'deny', message: t('remote.answer.elsewhere', { id: String(gate.card) }) });
+    }
+  }
+
   /** Shows an approval card and waits for the user's answer; null once the CLI withdraws the request. */
-  private ask(s: Session, item: PermissionItem, signal: AbortSignal): Promise<PermissionDecision | null> {
+  private ask(s: Session, item: PermissionItem, signal: AbortSignal, mirror = true): Promise<PermissionDecision | null> {
     this.upsert(s, item);
     // The same request, as a card of the decisions queue: answered there or here, it is settled once. The queue is a
     // mirror: a failure there never keeps the program waiting for its answer.
     try {
-      this.decisions.permissionAsked({ id: item.id, session: s.name, worker: s.role === 'worker', cwd: s.cwd, tool: item.tool, summary: item.summary, detail: item.detail, reason: item.reason, canAlways: item.canAlways });
+      if (mirror) this.decisions.permissionAsked({ id: item.id, session: s.name, worker: s.role === 'worker', cwd: s.cwd, tool: item.tool, summary: item.summary, detail: item.detail, reason: item.reason, canAlways: item.canAlways });
     } catch {
       /* the card is missing; the request still waits in its conversation */
     }
@@ -3340,7 +3427,7 @@ export class SessionManager extends EventEmitter {
         if (!s.pending.delete(item.id)) return;
         this.upsert(s, { ...item, state: !d ? 'expired' : d.behavior === 'deny' ? 'denied' : 'allowed' });
         try {
-          this.decisions.permissionSettled(item.id, d);
+          if (mirror) this.decisions.permissionSettled(item.id, d);
         } catch {
           /* the card stays open in the queue; the answer still goes to the program */
         }
@@ -4327,6 +4414,26 @@ export class SessionManager extends EventEmitter {
           { id: z.number().int().describe(t('tool.withdrawDecision.id')), reason: z.string().nullish().describe(t('tool.withdrawDecision.reason')) },
           ({ id, reason }) => run(() => this.decisions.withdraw(id, reason ?? '')),
         ),
+        // Answering for the user from the phone: Claude Code alone has Remote Control, and asks the user at every call.
+        ...(harness === 'claude'
+          ? [
+              tool('pending_confirmations', t('tool.pendingConfirmations'), {}, () => run(() => this.remotePending(s))),
+              {
+                ...tool(
+                  REMOTE_ANSWER,
+                  t('tool.answerConfirmation'),
+                  {
+                    id: z.number().int().describe(t('tool.answerConfirmation.id')),
+                    choice: z.string().describe(t('tool.answerConfirmation.choice')),
+                    from: z.string().describe(t('tool.answerConfirmation.from')),
+                    request: z.string().describe(t('tool.answerConfirmation.request')),
+                  },
+                  (args, extra) => run(() => this.remoteAnswer(s, args, extra)),
+                ),
+                confirm: true,
+              },
+            ]
+          : []),
         tool(
           'topic',
           topicSpec.description,
@@ -5987,6 +6094,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       } catch {
         /* the window still hears of the change */
       }
+      this.remoteSweep();
       this.emit('changed');
     }, 80);
     this.saveTimer ??= setTimeout(() => {

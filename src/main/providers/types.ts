@@ -43,6 +43,11 @@ export interface HubTool {
   handler: (args: any, extra?: unknown) => Promise<HubToolResult>;
   /** Always in the prompt, never deferred behind the tool search (Claude Code). */
   alwaysLoad?: boolean;
+  /**
+   * Every call asks the user, even in "Allow everything": left out of the allowed tools and under an ask rule of its
+   * own, which Claude Code applies in bypass too. Claude Code only: no other program is given such a tool.
+   */
+  confirm?: boolean;
 }
 
 /** A message for the agent: text, or text and images, as the Messages API writes it. */
@@ -59,6 +64,8 @@ export interface PermissionRequest {
   canAlways: boolean;
   /** Asked only because a permission rule says "ask" (a repo's `permissions.ask`); unknown to some providers. */
   byRule?: boolean;
+  /** The call it is about (Claude Code): the same id reaches the hub's tool when it runs. */
+  toolUseId?: string;
   signal: AbortSignal;
 }
 export type PermissionAnswer = { behavior: 'allow'; always: boolean } | { behavior: 'deny'; message: string };

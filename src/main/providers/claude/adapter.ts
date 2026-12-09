@@ -87,8 +87,16 @@ export function disallowedTools(spec: Pick<LaunchSpec, 'role' | 'readOnly' | 'ul
  * The flag-level settings of a launch, over the user's own: a worker's window and connectors, the session's Ultracode,
  * the plugins switched for it alone (this level comes before the user's and the repo's settings).
  */
-export function launchSettings(spec: Pick<LaunchSpec, 'role' | 'ultracode' | 'userOpened' | 'plugins'>): Settings {
+/** The hub's tools that ask the user at every call, by the name Claude Code gives them. */
+const confirmed = (spec: Partial<Pick<LaunchSpec, 'tools'>>) => (spec.tools ?? []).filter((d) => d.confirm).map((d) => `mcp__hub__${d.name}`);
+/** The hub's own tools by exact name, but those that ask: a project .mcp.json declaring another server named "hub" gets nothing. */
+export const allowedHubTools = (tools: LaunchSpec['tools']) => tools.filter((def) => !def.confirm).map((def) => `mcp__hub__${def.name}`);
+
+export function launchSettings(spec: Pick<LaunchSpec, 'role' | 'ultracode' | 'userOpened' | 'plugins'> & Partial<Pick<LaunchSpec, 'tools'>>): Settings {
+  const ask = confirmed(spec);
   return {
+    // An ask rule holds in "Allow everything" too, where canUseTool is otherwise never asked.
+    ...(ask.length > 0 ? { permissions: { ask } } : {}),
     ...(spec.role === 'master' ? {} : { autoCompactWindow: wholeWindow(spec) ? FULL_WINDOW : WORKER_WINDOW, deniedMcpServers: WORKER_DENIED_MCP.map((serverName) => ({ serverName })) }),
     ...(spec.ultracode ? { ultracode: true } : {}),
     ...(hasPlugins(spec) ? { enabledPlugins: { ...spec.plugins } } : {}),
@@ -119,7 +127,7 @@ function sessionOptions(spec: LaunchSpec): Options {
     // Flag-level settings, over the user's own: a mission worker compacts at WORKER_WINDOW (the user's own
     // autoCompactWindow would cut it elsewhere), the master and the user's conversations keep the whole window;
     // a worker loads none of the unneeded connectors.
-    ...(master && !spec.ultracode && !hasPlugins(spec) ? {} : { settings: launchSettings(spec) }),
+    ...(master && !spec.ultracode && !hasPlugins(spec) && confirmed(spec).length === 0 ? {} : { settings: launchSettings(spec) }),
     env: master ? spec.env : { SLASH_COMMAND_TOOL_CHAR_BUDGET: WORKER_SKILL_LIST_CHARS, ...spec.env },
   };
 }
@@ -332,8 +340,7 @@ export const claudeAdapter: ProviderAdapter = {
           tools: spec.tools.map((def) => tool(def.name, def.description, def.shape, def.handler as any, def.alwaysLoad ? { alwaysLoad: true } : undefined)),
         }),
       },
-      // The hub's own tools by exact name: a project .mcp.json declaring another server named "hub" gets nothing.
-      allowedTools: spec.tools.map((def) => `mcp__hub__${def.name}`),
+      allowedTools: allowedHubTools(spec.tools),
       canUseTool: async (name, input, o): Promise<PermissionResult> => {
         // The hook's output comes on the stream just before this request: read first, whatever the order they are handled in.
         await new Promise((resolve) => setImmediate(resolve));
@@ -344,6 +351,7 @@ export const claudeAdapter: ProviderAdapter = {
           // "Always allow" persists the CLI's suggested rules; without suggestions it would silently be a one-time allow.
           canAlways: (o.suggestions?.length ?? 0) > 0,
           byRule: !proc?.hookAsked && askedByRule({ tool: name, ...(o as { decisionReasonType?: string; decisionReasonCode?: string; matchedAskRule?: unknown; requiresUserInteraction?: boolean }) }),
+          toolUseId: o.toolUseID,
           signal: o.signal,
         });
         if (answer.behavior === 'deny') return { behavior: 'deny', message: answer.message };

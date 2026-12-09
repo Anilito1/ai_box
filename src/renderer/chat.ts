@@ -263,7 +263,7 @@ export class ChatView {
       },
       openRemote: () => this.remote.open(),
     });
-    this.remote = new RemoteControl(hub);
+    this.remote = new RemoteControl(hub, (s) => this.slash.askRemote(s));
     this.input.addEventListener('input', () => {
       this.syncSend();
       this.slash.update();

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Query } from '@anthropic-ai/claude-agent-sdk';
 import type { LaunchSpec } from '../types';
-import { askedByRule, hookAsks, ClaudeProcess, disallowedTools, fullWindow, keepAliveOptions, launchSettings } from './adapter';
+import { allowedHubTools, askedByRule, hookAsks, ClaudeProcess, disallowedTools, fullWindow, keepAliveOptions, launchSettings } from './adapter';
 
 test('a worker has no Workflow tool, unless it runs in Ultracode', () => {
   assert.ok(disallowedTools({ role: 'worker', readOnly: false, ultracode: false }).includes('Workflow'));
@@ -218,6 +218,22 @@ test('a keep-alive reads the session as it was launched, on a fork that leaves n
   assert.equal(denied?.behavior, 'deny');
   const hook = await o.hooks!.PreToolUse![0].hooks[0]({} as never, undefined, { signal: new AbortController().signal });
   assert.equal((hook as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision, 'deny');
+});
+
+test('a hub tool that asks at every call is never allowed by name and has an ask rule, which holds in bypass too', () => {
+  const tools = [
+    { name: 'list_workers', description: '', shape: {}, handler: async () => ({ content: [] }) },
+    { name: 'answer_confirmation', description: '', shape: {}, handler: async () => ({ content: [] }), confirm: true },
+  ];
+  assert.deepEqual(allowedHubTools(tools), ['mcp__hub__list_workers']);
+  assert.deepEqual(launchSettings({ role: 'master', ultracode: false, tools }), { permissions: { ask: ['mcp__hub__answer_confirmation'] } });
+  assert.deepEqual(launchSettings({ role: 'master', ultracode: false, tools: tools.slice(0, 1) }), {});
+  const spec = {
+    role: 'master', name: 'hub-maitre', cwd: '/repo', extraDirs: [], readDirs: [], readOnly: false, model: '', effort: null, ultracode: false,
+    mode: 'bypassPermissions', instructions: '', stableInstructions: true, mcp: null, executable: '', env: {}, conversation: { id: 'c-1', resume: true },
+    tools, input: (async function* () {})(), onSignal: () => undefined, onPermission: async () => ({ behavior: 'allow' }), onElicitation: async () => ({ action: 'decline' }),
+  } as unknown as LaunchSpec;
+  assert.deepEqual(keepAliveOptions(spec, new AbortController()).settings, { permissions: { ask: ['mcp__hub__answer_confirmation'] } }, 'the keep-alive reads the same settings');
 });
 
 test('plugins switched for one session go in its flag-level settings, the master included', () => {

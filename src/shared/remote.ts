@@ -37,7 +37,14 @@ export function remoteAfter(view: RemoteView, state: string): RemoteView | null 
   return { ...view, connected, state: next };
 }
 
-// The master kept reachable from the phone (Settings › Sessions, on by default): its Remote Control is asked for again
+/**
+ * The composer's Remote Control button: hidden where the session cannot have it, else what Claude Code last said of it
+ * (off while nothing was asked). Blue only once it is on, never while it is asked.
+ */
+export type RemoteChip = 'hidden' | 'off' | RemoteView['state'];
+export const remoteChip = (capable: boolean, r: RemoteView | null): RemoteChip => (r ? r.state : capable ? 'off' : 'hidden');
+
+// The master kept reachable from the phone (Settings › Sessions, off by default): its Remote Control is asked for again
 // each time its process can take it, and a master process that ends on its own is started again, within a budget.
 
 /** What the hub knows of the master when it decides to ask for its Remote Control. */

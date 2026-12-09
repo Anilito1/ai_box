@@ -1,8 +1,10 @@
 import {
   DECISION_LIMITS,
   DECISION_KINDS,
+  isActive,
   optionsOf,
   parseAsk,
+  sortCards,
   type DecisionAction,
   type DecisionCard,
   type DecisionLink,
@@ -55,6 +57,24 @@ export interface PermissionAsk {
   canAlways: boolean;
 }
 
+/**
+ * A request as the master may answer it for the user on the phone (Remote Control): who asks, what, its choices. The
+ * user confirms each answer in Claude Code's own prompt, which shows `from` and `request`: the call must carry them as
+ * they are here, so that what the user approves is what gets answered.
+ */
+export interface RemoteCard {
+  id: number;
+  from: string;
+  kind: string;
+  request: string;
+  context: string[];
+  /** Never "always": a rule for good is not given from the phone. */
+  choices: { id: string; label: string }[];
+}
+export type RemoteCheck = { ok: true; card: RemoteCard; choice: string } | { ok: false; error: string };
+
+const same = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+
 const clip = (text: string, max: number): string => {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
@@ -99,6 +119,8 @@ function answerLine(card: StoredCard, action: Extract<DecisionAction, { kind: 'c
 export class DecisionDesk {
   /** Answers held until the cards of one gesture all went through: one message per topic. */
   private outbox: { card: StoredCard; block: string; to: string; memory: string }[] = [];
+  /** The permission requests that wait, as their sessions asked them: what the phone is shown of them. */
+  private readonly asks = new Map<string, PermissionAsk>();
 
   constructor(
     private readonly queue: DecisionQueue,
@@ -171,6 +193,7 @@ export class DecisionDesk {
 
   /** A permission request waits: its card joins the queue. */
   permissionAsked(ask: PermissionAsk): void {
+    this.asks.set(ask.id, ask);
     const yesNo = optionsOf([], t('decision.allow'), t('decision.deny'));
     this.queue.add({
       kind: 'permission',
@@ -194,6 +217,7 @@ export class DecisionDesk {
 
   /** The request was answered in its own conversation, or withdrawn (null). */
   permissionSettled(request: string, decision: PermissionDecision | null): void {
+    this.asks.delete(request);
     const mine = (c: StoredCard) => c.source === 'permission' && c.ref === request;
     if (!decision) this.queue.expire(mine, t('decision.note.withdrawn'));
     else this.queue.settle(mine, decision.behavior === 'deny' ? 'no' : decision.behavior === 'always' ? 'always' : 'yes', t('decision.note.elsewhere'));
@@ -229,6 +253,61 @@ export class DecisionDesk {
         answerTo: 'master',
       });
     }
+  }
+
+  // ---------- answered from the phone, through the master (Remote Control) ----------
+
+  /** The requests that wait for the user, the riskiest first. */
+  remoteCards(): RemoteCard[] {
+    return sortCards(this.queue.active()).flatMap((c) => {
+      const card = this.remoteCard(c);
+      return card ? [card] : [];
+    });
+  }
+
+  private remoteCard(c: StoredCard): RemoteCard | null {
+    const ask = c.source === 'permission' ? this.asks.get(c.ref) : undefined;
+    if (c.source === 'permission' && !ask) return null;
+    return {
+      id: c.id,
+      from: ask ? ask.session : c.worker || 'master',
+      kind: c.kind,
+      request: clip(ask ? `${ask.tool}: ${ask.summary}` : c.title, 300),
+      context: c.context,
+      choices: c.options.filter((o) => o.id !== 'always').map((o) => ({ id: o.id, label: o.label })),
+    };
+  }
+
+  /** Still waits for an answer. */
+  isOpen(id: number): boolean {
+    const card = this.queue.get(id);
+    return !!card && isActive(card);
+  }
+
+  /** An answer from the phone, checked before anything is asked of the user: the request waits, the call names it right. */
+  remoteCheck(raw: unknown): RemoteCheck {
+    const a = (raw && typeof raw === 'object' ? raw : {}) as { id?: unknown; choice?: unknown; from?: unknown; request?: unknown };
+    const id = typeof a.id === 'number' && Number.isInteger(a.id) ? a.id : -1;
+    const stored = this.queue.get(id);
+    const card = stored && isActive(stored) ? this.remoteCard(stored) : null;
+    if (!card) return { ok: false, error: t('remote.answer.gone', { id: String(a.id) }) };
+    const choice = typeof a.choice === 'string' ? a.choice : '';
+    if (!card.choices.some((o) => o.id === choice)) return { ok: false, error: t('remote.answer.choice', { id: String(id), choices: card.choices.map((o) => o.id).join(', ') }) };
+    if (same(a.from) !== same(card.from) || same(a.request) !== same(card.request)) return { ok: false, error: t('remote.answer.mismatch', { id: String(id), from: card.from, request: card.request }) };
+    return { ok: true, card, choice };
+  }
+
+  /** The answer the user confirmed on the phone: checked again, then given like a click on the card. */
+  async answerRemote(raw: unknown): Promise<string> {
+    const checked = this.remoteCheck(raw);
+    if (!checked.ok) throw new Error(checked.error);
+    const { card, choice } = checked;
+    // The user saw the request in the confirmation, as a high-risk card asks.
+    this.queue.viewed(card.id);
+    const [result] = await this.queue.act([{ id: card.id, action: { kind: 'choose', option: choice } }]);
+    if (!result?.ok) throw new Error(result && result.error === 'failed' ? t('remote.answer.failed', { id: String(card.id), why: result.detail ?? '' }) : t('remote.answer.gone', { id: String(card.id) }));
+    const label = card.choices.find((o) => o.id === choice)?.label || choice;
+    return t('remote.answer.done', { id: String(card.id), from: card.from, request: card.request, choice: label });
   }
 
   /** One gesture of the user, checked: what is not an action of the queue is dropped. */

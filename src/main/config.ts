@@ -20,7 +20,7 @@ import { isMemoryCaps, MEMORY_CAPS_DEFAULTS } from './scopes';
 
 export type HubConfig = HubSettings;
 
-const VERSION = 2;
+const VERSION = 3;
 const MODES: Mode[] = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions', 'dontAsk'];
 /** Usual homes of source checkouts, offered as working folders on a first run when they exist. */
 const USUAL_ROOTS = ['code', 'dev', 'projects', 'Projects', 'src', 'repos', 'workspace', join('Documents', 'GitHub'), 'Desktop'];
@@ -63,7 +63,7 @@ function defaults(lang: Lang): HubConfig {
     memoryCaps: { ...MEMORY_CAPS_DEFAULTS },
     permissionMode: '',
     masterInstructions: '',
-    masterRemote: true,
+    masterRemote: false,
     speedrun: false,
     speedrunGroup: 'none',
     clientDataRule: true,
@@ -236,6 +236,9 @@ export function loadConfig(dataDir: string, systemLang: Lang): HubConfig {
     }
     raw = fromLegacy(raw);
   }
+  // Before version 3 the master's Remote Control was on by default, and every save wrote it: an explicit choice cannot
+  // be told from the default, so it starts off once; what the user sets from then on is kept.
+  if (typeof raw.version !== 'number' || raw.version < 3) raw = { ...raw, masterRemote: false };
   merge(cfg, raw);
   mergeOwn(cfg, raw);
   knownAccounts(cfg);

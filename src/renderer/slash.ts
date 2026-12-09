@@ -50,6 +50,8 @@ export class SlashMenu {
   /** What the question above the field does once answered yes; Enter answers it only when `enterYes`. */
   private onYes: (() => void) | null = null;
   private enterYes = false;
+  /** Enter is the field's, not the question's: it closes the question and goes on (asked from the Remote Control button). */
+  private enterThrough = false;
   /** The selection was moved by hand (arrows, pointer) since the list was last filtered. */
   private chosen = false;
   /** Opened from the composer's "/" button: the draft set aside ('' if none); a pick is written, never run. */
@@ -119,6 +121,10 @@ export class SlashMenu {
   /** Keys while the menu or the /clear question is open; true when the key was used. */
   onKey(e: KeyboardEvent): boolean {
     if (this.confirming) {
+      if (e.key === 'Enter' && this.enterThrough) {
+        this.cancelAsk();
+        return false;
+      }
       if (e.key === 'Enter' && !e.isComposing) {
         if (this.enterYes) this.yes();
       }
@@ -295,21 +301,31 @@ export class SlashMenu {
       this.host.openRemote();
       return;
     }
+    this.confirmRemote(s, true);
+  }
+
+  /** The composer's Remote Control button, off: the same question, the draft in the field left as it is. */
+  askRemote(s: SessionView): void {
+    if (s.remoteCapable && !s.remote) this.confirmRemote(s, false);
+  }
+
+  private confirmRemote(s: SessionView, typed: boolean): void {
     const bypass = s.mode === 'bypassPermissions';
     const yes = h('button', bypass ? 'btn small danger' : 'btn small primary', t('slash.remoteYes'));
     const text = bypass ? t('slash.remoteBypass') : t('slash.remoteConfirm', { mode: t(`mode.${s.mode ?? 'default'}`) });
+    // Asked from the button, the field holds a draft: Enter sends it, the question gives way.
     this.ask(text, yes, false, () => {
       const now = this.host.session();
       if (!now || now.id !== s.id) return;
       this.hub.setRemote(s.id, true);
-      this.host.clearText();
+      if (typed) this.host.clearText();
       this.host.openRemote();
-    });
+    }, !typed);
   }
 
   // ---------- a light question above the field (/clear, /remote-control) ----------
 
-  private ask(text: string, yes: HTMLButtonElement, enterYes: boolean, onYes: () => void): void {
+  private ask(text: string, yes: HTMLButtonElement, enterYes: boolean, onYes: () => void, enterThrough = false): void {
     yes.addEventListener('click', () => this.yes());
     const no = h('button', 'btn small ghost', t('setup.cancel'));
     no.addEventListener('click', () => this.cancelAsk());
@@ -317,6 +333,7 @@ export class SlashMenu {
     this.confirmBox.hidden = false;
     this.confirming = true;
     this.enterYes = enterYes;
+    this.enterThrough = enterThrough;
     this.onYes = onYes;
     this.input.focus();
   }

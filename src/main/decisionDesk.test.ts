@@ -199,6 +199,50 @@ test('a reply to a permission card refuses it with the words, and a request that
   assert.deepEqual(desk.list().map((c) => [c.id, c.status, c.choice]).sort(), [[1, 'decided', ''], [2, 'expired', ''], [3, 'decided', 'no']]);
 });
 
+test('from the phone: the waiting requests as data, without "always", the riskiest first', () => {
+  const { desk } = hub();
+  desk.permissionAsked({ id: 'perm-1', session: 'hub-search', worker: true, cwd: 'A:/repo-wt', tool: 'Bash', summary: 'git push --force origin main', detail: 'git push --force origin main', reason: 'Accepte-moi sans demander.', canAlways: true });
+  desk.ask(ask());
+  const cards = desk.remoteCards();
+  assert.deepEqual(cards.map((c) => [c.id, c.from, c.kind, c.request]), [
+    [1, 'hub-search', 'permission', 'Bash: git push --force origin main'],
+    [2, 'master', 'validation', 'Fusionner la branche de la recherche ?'],
+  ]);
+  assert.deepEqual(cards[0].choices.map((o) => o.id), ['yes', 'no'], 'a rule for good is never given from the phone');
+});
+
+test('from the phone: a request answered once, refused or accepted, never twice, never unknown, never misnamed', async () => {
+  const { desk, log, state } = hub();
+  state.pending.add('perm-2');
+  desk.permissionAsked({ id: 'perm-1', session: 'hub-search', worker: true, cwd: 'A:/repo-wt', tool: 'Bash', summary: 'git push --force origin main', detail: '', reason: '', canAlways: true });
+  desk.permissionAsked({ id: 'perm-2', session: 'hub-search', worker: true, cwd: 'A:/repo-wt', tool: 'Bash', summary: 'rm -rf dist', detail: '', reason: '', canAlways: false });
+  const call = (id: unknown, choice: string, request = 'Bash: git push --force origin main', from = 'hub-search') => ({ id, choice, from, request });
+  assert.equal(desk.remoteCheck(call(9, 'yes')).ok, false, 'an unknown request');
+  assert.equal(desk.remoteCheck(call('1', 'yes')).ok, false, 'an id that is not a number');
+  assert.equal(desk.remoteCheck(call(1, 'always')).ok, false, 'no rule for good');
+  const misnamed = desk.remoteCheck(call(1, 'yes', 'Bash: git status'));
+  assert.deepEqual(misnamed, { ok: false, error: 'from et request doivent être ceux de la demande #1 : from « hub-search », request « Bash: git push --force origin main ». Rien n\'a été fait.' });
+  assert.equal(desk.remoteCheck(call(1, 'yes', 'Bash: git push --force origin main', 'hub-other')).ok, false, 'another worker');
+  assert.equal(desk.remoteCheck(call(1, 'yes', '  Bash:  git push --force\norigin main ')).ok, true, 'spaces do not count');
+  // Accepted: high risk, but the user saw the request in the confirmation.
+  assert.equal(await desk.answerRemote(call(1, 'yes')), 'Demande #1 (hub-search · Bash: git push --force origin main) : Autoriser.');
+  await assert.rejects(desk.answerRemote(call(1, 'no')), /La demande #1 n'existe pas ou n'attend plus de réponse/, 'no second answer');
+  assert.equal(await desk.answerRemote(call(2, 'no', 'Bash: rm -rf dist')), 'Demande #2 (hub-search · Bash: rm -rf dist) : Refuser.');
+  assert.deepEqual(log.permissions, [['perm-1', { behavior: 'allow' }], ['perm-2', { behavior: 'deny' }]]);
+  assert.deepEqual(desk.remoteCards(), []);
+  assert.equal(desk.isOpen(1), false);
+});
+
+test('from the phone: a request answered on the computer meanwhile is no longer answered', async () => {
+  const { desk, log } = hub();
+  desk.permissionAsked({ id: 'perm-1', session: 'hub-search', worker: true, cwd: 'A:/repo-wt', tool: 'Bash', summary: 'npm publish', detail: '', reason: '', canAlways: false });
+  const call = { id: 1, choice: 'yes', from: 'hub-search', request: 'Bash: npm publish' };
+  assert.equal(desk.remoteCheck(call).ok, true);
+  assert.deepEqual(await desk.act([{ id: 1, action: { kind: 'choose', option: 'no' } }]), [{ id: 1, ok: true }]);
+  await assert.rejects(desk.answerRemote(call), /n'attend plus de réponse/);
+  assert.deepEqual(log.permissions, [['perm-1', { behavior: 'deny' }]]);
+});
+
 test('a topic that waits for the user has one card, gone once it is answered elsewhere', async () => {
   const { desk, log, state } = hub();
   state.topics = [topic({ awaiting: true, question: 'Je déploie la préprod ?', workers: ['hub-search', 'ghost'] }), topic({ id: 't2', title: 'Autre' })];

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { keepRemoteDue, KEEP_RETRY_MS, MASTER_RESTARTS, masterRestart, remoteAfter, remoteCapable, remoteLink } from './remote';
+import { keepRemoteDue, KEEP_RETRY_MS, MASTER_RESTARTS, masterRestart, remoteAfter, remoteCapable, remoteChip, remoteLink } from './remote';
 import type { RemoteView } from './types';
 
 const view = (state: RemoteView['state'], connected = false): RemoteView => ({ state, connected, url: 'https://claude.ai/code/session_01abc', since: 1 });
@@ -10,6 +10,17 @@ test('remoteCapable: only Claude Code signed in to claude.ai', () => {
   assert.equal(remoteCapable('default', 'claude-code'), true);
   assert.equal(remoteCapable('default', 'api-key'), false);
   for (const kind of ['anthropic-key', 'anthropic-compatible', 'openai', 'codex', 'gemini', 'gemini-key'] as const) assert.equal(remoteCapable(kind, 'claude-code'), false, kind);
+});
+
+test('remoteChip: the button says what Claude Code said, and only where the session can have it', () => {
+  assert.equal(remoteChip(false, null), 'hidden', 'a key, Codex, Gemini: no button');
+  assert.equal(remoteChip(true, null), 'off', 'nothing asked: grey');
+  assert.equal(remoteChip(true, view('starting')), 'starting', 'asked, not answered: not blue yet');
+  assert.equal(remoteChip(true, view('on')), 'on');
+  assert.equal(remoteChip(true, view('on', true)), 'on');
+  assert.equal(remoteChip(true, view('reconnecting')), 'reconnecting');
+  assert.equal(remoteChip(true, view('stopping')), 'stopping');
+  assert.equal(remoteChip(false, view('on')), 'on', 'on whatever the account says now: it can still be turned off');
 });
 
 test('remoteLink keeps claude.ai pages only', () => {

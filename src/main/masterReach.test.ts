@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -22,7 +22,7 @@ function hub(opts: { provider?: 'claude-code' | 'api-key'; keep?: boolean } = {}
   const work = join(dir, 'work');
   mkdirSync(work);
   const cfg = loadConfig(dir, 'en');
-  assert.equal(cfg.masterRemote, true, 'on by default');
+  assert.equal(cfg.masterRemote, false, 'off by default');
   cfg.workspaces = [work];
   cfg.provider = opts.provider ?? 'claude-code';
   cfg.masterRemote = opts.keep ?? true;
@@ -48,6 +48,19 @@ function hub(opts: { provider?: 'claude-code' | 'api-key'; keep?: boolean } = {}
 }
 
 /** A new Claude Code process of the master, ready once onReady has run; its Remote Control answers when the test says. */
+test('Remote Control is off on a new install, and once for settings saved when it was on by default', () => {
+  const at = (saved: object | null) => {
+    const dir = mkdtempSync(join(tmpdir(), 'hub-reach-cfg-'));
+    if (saved) writeFileSync(join(dir, 'config.json'), JSON.stringify(saved));
+    return loadConfig(dir, 'en').masterRemote;
+  };
+  assert.equal(at(null), false, 'a new install');
+  assert.equal(at({ version: 2, masterRemote: true }), false, 'version 2 wrote the old default with every save: off');
+  assert.equal(at({ masterRemote: true }), false, 'the first versions too');
+  assert.equal(at({ version: 3, masterRemote: true }), true, 'turned on since: kept');
+  assert.equal(at({ version: 3, masterRemote: false }), false);
+});
+
 async function start(inner: Internal, s: Internal) {
   const calls: { on: boolean; settle: (url: string) => void; fail: (err: Error) => void }[] = [];
   let end: (err?: Error) => void = () => undefined;

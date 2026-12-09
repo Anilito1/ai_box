@@ -14,7 +14,13 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Ajouté
 
+- Depuis ton téléphone, demande au maître d'accepter ou de refuser une demande en attente d'un worker : l'app Claude te fait confirmer chaque réponse, et la demande disparaît aussi sur l'ordinateur.
 - En décembre, quelques flocons tombent en haut de la fenêtre, la neige se pose sur la zone de saisie du maître et un bonhomme de neige garde le bas des sujets. Réglages › Général › Décor de saison pour l'enlever.
+
+### Modifié
+
+- Le bouton « À distance » reste dans la barre du message : gris quand le contrôle à distance est coupé, bleu quand il est actif ; un clic l'allume ou l'éteint.
+- Le contrôle à distance n'est plus activé par défaut : pour garder le maître joignable depuis le téléphone, Réglages › Sessions.
 
 ## 2026-12-06
 

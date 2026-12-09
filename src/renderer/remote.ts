@@ -1,4 +1,5 @@
 import { encode } from 'uqr';
+import { remoteChip } from '../shared/remote';
 import type { HubApi, RemoteView, SessionView } from '../shared/types';
 import { copyButton, h, icon, ICONS } from './dom';
 import { t } from './i18n';
@@ -37,8 +38,9 @@ export function remoteLabel(r: RemoteView): string {
 const toneOf = (r: RemoteView) => (r.state === 'on' && r.connected ? 'on' : r.state === 'reconnecting' ? 'warn' : 'wait');
 
 /**
- * The Remote Control of the composer's session: a chip in the composer bar while it is on, and its panel (the link,
- * its QR code for the Claude app, its state, the permissions it is driven with, the button that turns it off).
+ * The Remote Control of the composer's session: a switch in the composer bar wherever the session can have it (grey
+ * off, blue on, as Claude Code says), and its panel (the link, its QR code for the Claude app, its state, the
+ * permissions it is driven with, the button that turns it off), opened once it is turned on and by /remote-control.
  */
 export class RemoteControl {
   readonly chip = h('button', 'cbtn cbtn-remote');
@@ -48,12 +50,14 @@ export class RemoteControl {
   /** Asked open as it is being turned on: it opens once the session says so. */
   private wanted = false;
 
-  constructor(private readonly hub: HubApi) {
+  /** `turnOn`: the question that says with which permissions it will be driven, then the request. */
+  constructor(
+    private readonly hub: HubApi,
+    private readonly turnOn: (s: SessionView) => void,
+  ) {
     this.chip.hidden = true;
     this.panel.hidden = true;
-    this.chip.title = t('remote.chipTip');
-    this.chip.setAttribute('aria-haspopup', 'dialog');
-    this.chip.addEventListener('click', () => (this.panel.hidden ? this.open() : this.close()));
+    this.chip.addEventListener('click', () => this.toggle());
     this.panel.setAttribute('role', 'dialog');
     this.panel.setAttribute('aria-label', t('remote.title'));
     this.panel.addEventListener('keydown', (e) => {
@@ -63,16 +67,21 @@ export class RemoteControl {
     });
   }
 
+  private toggle(): void {
+    const s = this.session;
+    if (!s) return;
+    if (!s.remote) return this.turnOn(s);
+    if (s.remote.state !== 'stopping') this.hub.setRemote(s.id, false);
+  }
+
   open(): void {
     this.wanted = !this.session?.remote;
     if (this.wanted) return;
     this.panel.hidden = false;
-    this.chip.setAttribute('aria-expanded', 'true');
   }
 
   close(): void {
     this.panel.hidden = true;
-    this.chip.setAttribute('aria-expanded', 'false');
   }
 
   /** Redrawn only when what it shows changed: a snapshot comes at every turn of every session. */
@@ -85,15 +94,26 @@ export class RemoteControl {
     }
     const r = s?.remote ?? null;
     if (!r) this.close();
-    const key = JSON.stringify([s?.id, r, s?.mode]);
+    const state = remoteChip(!!s?.remoteCapable, r);
+    const key = JSON.stringify([s?.id, r, s?.mode, state]);
     if (key === this.key) return;
     this.key = key;
-    this.chip.hidden = !r;
+    this.chip.hidden = state === 'hidden';
+    if (state !== 'hidden') this.drawChip(state, r);
     if (!s || !r) return this.panel.replaceChildren();
-    this.chip.className = `cbtn cbtn-remote ${toneOf(r)}`;
-    this.chip.replaceChildren(icon(ICONS.phone), h('span', '', t('remote.chip')), h('span', `remote-dot ${toneOf(r)}`));
     this.draw(s, r);
     if (this.wanted) this.open();
+  }
+
+  /** Grey while off or being turned on, blue once on: the program's word, never the click's. */
+  private drawChip(state: Exclude<ReturnType<typeof remoteChip>, 'hidden'>, r: RemoteView | null): void {
+    const on = state === 'on' || state === 'reconnecting';
+    this.chip.className = `cbtn cbtn-remote${on ? ' on' : ''}`;
+    this.chip.setAttribute('aria-pressed', String(on));
+    this.chip.disabled = state === 'stopping';
+    const said = r ? remoteLabel(r) : '';
+    this.chip.title = state === 'off' ? t('remote.chipOff') : state === 'stopping' ? said : `${said} · ${t(state === 'starting' ? 'remote.chipCancel' : 'remote.chipStop')}`;
+    this.chip.replaceChildren(icon(ICONS.phone), h('span', '', t('remote.chip')));
   }
 
   private draw(s: SessionView, r: RemoteView): void {

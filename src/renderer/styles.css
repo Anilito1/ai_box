@@ -8405,8 +8405,15 @@ input[type='radio']:focus-visible {
 }
 
 /* Remote Control: the chip of the composer bar, its panel, the marks of the card, the status bar and a message */
+/* Grey while off (or being turned on), blue once Claude Code says it is on. */
 .cbtn-remote {
+  color: var(--text-3);
+}
+.cbtn-remote.on {
   color: var(--accent);
+}
+.cbtn-remote:disabled {
+  cursor: progress;
 }
 .remote-dot {
   flex: none;
