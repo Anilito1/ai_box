@@ -9221,3 +9221,196 @@ input[type='radio']:focus-visible {
     transition: none;
   }
 }
+
+/* ---------- December (season.ts): snow behind the top band, a layer of it on the master's composer, a snowman at the
+   foot of the topics' column. Nothing takes the pointer; the flakes run on the compositor (transform and opacity). ---- */
+.season {
+  /* Snow lit from above, a blue shade where it lies; slightly dimmer on a dark theme. */
+  --snow-hi: color-mix(in srgb, #f6f9fe 90%, var(--bg));
+  --snow-mid: color-mix(in srgb, #e2ebf6 90%, var(--bg));
+  --snow-lo: #b8cbe2;
+  --snow-edge: color-mix(in srgb, #5f7895 55%, transparent);
+  --snow-flake: color-mix(in srgb, var(--text) 55%, #a9c9ec);
+}
+/* The host paints its own background first, the flakes over it, then its text and buttons over the flakes. Its own
+   layer sits above the panes below it, so what drops from the header (the update card) still covers the conversation. */
+.snow-host {
+  position: relative;
+  z-index: 2;
+}
+.snowfall {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+/* After CSSnowflakes (pajasevi, MIT, © 2014 Pavel Ševčík): the flake falls, the glyph inside it sways. */
+.flake {
+  position: absolute;
+  top: 0;
+  opacity: 0;
+  animation: snow-fall 10s linear infinite;
+}
+.flake > b {
+  display: block;
+  color: var(--snow-flake);
+  font: 400 11px/1 system-ui, sans-serif;
+  font-variant-emoji: text;
+  animation: snow-sway 3.5s ease-in-out infinite alternate;
+}
+.flake.small > b {
+  font-size: 8px;
+}
+/* From above the band to below it, faded in and out: the loop has no seam to see. */
+@keyframes snow-fall {
+  0% {
+    transform: translate3d(0, -12px, 0);
+    opacity: 0;
+  }
+  15%,
+  80% {
+    opacity: 0.8;
+  }
+  100% {
+    transform: translate3d(0, 44px, 0);
+    opacity: 0;
+  }
+}
+@keyframes snow-sway {
+  from {
+    transform: translate3d(-5px, 0, 0) rotate(-20deg);
+  }
+  to {
+    transform: translate3d(5px, 0, 0) rotate(20deg);
+  }
+}
+/* Still with reduced motion, and while nobody looks at the window (presence.ts): it costs nothing then. */
+.away .flake,
+.away .flake > b {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .flake,
+  .flake > b {
+    animation-play-state: paused;
+  }
+}
+/* Static snow: a shaded body, an edge, a glint along its top, a soft shadow under it. */
+.snow-body {
+  stroke: var(--snow-edge);
+  stroke-width: 0.7px;
+  vector-effect: non-scaling-stroke;
+}
+.snow-glint {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.2px;
+  stroke-linecap: round;
+  opacity: 0.9;
+  vector-effect: non-scaling-stroke;
+  transform: translateY(1.2px);
+}
+.snow-hi {
+  stop-color: var(--snow-hi);
+}
+.snow-mid {
+  stop-color: var(--snow-mid);
+}
+.snow-lo {
+  stop-color: var(--snow-lo);
+}
+/* The layer on the master's composer: 20 pixels high, its base (8 pixels down) on the outer top edge of the box, and
+   as wide as the box with its border (the box's border is 1 pixel). Above the box, never over its text: only the
+   drips hang over the border. */
+.snow-cap {
+  position: absolute;
+  top: -9px;
+  right: -1px;
+  left: -1px;
+  z-index: 2;
+  display: flex;
+  height: 20px;
+  pointer-events: none;
+  filter: drop-shadow(0 0.5px 0.5px rgb(30 50 80 / 0.25));
+}
+.snow-end {
+  flex: none;
+  width: 28px;
+  height: 20px;
+}
+.snow-end.right {
+  transform: scaleX(-1);
+}
+.snow-span {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+}
+.snow-fill {
+  stroke: none;
+}
+.snow-edge {
+  fill: none;
+  stroke: var(--snow-edge);
+  stroke-width: 0.7px;
+  vector-effect: non-scaling-stroke;
+}
+.snow-drip {
+  position: absolute;
+  top: 7.5px;
+  overflow: visible;
+}
+.snow-drip-fill {
+  fill: var(--snow-mid);
+  stroke: var(--snow-edge);
+  stroke-width: 0.5px;
+}
+/* The snowman takes the foot of the topics' column: the topics end above him, none passes under. */
+.snowman-spot {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  width: var(--topics-w);
+  height: 56px;
+  background: var(--panel);
+  box-shadow: inset -1px 0 0 var(--line);
+  pointer-events: none;
+}
+.pane-master:not(.has-topics) > .snowman-spot {
+  display: none;
+}
+.season .pane-master.has-topics > .topics {
+  bottom: 56px;
+}
+.snow-ground {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: calc(100% - 1px);
+  height: 16px;
+  overflow: visible;
+}
+/* Standing on the mound of the ground, about two thirds along. */
+.snowman {
+  position: absolute;
+  right: 38px;
+  bottom: 9px;
+  width: 28px;
+  height: 46px;
+  overflow: visible;
+  filter: drop-shadow(0 1px 0.6px rgb(30 50 80 / 0.25));
+}
+.snowman .coal {
+  fill: #2b2f36;
+}
+.snowman .carrot {
+  fill: #ef8a2b;
+}
+.snowman .hat {
+  fill: #d23f3f;
+  stroke: color-mix(in srgb, #000 18%, #d23f3f);
+  stroke-width: 0.6px;
+}

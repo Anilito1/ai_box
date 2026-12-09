@@ -5,6 +5,7 @@ import { Avatar, clawdEvent, forgetClawd, noteFleet } from './avatar';
 import { CapsView } from './capabilities';
 import { ChatView } from './chat';
 import { ForumView } from './forum';
+import { SeasonDecor } from './season';
 import { SpeedrunView } from './speedrun';
 import { toggleCostPanel } from './cost';
 import { asleep, displayName, failed, fmtCost, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, statusDot, statusLabel } from './dom';
@@ -108,6 +109,10 @@ const speedrun = new SpeedrunView($('pane-master'), hub, {
 });
 workspace.querySelector(':scope > .pane-head .ph-status')?.after(speedrun.button);
 void hub.getSettings().then((v) => speedrun.restore(v.settings.speedrun, v.settings.speedrunGroup));
+const season = new SeasonDecor({ brand: document.querySelector<HTMLElement>('.brand')!, head: workspace.querySelector<HTMLElement>(':scope > .pane-head'), master: $('pane-master') });
+const seasonFromSettings = () => void hub.getSettings().then((v) => season.set(v.settings.seasonDecor));
+seasonFromSettings();
+window.addEventListener('hub-settings', seasonFromSettings);
 const capsView = new CapsView(hub);
 const forumView = new ForumView(hub);
 const purgeView = new PurgeView(hub);

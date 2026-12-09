@@ -860,6 +860,8 @@ export interface HubSettings {
   speedrunGroup: DecisionGrouping;
   /** The master starts workers and gives posts folders anywhere without asking the user first; off by default. */
   allowAllFolders: boolean;
+  /** December's snow and snowman over the window (renderer/season.ts); on by default, nothing the other months. */
+  seasonDecor: boolean;
   github: {
     /** Client ID of the GitHub OAuth App used for the device flow; empty = the build's default. */
     clientId: string;

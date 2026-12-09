@@ -498,8 +498,8 @@ export class SetupView {
   private async save(patch: SettingsPatch): Promise<void> {
     const r = await this.run(() => this.hub.saveSettings(patch));
     this.view = r;
-    // The composers show or hide their microphone button.
-    if (patch.dictation) window.dispatchEvent(new Event('hub-settings'));
+    // The composers show or hide their microphone button; the window its December decoration.
+    if (patch.dictation || patch.seasonDecor !== undefined) window.dispatchEvent(new Event('hub-settings'));
     this.note = r.ok ? null : { text: t('setup.invalid'), tone: 'error' };
     this.render();
   }
@@ -557,12 +557,27 @@ export class SetupView {
     }
     f.append(seg);
     el.append(f);
-    if (this.mode !== 'onboarding') el.append(this.backgroundField(v.settings.background));
+    if (this.mode !== 'onboarding') el.append(this.backgroundField(v.settings.background), this.seasonField(v.settings.seasonDecor));
     if (this.mode === 'onboarding') {
       const list = h('ul', 'setup-list');
       for (const key of ['setup.welcome.p1', 'setup.welcome.p2', 'setup.welcome.p3'] as const) list.append(h('li', '', t(key)));
       el.append(list, h('p', 'setup-fine', t('setup.welcome.later')));
     }
+  }
+
+  /** December's snow and snowman: on by default, nothing the other months whatever the switch says. */
+  private seasonField(on: boolean): HTMLElement {
+    const f = h('div', 'setup-field');
+    const label = h('label', 'setup-toggle');
+    const box = h('input');
+    box.type = 'checkbox';
+    box.checked = on;
+    box.addEventListener('change', () => void this.save({ seasonDecor: box.checked }));
+    const text = h('span', 'setup-choice-text');
+    text.append(h('span', 'setup-choice-title', t('setup.season')), h('span', 'setup-choice-hint', t('setup.season.hint')));
+    label.append(box, text);
+    f.append(label);
+    return f;
   }
 
   /**
