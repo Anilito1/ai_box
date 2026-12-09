@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
-import { FLURRY_EVERY, HEAD, SIDE, flurryLength, isDecember, nextLook, seasonOn, untilTomorrow } from './seasonDate';
+import { HEAD, SIDE, SNOW_FPS, flakeAt, flakeSize, isDecember, nextLook, seasonOn, untilTomorrow } from './seasonDate';
 
 describe('season decoration', () => {
   it('shows from the first to the last of December, in local time, and never the other months', () => {
@@ -30,11 +30,35 @@ describe('season decoration', () => {
     assert.equal(nextLook(new Date(2026, 11, 31, 23, 30)), 1_801_000);
   });
 
-  it('lets snow fall in short flurries, the window still most of the time, with fifteen flakes at most', () => {
+  it('lets snow fall without a break, fifteen flakes at most, each image moving a flake less than half a pixel', () => {
     const flakes = [...SIDE, ...HEAD];
     assert.ok(flakes.length <= 15);
-    assert.ok(flakes.every(([, fall, delay]) => fall > 0 && delay >= 0));
-    assert.equal(flurryLength(flakes), 14_000);
-    assert.ok(flurryLength(flakes) / FLURRY_EVERY < 0.17, 'a flurry takes a sixth of the time at most');
+    assert.ok(SNOW_FPS >= 15 && SNOW_FPS <= 24, 'smooth to the eye, far below the screen\'s own rate');
+    for (const flake of flakes) {
+      for (let t = 0; t < 120; t += 0.05) {
+        const now = flakeAt(flake, t, 1000);
+        const next = flakeAt(flake, t + 1 / SNOW_FPS, 1000);
+        const wrapped = next.y < now.y;
+        if (!wrapped) assert.ok(Math.hypot(next.x - now.x, next.y - now.y) < 0.5, `${flake.join()} at ${t.toFixed(2)} s`);
+        assert.ok(now.alpha >= 0 && now.alpha <= 0.8);
+      }
+    }
+  });
+
+  it('starts a flake above the band and takes it out below, invisible at both ends, so it never pops in or out', () => {
+    for (const flake of [...SIDE, ...HEAD]) {
+      const [, fall, start] = flake;
+      const half = flakeSize(flake) / 2;
+      const top = flakeAt(flake, fall - start, 1000);
+      assert.equal(top.y, -12 + half);
+      assert.equal(top.alpha, 0);
+      const bottom = flakeAt(flake, 2 * fall - start - 0.001, 1000);
+      assert.ok(bottom.y > 40 && bottom.alpha < 0.001);
+    }
+  });
+
+  it('spreads the flakes over their fall from the first image, not all at the top', () => {
+    const heights = HEAD.map((flake) => flakeAt(flake, 0, 1000).y);
+    assert.ok(Math.max(...heights) - Math.min(...heights) > 35);
   });
 });

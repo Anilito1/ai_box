@@ -24,6 +24,7 @@
     "notices": "node scripts/notices.mjs",
     "ui": "node scripts/ui.mjs",
     "notes": "node scripts/notesDraft.mjs",
+    "cpu": "node scripts/cpu.mjs",
     "eval": "node scripts/eval/run.mjs"
   },
   "dependencies": {

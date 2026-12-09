@@ -1,27 +1,26 @@
 import { h } from './dom';
-import { type Flake, FLURRY_EVERY, HEAD, SIDE, flurryLength, nextLook, seasonOn } from './seasonDate';
+import { onPresence, presence } from './presence';
+import { type Flake, HEAD, SIDE, SNOW_FPS, flakeAt, flakeSize, nextLook, seasonOn } from './seasonDate';
 
 // December's decoration: snow falling behind the top band of the window, a thin layer of it on the master's composer,
-// a snowman at the foot of the topics' column. CSS animations of transform and opacity only (the compositor runs them,
-// no script per frame), in short flurries: while an animation runs the window redraws every frame, between flurries
-// nothing moves. Out of December, or switched off in the settings, nothing of it is in the page.
+// a snowman at the foot of the topics' column. Out of December, or switched off in the settings, nothing of it is in
+// the page. The snow is drawn on a canvas, 20 times a second, by one timer: while a CSS animation runs, however slowly,
+// Chromium makes a new image of the whole window at every refresh of the screen (up to 144 a second), and each image
+// costs about the same whatever changed; a canvas makes one only when it is drawn.
 
 // After CSSnowflakes (https://github.com/pajasevi/CSSnowflakes, MIT, © 2014 Pavel Ševčík): each flake a glyph that
-// falls on one element and sways on the one inside it, every flake with its own times. Rewritten for a 40-pixel band.
-function snowfall(flakes: Flake[]): HTMLElement {
-  const sky = h('div', 'snowfall');
-  sky.setAttribute('aria-hidden', 'true');
-  for (const [left, fall, delay, sway, glyph, small] of flakes) {
-    const flake = h('i', small ? 'flake small' : 'flake');
-    flake.style.left = `${left}%`;
-    flake.style.animationDuration = `${fall}s`;
-    flake.style.animationDelay = `${delay}s`;
-    const inner = h('b', '', glyph);
-    inner.style.animationDuration = `${sway}s`;
-    flake.append(inner);
-    sky.append(flake);
-  }
-  return sky;
+// falls and sways, every flake with its own times. Rewritten for a 40-pixel band.
+interface Sky {
+  canvas: HTMLCanvasElement;
+  flakes: Flake[];
+  /** CSS pixels, from the last resize. */
+  width: number;
+}
+
+function sky(flakes: Flake[]): Sky {
+  const canvas = h('canvas', 'snowfall');
+  canvas.setAttribute('aria-hidden', 'true');
+  return { canvas, flakes, width: 0 };
 }
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -128,14 +127,32 @@ interface Hosts {
   master: HTMLElement;
 }
 
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
 export class SeasonDecor {
   private enabled = false;
   private timer = 0;
-  private flurryTimer = 0;
   private parts: HTMLElement[] = [];
-  private skies: HTMLElement[] = [];
+  private skies: Sky[] = [];
+  private snowTimer = 0;
+  /** The snow's own clock (s): it stops while the snow holds still, and the flakes go on from where they were. */
+  private elapsed = 0;
+  private since = 0;
+  private color = '';
+  private readonly sizes = new ResizeObserver((entries) => this.resized(entries));
 
-  constructor(private readonly hosts: Hosts) {}
+  constructor(private readonly hosts: Hosts) {
+    onPresence(() => this.run());
+    document.addEventListener('visibilitychange', () => this.run());
+    reducedMotion.addEventListener('change', () => this.run());
+    // The flakes' colour comes from the theme: read again when the system's or the window's colour changes.
+    const recolour = () => {
+      this.color = '';
+      this.draw();
+    };
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', recolour);
+    window.addEventListener('hub-background', recolour);
+  }
 
   set(enabled: boolean): void {
     this.enabled = enabled;
@@ -154,36 +171,80 @@ export class SeasonDecor {
 
   private mount(): void {
     const { brand, head, master } = this.hosts;
-    const box = master.querySelector<HTMLElement>('.composer-box');
-    const pairs: [HTMLElement | null, HTMLElement][] = [[brand, snowfall(SIDE)], [head, snowfall(HEAD)], [master, snowman()], [box, composerCap()]];
-    for (const [host, part] of pairs) {
+    for (const [host, flakes] of [[brand, SIDE], [head, HEAD]] as const) {
       if (!host) continue;
-      if (part.classList.contains('snowfall')) {
-        host.classList.add('snow-host');
-        this.skies.push(part);
-      }
+      const one = sky(flakes);
+      host.classList.add('snow-host');
+      host.append(one.canvas);
+      this.parts.push(one.canvas);
+      this.skies.push(one);
+      // Device pixels: the flakes stay sharp at any zoom or screen scale, and a change of either redraws them.
+      this.sizes.observe(one.canvas, { box: 'device-pixel-content-box' });
+    }
+    const box = master.querySelector<HTMLElement>('.composer-box');
+    for (const [host, part] of [[master, snowman()], [box, composerCap()]] as const) {
+      if (!host) continue;
       host.append(part);
       this.parts.push(part);
     }
     document.documentElement.classList.add('season');
-    this.flurry();
+    this.run();
   }
 
-  /** Snow falls for a few seconds, then nothing moves until the next flurry; none while the window is hidden, nobody
-   * looks at it, or with reduced motion. */
-  private flurry(): void {
-    const away = document.hidden || document.documentElement.classList.contains('away');
-    const still = away || matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (still) {
-      this.flurryTimer = window.setTimeout(() => this.flurry(), FLURRY_EVERY);
-      return;
+  /** Snow falls while someone looks at the window; hidden, out of focus or with reduced motion, it holds still (the
+   * last image stays) and costs nothing. */
+  private run(): void {
+    const falling = this.skies.length > 0 && !document.hidden && presence.focused && !reducedMotion.matches;
+    if (falling === (this.snowTimer !== 0)) return;
+    if (falling) {
+      this.since = performance.now() - this.elapsed * 1000;
+      this.snowTimer = window.setInterval(() => this.draw(), 1000 / SNOW_FPS);
+    } else {
+      this.elapsed = this.clock();
+      window.clearInterval(this.snowTimer);
+      this.snowTimer = 0;
     }
-    const length = flurryLength([...SIDE, ...HEAD]);
-    for (const sky of this.skies) sky.classList.add('shower');
-    this.flurryTimer = window.setTimeout(() => {
-      for (const sky of this.skies) sky.classList.remove('shower');
-      this.flurryTimer = window.setTimeout(() => this.flurry(), FLURRY_EVERY - length);
-    }, length);
+  }
+
+  private clock(): number {
+    return this.snowTimer ? (performance.now() - this.since) / 1000 : this.elapsed;
+  }
+
+  private resized(entries: ResizeObserverEntry[]): void {
+    for (const entry of entries) {
+      const one = this.skies.find((s) => s.canvas === entry.target);
+      const [px] = entry.devicePixelContentBoxSize;
+      if (!one || !px) continue;
+      one.width = entry.contentRect.width;
+      one.canvas.width = px.inlineSize;
+      one.canvas.height = px.blockSize;
+    }
+    this.draw();
+  }
+
+  /** One image: no layout read, so a timer tick never makes the page lay itself out again. */
+  private draw(): void {
+    if (this.skies.length === 0) return;
+    this.color ||= getComputedStyle(this.skies[0].canvas).color;
+    const t = this.clock();
+    for (const { canvas, flakes, width } of this.skies) {
+      const ctx = canvas.getContext('2d');
+      if (!ctx || width === 0) continue;
+      const scale = canvas.width / width;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = this.color;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const flake of flakes) {
+        const { x, y, alpha, turn } = flakeAt(flake, t, width);
+        ctx.globalAlpha = alpha;
+        ctx.font = `400 ${flakeSize(flake)}px system-ui, sans-serif`;
+        ctx.setTransform(scale, 0, 0, scale, x * scale, y * scale);
+        ctx.rotate(turn);
+        ctx.fillText(flake[4], 0, 0);
+      }
+    }
   }
 
   private unmount(): void {
@@ -193,7 +254,8 @@ export class SeasonDecor {
     }
     this.parts = [];
     this.skies = [];
-    window.clearTimeout(this.flurryTimer);
+    this.sizes.disconnect();
+    this.run();
     document.documentElement.classList.remove('season');
   }
 }

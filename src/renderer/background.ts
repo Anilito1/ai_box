@@ -8,15 +8,17 @@ export function applyBackground(hex: string): void {
   for (const name of applied) root.style.removeProperty(name);
   applied = [];
   const bg = parseHex(hex);
-  if (!bg) {
+  if (bg) {
+    const { tone, vars } = backgroundTokens(bg);
+    for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
+    applied = Object.keys(vars);
+    // Scroll bars, form controls and the native colour picker follow the colour's tone, not the system's.
+    root.style.setProperty('color-scheme', tone);
+  } else {
     root.style.removeProperty('color-scheme');
-    return;
   }
-  const { tone, vars } = backgroundTokens(bg);
-  for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
-  applied = Object.keys(vars);
-  // Scroll bars, form controls and the native colour picker follow the colour's tone, not the system's.
-  root.style.setProperty('color-scheme', tone);
+  // For what paints itself with these colours instead of reading them from the CSS (the snow's canvas).
+  window.dispatchEvent(new Event('hub-background'));
 }
 
 // The main process passes the saved colour in the URL: the first paint has it.

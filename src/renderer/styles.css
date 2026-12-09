@@ -9230,7 +9230,7 @@ input[type='radio']:focus-visible {
 }
 
 /* ---------- December (season.ts): snow behind the top band, a layer of it on the master's composer, a snowman at the
-   foot of the topics' column. Nothing takes the pointer; the flakes run on the compositor (transform and opacity). ---- */
+   foot of the topics' column. Nothing takes the pointer; the flakes are drawn on a canvas, 20 times a second. ---- */
 .season {
   /* Snow lit from above, a blue shade where it lies; slightly dimmer on a dark theme. */
   --snow-hi: color-mix(in srgb, #f6f9fe 90%, var(--bg));
@@ -9249,65 +9249,12 @@ input[type='radio']:focus-visible {
   position: absolute;
   inset: 0;
   z-index: -1;
-  overflow: hidden;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
   contain: strict;
-}
-/* After CSSnowflakes (pajasevi, MIT, © 2014 Pavel Ševčík): the flake falls, the glyph inside it sways. */
-.flake {
-  position: absolute;
-  top: 0;
-  opacity: 0;
-}
-.flake > b {
-  display: block;
+  /* The flakes' colour, read by the script that draws them. */
   color: var(--snow-flake);
-  font: 400 11px/1 system-ui, sans-serif;
-  font-variant-emoji: text;
-}
-/* Only during a flurry (season.ts): the rest of the time no animation runs, and the window does not redraw for it. */
-.shower .flake {
-  animation: snow-fall 10s linear both;
-}
-.shower .flake > b {
-  animation: snow-sway 3.5s ease-in-out infinite alternate;
-}
-.flake.small > b {
-  font-size: 8px;
-}
-/* From above the band to below it, faded in and out: the loop has no seam to see. */
-@keyframes snow-fall {
-  0% {
-    transform: translate3d(0, -12px, 0);
-    opacity: 0;
-  }
-  15%,
-  80% {
-    opacity: 0.8;
-  }
-  100% {
-    transform: translate3d(0, 44px, 0);
-    opacity: 0;
-  }
-}
-@keyframes snow-sway {
-  from {
-    transform: translate3d(-5px, 0, 0) rotate(-20deg);
-  }
-  to {
-    transform: translate3d(5px, 0, 0) rotate(20deg);
-  }
-}
-/* Still with reduced motion, and while nobody looks at the window (presence.ts): it costs nothing then. */
-.away .flake,
-.away .flake > b {
-  animation-play-state: paused;
-}
-@media (prefers-reduced-motion: reduce) {
-  .flake,
-  .flake > b {
-    animation-play-state: paused;
-  }
 }
 /* Static snow: a shaded body, an edge, a glint along its top, a soft shadow under it. */
 .snow-body {

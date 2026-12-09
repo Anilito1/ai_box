@@ -22,6 +22,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Le bouton « À distance » reste dans la barre du message : gris quand le contrôle à distance est coupé, bleu quand il est actif ; un clic l'allume ou l'éteint.
 - Le contrôle à distance n'est plus activé par défaut : pour garder le maître joignable depuis le téléphone, Réglages › Sessions.
 - La neige de décembre tombe par courtes averses, de temps en temps, pour ne presque rien coûter à l'ordinateur.
+- La neige de décembre ne tombe plus par averses mais sans interruption, en coûtant peu à l'ordinateur ; elle se fige quand la fenêtre n'est pas au premier plan.
 
 ## 2026-12-06
 
