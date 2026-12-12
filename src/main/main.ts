@@ -1179,7 +1179,7 @@ class Hub {
     });
     on('session:stop', (id) => isStr(id) && mgr.stop(id));
     on('session:resume', (id) => isStr(id) && mgr.resume(id));
-    on('session:remove', (id) => isStr(id) && mgr.remove(id));
+    on('session:remove', (ids) => Array.isArray(ids) && ids.every(isStr) && mgr.remove(ids));
     on('session:open', (id) => isStr(id) && mgr.open(id));
     handle('conversation:choices', () => mgr.conversationChoices());
     handle('conversation:new', (spec): Promise<NewConversationResult> => {

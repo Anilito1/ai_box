@@ -949,25 +949,46 @@ export class SessionManager extends EventEmitter {
     if (s && !s.inbox && s.started) void this.loadHistory(s);
   }
 
-  /** Only an ad-hoc worker or an instance: a permanent one goes with its post (Settings › Team). A worktree kept stays. */
-  remove(id: string): void {
-    const s = this.sessions.get(id);
-    if (!s || s.role !== 'worker' || s.roleId || s.inbox) return;
-    this.sessions.delete(id);
-    this.missions.delete(id);
-    s.subagentTails.stop();
-    if (!s.instanceOf) this.dropFromGroups(s.name);
+  /**
+   * Only a closed ad-hoc worker or instance: a permanent one goes with its post (Settings › Team), one at work stays. A
+   * worktree kept stays. One update for the lot: the whole "Done" group cleared at once redraws the sidebar once.
+   */
+  remove(ids: string[]): void {
+    this.discard(
+      ids.flatMap((id) => {
+        const s = this.sessions.get(id);
+        return s && s.status === 'exited' ? [s] : [];
+      }),
+    );
+  }
+
+  private discard(sessions: Session[]): void {
+    const gone = sessions.filter((s) => s.role === 'worker' && !s.roleId && !s.inbox);
+    if (gone.length === 0) return;
+    for (const s of gone) {
+      this.sessions.delete(s.id);
+      this.missions.delete(s.id);
+      s.subagentTails.stop();
+      if (!s.instanceOf) this.dropFromGroups(s.name);
+    }
     this.changed();
-    // Its work may have been pushed since it closed: removed now if nothing would be lost. Kept, the master's
-    // conversation says which branch stays on disk (the git panel shows its worktree).
-    const tree = s.tree;
-    if (!tree || tree.state === 'removed') return;
-    void this.retire(s).then(() => {
+    void this.retireRemoved(gone);
+  }
+
+  /** One after the other: each fetches its repo, and two git commands on the same repo fight over its locks. */
+  private async retireRemoved(gone: Session[]): Promise<void> {
+    for (const s of gone) {
+      // Its work may have been pushed since it closed: removed now if nothing would be lost. Kept, the master's
+      // conversation says which branch stays on disk (the git panel shows its worktree).
+      const tree = s.tree;
+      if (!tree || tree.state === 'removed' || this.quitting) continue;
+      // One that fails leaves its worktree where it is, not the others'.
+      await this.retire(s).catch(() => '');
       const master = this.sessions.get(MASTER_ID);
-      if (tree.state !== 'kept' || !master) return;
+      if (tree.state !== 'kept' || !master) continue;
       const reasons = tree.kept.map((w) => t(`tree.why.${w}`)).join(' · ');
       this.notice(master, t('notice.treeLeftBehind', { name: displayName(s), branch: tree.branch, reasons }), 'info');
-    });
+    }
   }
 
   killAll(): void {
@@ -5475,7 +5496,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       // The limit again: a worker may have started meanwhile.
       if (this.overCap(null)) return fail(t('diag.cap', { max: this.opts.cfg.parallel.maxWorkers }));
       // Its previous diagnosis worker, closed: the new one replaces it in the list.
-      for (const old of [...this.sessions.values()]) if (old.diagOf?.target === id && !old.inbox) this.remove(old.id);
+      this.discard([...this.sessions.values()].filter((old) => old.diagOf?.target === id));
       const dirs = [...new Set([facts.transcript, ...facts.background.map((b) => b.outputFile)].filter(Boolean).map((f) => dirname(f)))];
       const name = this.uniqueName(`diag-${displayName(target)}`, 40);
       const s = this.create(`w-${randomUUID().slice(0, 8)}`, 'worker', name, diagMission(target.name, lang()), target.cwd, DIAG_MODEL, DIAG_EFFORT);

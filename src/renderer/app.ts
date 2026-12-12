@@ -214,12 +214,12 @@ function renderActions(c: Card, s: SessionView): void {
   if (s.userOpened) {
     if (!isClosed(s)) c.actions.append(actionButton(t('card.sleepConversation'), ICONS.moon, () => hub.stop(s.id)));
     else if (!ended(s)) c.actions.append(actionButton(t('card.wake'), ICONS.resume, () => hub.resume(s.id)));
-    if (isClosed(s)) c.actions.append(actionButton(t('card.remove'), ICONS.remove, () => hub.remove(s.id)));
+    if (isClosed(s)) c.actions.append(actionButton(t('card.remove'), ICONS.remove, () => hub.remove([s.id])));
     return;
   }
   if (!isClosed(s) && s.role === 'worker') c.actions.append(actionButton(t('card.close'), ICONS.stop, () => hub.stop(s.id)));
   if (isClosed(s) && !ended(s)) c.actions.append(actionButton(t('card.resume'), ICONS.resume, () => hub.resume(s.id)));
-  if (isClosed(s) && s.role === 'worker') c.actions.append(actionButton(t('card.remove'), ICONS.remove, () => hub.remove(s.id)));
+  if (isClosed(s) && s.role === 'worker') c.actions.append(actionButton(t('card.remove'), ICONS.remove, () => hub.remove([s.id])));
 }
 
 interface Layout {
@@ -403,6 +403,64 @@ try {
 } catch {
   // Storage unavailable: collapsed.
 }
+// Clearing the whole "Done" group: the header asks first, with the count, in place of its title.
+const closedSummary = closedGroup.querySelector('summary') as HTMLElement;
+const closedConfirm = h('span', 'closed-confirm');
+const closedClear = actionButton(t('side.clearClosed'), ICONS.remove, () => {
+  askClearClosed(closedIds);
+  // Enter right after the click must not clear them all.
+  (closedConfirm.querySelector('button') as HTMLButtonElement).focus();
+});
+closedClear.classList.add('closed-clear');
+closedSummary.append(closedClear, closedConfirm);
+/** The closed sessions the group shows; those the question named, while it is asked. */
+let closedIds: string[] = [];
+let clearing: string[] | null = null;
+
+function askClearClosed(ids: string[] | null): void {
+  clearing = ids;
+  closedSummary.classList.toggle('confirming', ids !== null);
+  if (!ids) {
+    closedConfirm.replaceChildren();
+    return;
+  }
+  const no = actionLabel(t('side.clearClosedCancel'), 'btn small', () => {
+    askClearClosed(null);
+    closedClear.focus();
+  });
+  const yes = actionLabel(t('side.clearClosedYes'), 'btn small danger', () => {
+    hub.remove(ids);
+    askClearClosed(null);
+  });
+  closedConfirm.replaceChildren(h('span', 'closed-confirm-text', tn('side.clearClosedAsk', ids.length)), no, yes);
+}
+
+function actionLabel(label: string, cls: string, run: () => void): HTMLButtonElement {
+  const btn = h('button', cls, label);
+  btn.type = 'button';
+  btn.addEventListener('click', run);
+  return btn;
+}
+
+// Inside the header, a click on a button or on the question must not fold the group (captured: the buttons stop it).
+closedSummary.addEventListener(
+  'click',
+  (e) => {
+    if (clearing || (e.target as HTMLElement).closest('button')) e.preventDefault();
+  },
+  true,
+);
+// Asked, then left for something else: the header comes back.
+closedSummary.addEventListener('focusout', (e) => {
+  if (clearing && !closedSummary.contains(e.relatedTarget as Node | null)) askClearClosed(null);
+});
+closedConfirm.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  e.stopPropagation();
+  askClearClosed(null);
+  closedClear.focus();
+});
+
 closedGroup.addEventListener('toggle', () => {
   try {
     localStorage.setItem('closedOpen', closedGroup.open ? '1' : '0');
@@ -567,6 +625,9 @@ function render(): void {
   syncList(activeList, active.map(nodeOf));
   syncList(closedList, closed.map(nodeOf));
   closedGroup.hidden = closed.length === 0;
+  closedIds = closed.map((s) => s.id);
+  // The question names what the group holds now: one resumed or closed meanwhile changes the count.
+  if (clearing && clearing.join() !== closedIds.join()) askClearClosed(closed.length ? closedIds : null);
   $('closed-count').textContent = String(closed.length);
   // Instances at work under their post count as active workers: "no active worker" would be wrong.
   $('worker-empty').hidden = active.length > 0 || team.length > posts;

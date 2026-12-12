@@ -549,9 +549,50 @@ kbd,
   background: var(--hover);
   color: var(--text-2);
 }
-.side-closed summary span:last-child {
+.side-closed summary #closed-count {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
+}
+/* Clearing the group: discreet until the header is hovered, the header turns into the question meanwhile. */
+.side-closed .closed-clear {
+  width: 20px;
+  height: 20px;
+  margin-right: -4px;
+  color: var(--text-3);
+  opacity: 0;
+  transition:
+    opacity var(--dur-2),
+    background-color var(--dur-2),
+    color var(--dur-2);
+}
+.side-closed summary:hover .closed-clear,
+.side-closed .closed-clear:focus-visible {
+  opacity: 1;
+}
+.side-closed summary.confirming {
+  height: auto;
+  padding: var(--sp-1) var(--sp-2);
+  cursor: default;
+}
+.side-closed summary.confirming::before,
+.side-closed summary.confirming > :not(.closed-confirm) {
+  display: none;
+}
+.closed-confirm {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.closed-confirm:empty {
+  display: none;
+}
+.closed-confirm-text {
+  flex-basis: 100%;
+  color: var(--text-2);
 }
 .side-closed[open] > .card-list {
   animation: reveal var(--dur-3) var(--ease-out);

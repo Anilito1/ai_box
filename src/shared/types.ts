@@ -1019,7 +1019,8 @@ export interface HubApi {
   decisionDetail(id: number): Promise<DecisionDetail | null>;
   stop(id: string): void;
   resume(id: string): void;
-  remove(id: string): void;
+  /** Closed ad-hoc workers or instances, one or the whole "Done" group at once. */
+  remove(ids: string[]): void;
   /**
    * `open` opens a folder or a document; anything else comes back as `choose`, for the user to pick an action.
    * `digest`: for `run`, the one `choose` gave, so that only the content shown runs.
