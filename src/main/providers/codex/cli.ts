@@ -55,6 +55,9 @@ export interface CodexCheck {
   models: AgentModel[];
 }
 
+/** Codex's words when the sign-in of its folder no longer works (refresh token revoked, expired or reused; 401). */
+export const signInLost = (message: string): boolean => /refresh token|sign in again|HTTP 401/i.test(message);
+
 /**
  * Asks Codex which account it is signed in with and which models and limits it has: a short-lived app-server, no
  * model call. The sign-in itself stays inside Codex; the hub only reads this summary.
@@ -80,6 +83,8 @@ export async function checkCodex(executable: string, env: Record<string, string>
     return await Promise.race([run(), timeout]);
   } catch (err) {
     const message = errorCode(err);
+    // A revoked or expired sign-in is a sign-out, not a failed check: the row then offers to sign in again.
+    if (signInLost(message)) return { status: none, limits: null, models: [] };
     return { status: { ...none, error: message === 'timeout' ? 'timeout' : 'probe-failed' }, limits: null, models: [] };
   } finally {
     client.close();

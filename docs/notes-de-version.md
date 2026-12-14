@@ -45,6 +45,12 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - L'équipe peut maintenant compter jusqu'à 100 postes au lieu de 12.
 - L'estimation du quota Alibaba compte les tokens en cache au prix réduit que le forfait leur applique, et se cale dès deux relevés de la console, même proches.
 
+## 2026-12-14
+
+### Modifié
+
+- Quand la connexion à ChatGPT a expiré, OpenAI apparaît « non connecté » avec un bouton pour se reconnecter, au lieu d'une erreur sans issue.
+
 ## 2026-12-12
 
 ### Ajouté
