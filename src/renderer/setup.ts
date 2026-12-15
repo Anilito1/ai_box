@@ -582,15 +582,18 @@ export class SetupView {
     return f;
   }
 
-  /** Sounds and system notifications: one switch each. */
+  /** Sounds and system notifications: off by default; once on, one switch each. */
   private alertsBlock(el: HTMLElement, a: AlertSettings): void {
     const group = this.field(t('setup.alerts'), t('setup.alerts.hint'));
     const keys = [
+      ['enabled', 'setup.alerts.enabled'],
       ['permissionSound', 'setup.alerts.permissionSound'],
       ['answerSound', 'setup.alerts.answerSound'],
       ['notifications', 'setup.alerts.notifications'],
     ] as const;
     for (const [key, label] of keys) {
+      // The three choices only matter once the feature is on; save() redraws the section.
+      if (key !== 'enabled' && !a.enabled) continue;
       const toggle = h('label', 'setup-toggle');
       const box = h('input');
       box.type = 'checkbox';

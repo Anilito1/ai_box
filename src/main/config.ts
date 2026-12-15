@@ -148,6 +148,7 @@ function merge(cfg: HubConfig, raw: Raw): string | null {
   if (raw.alerts !== undefined) {
     const a = obj(raw.alerts);
     const bool = (v: unknown): v is boolean => typeof v === 'boolean';
+    take('alerts.enabled', a.enabled, bool, (v) => (cfg.alerts.enabled = v));
     take('alerts.permissionSound', a.permissionSound, bool, (v) => (cfg.alerts.permissionSound = v));
     take('alerts.answerSound', a.answerSound, bool, (v) => (cfg.alerts.answerSound = v));
     take('alerts.notifications', a.notifications, bool, (v) => (cfg.alerts.notifications = v));

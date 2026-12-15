@@ -17,6 +17,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Un crayon à côté du trombone ouvre un croquis : dessine à la souris (flèches, formes, couleurs, ou par-dessus une capture collée) et l'image se joint au message.
 - Le croquis reprend tout seul la capture d'écran que tu viens de copier, à sa taille réelle ; un point signale une nouvelle capture, et des boutons rechargent le presse-papiers, capturent une zone de l'écran ou repartent d'un fond blanc.
 - L'AI Box enregistre tes quotas (Claude, ChatGPT, Alibaba) dans un fichier local, lisible par d'autres outils ; les réglages d'un forfait acceptent sa date de fin.
+- Réglages › Général : une option, coupée par défaut, joue un son doux quand une session attend ton autorisation ou que le maître répond, et peut aussi afficher une notification.
 
 ### Modifié
 
