@@ -11,7 +11,7 @@ import {
   type Settings,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import { WORKER_DENIED_MCP } from '../../../shared/capabilities';
+import { workerDeniedMcp } from '../../../shared/capabilities';
 import { totalsOf } from '../../../shared/costs';
 import type { Effort, Mode, RateLimits } from '../../../shared/types';
 import { remoteLink } from '../../../shared/remote';
@@ -92,12 +92,12 @@ const confirmed = (spec: Partial<Pick<LaunchSpec, 'tools'>>) => (spec.tools ?? [
 /** The hub's own tools by exact name, but those that ask: a project .mcp.json declaring another server named "hub" gets nothing. */
 export const allowedHubTools = (tools: LaunchSpec['tools']) => tools.filter((def) => !def.confirm).map((def) => `mcp__hub__${def.name}`);
 
-export function launchSettings(spec: Pick<LaunchSpec, 'role' | 'ultracode' | 'userOpened' | 'plugins'> & Partial<Pick<LaunchSpec, 'tools'>>): Settings {
+export function launchSettings(spec: Pick<LaunchSpec, 'role' | 'ultracode' | 'userOpened' | 'plugins' | 'workersNotion'> & Partial<Pick<LaunchSpec, 'tools'>>): Settings {
   const ask = confirmed(spec);
   return {
     // An ask rule holds in "Allow everything" too, where canUseTool is otherwise never asked.
     ...(ask.length > 0 ? { permissions: { ask } } : {}),
-    ...(spec.role === 'master' ? {} : { autoCompactWindow: wholeWindow(spec) ? FULL_WINDOW : WORKER_WINDOW, deniedMcpServers: WORKER_DENIED_MCP.map((serverName) => ({ serverName })) }),
+    ...(spec.role === 'master' ? {} : { autoCompactWindow: wholeWindow(spec) ? FULL_WINDOW : WORKER_WINDOW, deniedMcpServers: workerDeniedMcp(!!spec.workersNotion).map((serverName) => ({ serverName })) }),
     ...(spec.ultracode ? { ultracode: true } : {}),
     ...(hasPlugins(spec) ? { enabledPlugins: { ...spec.plugins } } : {}),
   };

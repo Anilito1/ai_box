@@ -1073,7 +1073,22 @@ export class SetupView {
     area.addEventListener('change', () => void this.flush(false));
     f.append(area);
     this.instructionFile(f, area);
-    el.append(f, this.clientDataField(s));
+    el.append(f, this.clientDataField(s), this.workersNotionField(s));
+  }
+
+  /** Notion for the workers too: off by default, the connector's tools then weigh on the master's turns alone. */
+  private workersNotionField(s: HubSettings): HTMLElement {
+    const f = h('div', 'setup-field');
+    const on = h('label', 'setup-toggle');
+    const box = h('input');
+    box.type = 'checkbox';
+    box.checked = s.workersNotion;
+    box.addEventListener('change', () => void this.save({ workersNotion: box.checked }));
+    const text = h('span', 'setup-choice-text');
+    text.append(h('span', 'setup-choice-title', t('setup.sessions.workersNotion')), h('span', 'setup-choice-hint', t('setup.sessions.workersNotion.hint')));
+    on.append(box, text);
+    f.append(on);
+    return f;
   }
 
   /**

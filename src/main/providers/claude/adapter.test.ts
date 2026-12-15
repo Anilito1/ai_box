@@ -43,6 +43,13 @@ test('a worker gets neither the unused claude.ai connectors nor MasterTools; the
   assert.equal(launchSettings({ role: 'master', ultracode: false }).deniedMcpServers, undefined);
 });
 
+test('Notion reaches a worker only when the setting allows it', () => {
+  const denied = (spec: { workersNotion?: boolean }) => (launchSettings({ role: 'worker', ultracode: false, ...spec }).deniedMcpServers ?? []).map((d) => d.serverName);
+  assert.ok(denied({}).includes('claude.ai Notion'));
+  assert.ok(!denied({ workersNotion: true }).includes('claude.ai Notion'));
+  assert.ok(denied({ workersNotion: true }).includes('claude.ai Asana'));
+});
+
 function fakeQuery() {
   const applied: unknown[] = [];
   const q = { applyFlagSettings: async (settings: unknown) => void applied.push(settings) } as unknown as Query;

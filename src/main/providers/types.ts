@@ -183,6 +183,8 @@ export interface LaunchSpec {
    * empty = none. The other programs load no Claude Code plugin and ignore it.
    */
   plugins?: Record<string, boolean>;
+  /** A worker may load the Notion connector too (settings.workersNotion); the master always has it. */
+  workersNotion?: boolean;
   mode: Mode | null;
   /** The hub's instructions for this session, added to the program's own. */
   instructions: string;

@@ -89,6 +89,9 @@ test('mcpReach: off plugin nowhere, repo servers per repo, denied connectors mas
   assert.equal(mcpReach('plugin', 'plugin:a:b', false), 'nowhere');
   assert.equal(mcpReach('project', 'x', true), 'repo');
   assert.equal(mcpReach('claude.ai', 'claude.ai Notion', true), 'master-only');
+  // Notion reaches the workers only when the user allows it; the other denied connectors stay with the master.
+  assert.equal(mcpReach('claude.ai', 'claude.ai Notion', true, true), 'everywhere');
+  assert.equal(mcpReach('claude.ai', 'claude.ai Asana', true, true), 'master-only');
   assert.equal(mcpReach('user', 'x', true), 'everywhere');
   // Workers drive a browser with playwright-cli: the Playwright server stays with the master.
   assert.equal(mcpReach('user', 'playwright', true), 'master-only');

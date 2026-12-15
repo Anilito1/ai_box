@@ -65,6 +65,7 @@ function defaults(lang: Lang): HubConfig {
     permissionMode: '',
     masterInstructions: '',
     masterRemote: false,
+    workersNotion: false,
     speedrun: false,
     speedrunGroup: 'none',
     clientDataRule: true,
@@ -126,6 +127,7 @@ function merge(cfg: HubConfig, raw: Raw): string | null {
   take('permissionMode', raw.permissionMode, (v): v is Mode | '' => v === '' || MODES.includes(v as Mode), (v) => (cfg.permissionMode = v));
   take('masterInstructions', raw.masterInstructions, (v): v is string => isStr(v, 20_000), (v) => (cfg.masterInstructions = v));
   take('masterRemote', raw.masterRemote, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.masterRemote = v));
+  take('workersNotion', raw.workersNotion, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.workersNotion = v));
   take('speedrun', raw.speedrun, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.speedrun = v));
   take('speedrunGroup', raw.speedrunGroup, (v): v is DecisionGrouping => GROUPINGS.includes(v as DecisionGrouping), (v) => (cfg.speedrunGroup = v));
   take('clientDataRule', raw.clientDataRule, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.clientDataRule = v));

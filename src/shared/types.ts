@@ -862,6 +862,8 @@ export interface HubSettings {
   clientDataRule: boolean;
   /** The master's Remote Control is turned on again whenever its process starts (claude.ai accounts only). */
   masterRemote: boolean;
+  /** The workers may load the Notion connector, which only the master gets otherwise; off by default. */
+  workersNotion: boolean;
   /** Speedrun mode: the master's pane shows the decisions queue instead of its conversation. Stays on across restarts. */
   speedrun: boolean;
   /** How the queue groups its cards. */

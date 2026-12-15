@@ -373,7 +373,7 @@ export class CapabilityStore {
       (samePath(repo, master) ? this.states.get(name) : this.repoStates.get(`${pathKey(repo)}\n${name}`)) ?? 'unknown';
 
     for (const [name, c] of serversOf(isObj(home?.mcpServers) ? { mcpServers: home.mcpServers } : null)) {
-      mcp.push(entry(name, c, 'user', { state: this.states.get(name) ?? 'unknown', reach: mcpReach('user', name, true), error: this.errors.get(name) ?? '' }));
+      mcp.push(entry(name, c, 'user', { state: this.states.get(name) ?? 'unknown', reach: mcpReach('user', name, true, this.deps.cfg.workersNotion), error: this.errors.get(name) ?? '' }));
       known.add(name);
     }
     const repos = this.repos();
@@ -401,7 +401,7 @@ export class CapabilityStore {
         const name = `plugin:${p.name}:${server}`;
         known.add(name);
         const state = p.enabled ? (this.states.get(name) ?? 'unknown') : 'disabled';
-        mcp.push(entry(name, c, 'plugin', { plugin: p.id, state, reach: mcpReach('plugin', name, p.enabled), error: state === 'failed' ? (this.errors.get(name) ?? '') : '' }));
+        mcp.push(entry(name, c, 'plugin', { plugin: p.id, state, reach: mcpReach('plugin', name, p.enabled, this.deps.cfg.workersNotion), error: state === 'failed' ? (this.errors.get(name) ?? '') : '' }));
       }
       const own = pluginSkills(p);
       for (const s of own) {
@@ -412,7 +412,7 @@ export class CapabilityStore {
     for (const row of this.listed) {
       if (known.has(row.name)) continue;
       const source: McpSource = row.name.startsWith('claude.ai ') ? 'claude.ai' : 'other';
-      mcp.push(entry(row.name, {}, source, { target: row.target, state: row.state, reach: mcpReach(source, row.name, true), error: this.errors.get(row.name) ?? '' }));
+      mcp.push(entry(row.name, {}, source, { target: row.target, state: row.state, reach: mcpReach(source, row.name, true, this.deps.cfg.workersNotion), error: this.errors.get(row.name) ?? '' }));
     }
 
     const add = (source: SkillEntry['source'], dir: string, project = '') => {

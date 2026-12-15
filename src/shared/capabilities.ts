@@ -109,6 +109,14 @@ export function signInPage(url: string | undefined, claudeAi: boolean): string {
  */
 export const WORKER_DENIED_MCP = ['playwright', 'higgsfield', 'claude.ai Coupler.io', 'claude.ai Notion', 'claude.ai Asana', 'claude.ai Gmail', 'claude.ai Claude Docs', 'claude.ai MasterTools'];
 
+/** Notion stays with the master unless the user lets the workers load it too (settings.workersNotion). */
+export const NOTION_MCP = 'claude.ai Notion';
+
+/** The connectors a worker is denied, the user's own exception taken out. */
+export function workerDeniedMcp(workersNotion: boolean): string[] {
+  return workersNotion ? WORKER_DENIED_MCP.filter((name) => name !== NOTION_MCP) : WORKER_DENIED_MCP;
+}
+
 export const MCP_NAME = /^[A-Za-z0-9][\w-]{0,63}$/;
 export const SKILL_NAME = /^(?!.*\.\.)[A-Za-z0-9][\w.-]{0,99}$/;
 export const PLUGIN_ID = /^[\w.-]{1,100}@[\w.-]{1,100}$/;
@@ -225,10 +233,10 @@ export function targetOf(cfg: { url?: unknown; command?: unknown; args?: unknown
   return [cfg.command, ...maskArgs(args)].join(' ');
 }
 
-export function mcpReach(source: McpSource, name: string, pluginOn: boolean): Reach {
+export function mcpReach(source: McpSource, name: string, pluginOn: boolean, workersNotion = false): Reach {
   if (source === 'plugin' && !pluginOn) return 'nowhere';
   if (source === 'project' || source === 'local') return 'repo';
-  return WORKER_DENIED_MCP.includes(name) ? 'master-only' : 'everywhere';
+  return workerDeniedMcp(workersNotion).includes(name) ? 'master-only' : 'everywhere';
 }
 
 /** The checks of a new server, before Claude Code is asked to add it: an error code, or ''. */
