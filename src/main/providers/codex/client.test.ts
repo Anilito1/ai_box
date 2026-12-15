@@ -29,8 +29,17 @@ function fake(script: string, run: (client: CodexClient, exits: number[]) => Pro
     } finally {
       process.off('uncaughtException', onUncaught);
       client.close();
-      // Windows: the killed server holds its folder until it has exited.
-      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      // Windows: the killed server holds its folder until it has exited. rmSync's own retries do not cover the EPERM
+      // it then throws on every Node version, so wait here, up to 5 s.
+      for (let i = 0; ; i++) {
+        try {
+          rmSync(dir, { recursive: true, force: true });
+          break;
+        } catch (e) {
+          if (i >= 50) throw e;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
     }
   };
 }

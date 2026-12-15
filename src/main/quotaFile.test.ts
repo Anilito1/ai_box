@@ -25,6 +25,7 @@ test('the file is written only when a figure changed, whole, and its date follow
 });
 
 test('the path follows XDG_STATE_HOME when it is absolute', () => {
-  assert.equal(quotaPath({ XDG_STATE_HOME: '/x/state' }), '/x/state/ai-box/quotas.json');
-  assert.match(quotaPath({ XDG_STATE_HOME: 'relative' }), /\/\.local\/state\/ai-box\/quotas\.json$/);
+  // join(): on Windows the same path comes with backslashes.
+  assert.equal(quotaPath({ XDG_STATE_HOME: '/x/state' }), join('/x/state', 'ai-box', 'quotas.json'));
+  assert.match(quotaPath({ XDG_STATE_HOME: 'relative' }), /[\\/]\.local[\\/]state[\\/]ai-box[\\/]quotas\.json$/);
 });
