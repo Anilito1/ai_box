@@ -33,7 +33,6 @@ import { backgroundTokens } from '../shared/background';
 import { parseFiles } from '../shared/attachments';
 import { capabilitiesText } from '../shared/capabilities';
 import { recordProvider } from '../shared/costs';
-import { calibratedRate } from '../shared/quotaFile';
 import { costProviderOf, DEEPSEEK_URL, isCustomAccount, isProviderId, MANAGED_NAMES, pickOpenAIModel, chatModels, providerDef, providerOfAccount, type ProviderId, type ProviderMethod, type ProviderState } from '../shared/providers';
 import type { Lang } from '../shared/i18n';
 import { brewPackage, type CliUpdate } from '../shared/news';
@@ -52,7 +51,6 @@ import {
   type MethodView,
   type ProviderAccountView,
   type ProviderView,
-  type QuotaAnchor,
   type Effort,
   type FoundRepo,
   type HubEventKind,
@@ -762,7 +760,10 @@ class Hub {
       const video = videoAmong(draft.models, listed);
       return video.length > 0 ? out({ ok: false, error: 'video', field: 'models', detail: video.slice(0, 5).join(', ') }) : null;
     };
-    if (action === 'save' && draft.quota) draft.quota = await this.calibrateQuota(before, draft.quota);
+    if (action === 'save' && draft.quota) {
+      const listed = new Map(this.cfg.accounts.filter(isCustomAccount).flatMap((x) => x.models.map((m) => [m, x.slug] as const)));
+      draft.quota = await this.costLog.calibrate(before?.quota, draft.quota, costProviderOf(before ?? draft), (m) => listed.get(m));
+    }
     if (action === 'save') {
       const refused = isServerUrl(draft.baseUrl) && (!typed || isOpenAIKey(typed)) && !checkAccount(draft, this.cfg.accounts) ? mixed(await videoListed()) : null;
       if (refused) return refused;
@@ -788,18 +789,6 @@ class Hub {
     // The address answered but refused the call: most often a model it does not have.
     if (/^http-(400|404|422)$/.test(r.error)) return out({ ok: false, error: 'model-refused', field: 'models', detail: r.detail });
     return out({ ok: r.ok, error: r.error, field: /^(unauthorized|forbidden)$/.test(r.error) ? 'key' : '', detail: r.detail });
-  }
-
-  /** A plan reading the user pasted: the rate it calibrates against the previous one, kept from one reading to the next. */
-  private async calibrateQuota(before: Account | undefined, quota: QuotaAnchor): Promise<QuotaAnchor> {
-    const next: QuotaAnchor = { pct: quota.pct, at: quota.at, resetDay: quota.resetDay, ...(quota.planEnd ? { planEnd: quota.planEnd } : {}) };
-    const prev = before?.quota;
-    if (!prev) return next;
-    const same = prev.pct === next.pct && prev.at === next.at && prev.resetDay === next.resetDay;
-    const listed = new Map(this.cfg.accounts.filter(isCustomAccount).flatMap((x) => x.models.map((m) => [m, x.slug] as const)));
-    const tokens = same ? 0 : await this.costLog.tokensOf(costProviderOf(before), prev.at + 1, next.at + 1, (m) => listed.get(m)).catch(() => 0);
-    const rate = same ? prev.rate : calibratedRate(prev, next, tokens);
-    return rate ? { ...next, rate } : next;
   }
 
   /** Anthropic's accounts: the user's own sign-in and the ones added beside it; one is active (what "Anthropic" runs on). */

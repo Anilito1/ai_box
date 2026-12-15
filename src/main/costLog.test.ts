@@ -118,7 +118,7 @@ test('spendWithAnchor: tokens since the pasted console reading, counted as turns
     const anchor = { pct: 11.17, at: dec - 5_400_000, resetDay: 2 };
 
     const first = await log.spendWithAnchor(qwen, anchor, 'https://console.example/plan', dec);
-    assert.deepEqual([first.anchor?.pct, first.sinceTokens, first.consoleUrl], [11.17, 500, 'https://console.example/plan']);
+    assert.deepEqual([first.anchor?.pct, first.sinceTokens, first.sinceWeight, first.consoleUrl], [11.17, 500, 500, 'https://console.example/plan']);
     assert.equal(first.resetAt, new Date(Date.UTC(2027, 0, 1, 16)).getTime());
     assert.equal(first.anchorStale, false);
 
@@ -132,11 +132,11 @@ test('spendWithAnchor: tokens since the pasted console reading, counted as turns
     // A turn spent after the reading but logged after the first count (it was still under way then): counts too.
     log.append(turn(dec - 120_000, 300));
     const late = await log.spendWithAnchor(qwen, anchor, undefined, dec + 180_000);
-    assert.equal(late.sinceTokens, 1000);
+    assert.deepEqual([late.sinceTokens, late.sinceWeight], [1000, 1000]);
 
     // A new reading (another moment) reads the log again from that moment.
     const moved = await log.spendWithAnchor(qwen, { ...anchor, at: dec }, undefined, dec + 120_000);
-    assert.equal(moved.sinceTokens, 200);
+    assert.deepEqual([moved.sinceTokens, moved.sinceWeight], [200, 200]);
 
     // No anchor: the plain month spend, no since figure.
     const none = await log.spendWithAnchor(qwen, null, undefined, dec + 120_000);
@@ -146,6 +146,25 @@ test('spendWithAnchor: tokens since the pasted console reading, counted as turns
     const jan = new Date(2027, 0, 3, 12).getTime();
     const stale = await log.spendWithAnchor(qwen, anchor, undefined, jan);
     assert.equal(stale.anchorStale, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('calibrate: a second reading of the cycle sets the rate from the turns between, weighed as the plan bills them', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-costlog-'));
+  try {
+    const t0 = Date.parse('2026-12-15T11:10:51Z');
+    const log = new CostLog(dir);
+    const models = { 'deepseek-v4.1-flash-1214': { cost: 0, input: 1.15e6, output: 0.62e6, cacheRead: 75.59e6, cacheWrite: 0 } };
+    log.append({ at: t0 + 3_600_000, id: 'w', name: 'w', role: 'worker', models, provider: 'qwen' });
+    log.append({ at: t0 + 3_600_000, id: 'w', name: 'w', role: 'worker', models, provider: 'anthropic' });
+    const first = await log.calibrate(undefined, { pct: 31.29, at: t0, resetDay: 2 }, 'qwen');
+    assert.equal(first.weightedRate, undefined);
+    const second = await log.calibrate(first, { pct: 31.81, at: Date.parse('2026-12-15T13:05:10Z'), resetDay: 2 }, 'qwen');
+    assert.equal(Math.round(second.weightedRate! * 1e4), 418);
+    // Saved again unchanged: the rate stays.
+    assert.equal((await log.calibrate(second, { ...second, weightedRate: undefined }, 'qwen')).weightedRate, second.weightedRate);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

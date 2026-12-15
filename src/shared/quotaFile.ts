@@ -25,7 +25,7 @@ export interface QuotaInputs {
   openai?: UsageRecord;
   /** The Alibaba Token Plan account's spend with the console reading the user pasted; null without that account. */
   deepseek?: AccountSpend | null;
-  /** Real tokens spent on that account since its last reset (estimate past a reset); 0 when unknown. */
+  /** That account's turns since its last reset, weighed as the plan bills them (quotaWeight); 0 when unknown. */
   deepseekSinceReset?: number;
 }
 
@@ -65,8 +65,8 @@ function openaiQuota(rec: UsageRecord | undefined, now: number): OpenaiQuota {
 }
 
 /**
- * The Token Plan's month, estimated: the percent the user pasted from the console, plus the tokens spent since times
- * the rate calibrated from two readings (none yet: the pasted percent as is). Past the reading's reset, only a
+ * The Token Plan's month, estimated: the percent the user pasted from the console, plus the turns spent since (weighed
+ * as the plan bills them) times the rate calibrated from two readings (none yet: the pasted percent as is). Past the reading's reset, only a
  * calibrated rate can tell the new cycle (tokens since the reset); without one, nothing is claimed.
  */
 function deepseekQuota(spend: AccountSpend | null | undefined, sinceReset: number, now: number): DeepseekQuota {
@@ -76,10 +76,10 @@ function deepseekQuota(spend: AccountSpend | null | undefined, sinceReset: numbe
   if (anchor.resetDay <= 0) return off('no reset day');
   if (anchor.planEnd && now >= anchor.planEnd) return off('plan ended');
   const end = anchor.planEnd ? { plan_ends_at: new Date(anchor.planEnd).toISOString() } : {};
-  const rate = anchor.rate ?? 0;
+  const rate = anchor.weightedRate ?? 0;
   const resetAt = nextQuotaReset(anchor.resetDay, anchor.at);
   if (now < resetAt) {
-    const since = spend.sinceTokens ?? 0;
+    const since = spend.sinceWeight ?? 0;
     const pct = anchor.pct + (since * rate) / 1e6;
     return { pct: round(pct), window: 'month', resets_at: new Date(resetAt).toISOString(), ...end, estimated: since > 0, ok: true };
   }
@@ -107,14 +107,14 @@ export function lastQuotaReset(resetDay: number, readAt: number, now: number): n
 export const closedFigures = (): QuotaFigures => ({ claude: off('ai box closed'), deepseek: off('ai box closed'), openai: off('ai box closed') });
 
 /**
- * The calibrated rate (percent per million tokens) when the user pastes a new console reading: from the previous one
- * of the same cycle, the percent it rose over the tokens spent between them; else the rate already known (the usage
- * mix keeps it valid from one cycle to the next). Undefined when nothing can tell it yet.
+ * The calibrated rate (percent per million weighed tokens, quotaWeight) when the user pastes a new console reading:
+ * from the previous one of the same cycle, the percent it rose over the turns spent between them; else the rate
+ * already known (it holds from one cycle to the next). Undefined when nothing can tell it yet.
  */
-export function calibratedRate(prev: { pct: number; at: number; resetDay: number; rate?: number } | undefined, next: { pct: number; at: number }, tokensBetween: number): number | undefined {
+export function calibratedRate(prev: { pct: number; at: number; resetDay: number; weightedRate?: number } | undefined, next: { pct: number; at: number }, weightBetween: number): number | undefined {
   if (!prev) return undefined;
   const sameCycle = prev.resetDay > 0 && next.at > prev.at && next.at < nextQuotaReset(prev.resetDay, prev.at);
-  // Small spans say little: a 1 % rounding of the console would weigh too much.
-  if (sameCycle && next.pct - prev.pct >= 2 && tokensBetween >= 1e6) return ((next.pct - prev.pct) / tokensBetween) * 1e6;
-  return prev.rate;
+  // The console gives two decimals: a rise of a quarter point is read within a few percent, a smaller one is noise.
+  if (sameCycle && Math.round((next.pct - prev.pct) * 100) >= 25 && weightBetween >= 1e6) return ((next.pct - prev.pct) / weightBetween) * 1e6;
+  return prev.weightedRate;
 }

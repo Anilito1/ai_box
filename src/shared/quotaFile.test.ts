@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { AccountSpend } from './costs';
+import { quotaWeight, type AccountSpend } from './costs';
 import { calibratedRate, closedFigures, lastQuotaReset, QUOTA_STALE_MS, quotaFigures } from './quotaFile';
 import type { QuotaAnchor } from './types';
 import { usageFailed, usageRead } from './usage';
@@ -9,7 +9,7 @@ const NOW = Date.parse('2026-12-15T12:00:00Z');
 const S = NOW / 1000;
 const LIMITS = { fiveHourPct: 12.4, fiveHourResetsAt: S + 3600, sevenDayPct: 40.6, sevenDayResetsAt: S + 3 * 86400 };
 
-const spend = (anchor?: QuotaAnchor, sinceTokens = 0, anchorStale = false): AccountSpend => ({
+const spend = (anchor?: QuotaAnchor, sinceWeight = 0, anchorStale = false): AccountSpend => ({
   id: 'a',
   name: 'Qwen',
   provider: 'qwen',
@@ -19,7 +19,7 @@ const spend = (anchor?: QuotaAnchor, sinceTokens = 0, anchorStale = false): Acco
   turns: 0,
   unpricedTokens: 0,
   priced: false,
-  ...(anchor ? { anchor, sinceTokens, anchorStale } : {}),
+  ...(anchor ? { anchor, sinceTokens: sinceWeight * 6, sinceWeight, anchorStale } : {}),
 });
 
 test('Claude gives its week, Codex its 5 h and its week, rounded, with ISO resets', () => {
@@ -43,12 +43,12 @@ test('a failed reading keeps the last good one while it is fresh', () => {
   assert.equal(f.claude.ok, true);
 });
 
-test('the Token Plan adds the tokens spent since the console reading at the calibrated rate', () => {
+test('the Token Plan adds the turns spent since the console reading, as the plan bills them, at the calibrated rate', () => {
   const at = Date.parse('2026-12-15T11:10:51Z');
-  const anchor: QuotaAnchor = { pct: 31.29, at, resetDay: 2, rate: 0.5, planEnd: Date.parse('2027-01-01T16:00:00Z') };
+  const anchor: QuotaAnchor = { pct: 31.29, at, resetDay: 2, weightedRate: 0.5, planEnd: Date.parse('2027-01-01T16:00:00Z') };
   const f = quotaFigures({ deepseek: spend(anchor, 10e6) }, NOW);
   assert.deepEqual(f.deepseek, { pct: 36, window: 'month', resets_at: '2027-01-01T16:00:00.000Z', plan_ends_at: '2027-01-01T16:00:00.000Z', estimated: true, ok: true });
-  const fresh = quotaFigures({ deepseek: spend({ ...anchor, rate: undefined }, 0) }, NOW).deepseek;
+  const fresh = quotaFigures({ deepseek: spend({ ...anchor, weightedRate: undefined }, 0) }, NOW).deepseek;
   assert.equal(fresh.ok && fresh.pct === 31 && !fresh.estimated, true, 'at the reading itself, the console figure as is');
 });
 
@@ -63,7 +63,7 @@ test('the Token Plan says nothing without a reading, a reset day, or after the p
 test('past the reading reset, only a calibrated rate tells the new cycle', () => {
   const anchor: QuotaAnchor = { pct: 80, at: Date.parse('2026-11-20T00:00:00Z'), resetDay: 2 };
   assert.deepEqual(quotaFigures({ deepseek: spend(anchor, 5e6, true), deepseekSinceReset: 4e6 }, NOW).deepseek, { ok: false, reason: 'new cycle, no reading' });
-  const f = quotaFigures({ deepseek: spend({ ...anchor, rate: 2 }, 5e6, true), deepseekSinceReset: 4e6 }, NOW).deepseek;
+  const f = quotaFigures({ deepseek: spend({ ...anchor, weightedRate: 2 }, 5e6, true), deepseekSinceReset: 4e6 }, NOW).deepseek;
   assert.deepEqual(f, { pct: 8, window: 'month', resets_at: '2027-01-01T16:00:00.000Z', estimated: true, ok: true });
 });
 
@@ -76,10 +76,22 @@ test('the last reset before now counts whole months from the reading', () => {
 test('two readings of one cycle calibrate the rate; otherwise the known one stays', () => {
   const prev = { pct: 20, at: Date.parse('2026-12-05T00:00:00Z'), resetDay: 2 };
   assert.equal(calibratedRate(prev, { pct: 30, at: Date.parse('2026-12-10T00:00:00Z') }, 20e6), 0.5);
-  assert.equal(calibratedRate({ ...prev, rate: 0.7 }, { pct: 21, at: Date.parse('2026-12-10T00:00:00Z') }, 20e6), 0.7, 'a 1 point rise says too little');
-  assert.equal(calibratedRate({ ...prev, rate: 0.7 }, { pct: 10, at: Date.parse('2026-12-20T00:00:00Z') }, 20e6), 0.7, 'a reading of the next cycle');
+  assert.equal(calibratedRate({ ...prev, pct: 31.29 }, { pct: 31.54, at: Date.parse('2026-12-10T00:00:00Z') }, 20e6)! > 0, true, 'a quarter point, whatever the float subtraction gives');
+  assert.equal(calibratedRate({ ...prev, weightedRate: 0.7 }, { pct: 20.2, at: Date.parse('2026-12-10T00:00:00Z') }, 20e6), 0.7, 'a 0.2 point rise is within the rounding');
+  assert.equal(calibratedRate({ ...prev, weightedRate: 0.7 }, { pct: 10, at: Date.parse('2026-12-20T00:00:00Z') }, 20e6), 0.7, 'a reading of the next cycle');
   assert.equal(calibratedRate(prev, { pct: 30, at: Date.parse('2026-12-10T00:00:00Z') }, 1000), undefined, 'too few tokens');
   assert.equal(calibratedRate(undefined, { pct: 30, at: NOW }, 20e6), undefined);
+});
+
+test('the readings of 15/12 (31.29 % then 31.81 %, 77 M tokens nearly all cached) calibrate a rate that holds when the cache share drops', () => {
+  const prev = { pct: 31.29, at: Date.parse('2026-12-15T11:10:51Z'), resetDay: 2 };
+  const between = [{ at: Date.parse('2026-12-15T12:30:00Z'), id: 'w', name: 'w', role: 'worker' as const, models: { 'deepseek-v4.1-flash-1214': { cost: 0, input: 1.15e6, output: 0.62e6, cacheRead: 75.59e6, cacheWrite: 0 } } }];
+  const rate = calibratedRate(prev, { pct: 31.81, at: Date.parse('2026-12-15T13:05:10Z') }, quotaWeight(between))!;
+  // 0.52 % of 200,000 Credits: about 84 Credits per million weighed tokens.
+  assert.equal(Math.round((rate / 100) * 200_000), 84);
+  // The same 77 M tokens with half of them uncached cost the plan several times more, not the same.
+  const lessCached = { ...between[0], models: { 'deepseek-v4.1-flash-1214': { cost: 0, input: 38e6, output: 0.62e6, cacheRead: 38.74e6, cacheWrite: 0 } } };
+  assert.equal(Math.round((quotaWeight([lessCached]) * rate) / 1e6), 2);
 });
 
 test('a closed hub turns every figure off', () => {

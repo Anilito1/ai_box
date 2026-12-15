@@ -178,8 +178,11 @@ export interface QuotaAnchor {
   at: number;
   /** Day of the month the quota resets (1–28), at midnight UTC+8; 0 = unknown. */
   resetDay: number;
-  /** Percent of the quota per million tokens, calibrated from two readings: what estimates the plan between them. */
-  rate?: number;
+  /**
+   * Percent of the quota per million tokens weighed as the plan bills them (quotaWeight: cached tokens count a tenth),
+   * calibrated from two readings: what estimates the plan between them.
+   */
+  weightedRate?: number;
   /** Epoch ms when the plan itself ends (not renewed), when the user said so. */
   planEnd?: number;
 }

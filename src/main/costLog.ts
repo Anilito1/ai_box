@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { accountSpend, addUsage, dayOf, decodeMission, decodeRecord, encodeMission, encodeRecord, recordProvider, sumUsage, tokenCount, withQuotaAnchor, type AccountSpend, type DayCost, type MissionEvent, type TurnRecord } from '../shared/costs';
+import { accountSpend, addUsage, dayOf, decodeMission, decodeRecord, encodeMission, encodeRecord, quotaWeight, recordProvider, sumUsage, tokenCount, withQuotaAnchor, type AccountSpend, type DayCost, type MissionEvent, type TurnRecord } from '../shared/costs';
+import { calibratedRate } from '../shared/quotaFile';
 import type { QuotaAnchor } from '../shared/types';
 import type { RateLimits } from '../shared/types';
 
@@ -36,7 +37,7 @@ export class CostLog {
    * One account's turns since the moment its user read the plan's console (the quota anchor): read from the log when
    * the anchor changes, then counted as turns are appended. Older than a month read, it is read again.
    */
-  private readonly anchorSpend = new Map<string, { at: number; readAt: number; tokens: number; provider: string; known?: (model: string) => string | undefined; seen?: Set<string> }>();
+  private readonly anchorSpend = new Map<string, { at: number; readAt: number; tokens: number; weight: number; provider: string; known?: (model: string) => string | undefined; seen?: Set<string> }>();
 
   constructor(dataDir: string) {
     this.dir = join(dataDir, 'usage');
@@ -82,21 +83,35 @@ export class CostLog {
     known?: (model: string) => string | undefined,
   ): Promise<AccountSpend> {
     const rec = await this.monthSpend(account, now, known);
-    if (!anchor) return withQuotaAnchor(rec, null, consoleUrl, 0, now);
+    if (!anchor) return withQuotaAnchor(rec, null, consoleUrl, { tokens: 0, weight: 0 }, now);
     let kept = this.anchorSpend.get(account.id);
     if (!kept || kept.at !== anchor.at || kept.provider !== account.provider || now - kept.readAt > 30 * 86_400_000) {
       const records = await this.read(anchor.at + 1, now + 1);
-      const tokens = records.reduce((n, r) => (recordProvider(r, known) === account.provider ? n + tokenCount(sumUsage(r.models)) : n), 0);
-      kept = { at: anchor.at, readAt: now, tokens, provider: account.provider, known, seen: new Set(records.map(recordKey)) };
+      const mine = records.filter((r) => recordProvider(r, known) === account.provider);
+      const tokens = mine.reduce((n, r) => n + tokenCount(sumUsage(r.models)), 0);
+      kept = { at: anchor.at, readAt: now, tokens, weight: quotaWeight(mine), provider: account.provider, known, seen: new Set(records.map(recordKey)) };
       this.anchorSpend.set(account.id, kept);
     }
-    return withQuotaAnchor(rec, anchor, consoleUrl, kept.tokens, now);
+    return withQuotaAnchor(rec, anchor, consoleUrl, kept, now);
   }
 
-  /** Real tokens of one provider's turns in [from, to): what calibrates a plan's percent against the tokens spent. */
-  async tokensOf(provider: string, from: number, to: number, known?: (model: string) => string | undefined): Promise<number> {
+  /** One provider's turns in [from, to) weighed as its plan bills them (quotaWeight): what its percent moves with. */
+  async quotaWeightOf(provider: string, from: number, to: number, known?: (model: string) => string | undefined): Promise<number> {
     const records = await this.read(from, to);
-    return records.reduce((n, r) => (r.at >= from && r.at < to && recordProvider(r, known) === provider ? n + tokenCount(sumUsage(r.models)) : n), 0);
+    return quotaWeight(records.filter((r) => r.at >= from && r.at < to && recordProvider(r, known) === provider));
+  }
+
+  /**
+   * A plan reading the user pasted, with the rate it calibrates against the previous one (the turns spent between
+   * them, weighed as the plan bills them), else the rate already known.
+   */
+  async calibrate(prev: QuotaAnchor | undefined, quota: QuotaAnchor, provider: string, known?: (model: string) => string | undefined): Promise<QuotaAnchor> {
+    const next: QuotaAnchor = { pct: quota.pct, at: quota.at, resetDay: quota.resetDay, ...(quota.planEnd ? { planEnd: quota.planEnd } : {}) };
+    if (!prev) return next;
+    const same = prev.pct === next.pct && prev.at === next.at && prev.resetDay === next.resetDay;
+    const weight = same ? 0 : await this.quotaWeightOf(provider, prev.at + 1, next.at + 1, known).catch(() => 0);
+    const weightedRate = same ? prev.weightedRate : calibratedRate(prev, next, weight);
+    return weightedRate ? { ...next, weightedRate } : next;
   }
 
   /** A turn just logged counts into the month spend already read, when it belongs to it: no re-read of the log. */
@@ -108,6 +123,7 @@ export class CostLog {
       if (r.at <= kept.at || kept.seen?.has(key) || recordProvider(r, kept.known) !== kept.provider) continue;
       kept.seen?.add(key);
       kept.tokens += tokenCount(sumUsage(r.models));
+      kept.weight += quotaWeight([r]);
     }
     for (const kept of this.spend.values()) {
       const rec = kept.rec;

@@ -32,8 +32,9 @@ test('quota anchor: kept only whole and honest; the console link is https only',
   const { normalizeQuota, parsePercent } = await import('./accounts');
   const at = Date.UTC(2026, 11, 1, 4, 52);
   assert.deepEqual(normalizeQuota({ pct: 11.17, at, resetDay: 2 }), { pct: 11.17, at, resetDay: 2 });
-  assert.deepEqual(normalizeQuota({ pct: 11.17, at, resetDay: 2, rate: 0.4, planEnd: at + 1 }), { pct: 11.17, at, resetDay: 2, rate: 0.4, planEnd: at + 1 }, 'the calibrated rate and the plan end are kept');
-  assert.deepEqual(normalizeQuota({ pct: 11.17, at, resetDay: 2, rate: -1, planEnd: 'x' }), { pct: 11.17, at, resetDay: 2 });
+  assert.deepEqual(normalizeQuota({ pct: 11.17, at, resetDay: 2, weightedRate: 0.4, planEnd: at + 1 }), { pct: 11.17, at, resetDay: 2, weightedRate: 0.4, planEnd: at + 1 }, 'the calibrated rate and the plan end are kept');
+  assert.deepEqual(normalizeQuota({ pct: 11.17, at, resetDay: 2, rate: 0.4 }), { pct: 11.17, at, resetDay: 2 }, 'a rate per raw token, from before the weighing, is dropped');
+  assert.deepEqual(normalizeQuota({ pct: 11.17, at, resetDay: 2, weightedRate: -1, planEnd: 'x' }), { pct: 11.17, at, resetDay: 2 });
   assert.deepEqual(normalizeQuota({ pct: 0, at, resetDay: 99 }), { pct: 0, at, resetDay: 0 }, 'a reset day out of range is unknown');
   assert.equal(normalizeQuota({ pct: 101, at }), null);
   assert.equal(normalizeQuota({ pct: -1, at }), null);

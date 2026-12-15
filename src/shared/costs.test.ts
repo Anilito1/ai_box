@@ -284,15 +284,27 @@ test('quota anchor: the console percent stays the console\'s; the reset is midni
   const rec = accountSpend(qwen, [], at(2026, 12, 1), at(2026, 12, 2));
   const anchor = { pct: 11.17, at: Date.UTC(2026, 11, 1, 20, 52), resetDay: 2 };
   const now = Date.UTC(2026, 11, 2, 12);
-  const s = withQuotaAnchor(rec, anchor, 'https://console.example/plan', 123_456, now);
-  assert.deepEqual([s.anchor?.pct, s.sinceTokens, s.resetAt, s.anchorStale, s.consoleUrl], [11.17, 123_456, Date.UTC(2027, 0, 1, 16), false, 'https://console.example/plan']);
+  const s = withQuotaAnchor(rec, anchor, 'https://console.example/plan', { tokens: 123_456, weight: 20_000 }, now);
+  assert.deepEqual([s.anchor?.pct, s.sinceTokens, s.sinceWeight, s.resetAt, s.anchorStale, s.consoleUrl], [11.17, 123_456, 20_000, Date.UTC(2027, 0, 1, 16), false, 'https://console.example/plan']);
   // The reset has passed: the percent belongs to the cycle before, said as such.
-  const stale = withQuotaAnchor(rec, anchor, undefined, 0, Date.UTC(2027, 0, 1, 16));
+  const stale = withQuotaAnchor(rec, anchor, undefined, { tokens: 0, weight: 0 }, Date.UTC(2027, 0, 1, 16));
   assert.equal(stale.anchorStale, true);
   // No reset day known: no reset shown, never stale.
-  const noDay = withQuotaAnchor(rec, { ...anchor, resetDay: 0 }, undefined, 5, now);
+  const noDay = withQuotaAnchor(rec, { ...anchor, resetDay: 0 }, undefined, { tokens: 5, weight: 5 }, now);
   assert.deepEqual([noDay.resetAt, noDay.anchorStale, noDay.sinceTokens], [undefined, undefined, 5]);
   // No anchor: the spend is untouched, the console link still travels.
-  const none = withQuotaAnchor(rec, null, 'https://console.example/plan', 0, now);
+  const none = withQuotaAnchor(rec, null, 'https://console.example/plan', { tokens: 0, weight: 0 }, now);
   assert.deepEqual([none.anchor, none.sinceTokens, none.consoleUrl], [undefined, undefined, 'https://console.example/plan']);
+});
+
+test('quotaWeight: a turn as the Token Plan bills it, cached tokens a tenth, output six, some models half price by night', async () => {
+  const { quotaWeight } = await import('./costs');
+  const u = { cost: 0, input: 1000, output: 100, cacheRead: 10_000, cacheWrite: 500 };
+  const turn = (model: string, at: number) => ({ at, id: 'w', name: 'w', role: 'worker' as const, models: { [model]: u } });
+  const day = Date.UTC(2026, 11, 15, 6); // 14:00 UTC+8
+  const night = Date.UTC(2026, 11, 15, 15); // 23:00 UTC+8
+  assert.equal(quotaWeight([turn('deepseek-v4.1-flash-1214', day)]), 1000 + 500 + 1000 + 600);
+  assert.equal(quotaWeight([turn('deepseek-v4.1-flash-1214', night)]), 1550);
+  assert.equal(quotaWeight([turn('qwen3.8-max', night)]), 1240);
+  assert.equal(quotaWeight([turn('qwen4-max', night), turn('deepseek-v4-pro', night)]), 6200, 'no discount for the others');
 });

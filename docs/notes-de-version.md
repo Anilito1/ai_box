@@ -18,6 +18,10 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Le croquis reprend tout seul la capture d'écran que tu viens de copier, à sa taille réelle ; un point signale une nouvelle capture, et des boutons rechargent le presse-papiers, capturent une zone de l'écran ou repartent d'un fond blanc.
 - Sur Linux, un widget de bureau peut afficher tes quotas Claude, ChatGPT et Alibaba ; les réglages d'un forfait acceptent sa date de fin.
 
+### Modifié
+
+- L'estimation du quota Alibaba compte les tokens en cache au prix réduit que le forfait leur applique, et se cale dès deux relevés de la console, même proches.
+
 ## 2026-12-12
 
 ### Ajouté

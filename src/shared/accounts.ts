@@ -102,9 +102,10 @@ export function normalizeQuota(raw: unknown, now = Date.now()): QuotaAnchor | nu
   // A future moment (a mistyped year) would show the percent as current while nothing counts since it.
   if (!(pct >= 0 && pct <= 100) || !(at > 0) || at > now + 60_000) return null;
   const day = Math.round(num(o.resetDay));
-  const rate = num(o.rate);
+  // `rate` (per raw token, before the plan's weighing) is no longer read: the next two readings calibrate afresh.
+  const weightedRate = num(o.weightedRate);
   const planEnd = num(o.planEnd);
-  return { pct, at, resetDay: day >= 1 && day <= 28 ? day : 0, ...(rate > 0 ? { rate } : {}), ...(planEnd > 0 ? { planEnd } : {}) };
+  return { pct, at, resetDay: day >= 1 && day <= 28 ? day : 0, ...(weightedRate > 0 ? { weightedRate } : {}), ...(planEnd > 0 ? { planEnd } : {}) };
 }
 
 /** An account as the user typed it, trimmed; wrong types become empty values, an unknown kind a Claude account. */

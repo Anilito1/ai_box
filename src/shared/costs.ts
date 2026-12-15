@@ -190,6 +190,32 @@ export const ofProvider = (records: TurnRecord[], provider: string) => records.f
 /** All the tokens of a usage: input, output, cache read and written. */
 export const tokenCount = (u: Usage) => u.input + u.output + u.cacheRead + u.cacheWrite;
 
+/**
+ * Alibaba's Token Plan bills each request in Credits by its input, cached and output tokens at different prices, and
+ * some models at a discount by night (22:00 to 08:00 UTC+8). What a turn weighs in that unit, in input tokens: the
+ * weights of Alibaba's own example (a cached token a tenth of an input one, an output token six); a model's own price,
+ * which Alibaba does not publish, is left to the rate calibrated from two console readings.
+ */
+const CACHE_WEIGHT = 0.1;
+const OUTPUT_WEIGHT = 6;
+const NIGHT_PRICE: [RegExp, number][] = [
+  [/^deepseek-v4(?:-pro-0813|-flash-0731|\.1-flash(?:-1017|-1214)?)$/, 0.5],
+  [/^qwen3\.8-(?:max|flash)$/, 0.4],
+];
+
+export function quotaWeight(records: TurnRecord[]): number {
+  let n = 0;
+  for (const r of records) {
+    const hour = new Date(r.at + CN_OFFSET).getUTCHours();
+    const night = hour >= 22 || hour < 8;
+    for (const [model, u] of Object.entries(r.models)) {
+      const price = night ? (NIGHT_PRICE.find(([re]) => re.test(model))?.[1] ?? 1) : 1;
+      n += (u.input + u.cacheWrite + CACHE_WEIGHT * u.cacheRead + OUTPUT_WEIGHT * u.output) * price;
+    }
+  }
+  return n;
+}
+
 const BY: MissionEvent['by'][] = ['user', 'post', 'master', 'auto'];
 
 export const encodeMission = (e: MissionEvent) => JSON.stringify({ t: e.at, mi: e.mission, id: e.id, n: e.name, k: e.kind, m: e.model, e: e.effort, by: e.by, ...(e.retry ? { rt: 1 } : {}) });
@@ -475,6 +501,8 @@ export interface AccountSpend {
   anchor?: QuotaAnchor;
   /** Real tokens counted since the anchor was read (0 at the anchor); absent without one. */
   sinceTokens?: number;
+  /** The same turns weighed as the plan bills them (quotaWeight): what the calibrated rate applies to. */
+  sinceWeight?: number;
   /** Epoch ms of the quota's next reset (midnight UTC+8 on the anchor's reset day), when that day is known. */
   resetAt?: number;
   /** The anchor's reset has passed: its percent is the last cycle's, shown as such until a new reading. */
@@ -501,11 +529,11 @@ export function nextQuotaReset(resetDay: number, at: number): number {
  * (never a percent derived from them — the plan bills in Credits the hub cannot convert), with the reset the reading
  * announces. An anchor whose reset has passed is stale: its percent belongs to the cycle before.
  */
-export function withQuotaAnchor(rec: AccountSpend, anchor: QuotaAnchor | null | undefined, consoleUrl: string | undefined, sinceTokens: number, now: number): AccountSpend {
+export function withQuotaAnchor(rec: AccountSpend, anchor: QuotaAnchor | null | undefined, consoleUrl: string | undefined, since: { tokens: number; weight: number }, now: number): AccountSpend {
   if (consoleUrl) rec = { ...rec, consoleUrl };
   if (!anchor) return rec;
   const resetAt = anchor.resetDay > 0 ? nextQuotaReset(anchor.resetDay, anchor.at) : undefined;
-  return { ...rec, anchor, sinceTokens, ...(resetAt !== undefined ? { resetAt, anchorStale: now >= resetAt } : {}) };
+  return { ...rec, anchor, sinceTokens: since.tokens, sinceWeight: since.weight, ...(resetAt !== undefined ? { resetAt, anchorStale: now >= resetAt } : {}) };
 }
 
 /**

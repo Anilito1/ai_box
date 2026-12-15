@@ -3336,7 +3336,7 @@ export class SessionManager extends EventEmitter {
         deepseek = await this.opts.costLog.spendWithAnchor({ id: plan.id, name: plan.name, provider }, plan.quota, plan.consoleUrl, now, known);
         const q = plan.quota;
         // Past the reading's reset, a calibrated rate tells the new cycle from the tokens spent since it began.
-        if (q?.rate && q.resetDay > 0 && deepseek.anchorStale) sinceReset = await this.opts.costLog.tokensOf(provider, lastQuotaReset(q.resetDay, q.at, now), now + 1, known);
+        if (q?.weightedRate && q.resetDay > 0 && deepseek.anchorStale) sinceReset = await this.opts.costLog.quotaWeightOf(provider, lastQuotaReset(q.resetDay, q.at, now), now + 1, known);
       }
       const figures = quotaFigures({ claude: this.usage.get(this.canon(DEFAULT_ACCOUNT)), openai: codex && this.usage.get(codex.id), deepseek, deepseekSinceReset: sinceReset }, now);
       if (!this.quitting) file.write(figures, now);
