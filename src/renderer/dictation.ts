@@ -115,6 +115,8 @@ function matches(e: KeyboardEvent, key: DictationKey): boolean {
 function target(): Ui | undefined {
   const focused = uis.find((u) => u.source.input === document.activeElement);
   const visible = (u: Ui) => u.field.offsetParent !== null;
+  // A window over the app (the sketch, a new conversation) keeps the key: a field behind it would fill unseen.
+  if (!focused && document.querySelector('[aria-modal="true"]')) return undefined;
   return focused ?? (lastFocused && visible(lastFocused) ? lastFocused : uis.find(visible));
 }
 

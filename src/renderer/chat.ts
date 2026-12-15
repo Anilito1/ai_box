@@ -33,6 +33,7 @@ import { effortLabel, PLATFORM, t } from './i18n';
 import { favoritePicker } from './favoritePicker';
 import { mascotMark, sessionMascot } from './mascot';
 import { shortcut } from './palette';
+import { openSketch } from './sketch';
 import { RemoteControl } from './remote';
 import { SlashMenu } from './slash';
 import { activityOf, lastOf, WorkingLine } from './working';
@@ -311,6 +312,18 @@ export class ChatView {
     attachBtn.setAttribute('aria-label', t('chat.attachShort'));
     attachBtn.append(icon(ICONS.attach));
     attachBtn.addEventListener('click', () => this.fileInput.click());
+    const sketchBtn = h('button', 'cbtn cbtn-icon');
+    sketchBtn.title = t('sketch.button');
+    sketchBtn.setAttribute('aria-label', t('sketch.title'));
+    sketchBtn.setAttribute('aria-haspopup', 'dialog');
+    sketchBtn.append(icon(ICONS.sketch));
+    // The draft shown when the sketch is attached: the window is modal, so it is the one it was drawn for.
+    sketchBtn.addEventListener('click', () =>
+      openSketch((file) => {
+        void this.addFiles([file]);
+        this.input.focus();
+      }),
+    );
     this.attachStrip.hidden = true;
     this.attachNote.hidden = true;
 
@@ -377,7 +390,7 @@ export class ChatView {
       changed: () => this.syncSend(),
     });
     const bar = h('div', 'composer-bar');
-    bar.append(attachBtn, this.modeBtn, this.remote.chip, this.modelBtn, slashBtn, h('span', 'spacer'), ctxRoot, voice.button, this.sendBtn);
+    bar.append(attachBtn, sketchBtn, this.modeBtn, this.remote.chip, this.modelBtn, slashBtn, h('span', 'spacer'), ctxRoot, voice.button, this.sendBtn);
     const box = h('div', 'composer-box');
     box.append(this.slash.root, this.remote.panel, this.attachStrip, this.attachNote, this.slash.confirmation, voice.field, bar, this.fileInput);
     box.addEventListener('mousedown', (e) => {

@@ -10,6 +10,12 @@ réécrire une ligne déjà publiée : modifiée, elle serait montrée à nouvea
 n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis la dernière modification de ce fichier ;
 `npm test` vérifie sa forme.
 
+## 2026-12-15
+
+### Ajouté
+
+- Un crayon à côté du trombone ouvre un croquis : dessine à la souris (flèches, formes, couleurs, ou par-dessus une capture collée) et l'image se joint au message.
+
 ## 2026-12-12
 
 ### Ajouté

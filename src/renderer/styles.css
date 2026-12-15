@@ -4533,6 +4533,145 @@ kbd,
   font-weight: 600;
   pointer-events: none;
 }
+/* The sketch window: tools above a white canvas, Cancel and Attach below. */
+.sketch-card {
+  width: auto;
+  max-width: 100%;
+  max-height: 100%;
+}
+.sketch-card:focus-visible {
+  outline: none;
+}
+.sketch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+}
+.sketch-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.sketch-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 6px;
+  background: var(--line-strong);
+}
+.sketch-tool {
+  display: grid;
+  place-items: center;
+  width: var(--ctl-md);
+  height: var(--ctl-md);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-2),
+    color var(--dur-2),
+    transform var(--dur-1) var(--ease-out);
+}
+.sketch-tool:hover:not(:disabled) {
+  background: var(--hover-strong);
+  color: var(--text);
+}
+.sketch-tool:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.sketch-tool[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.sketch-tool:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.sketch-dot {
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+  background: currentColor;
+}
+.sketch-swatch {
+  display: grid;
+  place-items: center;
+  width: var(--ctl-sm);
+  height: var(--ctl-sm);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.sketch-swatch::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--swatch);
+  /* Black on the dark theme, white on the light one: the edge keeps them visible. */
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 24%, transparent);
+  transition: transform var(--dur-1) var(--ease-out);
+}
+.sketch-swatch:hover::before {
+  transform: scale(1.15);
+}
+.sketch-swatch[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1.5px var(--text-2);
+}
+.sketch-stage {
+  position: relative;
+  flex: none;
+  margin: var(--sp-3);
+  overflow: hidden;
+  border-radius: var(--r-md);
+  background: #ffffff;
+  box-shadow: 0 0 0 1px var(--hairline);
+  cursor: crosshair;
+  touch-action: none;
+}
+.sketch-stage.erasing {
+  cursor: none;
+}
+.sketch-stage canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.sketch-eraser {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 1px solid rgba(0, 0, 0, 0.6);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.8);
+  pointer-events: none;
+}
+.sketch-stage:not(.erasing) .sketch-eraser {
+  display: none;
+}
+.sketch-foot {
+  align-items: center;
+  padding: var(--sp-3);
+}
+.sketch-hint {
+  min-width: 0;
+  margin-right: auto;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sketch-hint.error {
+  color: var(--danger-text);
+}
 .lightbox {
   position: fixed;
   inset: 0;
