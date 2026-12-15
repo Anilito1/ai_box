@@ -88,7 +88,8 @@ test('their worktrees are retired one after the other, one that fails does not s
       return '';
     };
     m.remove(['a', 'b', 'c', 'gone']);
-    await new Promise((r) => setTimeout(r, 50));
+    // A loaded machine stretches the 5 ms waits: the chain is given time, its order and its one-at-a-time are what count.
+    for (let i = 0; i < 100 && order.length < 3; i++) await new Promise((r) => setTimeout(r, 20));
     assert.deepEqual(order, ['a', 'b', 'c']);
     assert.equal(most, 1);
   } finally {

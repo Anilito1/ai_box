@@ -93,6 +93,12 @@ export class CostLog {
     return withQuotaAnchor(rec, anchor, consoleUrl, kept.tokens, now);
   }
 
+  /** Real tokens of one provider's turns in [from, to): what calibrates a plan's percent against the tokens spent. */
+  async tokensOf(provider: string, from: number, to: number, known?: (model: string) => string | undefined): Promise<number> {
+    const records = await this.read(from, to);
+    return records.reduce((n, r) => (r.at >= from && r.at < to && recordProvider(r, known) === provider ? n + tokenCount(sumUsage(r.models)) : n), 0);
+  }
+
   /** A turn just logged counts into the month spend already read, when it belongs to it: no re-read of the log. */
   private countSpend(r: TurnRecord): void {
     for (const kept of this.anchorSpend.values()) {

@@ -16,6 +16,7 @@ import { parseTopicCall, TopicTracker, workerName, type ReplayStep, type TopicIn
 import { parseSlash, visibleCli, type CliCommand } from '../shared/slash';
 import { FILE_LIMITS, type AttachedFile, type FileInput } from '../shared/attachments';
 import { keepRemoteDue, KEEP_RETRY_MS, MASTER_RESTART_DELAY_MS, masterRestart, remoteAfter, remoteCapable, remoteEnds } from '../shared/remote';
+import { closedFigures, lastQuotaReset, quotaFigures } from '../shared/quotaFile';
 import { canonAccount, DEFAULT_ACCOUNT, findAccount, firstAccount, harnessOf, isBuiltinAccount, modelStreams, OWN_ACCOUNT, pinsModel, runsClaude } from '../shared/accounts';
 import { effortsFor } from '../shared/models';
 import { NO_NEWS, type ProviderNews } from '../shared/news';
@@ -94,6 +95,7 @@ import {
 } from '../shared/types';
 import { claudeModels, mainRepoPath, masterCwd, prepareGroup, prepareRole, type GroupCheck, type HubConfig } from './config';
 import type { CostLog } from './costLog';
+import type { QuotaFile } from './quotaFile';
 import { assistantError, humanError } from './errors';
 import { lang, t, tn } from './i18n';
 import { AttachmentLimitError, AttachmentStore } from './attachments';
@@ -438,6 +440,8 @@ export interface ManagerOptions {
   persist(): void;
   /** Where each turn's cost goes. */
   costLog: CostLog;
+  /** The plan quotas file a desktop widget reads; none on an instance that must not touch it. */
+  quotaFile?: QuotaFile;
   /** The prices the providers' model lists give: the turns spent there are priced with them (else the hub's own). */
   prices?: { rate(provider: string, model: string, at?: number): Rate | undefined };
   /** The MCP servers and skills installed, as list_capabilities gives them. */
@@ -645,6 +649,8 @@ export class SessionManager extends EventEmitter {
   private spend: AccountSpend | null = null;
   private spendAsking = false;
   private spendCheckedAt = 0;
+  private quotaAsking = false;
+  private quotaAgain = false;
   /** Which providers are connected, as the main process last checked them. */
   private providerStates: Record<string, ProviderState> = {};
   /** What is new at each provider (models, program version), as the main process read it. */
@@ -724,6 +730,9 @@ export class SessionManager extends EventEmitter {
     this.syncTeam();
     // The figure follows the user's other uses of the account too (a terminal, claude.ai): asked now and then, turn or not.
     setInterval(() => this.pollUsage(), USAGE_POLL_MS).unref();
+    // A figure goes stale, a window ends, without any reading: the widget's file follows within the minute.
+    if (opts.quotaFile) setInterval(() => void this.publishQuotas(), 60_000).unref();
+    void this.publishQuotas();
     // A bridged account's month spend shows from the first snapshot, before any turn.
     void this.refreshSpend(true);
   }
@@ -993,6 +1002,7 @@ export class SessionManager extends EventEmitter {
 
   killAll(): void {
     this.quitting = true;
+    this.opts.quotaFile?.write(closedFigures());
     if (this.sweepTimer) clearInterval(this.sweepTimer);
     if (this.masterRestartTimer) clearTimeout(this.masterRestartTimer);
     this.net?.stop();
@@ -1053,6 +1063,7 @@ export class SessionManager extends EventEmitter {
   setLimits(account: string, limits: RateLimits): void {
     this.usage.set(this.canon(account), usageRead(limits, Date.now()));
     this.changed();
+    void this.publishQuotas();
   }
 
   /** A session running on this account is in the middle of something. */
@@ -3279,15 +3290,62 @@ export class SessionManager extends EventEmitter {
       this.usageAsking.delete(account);
     }
     this.changed();
+    void this.publishQuotas();
   }
 
-  /** Reads the displayed account again through one of its live sessions. */
+  /**
+   * Reads the displayed account again through one of its live sessions; with a quotas file, the active Anthropic
+   * account and the ChatGPT one too, whichever the master runs on.
+   */
   private pollUsage(): void {
     if (this.quitting) return;
     const shown = this.shownUsageAccount();
     if (this.kindOf(shown) === 'openai') void this.refreshSpend(true);
-    const s = [...this.sessions.values()].find((x) => x.query && x.status !== 'starting' && x.usageAccount === shown);
-    if (s?.query) void this.refreshUsage(s, s.query, true);
+    const accounts = new Set([shown, ...(this.opts.quotaFile ? [this.canon(DEFAULT_ACCOUNT), this.codexAccount()?.id ?? ''] : [])]);
+    for (const account of accounts) {
+      const s = [...this.sessions.values()].find((x) => x.query && x.status !== 'starting' && x.usageAccount === account);
+      if (s?.query) void this.refreshUsage(s, s.query, true);
+    }
+  }
+
+  private codexAccount() {
+    return this.opts.cfg.accounts.find((a) => a.kind === 'codex');
+  }
+
+  /**
+   * The plan quotas for the desktop widget: the active Anthropic account's week, the ChatGPT account's 5 h and week,
+   * and the Alibaba Token Plan's month, estimated from the reading the user pasted. Written only when a figure changed.
+   */
+  private async publishQuotas(): Promise<void> {
+    const file = this.opts.quotaFile;
+    if (!file || this.quitting) return;
+    // A reading that lands during a read of the log is published right after it, not a minute later.
+    if (this.quotaAsking) return void (this.quotaAgain = true);
+    this.quotaAsking = true;
+    this.quotaAgain = false;
+    try {
+      const now = Date.now();
+      const codex = this.codexAccount();
+      const plan = this.opts.cfg.accounts.find((a) => isCustomAccount(a) && (a.slug === 'qwen' || /\.aliyuncs\.com/i.test(a.baseUrl)));
+      let deepseek: AccountSpend | null = null;
+      let sinceReset = 0;
+      if (plan) {
+        const listed = new Map(this.opts.cfg.accounts.filter(isCustomAccount).flatMap((x) => x.models.map((m) => [m, x.slug] as const)));
+        const known = (m: string) => listed.get(m);
+        const provider = costProviderOf(plan);
+        deepseek = await this.opts.costLog.spendWithAnchor({ id: plan.id, name: plan.name, provider }, plan.quota, plan.consoleUrl, now, known);
+        const q = plan.quota;
+        // Past the reading's reset, a calibrated rate tells the new cycle from the tokens spent since it began.
+        if (q?.rate && q.resetDay > 0 && deepseek.anchorStale) sinceReset = await this.opts.costLog.tokensOf(provider, lastQuotaReset(q.resetDay, q.at, now), now + 1, known);
+      }
+      const figures = quotaFigures({ claude: this.usage.get(this.canon(DEFAULT_ACCOUNT)), openai: codex && this.usage.get(codex.id), deepseek, deepseekSinceReset: sinceReset }, now);
+      if (!this.quitting) file.write(figures, now);
+    } catch {
+      // The turn log could not be read: the file keeps its figures until the next try.
+    } finally {
+      this.quotaAsking = false;
+    }
+    if (this.quotaAgain) void this.publishQuotas();
   }
 
   /**

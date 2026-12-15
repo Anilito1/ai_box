@@ -39,6 +39,7 @@ interface CustomForm {
   quotaPct: string;
   quotaAt: string;
   quotaReset: string;
+  quotaEnd: string;
   /** The server's own list (the one kept from the last time, then asked for again): the models to star. */
   listed: string[];
   /** What is typed in the field over a long list: only the models it matches show. */
@@ -56,7 +57,7 @@ interface CustomForm {
   passed: string;
 }
 
-const blankForm = (id: string): CustomForm => ({ id, name: '', baseUrl: '', key: '', models: '', smallModel: '', consoleUrl: '', quotaPct: '', quotaAt: '', quotaReset: '', listed: [], filter: '', videoListed: [], videoModels: [], videoTyped: '', busy: '', error: '', field: '', detail: '', passed: '' });
+const blankForm = (id: string): CustomForm => ({ id, name: '', baseUrl: '', key: '', models: '', smallModel: '', consoleUrl: '', quotaPct: '', quotaAt: '', quotaReset: '', quotaEnd: '', listed: [], filter: '', videoListed: [], videoModels: [], videoTyped: '', busy: '', error: '', field: '', detail: '', passed: '' });
 
 /** A moment as an input[type=datetime-local] shows it, in the user's own time zone. */
 const localInput = (ms: number): string => {
@@ -798,11 +799,13 @@ export class ProvidersPanel {
     reset.min = '1';
     reset.max = '28';
     reset.placeholder = '2';
+    const end = input(f.quotaEnd, (v) => (f.quotaEnd = v), 'datetime-local');
     box.append(
       field('consoleUrl', t('provider.custom.consoleUrl'), consoleUrl),
       field('quotaPct', t('provider.custom.quotaPct'), pct),
       field('quotaAt', t('provider.custom.quotaAt'), atRow),
       field('quotaReset', t('provider.custom.quotaReset'), reset, h('span', 'setup-hint', t('provider.custom.quotaResetHint'))),
+      field('quotaEnd', t('provider.custom.quotaEnd'), end, h('span', 'setup-hint', t('provider.custom.quotaEndHint'))),
     );
     return box;
   }
@@ -919,6 +922,7 @@ export class ProvidersPanel {
       'quotaAt:required': 'provider.custom.err.quotaAt',
       'quotaAt:format': 'provider.custom.err.quotaAt',
       'quotaReset:format': 'provider.custom.err.quotaReset',
+      'quotaEnd:format': 'provider.custom.err.quotaEnd',
     };
     const known = byField[`${f.field}:${f.error}`];
     if (known) return t(known);
@@ -928,7 +932,7 @@ export class ProvidersPanel {
   }
 
   private editCustom(v: ProviderView, c: NonNullable<ProviderView['custom']>): void {
-    this.form = { ...blankForm(c.accountId), name: v.label, baseUrl: c.baseUrl, models: c.models.join('\n'), smallModel: c.smallModel, consoleUrl: c.consoleUrl, quotaPct: c.quota ? String(c.quota.pct).replace('.', ',') : '', quotaAt: c.quota ? localInput(c.quota.at) : '', quotaReset: c.quota && c.quota.resetDay > 0 ? String(c.quota.resetDay) : '', listed: c.listed, videoListed: c.video.listed, videoModels: [...c.video.manual] };
+    this.form = { ...blankForm(c.accountId), name: v.label, baseUrl: c.baseUrl, models: c.models.join('\n'), smallModel: c.smallModel, consoleUrl: c.consoleUrl, quotaPct: c.quota ? String(c.quota.pct).replace('.', ',') : '', quotaAt: c.quota ? localInput(c.quota.at) : '', quotaReset: c.quota && c.quota.resetDay > 0 ? String(c.quota.resetDay) : '', quotaEnd: c.quota?.planEnd ? localInput(c.quota.planEnd) : '', listed: c.listed, videoListed: c.video.listed, videoModels: [...c.video.manual] };
     this.confirming = '';
     delete this.errors[v.id];
     this.host.rerender();
@@ -967,7 +971,9 @@ export class ProvidersPanel {
         if (!(at > 0) || at > Date.now() + 60_000) return fail('quotaAt');
         const resetDay = f.quotaReset.trim() ? Number(f.quotaReset) : 0;
         if (!(resetDay === 0 || (Number.isInteger(resetDay) && resetDay >= 1 && resetDay <= 28))) return fail('quotaReset');
-        draft.quota = { pct, at, resetDay };
+        const planEnd = f.quotaEnd ? new Date(f.quotaEnd).getTime() : NaN;
+        if (f.quotaEnd && !(planEnd > at)) return fail('quotaEnd');
+        draft.quota = { pct, at, resetDay, ...(planEnd > 0 ? { planEnd } : {}) };
       } else draft.quota = null;
     }
     const r = await this.hub.customProvider(action, draft, f.key.trim() || null);
