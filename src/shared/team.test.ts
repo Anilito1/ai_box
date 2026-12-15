@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { escalate, FRESH_START_PCT, FRESH_START_WORK, freshStartDue, modelGrid, needsFreshStart, normalizeRole, workTokens } from './team';
+import { checkRole, escalate, FRESH_START_PCT, FRESH_START_WORK, freshStartDue, modelGrid, needsFreshStart, normalizeRole, TEAM_MAX, workTokens } from './team';
 import type { Metrics } from './types';
 
 const at = (tokens: number): Metrics => ({ contextTokens: tokens, contextSize: 1_000_000, contextPct: tokens / 10_000, costUsd: 0 });
@@ -96,4 +96,12 @@ test('the grid without Fable or Haiku: the heavy jobs on Opus xhigh, the mechani
 test('the step up takes the next family allowed: Haiku goes to Sonnet before Opus', () => {
   assert.deepEqual(escalate({ model: 'claude-haiku-5-5', effort: 'high' }, ['opus', 'sonnet', 'haiku'], 'xhigh'), { model: 'sonnet', effort: 'high', switches: true });
   assert.deepEqual(escalate({ model: 'haiku', effort: 'high' }, ['opus', 'haiku', 'fable'], 'xhigh'), { model: 'opus', effort: 'high', switches: true });
+});
+
+test('a team of 16 posts takes a new one; the cap only stops a team already at TEAM_MAX', () => {
+  const post = (i: number) => normalizeRole({ id: i ? `p${i}` : '', name: `deepseek${i}`, description: 'd', folders: ['/x'] });
+  const team = (n: number) => Array.from({ length: n }, (_, i) => post(i + 1));
+  assert.equal(checkRole(post(0), team(16)), null);
+  assert.deepEqual(checkRole(post(0), team(TEAM_MAX)), { field: 'team', problem: 'tooMany' });
+  assert.equal(checkRole(post(1), team(TEAM_MAX)), null);
 });

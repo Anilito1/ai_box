@@ -5,7 +5,7 @@ import { EFFORTS, type Effort, type Metrics, type Mode, type TeamRole } from './
 // The team of permanent workers: checks, templates, and the rules that pick a mission's model and effort.
 // No Node and no DOM: the settings screen checks a post with the same rules as the main process.
 
-export const TEAM_MAX = 12;
+export const TEAM_MAX = 100;
 export const FOLDERS_MAX = 5;
 export const ROLE_LIMITS = { name: 24, description: 400, instructions: 8000 } as const;
 /** Modes a post may run in; "Allow everything" only once the user confirms it in the settings. */

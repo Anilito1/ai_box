@@ -20,6 +20,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Modifié
 
+- L'équipe peut maintenant compter jusqu'à 100 postes au lieu de 12.
 - L'estimation du quota Alibaba compte les tokens en cache au prix réduit que le forfait leur applique, et se cale dès deux relevés de la console, même proches.
 
 ## 2026-12-12
