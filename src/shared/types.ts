@@ -960,6 +960,16 @@ export interface GithubRepo {
   pushedAt: number;
 }
 
+/** The clipboard as the sketch window sees it: no picture, the one it took last, or a new one. */
+export type SketchClip = 'none' | 'used' | 'fresh';
+/** A picture's encoded bytes and their type (image/png...). */
+export interface SketchPicture {
+  bytes: Uint8Array;
+  type: string;
+  /** Its fingerprint, '' for an area of the screen (not from the clipboard). */
+  hash: string;
+}
+
 export interface HubApi {
   onSnapshot(cb: (snapshot: HubSnapshot) => void): void;
   onItems(cb: (sessionId: string, items: ChatItem[], reset: boolean) => void): void;
@@ -998,6 +1008,16 @@ export interface HubApi {
   send(id: string, text: string, images: ImageInput[], topic: string | null, files: FileInput[]): void;
   /** Where a picked, dropped or pasted file is on disk ('' for one that only exists in memory, like a screenshot). */
   pathOf(file: File): string;
+  /** Whether the clipboard holds a picture, and whether the sketch window took it already. */
+  sketchPeek(): Promise<SketchClip>;
+  /** The clipboard's picture (with `onlyFresh`, only one the sketch window has not taken yet). */
+  sketchTake(onlyFresh: boolean): Promise<SketchPicture | null>;
+  /** The clipboard picture of this fingerprint is the page now: it is not offered again. */
+  sketchTaken(hash: string): void;
+  /** An area of the screen can be picked from the sketch window (Wayland with grim and slurp). */
+  sketchCanCapture(): Promise<boolean>;
+  /** The user picks an area of the screen; null when cancelled. */
+  sketchCapture(): Promise<SketchPicture | null>;
   interrupt(id: string): void;
   setModel(id: string, model: string): void;
   setEffort(id: string, effort: Effort): void;

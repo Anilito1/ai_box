@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { alphaBounds, arrowHead, cropBox, farEnough, fitImage, History, strokePath, union, type Op } from './sketchModel';
+import { alphaBounds, arrowHead, cropBox, farEnough, fitPage, History, strokePath, type Op } from './sketchModel';
 
 const pen = (x: number): Op => ({ kind: 'stroke', tool: 'pen', color: '#000', width: 2, points: [{ x, y: x }] });
 const eraser: Op = { kind: 'stroke', tool: 'eraser', color: '', width: 8, points: [{ x: 1, y: 1 }] };
@@ -96,19 +96,35 @@ test('the crop adds the margin and stays inside the canvas', () => {
   assert.deepEqual(cropBox({ x: 0.4, y: 0.6, w: 1.2, h: 1 }, 0, 10, 10), { x: 0, y: 0, w: 2, h: 2 });
 });
 
-test('the union of boxes ignores the empty ones', () => {
-  assert.equal(union([null, { x: 0, y: 0, w: 0, h: 5 }]), null);
-  assert.deepEqual(
-    union([
-      { x: 10, y: 10, w: 5, h: 5 },
-      null,
-      { x: 0, y: 12, w: 2, h: 10 },
-    ]),
-    { x: 0, y: 10, w: 15, h: 12 },
-  );
+test('a screenshot is a new page: the ink before it goes, "clear all" keeps it, undo brings the old page back', () => {
+  const h = new History();
+  assert.equal(h.page(), null);
+  h.push(pen(1));
+  const shot: Op = { kind: 'page', image: {} as CanvasImageSource, w: 1920, h: 1080 };
+  h.push(shot);
+  assert.equal(h.page(), shot);
+  assert.deepEqual(h.visible(), []);
+  assert.equal(h.hasContent, true, 'the screenshot alone can be attached');
+  h.push(pen(2));
+  h.push({ kind: 'clear' });
+  assert.deepEqual(h.visible(), []);
+  assert.equal(h.page(), shot, 'clearing the ink keeps the screenshot');
+  const white: Op = { kind: 'page', image: null, w: 720, h: 440 };
+  h.push(white);
+  assert.equal(h.hasContent, false, 'a white page with nothing on it');
+  h.undo();
+  h.undo();
+  h.undo();
+  h.undo();
+  assert.equal(h.page(), null);
+  assert.deepEqual(h.visible(), [pen(1)]);
 });
 
-test('a pasted picture is shrunk to fit and centred, never enlarged', () => {
-  assert.deepEqual(fitImage(100, 50, 400, 200), { x: 150, y: 75, w: 100, h: 50 });
-  assert.deepEqual(fitImage(800, 200, 400, 200), { x: 0, y: 50, w: 400, h: 100 });
+test('a page shows at its own size on screen, shrunk to fit the box, never enlarged', () => {
+  // A 1920 x 1080 screenshot on a 2x screen is 960 x 540 CSS pixels: shrunk to the 720 wide box.
+  assert.deepEqual(fitPage(1920, 1080, 2, 720, 600), { w: 720, h: 405, scale: 1920 / 720 });
+  // A small area keeps its size.
+  assert.deepEqual(fitPage(300, 200, 1, 720, 600), { w: 300, h: 200, scale: 1 });
+  // A tall one is bound by the height.
+  assert.deepEqual(fitPage(1000, 4000, 1, 720, 400), { w: 100, h: 400, scale: 10 });
 });

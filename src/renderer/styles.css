@@ -4592,6 +4592,20 @@ kbd,
   opacity: 0.35;
   cursor: default;
 }
+/* A screenshot not taken yet waits in the clipboard. */
+.sketch-clip {
+  position: relative;
+}
+.sketch-mark {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--elevated);
+}
 .sketch-dot {
   width: var(--dot);
   height: var(--dot);
@@ -4628,6 +4642,7 @@ kbd,
 .sketch-stage {
   position: relative;
   flex: none;
+  align-self: center;
   margin: var(--sp-3);
   overflow: hidden;
   border-radius: var(--r-md);

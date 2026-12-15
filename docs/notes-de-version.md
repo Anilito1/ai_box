@@ -15,6 +15,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 ### Ajouté
 
 - Un crayon à côté du trombone ouvre un croquis : dessine à la souris (flèches, formes, couleurs, ou par-dessus une capture collée) et l'image se joint au message.
+- Le croquis reprend tout seul la capture d'écran que tu viens de copier, à sa taille réelle ; un point signale une nouvelle capture, et des boutons rechargent le presse-papiers, capturent une zone de l'écran ou repartent d'un fond blanc.
 
 ## 2026-12-12
 

@@ -1,11 +1,14 @@
 import { h, icon, ICONS } from './dom';
 import { PLATFORM, t } from './i18n';
-import { alphaBounds, arrowHead, cropBox, farEnough, fitImage, History, strokePath, union, type Op, type Point, type Tool } from './sketchModel';
+import type { SketchClip, SketchPicture } from '../shared/types';
+import { alphaBounds, arrowHead, cropBox, farEnough, fitPage, History, strokePath, type Op, type Page, type Point, type Tool } from './sketchModel';
 
 // The sketch window: the user draws with the mouse, then the picture joins the draft like a pasted image. Three layers:
-// the background (white, and pasted screenshots, which the eraser leaves alone), the ink committed so far (kept in an
-// offscreen canvas, rebuilt only on undo, redo or clear) and the shown ink, redrawn once per frame while a line is
-// drawn: the cache, then the line in progress. The pointer only adds points; nothing else runs per point.
+// the page (white, or a screenshot, which the eraser leaves alone), the ink committed so far (kept in an offscreen
+// canvas, rebuilt only on undo, redo or clear) and the shown ink, redrawn once per frame while a line is drawn: the
+// cache, then the line in progress. The pointer only adds points; nothing else runs per point.
+// A screenshot is drawn on at its own size: the canvas takes its shape, shrunk to fit, and the operations are kept in
+// its pixels, so the attached picture is the screenshot at full size with the drawing on it.
 
 const COLORS = [
   ['black', '#1d1d1f'],
@@ -37,6 +40,11 @@ const TOOLS: [Tool, string, string][] = [
   ['ellipse', 'o', 'M8 3.5c3 0 5.5 2 5.5 4.5S11 12.5 8 12.5 2.5 10.5 2.5 8 5 3.5 8 3.5z'],
 ];
 const REDO = 'M10.5 3.5l3 3-3 3M13.5 6.5h-7a3.5 3.5 0 0 0 0 7H9';
+const CLIP = 'M5.5 3H4a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1h-1.5M6 2h4v2H6zM5.5 11.5l2-2.5 1.5 1.5 1-1 1.5 2';
+const AREA = 'M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3';
+const BLANK = 'M4 2.5h5.5l3 3v8h-8.5zM9.5 2.5v3h3';
+/** How often the clipboard is looked at while the window is open, for the new screenshot mark. */
+const CLIP_EVERY = 2000;
 const TRASH = 'M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5';
 
 /** The last choices: the next sketch starts with them. */
@@ -46,11 +54,7 @@ const pick: { tool: Tool; color: string; size: number } = { tool: 'pen', color: 
 let open = false;
 
 function drawOp(ctx: CanvasRenderingContext2D, op: Op): void {
-  if (op.kind === 'image') {
-    ctx.drawImage(op.image, op.rect.x, op.rect.y, op.rect.w, op.rect.h);
-    return;
-  }
-  if (op.kind === 'clear') return;
+  if (op.kind === 'page' || op.kind === 'clear') return;
   ctx.save();
   ctx.globalCompositeOperation = op.kind === 'stroke' && op.tool === 'eraser' ? 'destination-out' : 'source-over';
   ctx.strokeStyle = ctx.fillStyle = op.kind === 'stroke' && op.tool === 'eraser' ? '#000' : op.color;
@@ -119,7 +123,17 @@ export function openSketch(attach: (file: File) => void): void {
   const dpr = window.devicePixelRatio || 1;
   const cssW = Math.max(240, Math.min(720, window.innerWidth - 112));
   const cssH = Math.max(160, Math.min(440, window.innerHeight - 208));
+  /** The white page: the window's canvas, in screen pixels. */
+  const white: Page = { kind: 'page', image: null, w: Math.round(cssW * dpr), h: Math.round(cssH * dpr) };
+  /** A screenshot may use the whole window. */
+  const maxW = Math.max(cssW, window.innerWidth - 112);
+  const maxH = Math.max(cssH, window.innerHeight - 208);
   const history = new History();
+  const page = () => history.page() ?? white;
+  /** How the page shows: its size in CSS pixels and how many page pixels one covers. */
+  let view = { w: 0, h: 0, scale: 1 };
+  let laidOut: Page | null = null;
+  let clip: SketchClip = 'none';
   const bitmaps: ImageBitmap[] = [];
   let current: Op | null = null;
   let frame = 0;
@@ -157,11 +171,21 @@ export function openSketch(attach: (file: File) => void): void {
     btn.dataset.size = String(size);
     return btn;
   });
+  const clipBtn = toolButton(CLIP, t('sketch.paste', { mod }));
+  const clipMark = h('span', 'sketch-mark');
+  clipMark.hidden = true;
+  clipBtn.classList.add('sketch-clip');
+  clipBtn.append(clipMark);
+  const areaBtn = toolButton(AREA, t('sketch.capture'));
+  areaBtn.hidden = true;
+  const blankBtn = toolButton(BLANK, t('sketch.blank'));
   const undoBtn = toolButton(ICONS.undo, t('sketch.undo', { mod }));
   const redoBtn = toolButton(REDO, t('sketch.redo', { mod }));
   const clearBtn = toolButton(TRASH, t('sketch.clear'));
   const bar = h('div', 'sketch-bar');
   bar.append(
+    group(t('sketch.background'), clipBtn, areaBtn, blankBtn),
+    h('span', 'sketch-sep'),
     group(t('sketch.tools'), ...toolBtns.values()),
     h('span', 'sketch-sep'),
     group(t('sketch.colors'), ...colorBtns),
@@ -172,20 +196,11 @@ export function openSketch(attach: (file: File) => void): void {
   );
 
   const stage = h('div', 'sketch-stage');
-  stage.style.width = `${cssW}px`;
-  stage.style.height = `${cssH}px`;
   const layer = (shown: boolean) => {
     const c = h('canvas');
-    c.width = Math.round(cssW * dpr);
-    c.height = Math.round(cssH * dpr);
-    if (shown) {
-      c.style.width = `${cssW}px`;
-      c.style.height = `${cssH}px`;
-      stage.append(c);
-    }
+    if (shown) stage.append(c);
     const ctx = c.getContext('2d');
     if (!ctx) throw new Error('canvas');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     return { c, ctx };
   };
   const bg = layer(true);
@@ -233,13 +248,30 @@ export function openSketch(attach: (file: File) => void): void {
       });
     }
   };
-  /** Every layer from the operations shown (after an undo, a redo, a clear or a paste). */
+  /** The canvases take the page's shape, shrunk to fit; they draw in its pixels. */
+  const layout = (p: Page) => {
+    laidOut = p;
+    view = fitPage(p.w, p.h, dpr, maxW, maxH);
+    stage.style.width = `${view.w}px`;
+    stage.style.height = `${view.h}px`;
+    for (const { c, ctx } of [bg, ink, cache]) {
+      c.width = Math.round(view.w * dpr);
+      c.height = Math.round(view.h * dpr);
+      c.style.width = `${view.w}px`;
+      c.style.height = `${view.h}px`;
+      ctx.setTransform(dpr / view.scale, 0, 0, dpr / view.scale, 0, 0);
+      ctx.imageSmoothingQuality = 'high';
+    }
+  };
+  /** Every layer from the operations shown (after an undo, a redo, a clear or a new page). */
   const rebuild = () => {
-    const ops = history.visible();
+    const p = page();
+    if (p !== laidOut) layout(p);
     bg.ctx.fillStyle = '#ffffff';
-    bg.ctx.fillRect(0, 0, cssW, cssH);
+    bg.ctx.fillRect(0, 0, p.w, p.h);
+    if (p.image) bg.ctx.drawImage(p.image, 0, 0, p.w, p.h);
     wipe(cache.ctx);
-    for (const op of ops) drawOp(op.kind === 'image' ? bg.ctx : cache.ctx, op);
+    for (const op of history.visible()) drawOp(cache.ctx, op);
     present();
     sync();
   };
@@ -253,7 +285,13 @@ export function openSketch(attach: (file: File) => void): void {
     undoBtn.disabled = !history.canUndo;
     redoBtn.disabled = !history.canRedo;
     clearBtn.disabled = history.visible().length === 0;
+    blankBtn.disabled = !page().image;
     attachBtn.disabled = !history.hasContent;
+  };
+  const syncClip = () => {
+    clipMark.hidden = clip !== 'fresh';
+    clipBtn.title = t(clip === 'fresh' ? 'sketch.pasteNew' : 'sketch.paste', { mod });
+    clipBtn.setAttribute('aria-label', clipBtn.title);
   };
   const note = (text = '') => {
     hint.textContent = text || t('sketch.hint', { mod });
@@ -264,13 +302,13 @@ export function openSketch(attach: (file: File) => void): void {
   let box: DOMRect | null = null;
   const at = (e: PointerEvent): Point => {
     const b = box ?? ink.c.getBoundingClientRect();
-    return { x: e.clientX - b.left, y: e.clientY - b.top };
+    return { x: (e.clientX - b.left) * view.scale, y: (e.clientY - b.top) * view.scale };
   };
   const moveRing = (e: PointerEvent) => {
     if (pick.tool !== 'eraser') return;
     const p = at(e);
     const r = (pick.size * ERASER_SCALE) / 2;
-    eraserRing.style.transform = `translate(${p.x - r}px, ${p.y - r}px)`;
+    eraserRing.style.transform = `translate(${p.x / view.scale - r}px, ${p.y / view.scale - r}px)`;
   };
   ink.c.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || current) return;
@@ -282,7 +320,9 @@ export function openSketch(attach: (file: File) => void): void {
     }
     box = ink.c.getBoundingClientRect();
     const p = at(e);
-    const { tool, color, size } = pick;
+    const { tool, color } = pick;
+    // A line looks as thick on a big screenshot shown small as on the white page.
+    const size = pick.size * view.scale;
     current =
       tool === 'pen' || tool === 'eraser'
         ? { kind: 'stroke', tool, color, width: tool === 'eraser' ? size * ERASER_SCALE : size, points: [p] }
@@ -297,7 +337,7 @@ export function openSketch(attach: (file: File) => void): void {
     for (const ev of events.length ? events : [e]) {
       const p = at(ev);
       if (current.kind === 'stroke') {
-        if (farEnough(current.points[current.points.length - 1], p)) current.points.push(p);
+        if (farEnough(current.points[current.points.length - 1], p, view.scale)) current.points.push(p);
       } else if (current.kind === 'shape') current.to = p;
     }
     schedule();
@@ -307,7 +347,7 @@ export function openSketch(attach: (file: File) => void): void {
     current = null;
     box = null;
     if (!op) return;
-    const slip = op.kind === 'shape' && Math.hypot(op.to.x - op.from.x, op.to.y - op.from.y) < MIN_SHAPE;
+    const slip = op.kind === 'shape' && Math.hypot(op.to.x - op.from.x, op.to.y - op.from.y) < MIN_SHAPE * view.scale;
     if (!slip) {
       history.push(op);
       drawOp(cache.ctx, op);
@@ -344,56 +384,118 @@ export function openSketch(attach: (file: File) => void): void {
     history.push({ kind: 'clear' });
     rebuild();
   });
+  blankBtn.addEventListener('click', () => {
+    if (!page().image || current) return;
+    history.push(white);
+    rebuild();
+  });
 
-  // ---------- pasting a screenshot ----------
+  // ---------- screenshots ----------
   let pastedAt = 0;
-  const addImage = async (blob: Blob) => {
+  /** A screenshot on its way to the page: no other one starts meanwhile. */
+  let loading = false;
+  /** Clipboard reads so far: a look started before the last one is out of date. */
+  let reads = 0;
+  /** A screenshot becomes the page (undone like a stroke). Never in the middle of a line. */
+  const addImage = async (pic: Blob | SketchPicture) => {
+    loading = true;
     try {
-      const bitmap = await createImageBitmap(blob);
+      const bitmap = await createImageBitmap(pic instanceof Blob ? pic : new Blob([pic.bytes as Uint8Array<ArrayBuffer>], { type: pic.type }));
       if (closed) return bitmap.close();
       bitmaps.push(bitmap);
-      history.push({ kind: 'image', image: bitmap, rect: fitImage(bitmap.width / dpr, bitmap.height / dpr, cssW, cssH) });
+      finish();
+      history.push({ kind: 'page', image: bitmap, w: bitmap.width, h: bitmap.height });
       rebuild();
       note();
-    } catch {
-      note(t('sketch.pasteFailed'));
-    }
-  };
-  const readClipboard = async () => {
-    try {
-      for (const item of await navigator.clipboard.read()) {
-        const type = item.types.find((x) => x.startsWith('image/'));
-        if (type) return void (await addImage(await item.getType(type)));
+      if (!(pic instanceof Blob) && pic.hash) {
+        window.hub.sketchTaken(pic.hash);
+        reads++;
+        clip = 'used';
+        syncClip();
       }
     } catch {
-      // No access, or nothing readable: said below.
+      note(t('sketch.pasteFailed'));
+    } finally {
+      loading = false;
     }
-    note(t('sketch.pasteFailed'));
   };
-  // A Mac's Edit menu pastes on Cmd+V; the other systems only see the key, read below.
-  const onPaste = (e: ClipboardEvent) => {
-    e.preventDefault();
-    if (Date.now() - pastedAt < 500) return;
-    pastedAt = Date.now();
-    const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
-    if (file) void addImage(file);
+  let peeking = false;
+  /** The mark on the clipboard button: a screenshot not taken yet. The clipboard is only readable with the focus. */
+  const peek = async () => {
+    if (peeking || closed || !document.hasFocus()) return;
+    peeking = true;
+    const n = reads;
+    const state = await window.hub.sketchPeek().catch((): SketchClip => 'none');
+    peeking = false;
+    if (closed || n !== reads) return;
+    clip = state;
+    syncClip();
+  };
+  const readClipboard = async () => {
+    reads++;
+    const pic = await window.hub.sketchTake(false).catch(() => null);
+    if (closed) return;
+    if (pic) await addImage(pic);
     else note(t('sketch.pasteFailed'));
   };
+  let capturing = false;
+  const busy = () => current !== null || loading || capturing;
+  const paste = () => {
+    if (busy() || Date.now() - pastedAt < 500) return;
+    pastedAt = Date.now();
+    void readClipboard();
+  };
+  // A Mac's Edit menu pastes on Cmd+V (a copied picture file too); the other systems only see the key, read below.
+  const onPaste = (e: ClipboardEvent) => {
+    e.preventDefault();
+    const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
+    if (!file) return paste();
+    if (busy() || Date.now() - pastedAt < 500) return;
+    pastedAt = Date.now();
+    void addImage(file);
+  };
+  /** The window steps aside while the user picks an area of the screen, then comes back with it as the page. */
+  const captureArea = async () => {
+    if (busy()) return;
+    capturing = true;
+    overlay.style.visibility = 'hidden';
+    // Two frames: the window is off the screen before the area is picked.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const pic = await window.hub.sketchCapture().catch(() => null);
+    capturing = false;
+    if (closed) return;
+    overlay.style.visibility = '';
+    card.focus();
+    if (pic) await addImage(pic);
+  };
+  clipBtn.addEventListener('click', paste);
+  areaBtn.addEventListener('click', () => void captureArea());
 
   // ---------- attaching ----------
+  /** The page at its own size with the drawing on it; on the white page, cropped to the drawing. */
   const picture = async (): Promise<File | null> => {
-    const W = bg.c.width;
-    const H = bg.c.height;
-    const images = history.visible().flatMap((op) => (op.kind === 'image' ? [{ x: op.rect.x * dpr, y: op.rect.y * dpr, w: op.rect.w * dpr, h: op.rect.h * dpr }] : []));
-    const content = union([alphaBounds(cache.ctx.getImageData(0, 0, W, H).data, W, H), ...images]);
-    if (!content) return null;
-    const crop = cropBox(content, MARGIN * dpr, W, H);
+    const p = page();
+    const inked = h('canvas');
+    inked.width = p.w;
+    inked.height = p.h;
+    const inkCtx = inked.getContext('2d');
+    if (!inkCtx) return null;
+    for (const op of history.visible()) drawOp(inkCtx, op);
+    let crop = { x: 0, y: 0, w: p.w, h: p.h };
+    if (!p.image) {
+      const content = alphaBounds(inkCtx.getImageData(0, 0, p.w, p.h).data, p.w, p.h);
+      if (!content) return null;
+      crop = cropBox(content, MARGIN * view.scale, p.w, p.h);
+    }
     const out = h('canvas');
     out.width = crop.w;
     out.height = crop.h;
     const ctx = out.getContext('2d');
     if (!ctx) return null;
-    for (const layerCanvas of [bg.c, cache.c]) ctx.drawImage(layerCanvas, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, crop.w, crop.h);
+    if (p.image) ctx.drawImage(p.image, 0, 0);
+    ctx.drawImage(inked, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h);
     const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, 'image/png'));
     return blob ? new File([blob], `${t('sketch.title').toLowerCase()}.png`, { type: 'image/png' }) : null;
   };
@@ -420,6 +522,8 @@ export function openSketch(attach: (file: File) => void): void {
   const onKey = (e: KeyboardEvent) => {
     // The app's own shortcuts wait while the window is open; a button still takes Space.
     e.stopPropagation();
+    // Picking an area of the screen: the window is out of sight.
+    if (capturing) return e.preventDefault();
     const key = e.key.toLowerCase();
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -436,9 +540,7 @@ export function openSketch(attach: (file: File) => void): void {
       redo();
     } else if (isMod(e) && key === 'v' && !e.shiftKey) {
       e.preventDefault();
-      if (Date.now() - pastedAt < 500) return;
-      pastedAt = Date.now();
-      void readClipboard();
+      paste();
     } else if (e.key === 'Tab') {
       const stops = [...card.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
       const i = stops.indexOf(document.activeElement as HTMLButtonElement);
@@ -457,6 +559,8 @@ export function openSketch(attach: (file: File) => void): void {
     current = null;
     document.removeEventListener('keydown', onKey, true);
     document.removeEventListener('paste', onPaste, true);
+    window.removeEventListener('focus', onFocus);
+    window.clearInterval(poll);
     for (const b of bitmaps) b.close();
     overlay.classList.add('closing');
     window.setTimeout(() => overlay.remove(), 240);
@@ -466,8 +570,19 @@ export function openSketch(attach: (file: File) => void): void {
   attachBtn.addEventListener('click', submit);
   document.addEventListener('keydown', onKey, true);
   document.addEventListener('paste', onPaste, true);
+  const onFocus = () => void peek();
+  window.addEventListener('focus', onFocus);
+  // Nothing tells the page the clipboard changed (a screenshot taken with the window open): it is looked at now and then.
+  const poll = window.setInterval(onFocus, CLIP_EVERY);
 
   document.body.append(overlay);
   rebuild();
   card.focus();
+  // A screenshot taken just before opening is the page, unless it was drawn on already or the user started drawing.
+  void window.hub.sketchTake(true).then((pic) => {
+    if (closed) return;
+    if (pic && !history.canUndo && !current && !loading) void addImage(pic);
+    void peek();
+  });
+  void window.hub.sketchCanCapture().then((can) => (areaBtn.hidden = !can));
 }

@@ -1,5 +1,6 @@
 // The sketch window's pure part: what was drawn (a list of operations, undone and redone), the curve through a freehand
-// stroke, an arrow's head and the box the export is cropped to. The canvas work is in sketch.ts.
+// stroke, an arrow's head, the size a page shows at and the box the export is cropped to. The canvas work is in
+// sketch.ts. Points and widths are in the page's own pixels (a screenshot's pixels), whatever size it shows at.
 
 export type Point = { x: number; y: number };
 export type Tool = 'pen' | 'eraser' | 'arrow' | 'rect' | 'ellipse';
@@ -8,8 +9,11 @@ export type Rect = { x: number; y: number; w: number; h: number };
 export type Op =
   | { kind: 'stroke'; tool: 'pen' | 'eraser'; color: string; width: number; points: Point[] }
   | { kind: 'shape'; tool: 'arrow' | 'rect' | 'ellipse'; color: string; width: number; from: Point; to: Point }
-  | { kind: 'image'; image: CanvasImageSource; rect: Rect }
+  /** A new page, white or a screenshot, of that size: what was drawn before it is gone. */
+  | { kind: 'page'; image: CanvasImageSource | null; w: number; h: number }
+  /** The ink goes, the page stays. */
   | { kind: 'clear' };
+export type Page = Extract<Op, { kind: 'page' }>;
 
 /** Operations kept, the last ones undone (lost at the next new one). */
 export class History {
@@ -41,15 +45,24 @@ export class History {
     return this.undone.length > 0;
   }
 
-  /** What shows: the operations since the last "clear all". */
+  /** The page drawn on, null for the first white one. */
+  page(): Page | null {
+    for (let i = this.done.length - 1; i >= 0; i--) {
+      const op = this.done[i];
+      if (op.kind === 'page') return op;
+    }
+    return null;
+  }
+
+  /** The ink that shows: the strokes and shapes since the last page or "clear all". */
   visible(): Op[] {
-    const from = this.done.map((o) => o.kind).lastIndexOf('clear');
+    const from = this.done.map((o) => o.kind === 'clear' || o.kind === 'page').lastIndexOf(true);
     return this.done.slice(from + 1);
   }
 
-  /** Something drawn or pasted shows (an eraser alone draws nothing). */
+  /** A screenshot or something drawn shows (an eraser alone draws nothing). */
   get hasContent(): boolean {
-    return this.visible().some((o) => o.kind !== 'stroke' || o.tool !== 'eraser');
+    return !!this.page()?.image || this.visible().some((o) => o.kind !== 'stroke' || o.tool !== 'eraser');
   }
 }
 
@@ -103,15 +116,6 @@ export function alphaBounds(data: Uint8ClampedArray, width: number, height: numb
   return { x: left, y: top, w: right - left + 1, h: bottom - top + 1 };
 }
 
-/** The smallest box holding them all, or null for none. */
-export function union(rects: (Rect | null)[]): Rect | null {
-  const list = rects.filter((r): r is Rect => r !== null && r.w > 0 && r.h > 0);
-  if (list.length === 0) return null;
-  const x = Math.min(...list.map((r) => r.x));
-  const y = Math.min(...list.map((r) => r.y));
-  return { x, y, w: Math.max(...list.map((r) => r.x + r.w)) - x, h: Math.max(...list.map((r) => r.y + r.h)) - y };
-}
-
 /** The content with a margin around it, kept inside the canvas, in whole pixels. */
 export function cropBox(content: Rect, margin: number, width: number, height: number): Rect {
   const x = Math.max(0, Math.floor(content.x - margin));
@@ -121,10 +125,12 @@ export function cropBox(content: Rect, margin: number, width: number, height: nu
   return { x, y, w: right - x, h: bottom - y };
 }
 
-/** Where a pasted picture goes: centred, shrunk to fit the canvas, never enlarged. */
-export function fitImage(width: number, height: number, canvasW: number, canvasH: number): Rect {
-  const scale = Math.min(1, canvasW / width, canvasH / height);
-  const w = width * scale;
-  const h = height * scale;
-  return { x: (canvasW - w) / 2, y: (canvasH - h) / 2, w, h };
+/**
+ * The size, in CSS pixels, a page of `w` x `h` pixels shows at: its own size on a screen of `dpr` pixels per CSS pixel,
+ * shrunk to fit the box, never enlarged (a screenshot stays sharp), and how many page pixels one CSS pixel covers.
+ */
+export function fitPage(w: number, h: number, dpr: number, maxW: number, maxH: number): { w: number; h: number; scale: number } {
+  const shown = Math.max(1, Math.round(Math.min(w / dpr, maxW, (maxH * w) / h)));
+  const scale = w / shown;
+  return { w: shown, h: Math.max(1, Math.round(h / scale)), scale };
 }
