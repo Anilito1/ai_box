@@ -146,7 +146,7 @@ interface Card {
 const cards = new Map<string, Card>();
 const repoPanel = new RepoPanel(hub);
 const store = new Map<string, Map<string, ChatItem>>();
-let snapshot: HubSnapshot = { sessions: [], costToday: { day: 0, cost: 0 }, models: [], catalogs: {}, usage: null, spend: null, topics: [], accounts: [], providers: [], decisions: [] };
+let snapshot: HubSnapshot = { sessions: [], costToday: { day: 0, cost: 0 }, models: [], catalogs: {}, usage: null, spend: null, topics: [], accounts: [], providers: [], decisions: [], autonomy: { enabled: false, minutes: 20, nextAt: null, pending: false } };
 // Worker whose conversation is open beside the master; null = the master alone.
 let opened: string | null = null;
 /** A conversation the user just opened: shown beside the master as soon as a snapshot has it. */
@@ -637,6 +637,7 @@ function render(): void {
   workspace.classList.toggle('expanded', opened !== null);
   const master = sessions.find((s) => s.role === 'master');
   masterView.show(master, master && store.get(master.id), models, snapshot.accounts, snapshot.catalogs, snapshot.providers);
+  masterView.setAutonomy(snapshot.autonomy);
   topicsView.update(snapshot.topics, master && store.get(master.id));
   speedrun.update(snapshot.decisions, master && store.get(master.id));
   const worker = sessions.find((s) => s.id === opened);

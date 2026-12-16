@@ -18,6 +18,7 @@ import {
   type SessionView,
 } from '../shared/types';
 import { FILE_LIMITS, type FileInput } from '../shared/attachments';
+import type { AutonomyState } from '../shared/autonomy';
 import { canSend } from '../shared/dictation';
 import { HistoryCursor, sentMessages, wantsHistory } from '../shared/inputHistory';
 import { effortsFor, splitRecent } from '../shared/models';
@@ -29,7 +30,7 @@ import { cliUpdateBox } from './cliUpdate';
 import { copyButton, displayName, failed, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, openLightbox, openMenu, statusDot, statusLabel, techDetails } from './dom';
 import { cancelDictation, createDictationUi, isDictating, stopDictation } from './dictation';
 import { openFileActions } from './fileActions';
-import { effortLabel, PLATFORM, t } from './i18n';
+import { effortLabel, LANG, PLATFORM, t } from './i18n';
 import { favoritePicker } from './favoritePicker';
 import { mascotMark, sessionMascot } from './mascot';
 import { shortcut } from './palette';
@@ -152,6 +153,10 @@ export class ChatView {
   private readonly working = new WorkingLine((url) => this.hub.openExternal(url), (id) => this.hub.analyze(id));
   private readonly slash: SlashMenu;
   private readonly remote: RemoteControl;
+  /** The autonomy button, the master's pane only: the state last shown (see setAutonomy). */
+  private readonly autonomyBtn = h('button', 'cbtn cbtn-icon cbtn-autonomy');
+  private autonomyKey = '';
+  private autonomyMinutes = 20;
   /** The session's Clawd, large, in the header of a panel that asks for one. */
   private readonly mascot: Avatar | null;
   private readonly nodes = new Map<string, HTMLElement>();
@@ -389,8 +394,17 @@ export class ChatView {
       note: (text) => this.attachError(text),
       changed: () => this.syncSend(),
     });
+    // Autonomy check rounds, right of the "/" button and on the master's pane only: it turns them on and off.
+    this.autonomyBtn.hidden = true;
+    this.autonomyBtn.type = 'button';
+    this.autonomyBtn.append(icon(ICONS.autonomy));
+    this.autonomyBtn.addEventListener('click', () => {
+      const next = this.autonomyBtn.getAttribute('aria-pressed') !== 'true';
+      this.setAutonomy({ enabled: next, minutes: this.autonomyMinutes, nextAt: null, pending: false });
+      void this.hub.saveSettings({ autonomy: { enabled: next } });
+    });
     const bar = h('div', 'composer-bar');
-    bar.append(attachBtn, sketchBtn, this.modeBtn, this.remote.chip, this.modelBtn, slashBtn, h('span', 'spacer'), ctxRoot, voice.button, this.sendBtn);
+    bar.append(attachBtn, sketchBtn, this.modeBtn, this.remote.chip, this.modelBtn, slashBtn, this.autonomyBtn, h('span', 'spacer'), ctxRoot, voice.button, this.sendBtn);
     const box = h('div', 'composer-box');
     box.append(this.slash.root, this.remote.panel, this.attachStrip, this.attachNote, this.slash.confirmation, voice.field, bar, this.fileInput);
     box.addEventListener('mousedown', (e) => {
@@ -529,6 +543,21 @@ export class ChatView {
     return this.session?.status === 'busy' || this.session?.status === 'attention';
   }
 
+  /** The rounds' state from the hub snapshot: on/off colour, tooltip with the next round, aria-pressed. */
+  setAutonomy(a: AutonomyState): void {
+    const key = JSON.stringify(a);
+    if (key === this.autonomyKey) return;
+    this.autonomyKey = key;
+    this.autonomyMinutes = a.minutes;
+    const on = a.enabled;
+    this.autonomyBtn.className = `cbtn cbtn-icon cbtn-autonomy${on ? ' on' : ''}`;
+    this.autonomyBtn.setAttribute('aria-pressed', String(on));
+    this.autonomyBtn.setAttribute('aria-label', t('autonomy.button'));
+    const title = t('autonomy.title', { minutes: a.minutes });
+    const next = !on ? '' : a.pending ? t('autonomy.pending') : a.nextAt ? t('autonomy.next', { time: new Date(a.nextAt).toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' }) }) : '';
+    this.autonomyBtn.title = next ? `${title} · ${next}` : title;
+  }
+
   private renderChrome(): void {
     const s = this.session;
     if (!s) return;
@@ -576,6 +605,7 @@ export class ChatView {
     this.ctx.root.className = `ctx ${level(pct)}`;
     this.ctx.text.textContent = fmtPct(pct, m?.estimated);
     this.ctx.root.title = m && m.contextSize ? t('chat.context', { used: fmtTokens(m.contextTokens), size: fmtTokens(m.contextSize) }) : t('chat.contextShort');
+    this.autonomyBtn.hidden = s.role !== 'master';
     this.syncSend();
   }
 

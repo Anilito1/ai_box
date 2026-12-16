@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, readFileSync, renameSync, statSync, writeFile
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { ACCOUNT_ID, checkAccount, DEFAULT_ACCOUNT, isAccountRef, isBuiltinAccount, isClaudeModel, normalizeAccount, ACCOUNTS_MAX } from '../shared/accounts';
+import { autonomyDefaults, isAutonomyMinutes, AUTONOMY_PROMPT_MAX, AUTONOMY_PROMPTS } from '../shared/autonomy';
 import { GROUPINGS, type DecisionGrouping } from '../shared/decisions';
 import { ALERT_DEFAULTS } from '../shared/alerts';
 import { DICTATION_DEFAULTS, isDictationKey, isDictationLanguage, isSttEngine, isSttModel, isSttPreset, isSttUrl } from '../shared/dictation';
@@ -70,6 +71,7 @@ function defaults(lang: Lang): HubConfig {
     workersNotion: false,
     speedrun: false,
     speedrunGroup: 'none',
+    autonomy: autonomyDefaults(lang),
     clientDataRule: true,
     allowAllFolders: false,
     seasonDecor: true,
@@ -132,6 +134,12 @@ function merge(cfg: HubConfig, raw: Raw): string | null {
   take('workersNotion', raw.workersNotion, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.workersNotion = v));
   take('speedrun', raw.speedrun, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.speedrun = v));
   take('speedrunGroup', raw.speedrunGroup, (v): v is DecisionGrouping => GROUPINGS.includes(v as DecisionGrouping), (v) => (cfg.speedrunGroup = v));
+  if (raw.autonomy !== undefined) {
+    const a = obj(raw.autonomy);
+    take('autonomy.enabled', a.enabled, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.autonomy.enabled = v));
+    take('autonomy.minutes', a.minutes, isAutonomyMinutes, (v) => (cfg.autonomy.minutes = v));
+    take('autonomy.prompt', a.prompt, (v): v is string => isStr(v, AUTONOMY_PROMPT_MAX), (v) => (cfg.autonomy.prompt = v.trim() === '' ? AUTONOMY_PROMPTS[cfg.language] : v));
+  }
   take('clientDataRule', raw.clientDataRule, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.clientDataRule = v));
   take('allowAllFolders', raw.allowAllFolders, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.allowAllFolders = v));
   take('seasonDecor', raw.seasonDecor, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.seasonDecor = v));

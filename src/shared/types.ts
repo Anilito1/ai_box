@@ -1,4 +1,5 @@
 import type { AttachedFile, FileInput } from './attachments';
+import type { AutonomySettings, AutonomyState } from './autonomy';
 import type { Capabilities, CapResult, ConnectResult, McpDraft, McpSource } from './capabilities';
 import type { PurgeLogEntry, PurgeProject, PurgeReport, PurgeRestoreResult, PurgeSettingsView, PurgeTrashResult } from './purge';
 import type { AccountSpend, DayCost, MissionEvent, TurnRecord } from './costs';
@@ -635,6 +636,8 @@ export interface HubSnapshot {
   providers: ProviderBadge[];
   /** The decisions queue: every card that waits for an answer, then the last closed ones (shared/decisions). */
   decisions: DecisionCard[];
+  /** Autonomy check rounds: whether they run, their interval, and when the next one is due. */
+  autonomy: AutonomyState;
 }
 
 /** What the composer and the post editor show of a provider. */
@@ -866,6 +869,8 @@ export interface HubSettings {
   workersNotion: boolean;
   /** Speedrun mode: the master's pane shows the decisions queue instead of its conversation. Stays on across restarts. */
   speedrun: boolean;
+  /** Autonomy check rounds: the master receives a round every `minutes` minutes while enabled (shared/autonomy.ts). */
+  autonomy: AutonomySettings;
   /** How the queue groups its cards. */
   speedrunGroup: DecisionGrouping;
   /** The master starts workers and gives posts folders anywhere without asking the user first; off by default. */
@@ -914,10 +919,11 @@ export interface SettingsView {
 }
 
 /** Sections the renderer may replace; the main process validates each field. The team changes one post at a time (saveRole). */
-export type SettingsPatch = Partial<Omit<HubSettings, 'onboarded' | 'github' | 'claudePath' | 'codexPath' | 'team' | 'groups' | 'accounts' | 'anthropicActive' | 'dictation' | 'favoriteModels' | 'pluginRules' | 'alerts'>> & {
+export type SettingsPatch = Partial<Omit<HubSettings, 'onboarded' | 'github' | 'claudePath' | 'codexPath' | 'team' | 'groups' | 'accounts' | 'anthropicActive' | 'dictation' | 'favoriteModels' | 'pluginRules' | 'alerts' | 'autonomy'>> & {
   dictation?: Partial<DictationSettings>;
   alerts?: Partial<AlertSettings>;
   github?: Partial<Pick<HubSettings['github'], 'clientId' | 'shareWithSessions'>>;
+  autonomy?: Partial<AutonomySettings>;
 };
 
 /** A Claude Code subagent file (.claude/agents/*.md) offered as a starting point for a post. */

@@ -142,6 +142,8 @@ import {
 } from './transcript';
 import { frameSteps, replayInput, spawnedName, TOPIC_TOOL, topicAnswer, topicBlock, topicErrors, topicToolSpec } from './topics';
 import { teamStatus, type WorkerState } from './teamStatus';
+import { AutonomyRounds } from './autonomy';
+import { autonomyText } from '../shared/autonomy';
 import { installPlan, makeTrees, planText, retireTree, runInstall, type InstallPlan, type NewTree, type WorkTree } from './worktrees';
 import { adapterFor } from './providers';
 import { claudeLimit } from './providers/claude/events';
@@ -670,6 +672,8 @@ export class SessionManager extends EventEmitter {
   private readonly diagnoses = new Map<string, DiagnosisView>();
   private pulseTimer: NodeJS.Timeout | null = null;
   private sweepTimer: NodeJS.Timeout | null = null;
+  /** Autonomy check rounds: one round to the master every N minutes while the setting is on (autonomy.ts). */
+  private readonly autonomy: AutonomyRounds;
   /** Keep-alives whose process is running: ended with the hub. */
   private readonly pingsInFlight = new Set<AbortController>();
   private quitting = false;
@@ -725,6 +729,14 @@ export class SessionManager extends EventEmitter {
     this.restore();
     this.decisionStore = new DecisionStore(this.contextMemory.status.mode === 'sqlite' ? join(opts.dataDir, 'context-memory.sqlite') : null);
     this.decisions = new DecisionDesk(new DecisionQueue(this.decisionStore, () => this.changed()), this.deskHost());
+    this.autonomy = new AutonomyRounds(
+      {
+        settings: () => this.opts.cfg.autonomy,
+        round: () => this.autonomyRound(),
+        onChanged: () => this.changed(),
+      },
+      () => Date.now(),
+    );
     // Each session's current mission, from the log: a restart keeps adding its turns to it.
     for (const [id, mission] of opts.costLog.lastMissions?.() ?? []) if (this.sessions.has(id)) this.missions.set(id, { id: mission, tools: 0, errors: 0, since: 0 });
     this.syncTeam();
@@ -768,7 +780,10 @@ export class SessionManager extends EventEmitter {
       this.returnIdle();
       this.keepWarm();
       this.keepReachable();
+      // A round whose master became free without its turn ending (a failed launch, a stopped process) goes out here.
+      this.autonomy.release();
     }, 60_000);
+    this.autonomy.sync();
     if (this.contextMemory.status.mode === 'unavailable') this.notice(master, this.contextMemory.status.reason!, 'error');
     this.pruneAttachments();
     void this.retireLeftovers();
@@ -1005,6 +1020,7 @@ export class SessionManager extends EventEmitter {
     this.opts.quotaFile?.write(closedFigures());
     if (this.sweepTimer) clearInterval(this.sweepTimer);
     if (this.masterRestartTimer) clearTimeout(this.masterRestartTimer);
+    this.autonomy.stop();
     this.net?.stop();
     try {
       this.save();
@@ -1327,6 +1343,23 @@ export class SessionManager extends EventEmitter {
   /** One more failure in a row of the kept Remote Control; true for the first, the only one the conversation shows. */
   private keptRemoteFailed(): boolean {
     return ++this.masterRemote.failures === 1;
+  }
+
+  /** The autonomy setting changed: rounds start, stop, or follow the new interval from now. */
+  autonomyChanged(): void {
+    this.autonomy.sync();
+  }
+
+  /** A check round for the master: delivered now when it is between turns, else left pending for the end of its turn. */
+  private autonomyRound(): boolean {
+    const master = this.sessions.get(MASTER_ID);
+    if (!master || this.quitting) return true;
+    // Mid-turn (or holding background work): the round waits for the master to be free. A closed master is woken.
+    if (master.status !== 'exited' && (this.turnUnderWay(master) || !this.settled(master) || master.transitioning)) return false;
+    const { cfg } = this.opts;
+    const text = autonomyText(cfg.autonomy, lang());
+    this.deliver(master, { text: `${tags().hub} ${text}`, images: [], from: 'hub' });
+    return true;
   }
 
   /**
@@ -2134,7 +2167,7 @@ export class SessionManager extends EventEmitter {
     for (const a of this.opts.cfg.accounts) if (this.ownCatalog(a.id)) catalogs[a.id] = this.optionsOf(this.catalogOf(a.id));
     this.fileTopicsByRepo();
     const spend = this.spend && this.spend.id === shown && this.kindOf(shown) === 'openai' ? this.spend : null;
-    return { sessions, costToday: this.opts.costLog.today(), models: this.modelOptions(), catalogs, usage: this.kindOf(shown) === 'openai' || this.kindOf(shown) === 'anthropic-compatible' ? null : usageState(this.usage.get(shown), this.planOf(shown), this.providerOf(shown)), spend, topics: this.topics.list(), accounts: this.accountBadges(), providers: this.providerBadges(), decisions: this.decisions.list() };
+    return { sessions, costToday: this.opts.costLog.today(), models: this.modelOptions(), catalogs, usage: this.kindOf(shown) === 'openai' || this.kindOf(shown) === 'anthropic-compatible' ? null : usageState(this.usage.get(shown), this.planOf(shown), this.providerOf(shown)), spend, topics: this.topics.list(), accounts: this.accountBadges(), providers: this.providerBadges(), decisions: this.decisions.list(), autonomy: this.autonomy.state() };
   }
 
   /** The file of a tool step's result image: only one main itself put on the step. */
@@ -2829,6 +2862,8 @@ export class SessionManager extends EventEmitter {
         // Codex and Gemini end a turn they gave up on without its wording: their error frame has it.
         this.afterFault(s, q, ok, ev.subtype === 'success' ? ev.result : ev.failed ? s.faultText : '', handoff, ev.subtype !== 'success');
         this.lookAgainSoon(s, q);
+        // A round that waited for this turn of the master goes out now that it is over (when the master is free).
+        if (s.role === 'master') this.autonomy.release();
         if (s.switchPending || s.ultracodePending) setTimeout(() => this.switchIfDone(s, q), SILENCE_MS);
         if (s.fallbackPending) setTimeout(() => this.fallbackIfDone(s, q), SILENCE_MS);
         void this.refreshContext(s, q);

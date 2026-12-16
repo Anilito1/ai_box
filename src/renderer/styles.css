@@ -5581,6 +5581,9 @@ kbd,
 }
 .setup-input,
 .setup-select,
+.setup-autonomy .setup-toggle {
+  margin-bottom: var(--sp-3);
+}
 .setup-textarea {
   min-width: 0;
   min-height: var(--ctl-lg);
@@ -8597,6 +8600,26 @@ input[type='radio']:focus-visible {
 }
 .purge-help p {
   margin: 0;
+}
+
+/* Autonomy check rounds: the composer bar's button (master's pane only). Grey off, accent on with a small dot. */
+.cbtn-autonomy {
+  position: relative;
+  color: var(--text-3);
+}
+.cbtn-autonomy.on {
+  color: var(--accent);
+}
+.cbtn-autonomy.on::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 1.5px var(--chat);
 }
 
 /* Remote Control: the chip of the composer bar, its panel, the marks of the card, the status bar and a message */

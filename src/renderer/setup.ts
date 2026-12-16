@@ -9,6 +9,7 @@ import { applyBackground } from './background';
 import { ProvidersPanel } from './providers';
 import { LANG_NAMES, LANGS } from '../shared/i18n';
 import { PARALLEL_LIMITS } from '../shared/parallel';
+import { AUTONOMY_MINUTES_LIMITS, AUTONOMY_PROMPT_MAX, isAutonomyMinutes } from '../shared/autonomy';
 import { checkGroup, GROUP_LIMITS, GROUPS_MAX, isPostRef, normalizeGroup, refName, type GroupError } from '../shared/groups';
 import { checkRole, FOLDERS_MAX, fromTemplate, normalizeRole, ROLE_LIMITS, ROLE_MODES, sessionNameOf, slugify, TEAM_MAX, TEMPLATE_IDS, type RoleError } from '../shared/team';
 import {
@@ -500,7 +501,7 @@ export class SetupView {
     const r = await this.run(() => this.hub.saveSettings(patch));
     this.view = r;
     // The composers show or hide their microphone button; the window its December decoration.
-    if (patch.dictation || patch.seasonDecor !== undefined) window.dispatchEvent(new Event('hub-settings'));
+    if (patch.dictation || patch.seasonDecor !== undefined || patch.autonomy !== undefined) window.dispatchEvent(new Event('hub-settings'));
     this.note = r.ok ? null : { text: t('setup.invalid'), tone: 'error' };
     this.render();
   }
@@ -1059,7 +1060,7 @@ export class SetupView {
       el.append(h('p', 'setup-fine', t('setup.sessions.later')));
       return;
     }
-    el.append(this.autoChoice(s), this.masterRemoteField(s));
+    el.append(this.autoChoice(s), this.masterRemoteField(s), this.autonomyField(s));
 
     const f = this.field(t('setup.sessions.instructions'), t('setup.sessions.instructions.hint'));
     const area = h('textarea', 'setup-textarea');
@@ -1089,6 +1090,59 @@ export class SetupView {
     on.append(box, text);
     f.append(on);
     return f;
+  }
+
+  /** Autonomy check rounds: the switch, the interval in minutes and the text the master receives. */
+  private autonomyField(s: HubSettings): HTMLElement {
+    const wrap = h('div', 'setup-autonomy');
+    const current = () => this.pending.autonomy ?? s.autonomy;
+    // A prompt typed and not yet flushed is saved along with the switch or the interval, never lost nor sent twice.
+    const withPending = (patch: Partial<HubSettings['autonomy']>) => {
+      const autonomy = { ...current(), ...patch };
+      delete this.pending.autonomy;
+      return autonomy;
+    };
+    const on = h('label', 'setup-toggle');
+    const box = h('input');
+    box.type = 'checkbox';
+    box.checked = s.autonomy.enabled;
+    box.addEventListener('change', () => void this.save({ autonomy: withPending({ enabled: box.checked }) }));
+    const text = h('span', 'setup-choice-text');
+    text.append(h('span', 'setup-choice-title', t('setup.autonomy')), h('span', 'setup-choice-hint', t('setup.autonomy.hint')));
+    on.append(box, text);
+    wrap.append(on);
+
+    const grid = h('div', 'setup-grid');
+    const minutesField = this.field(t('setup.autonomy.minutes'), t('setup.autonomy.minutes.hint'));
+    const minutes = h('input', 'setup-input');
+    minutes.type = 'number';
+    minutes.min = String(AUTONOMY_MINUTES_LIMITS.min);
+    minutes.max = String(AUTONOMY_MINUTES_LIMITS.max);
+    minutes.step = '1';
+    minutes.value = String(s.autonomy.minutes);
+    minutes.setAttribute('aria-label', t('setup.autonomy.minutes'));
+    const commitMinutes = () => {
+      const n = Number(minutes.value);
+      if (isAutonomyMinutes(n) && n !== s.autonomy.minutes) void this.save({ autonomy: withPending({ minutes: n }) });
+      else if (!isAutonomyMinutes(n)) minutes.value = String(s.autonomy.minutes);
+    };
+    minutes.addEventListener('change', commitMinutes);
+    minutesField.append(minutes);
+    grid.append(minutesField);
+    wrap.append(grid);
+
+    const promptField = this.field(t('setup.autonomy.prompt'), t('setup.autonomy.prompt.hint'));
+    const area = h('textarea', 'setup-textarea');
+    area.value = s.autonomy.prompt;
+    area.rows = 4;
+    area.maxLength = AUTONOMY_PROMPT_MAX;
+    area.setAttribute('aria-label', t('setup.autonomy.prompt'));
+    area.spellcheck = false;
+    area.addEventListener('input', () => this.stage({ autonomy: withPending({ prompt: area.value }) }));
+    area.addEventListener('change', () => void this.flush(false));
+    promptField.append(area);
+    wrap.append(promptField);
+    return wrap;
   }
 
   /**

@@ -1,0 +1,43 @@
+import type { Lang } from './i18n';
+
+// Autonomy check rounds: the master receives a "[Hub]" message at a regular interval that tells it to check on the
+// workers and production by itself. No Node and no DOM: the settings screen and the main process share these rules.
+
+export interface AutonomySettings {
+  enabled: boolean;
+  /** Minutes between two rounds. */
+  minutes: number;
+  /** What the round says; empty = the default text of the interface language. */
+  prompt: string;
+}
+
+/** What the window shows of the rounds: their state and when the next one is due. */
+export interface AutonomyState {
+  enabled: boolean;
+  minutes: number;
+  /** Epoch ms of the next round, null when off or when a round waits for the master's turn to end. */
+  nextAt: number | null;
+  /** One round is waiting for the master's current turn to end. */
+  pending: boolean;
+}
+
+export const AUTONOMY_DEFAULT_MINUTES = 20;
+export const AUTONOMY_MINUTES_LIMITS = { min: 5, max: 1440 } as const;
+export const AUTONOMY_PROMPT_MAX = 4000;
+
+export const AUTONOMY_PROMPTS: Record<Lang, string> = {
+  fr: "Ronde de contrôle en autonomie : team_status ; débloque chaque worker bloqué, en erreur ou en attente d'une réponse ou d'un quota ; contrôle la santé prod (incidents ouverts, crons en échec récents) ; avance les chantiers ouverts ; ne relaie à l'utilisateur que les vrais problèmes ou décisions irréversibles. Rien d'irréversible sans lui.",
+  en: 'Autonomy check round: team_status; unblock every worker that is stuck, on an error, or waiting for an answer or a quota; check production health (open incidents, recently failing crons); move open work forward; report to the user only real problems or irreversible decisions. Nothing irreversible without them.',
+};
+
+export const autonomyDefaults = (lang: Lang): AutonomySettings => ({
+  enabled: false,
+  minutes: AUTONOMY_DEFAULT_MINUTES,
+  prompt: AUTONOMY_PROMPTS[lang],
+});
+
+export const isAutonomyMinutes = (v: unknown): v is number =>
+  Number.isInteger(v) && (v as number) >= AUTONOMY_MINUTES_LIMITS.min && (v as number) <= AUTONOMY_MINUTES_LIMITS.max;
+
+/** What a round delivers: the user's text, or the default one when they left it empty. */
+export const autonomyText = (a: AutonomySettings, lang: Lang): string => a.prompt.trim() || AUTONOMY_PROMPTS[lang];
