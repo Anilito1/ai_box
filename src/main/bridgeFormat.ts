@@ -54,11 +54,15 @@ export function pickModel(requested: unknown, target: Pick<Target, 'model' | 'sm
 }
 
 const EFFORT: Record<string, string> = { low: 'low', medium: 'medium', high: 'high', xhigh: 'high', max: 'high' };
+/** DeepSeek V4 takes low, high and max (Alibaba's and DeepSeek's own API); xhigh, the master's cap, reaches max too. */
+const DEEPSEEK_EFFORT: Record<string, string> = { low: 'low', medium: 'high', high: 'high', xhigh: 'max', max: 'max' };
+const deepseekV4 = (model: string) => /^deepseek-v4/i.test(model);
 
-/** Claude Code's effort or thinking budget, as OpenAI's reasoning_effort; null when it asks for no reasoning. */
-export function reasoningOf(body: Json): string | null {
+/** Claude Code's effort or thinking budget, as the model's reasoning_effort; null when it asks for no reasoning. */
+export function reasoningOf(body: Json, model = ''): string | null {
   const effort = str(obj(body.output_config).effort);
-  if (EFFORT[effort]) return EFFORT[effort];
+  const map = deepseekV4(model) ? DEEPSEEK_EFFORT : EFFORT;
+  if (map[effort]) return map[effort];
   const thinking = obj(body.thinking);
   if (thinking.type === 'enabled') {
     const budget = Number(thinking.budget_tokens) || 0;
@@ -161,6 +165,11 @@ function toolChoice(choice: unknown, names: ToolNames): unknown {
  * same way. Their requests get a floor that leaves room for the answer after the thinking.
  */
 export const REASONING_BUDGET_FLOOR = 8192;
+/**
+ * At max, DeepSeek's reasoning alone can pass the 32k Claude Code asks for, and the reply ends empty on `length`.
+ * Well below the model's 393k output limit; only what is written is billed.
+ */
+export const MAX_REASONING_BUDGET_FLOOR = 131_072;
 const reasoningBounded = (model: string) => /^(deepseek-|glm-|ZHIPU\/GLM-)/i.test(model);
 
 /** A Messages request as a Chat Completions one. `names` keeps the tool aliases for the reply. */
@@ -177,8 +186,9 @@ export function toChatRequest(body: Json, target: Target, names: ToolNames): Jso
   }
   const req: Json = { model: pickModel(body.model, target), messages, stream: body.stream === true };
   if (req.stream) req.stream_options = { include_usage: true };
+  const effort = reasoningOf(body, str(req.model));
   if (typeof body.max_tokens === 'number' && body.max_tokens > 0) {
-    const floor = reasoningBounded(str(req.model)) ? REASONING_BUDGET_FLOOR : 0;
+    const floor = !reasoningBounded(str(req.model)) ? 0 : effort === 'max' ? MAX_REASONING_BUDGET_FLOOR : REASONING_BUDGET_FLOOR;
     req[target.maxTokensField] = Math.max(body.max_tokens, floor);
   }
   if (typeof body.temperature === 'number') req.temperature = body.temperature;
@@ -192,7 +202,6 @@ export function toChatRequest(body: Json, target: Target, names: ToolNames): Jso
     if (choice !== undefined) req.tool_choice = choice;
     if (obj(body.tool_choice).disable_parallel_tool_use === true) req.parallel_tool_calls = false;
   }
-  const effort = reasoningOf(body);
   if (effort) req.reasoning_effort = effort;
   return req;
 }

@@ -35,6 +35,32 @@ test('reasoningOf: effort and thinking budget', () => {
   assert.equal(reasoningOf({}), null);
 });
 
+test('reasoningOf: DeepSeek V4 takes low, high and max; xhigh, the master cap, reaches max', () => {
+  const on = (effort: string, model: string) => reasoningOf({ output_config: { effort } }, model);
+  assert.equal(on('low', 'deepseek-v4.1-flash-1214'), 'low');
+  assert.equal(on('medium', 'deepseek-v4.1-flash-1214'), 'high');
+  assert.equal(on('high', 'deepseek-v4.1-flash-1017'), 'high');
+  assert.equal(on('xhigh', 'deepseek-v4.1-flash-1214'), 'max');
+  assert.equal(on('max', 'deepseek-v4-pro'), 'max');
+  // Other models never get max, which OpenAI's API refuses.
+  assert.equal(on('max', 'gpt-5'), 'high');
+  assert.equal(on('max', 'qwen4-max'), 'high');
+  assert.equal(on('medium', 'glm-5.2'), 'medium');
+});
+
+test('deepseek at max effort gets room for its answer after the reasoning, and reasoning_effort max', () => {
+  const names = new ToolNames();
+  const ask = (model: string, effort: string, max_tokens = 32000) =>
+    toChatRequest({ max_tokens, output_config: { effort }, messages: [{ role: 'user', content: 'Hi' }] }, { model, smallModel: '', maxTokensField: 'max_tokens' }, names);
+  const max = ask('deepseek-v4.1-flash-1214', 'xhigh');
+  assert.equal(max.reasoning_effort, 'max');
+  assert.equal(max.max_tokens, 131_072);
+  assert.ok((max.max_tokens as number) < 393_216);
+  assert.equal(ask('deepseek-v4.1-flash-1214', 'high').max_tokens, 32000);
+  assert.equal(ask('deepseek-v4.1-flash-1214', 'max', 200_000).max_tokens, 200_000);
+  assert.equal(ask('glm-5.2', 'max').max_tokens, 32000);
+});
+
 test('toChatRequest: system, turns, tool calls and results, images', () => {
   const names = new ToolNames();
   const req = toChatRequest(

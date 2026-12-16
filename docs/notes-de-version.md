@@ -16,6 +16,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 - Un worker garde son modèle après un redémarrage, même si son fournisseur répond en retard ; un modèle qui n'est plus proposé l'arrête avec un message clair, sans en lancer un autre.
 - Réglages : « Modèles que le maître peut choisir » ne liste plus que les modèles de Claude.
+- Les workers DeepSeek réfléchissent vraiment au maximum en effort très élevé ou maximal, avec assez de place pour répondre après.
 
 ## 2026-12-15
 
