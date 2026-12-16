@@ -1,7 +1,7 @@
 import { effortsFor, splitRecent } from '../shared/models';
 import { providerOfAccount } from '../shared/providers';
 import { CHAIN_MAX, FALLBACK_BACKS, isPaid, type FallbackConfig } from '../shared/fallback';
-import { DEFAULT_ACCOUNT, firstAccount } from '../shared/accounts';
+import { DEFAULT_ACCOUNT, firstAccount, isClaudeModel } from '../shared/accounts';
 import { clientDataRule } from '../shared/clientData';
 import { remoteCapable } from '../shared/remote';
 import { parseHex } from '../shared/background';
@@ -1160,12 +1160,13 @@ export class SetupView {
     const grid = h('div', 'setup-grid');
     const f = this.field(t('setup.sessions.auto'), t('setup.sessions.auto.hint'));
     const checks = h('div', 'setup-checks');
-    // Offer the models of connected providers. Keep saved choices visible so they can be removed
-    // after an account is disconnected, but never seed the menu with Claude-only aliases.
-    const connectedModels = this.providerList().filter((p) => p.connected).flatMap((p) => p.models.map((m) => m.value));
-    const models = [...new Set([...connectedModels, ...s.workerModels])];
+    // Claude's models: the master picks another provider's among that provider's own (its favourites in Settings ›
+    // Providers). A saved name of another provider is left out, and dropped at the next change.
+    const claude = this.providerList().find((p) => p.id === 'anthropic');
+    const offered = claude?.connected ? claude.models.map((m) => m.value) : [];
+    const models = [...new Set([...offered, ...s.workerModels])].filter(isClaudeModel);
     // Claude's favourite models: the master may always run a worker on them (sessions.ts, claudeModels).
-    const favorites = this.providerList().find((p) => p.id === 'anthropic')?.favorites ?? [];
+    const favorites = claude?.favorites ?? [];
     for (const m of models) {
       const label = h('label', 'setup-check');
       const box = h('input');
@@ -1173,7 +1174,7 @@ export class SetupView {
       const favorite = favorites.includes(m);
       box.checked = favorite || s.workerModels.includes(m);
       // One model at least stays allowed.
-      box.disabled = this.busy || favorite || (box.checked && s.workerModels.length === 1);
+      box.disabled = this.busy || favorite || (box.checked && models.filter((x) => s.workerModels.includes(x)).length === 1);
       if (favorite) label.title = t('setup.sessions.auto.favorite');
       box.addEventListener('change', () => {
         const next = models.filter((x) => (x === m ? box.checked : s.workerModels.includes(x)));

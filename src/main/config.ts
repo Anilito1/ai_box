@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
-import { ACCOUNT_ID, checkAccount, DEFAULT_ACCOUNT, isAccountRef, isBuiltinAccount, normalizeAccount, ACCOUNTS_MAX } from '../shared/accounts';
+import { ACCOUNT_ID, checkAccount, DEFAULT_ACCOUNT, isAccountRef, isBuiltinAccount, isClaudeModel, normalizeAccount, ACCOUNTS_MAX } from '../shared/accounts';
 import { GROUPINGS, type DecisionGrouping } from '../shared/decisions';
 import { ALERT_DEFAULTS } from '../shared/alerts';
 import { DICTATION_DEFAULTS, isDictationKey, isDictationLanguage, isSttEngine, isSttModel, isSttPreset, isSttUrl } from '../shared/dictation';
@@ -38,6 +38,8 @@ const isPath = (v: unknown): v is string => isStr(v, 1000) && isAbsolute(v) && !
 const isEffort = (v: unknown): v is Effort | '' => v === '' || EFFORTS.includes(v as Effort);
 const MODEL = /^[\w.:[\]-]*$/;
 
+const DEFAULT_WORKER_MODELS = ['opus', 'sonnet'];
+
 function defaults(lang: Lang): HubConfig {
   const found = USUAL_ROOTS.map((r) => join(homedir(), r)).filter(isDir);
   return {
@@ -50,7 +52,7 @@ function defaults(lang: Lang): HubConfig {
     mainRepos: [],
     master: { model: '', effort: '' },
     worker: { model: '', effort: '' },
-    workerModels: ['opus', 'sonnet'],
+    workerModels: [...DEFAULT_WORKER_MODELS],
     workerMaxEffort: 'xhigh',
     favoriteModels: {},
     team: [],
@@ -165,8 +167,15 @@ function merge(cfg: HubConfig, raw: Raw): string | null {
 
 export const ROLE_ID = /^r-[a-z0-9]{8}$/;
 
-/** The Claude models the master may run a worker on: the ones the user allows, and the user's favourites. */
-export const claudeModels = (cfg: HubConfig) => [...new Set([...cfg.workerModels, ...(cfg.favoriteModels.anthropic ?? [])])];
+/**
+ * The Claude models the master may run a worker on: the ones the user allows, and the user's favourites. Another
+ * provider's name saved among them (an older settings screen offered every provider's) would mean nothing to Claude;
+ * with none of Claude's left, the usual ones.
+ */
+export function claudeModels(cfg: HubConfig): string[] {
+  const kept = [...new Set([...cfg.workerModels, ...(cfg.favoriteModels.anthropic ?? [])])].filter(isClaudeModel);
+  return kept.length > 0 ? kept : [...DEFAULT_WORKER_MODELS];
+}
 
 /** Fields only the main process sets: the executable sessions run, the setup state, the GitHub sign-in and the team. */
 function mergeOwn(cfg: HubConfig, raw: Raw): void {

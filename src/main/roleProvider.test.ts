@@ -27,8 +27,8 @@ interface RoleTools {
 const CODEX = "a-cdx00001";
 const VENICE = "a-ven00001";
 
-/** `custom`: with a provider the user added, Venice. */
-function hub(custom = false) {
+/** `custom`: with a provider the user added, Venice; `listed`: its check went through (it filled the catalog). */
+function hub(custom = false, listed = custom) {
   const dir = mkdtempSync(join(tmpdir(), "hub-roles-"));
   const work = join(dir, "work");
   mkdirSync(work);
@@ -74,7 +74,7 @@ function hub(custom = false) {
     costLog: {} as CostLog,
     capabilities: async () => "",
   });
-  if (custom)
+  if (listed)
     m.setCatalog(
       VENICE,
       ["venice-uncensored", "llama-3.3-70b"].map((value) => ({
@@ -291,6 +291,23 @@ test("a custom provider whose last check failed still takes a post: its intact a
       /Settings › Providers/,
     );
     void cfg;
+  } finally {
+    done();
+  }
+});
+
+test("a custom provider never checked since the start offers the models the user chose for it", async () => {
+  // The check at startup failed (a network blip): no catalog came, and the post was refused "allowed models: ".
+  const { work, tools, post, done } = hub(true, false);
+  try {
+    const m = tools as unknown as { setProviderStates(s: Record<string, unknown>): void };
+    m.setProviderStates({ venice: { connected: false, accountId: "", method: "" } });
+    await tools.createRole({ name: "v", description: "V", folders: [work], provider: "venice", model: "llama-3.3-70b" }, signal);
+    assert.deepEqual([post("v").account, post("v").model], [VENICE, "llama-3.3-70b"]);
+    await assert.rejects(
+      tools.createRole({ name: "w", description: "W", folders: [work], provider: "venice", model: "qwen4-max" }, signal),
+      /Allowed models: venice-uncensored, llama-3\.3-70b\./,
+    );
   } finally {
     done();
   }

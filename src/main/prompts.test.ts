@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import type { Lang } from '../shared/i18n';
 import { normalizeRole } from '../shared/team';
 import type { TeamRole } from '../shared/types';
-import { loadConfig } from './config';
+import { claudeModels, loadConfig } from './config';
 import { setLang } from './i18n';
 import { masterPrompt, workerPrompt } from './prompts';
 
@@ -68,4 +68,22 @@ test('speedrun mode adds the rules of the decisions queue to the master prompt, 
     rules.push(section.rules);
   }
   assert.equal(rules[0], rules[1]);
+});
+
+test("another provider's model saved among the allowed ones is no Claude model the master may pick", () => {
+  setLang('en');
+  const dir = mkdtempSync(join(tmpdir(), 'hub-prompts-'));
+  const cfg = loadConfig(dir, 'en');
+  rmSync(dir, { recursive: true, force: true });
+  // An older settings screen offered every connected provider's models there: Alibaba's got saved beside Claude's.
+  cfg.workerModels = ['opus', 'claude-fable-5-2[1m]', 'sonnet', 'qwen3.8-max', 'qwen4-max'];
+  cfg.favoriteModels = { anthropic: ['haiku'] };
+  assert.deepEqual(claudeModels(cfg), ['opus', 'claude-fable-5-2[1m]', 'sonnet', 'haiku']);
+  assert.match(masterPrompt(cfg), /Allowed models: opus, claude-fable-5-2\[1m\], sonnet, haiku;/);
+  // Bedrock's and Vertex's names are Claude's; with none of Claude's left, the usual ones.
+  cfg.workerModels = ['us.anthropic.claude-opus-4-1-v1:0', 'arn:aws:bedrock:us-east-1:0:application-inference-profile/x', 'qwen4-max'];
+  cfg.favoriteModels = {};
+  assert.deepEqual(claudeModels(cfg), ['us.anthropic.claude-opus-4-1-v1:0', 'arn:aws:bedrock:us-east-1:0:application-inference-profile/x']);
+  cfg.workerModels = ['qwen4-max'];
+  assert.deepEqual(claudeModels(cfg), ['opus', 'sonnet']);
 });

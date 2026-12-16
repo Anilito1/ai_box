@@ -191,7 +191,7 @@ const MISSIONS: Record<Lang, Record<Mission, { name: string; what: string; alt: 
 /** The user's grid: the least model and effort of each kind of mission, fitted to what the user allows. */
 function gridText(cfg: HubConfig, l: Lang): string {
   const fr = l === 'fr';
-  return modelGrid(cfg.workerModels, cfg.workerMaxEffort)
+  return modelGrid(claudeModels(cfg), cfg.workerMaxEffort)
     .map((row) => {
       const m = MISSIONS[l][row.mission];
       const alt = row.alt ? (fr ? ` ; ou \`${row.alt.model}\` · \`${row.alt.effort}\` ${m.alt}` : `; or \`${row.alt.model}\` · \`${row.alt.effort}\` ${m.alt}`) : '';

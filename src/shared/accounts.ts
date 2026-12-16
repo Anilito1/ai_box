@@ -71,6 +71,8 @@ export function customSlug(name: string, taken: string[]): string {
 export const isAccountRef = (v: unknown): v is string => typeof v === 'string' && (isBuiltinAccount(v) || ACCOUNT_ID.test(v));
 /** The account runs Claude models: Claude Code talks to Anthropic itself, no bridge in between. */
 export const runsClaude = (kind: AccountKind | 'default') => kind !== 'openai' && kind !== 'codex' && kind !== 'gemini' && kind !== 'gemini-key';
+/** A name Claude Code takes for one of Claude's models (an alias, a full id, Bedrock's or Vertex's); any other is another provider's. */
+export const isClaudeModel = (model: string) => /^(default|best|opusplan|opus|sonnet|haiku|fable|arn:)|claude/i.test(model);
 /** The account has a server address of its own, and models to name. */
 export const hasServer = (kind: AccountKind | 'default') => kind === 'openai' || kind === 'anthropic-compatible';
 /** Its sessions run one model of the account's, whatever model is asked for. An Anthropic-compatible account without one leaves Claude's names to its server. */

@@ -17,7 +17,7 @@ import { parseSlash, visibleCli, type CliCommand } from '../shared/slash';
 import { FILE_LIMITS, type AttachedFile, type FileInput } from '../shared/attachments';
 import { keepRemoteDue, KEEP_RETRY_MS, MASTER_RESTART_DELAY_MS, masterRestart, remoteAfter, remoteCapable, remoteEnds } from '../shared/remote';
 import { closedFigures, lastQuotaReset, quotaFigures } from '../shared/quotaFile';
-import { canonAccount, DEFAULT_ACCOUNT, findAccount, firstAccount, harnessOf, isBuiltinAccount, modelStreams, OWN_ACCOUNT, pinsModel, runsClaude } from '../shared/accounts';
+import { canonAccount, DEFAULT_ACCOUNT, findAccount, firstAccount, harnessOf, isBuiltinAccount, isClaudeModel, modelStreams, OWN_ACCOUNT, pinsModel, runsClaude } from '../shared/accounts';
 import { effortsFor } from '../shared/models';
 import { NO_NEWS, type ProviderNews } from '../shared/news';
 import { modelsText, type ProviderLine } from '../shared/favorites';
@@ -1632,7 +1632,7 @@ export class SessionManager extends EventEmitter {
   private pinned(account: string): boolean {
     const a = this.opts.cfg.accounts.find((x) => x.id === account);
     // An OpenAI account whose models are known lets each session pick its own.
-    return !!a && pinsModel(a) && !(a.kind === 'openai' && (this.catalogs.get(account)?.length ?? 0) > 0);
+    return !!a && pinsModel(a) && !(a.kind === 'openai' && this.catalogOf(account).length > 0);
   }
 
   private kindOf(account: string): AccountKind | 'default' {
@@ -2251,6 +2251,13 @@ export class SessionManager extends EventEmitter {
       this.changed();
       return;
     }
+    const missing = this.missingModel(s, account);
+    if (missing) {
+      this.teardown(s);
+      this.modelGone(s, missing, account);
+      this.changed();
+      return;
+    }
     const adapter = adapterFor(harness);
     const executable = this.executableOf(harness);
     // Resume only a conversation still on disk; an unreadable check keeps the id rather than dropping the link to it.
@@ -2454,6 +2461,15 @@ export class SessionManager extends EventEmitter {
     this.event(s, 'crashed');
     this.notice(s, t('notice.noFolder'), 'error', s.cwd);
     if (s.role === 'worker') this.notifyMaster(t('hub.crashed', { name: displayName(s), error: s.error }), t('hub.crashed.note', { error: t('spawn.badDir', { cwd: s.cwd }) }), s);
+  }
+
+  /** A session fixed on a model its account does not offer: it runs no other one, and says which to change. */
+  private modelGone(s: Session, model: string, account: string): void {
+    const name = this.accountName(account);
+    s.error = t('error.modelGone', { model });
+    this.event(s, 'crashed');
+    this.upsert(s, { kind: 'notice', id: `notice-${randomUUID()}`, text: t('notice.modelGone', { model, account: name }), tone: 'error', action: 'accounts-settings', detail: model });
+    if (s.role === 'worker') this.notifyMaster(t('hub.crashed', { name: displayName(s), error: s.error }), t('hub.crashed.note', { error: t('notice.modelGone', { model, account: name }) }), s);
   }
 
   private teardown(s: Session): void {
@@ -5899,7 +5915,9 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     const a = this.opts.cfg.accounts.find((x) => x.id === account);
     if (a && providerOfAccount(a) === 'deepseek') return DEEPSEEK_MODELS.map((m) => ({ value: m.value, displayName: m.label, description: m.description, efforts: [] }));
     if (!this.ownCatalog(account)) return this.modelInfos;
-    const models = this.catalogs.get(account) ?? [];
+    // A provider the user added offers the models they chose for it: known from the settings, whether its check at
+    // startup reached the server or not (a network blip left it without any, and sessions ran its default model).
+    const models = a && isCustomAccount(a) ? a.models.map((value) => ({ value, displayName: value, description: '', efforts: [] })) : (this.catalogs.get(account) ?? []);
     // A video model makes videos (generate_video): whatever list it got into, it is offered for no session.
     const video = a ? (this.opts.video?.ids(a) ?? a.videoModels ?? []) : [];
     if (video.length === 0) return models;
@@ -5924,6 +5942,22 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       return catalog.length === 0 ? kind === 'codex' && !/^(default|opus|sonnet|haiku|fable|claude-)/i.test(model) : catalog.some((m) => m.value === model);
     }
     return /^(default|best|opusplan|opus|sonnet|haiku|fable|claude-)/i.test(model) || this.modelInfos.some((m) => m.value === model || m.resolvedModel === model);
+  }
+
+  /**
+   * The model a session is fixed on that its account cannot run ('' when it can): launched anyway, the session would
+   * run another model under the name shown. A Claude name on another provider stands for its usual model, and an
+   * account that runs one model of its own whatever is asked (a compatible server with a named model) runs that one.
+   */
+  private missingModel(s: Session, account: string): string {
+    // Away on a fallback step: the step's model, or its account's usual one, is the hub's own choice, said as such.
+    const model = s.home !== null ? '' : s.fixedModel;
+    if (!model || isClaudeModel(model) || this.modelFits(account, model)) return '';
+    const a = this.opts.cfg.accounts.find((x) => x.id === account);
+    if (a && pinsModel(a) && (a.kind === 'anthropic-compatible' || a.model === model)) return '';
+    // A list not read yet (a program not asked yet, a server not reached): nothing says the model is not there.
+    if (this.ownCatalog(account) && this.catalogOf(account).length === 0) return '';
+    return model;
   }
 
   /**

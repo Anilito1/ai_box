@@ -31,7 +31,8 @@ async function hub(withVideo = true) {
   mkdirSync(work);
   const cfg = loadConfig(dir, 'en');
   cfg.workspaces = [work];
-  const venice: Account = { id: VENICE, kind: 'openai', name: 'Venice', baseUrl: 'https://api.venice.ai/api/v1', model: 'venice-uncensored', smallModel: '', slug: 'venice', models: ['venice-uncensored', 'llama-3.3-70b'], videoModels: ['my-video'], isolated: false };
+  // The worst case: models chosen for the provider that video models got into (an older save, a provider that mixes them).
+  const venice: Account = { id: VENICE, kind: 'openai', name: 'Venice', baseUrl: 'https://api.venice.ai/api/v1', model: 'venice-uncensored', smallModel: '', slug: 'venice', models: ['venice-uncensored', 'wan-2.5-preview-text-to-video', 'llama-3.3-70b', 'My-Video'], videoModels: ['my-video'], isolated: false };
   cfg.accounts = [venice];
   const asked: string[] = [];
   const fetch = (async (input: RequestInfo | URL) => {
@@ -54,8 +55,6 @@ async function hub(withVideo = true) {
   });
   await video.refresh(venice);
   m.setProviderStates({ venice: { connected: true, accountId: VENICE, method: 'apikey' } });
-  // The worst case: a list of session models that video models got into (an older save, a provider that mixes them).
-  m.setCatalog(VENICE, ['venice-uncensored', 'wan-2.5-preview-text-to-video', 'llama-3.3-70b', 'My-Video'].map((value) => ({ value, displayName: value, description: '', efforts: [] })));
   return { cfg, work, inner: m as unknown as Inner, asked, done: () => (m.killAll(), rmSync(dir, { recursive: true, force: true })) };
 }
 

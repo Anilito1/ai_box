@@ -369,6 +369,9 @@ class Hub {
   private executable = '';
   private codex = '';
   private gemini = '';
+  /** The next check of the providers, sooner than the usual round: one could not reach its server. */
+  private recheck: NodeJS.Timeout | null = null;
+  private quickChecks = 0;
   private readonly news: ProviderNewsWatch;
   private readonly cliUpdates: CliUpdater;
   private readonly releaseNotes: ReleaseNotes;
@@ -529,6 +532,16 @@ class Hub {
     setInterval(() => void this.providerViews().catch(() => undefined), 10 * 60_000).unref();
   }
 
+  private recheckSoon(): void {
+    if (this.recheck || this.quickChecks >= 3) return;
+    this.quickChecks++;
+    this.recheck = setTimeout(() => {
+      this.recheck = null;
+      void this.providerViews().catch(() => undefined);
+    }, this.quickChecks * 60_000);
+    this.recheck.unref();
+  }
+
   /** The account the hub made for a provider's way of connecting, if there is one. */
   private managed(provider: ProviderId, method: ProviderMethod): Account | undefined {
     const accounts = this.cfg.accounts;
@@ -543,12 +556,14 @@ class Hub {
    * the key works), and handed to the session manager: the composer, the roster and the master's tools follow it.
    */
   async providerViews(): Promise<ProviderView[]> {
+    let offline = false;
     const method = async (account: Account | undefined, keyDetail = false): Promise<MethodView> => {
       if (!account) return { connected: false, detail: '', error: '' };
       let st = await this.checkAccount(account.id);
       // A network blip is not a sign-out: a key-based account the check could not reach is asked once more before
       // it is called disconnected — a false "not connected" refuses spawns and messages.
       if (!st.ready && st.error === 'network' && (account.kind === 'openai' || account.kind === 'anthropic-compatible')) st = await this.checkAccount(account.id);
+      if (!st.ready && st.error === 'network') offline = true;
       const noSignIn = (account.kind === 'codex' || account.kind === 'gemini') && !st.ready && !st.error;
       return { connected: st.ready, detail: keyDetail && st.ready ? '' : st.detail, error: noSignIn ? '' : st.error };
     };
@@ -568,6 +583,10 @@ class Hub {
       Promise.all(claudeAccounts.map((a) => claudeStatus(this.cfg, this.mgr.environment(a.id)))),
       Promise.all(customs.map((a) => method(a, true))),
     ]);
+    // A server out of reach (the network comes back a little after a start or a wake-up): asked again after 1, 2,
+    // then 3 minutes rather than at the next round, so the master is not told a provider is off for ten.
+    if (offline) this.recheckSoon();
+    else this.quickChecks = 0;
     this.executable = claude.executable || this.executable;
     // Ultracode is offered by the plan of each Claude Code sign-in, and by the Claude Code installed.
     const plans: Record<string, string> = { [OWN_ACCOUNT]: claude.status.account?.plan ?? '' };
