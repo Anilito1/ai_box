@@ -88,7 +88,16 @@ test('the effort a session is launched with, then the one picked by hand, reach 
     assert.equal(turns()[1].effort, 'low');
   } finally {
     proc.close();
-    // Windows keeps the folder until the stand-in, which runs in it, is gone.
-    rmSync(dir, { recursive: true, force: true, maxRetries: 40, retryDelay: 50 });
+    // Windows keeps the folder until the stand-in, which runs in it, is gone. rmSync's own retries do not cover the
+    // EPERM it then throws on every Node version, so wait here, up to 5 s.
+    for (let i = 0; ; i++) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+        break;
+      } catch (e) {
+        if (i >= 50) throw e;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
   }
 });
