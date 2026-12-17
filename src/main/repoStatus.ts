@@ -9,7 +9,15 @@ import { samePath } from './repos';
 import { fetchRemote, parseStatus, repoState, runAction, STATUS_ARGS } from './scm';
 
 const POLL_MS = 8_000;
+/** While the window is behind others the panel is rarely looked at: it is read at once when the window comes back. */
+const AWAY_POLL_MS = 60_000;
 const FETCH_MS = 60_000;
+
+/** Whether the poll tick reads the repo, `sinceRead` ms after the last read started. */
+export const pollDue = (away: boolean, sinceRead: number) => sinceRead >= (away ? AWAY_POLL_MS : POLL_MS) - 1_000;
+
+/** Runs a read-only git command in a folder: git() itself, or the same run by another process (gitReader.ts). */
+export type GitRead = (cwd: string, args: string[]) => Promise<string>;
 
 /** Folders of `git worktree list --porcelain -z` (NUL-separated, so no path is ever quoted), main folder included. */
 const parseWorktrees = (out: string) =>
@@ -24,7 +32,7 @@ function webUrl(remote: string): string {
   return m && /^[\w.-]+$/.test(m[1]) && /^[\w./-]+$/.test(m[2]) ? `https://${m[1]}/${m[2]}` : '';
 }
 
-/** Polls a repo's main folder and worktrees every few seconds, fetches its remote every minute, runs the panel's actions. */
+/** Polls a repo's main folder and worktrees every few seconds (every minute behind other windows), fetches its remote every minute, runs the panel's actions. */
 export class RepoWatcher extends EventEmitter {
   status: RepoStatus;
   private timers: NodeJS.Timeout[] = [];
@@ -32,8 +40,13 @@ export class RepoWatcher extends EventEmitter {
   private rereadQueued = false;
   private fetchRun: Promise<void> | null = null;
   private gitDirs = new Map<string, string>();
+  private away = false;
+  private readAt = 0;
 
-  constructor(readonly path: string) {
+  constructor(
+    readonly path: string,
+    private readonly run: GitRead = git,
+  ) {
     super();
     this.status = {
       name: basename(path),
@@ -53,7 +66,9 @@ export class RepoWatcher extends EventEmitter {
   start(): void {
     void this.fetch();
     this.timers.push(
-      setInterval(() => void this.refresh(), POLL_MS),
+      setInterval(() => {
+        if (pollDue(this.away, Date.now() - this.readAt)) void this.refresh();
+      }, POLL_MS),
       setInterval(() => void this.fetch(), FETCH_MS),
     );
   }
@@ -62,6 +77,13 @@ export class RepoWatcher extends EventEmitter {
   stop(): void {
     for (const t of this.timers) clearInterval(t);
     this.removeAllListeners();
+  }
+
+  /** The window went to the background or came back: a panel seen again is read at once if its last read is old. */
+  setAway(away: boolean): void {
+    const back = this.away && !away;
+    this.away = away;
+    if (back && pollDue(false, Date.now() - this.readAt)) void this.refresh();
   }
 
   /** Checkout of this repo at exactly `path` (as listed in the status), else undefined. */
@@ -111,6 +133,7 @@ export class RepoWatcher extends EventEmitter {
       return;
     }
     this.reading = true;
+    this.readAt = Date.now();
     try {
       this.update(await this.read());
     } catch (err) {
@@ -130,11 +153,11 @@ export class RepoWatcher extends EventEmitter {
       const gone: RepoTree = { path: this.path, label: '', branch: '', oid: '', upstream: '', ahead: 0, behind: 0, state: '', files: [], changes: 0, conflicts: 0, error: 'missing' };
       return { missing: true, error: '', trees: [gone] };
     }
-    const listed = parseWorktrees(await git(this.path, ['worktree', 'list', '--porcelain', '-z']));
+    const listed = parseWorktrees(await this.run(this.path, ['worktree', 'list', '--porcelain', '-z']));
     // A worktree whose folder was deleted without `git worktree remove` stays listed until pruned.
     const others = listed.filter((p) => !samePath(p, this.path) && existsSync(p));
-    const refs = await git(this.path, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes', 'refs/tags']);
-    const remote = this.status.webUrl || webUrl(await git(this.path, ['remote', 'get-url', 'origin']).catch(() => ''));
+    const refs = await this.run(this.path, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes', 'refs/tags']);
+    const remote = this.status.webUrl || webUrl(await this.run(this.path, ['remote', 'get-url', 'origin']).catch(() => ''));
     const trees: RepoTree[] = [];
     // One folder at a time: a burst of parallel git processes would compete with the workers' own.
     for (const p of [this.path, ...others]) trees.push(await this.readTree(p, p === this.path));
@@ -161,16 +184,14 @@ export class RepoWatcher extends EventEmitter {
       error: '',
     };
     try {
-      const st = parseStatus(
-        await git(path, STATUS_ARGS),
-      );
+      const st = parseStatus(await this.run(path, STATUS_ARGS));
       // No ahead/behind line: the upstream is gone.
       const upstream = st.ab ? st.upstream : '';
       const [ahead, behind] = st.ab ?? [0, 0];
       const oid = st.oid === '(initial)' ? '' : st.oid;
       let gitDir = this.gitDirs.get(path);
       if (!gitDir) {
-        gitDir = (await git(path, ['rev-parse', '--absolute-git-dir'])).trim();
+        gitDir = (await this.run(path, ['rev-parse', '--absolute-git-dir'])).trim();
         this.gitDirs.set(path, gitDir);
       }
       return {

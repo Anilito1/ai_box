@@ -8,6 +8,8 @@ import { t } from './i18n';
 // Git never waits for a terminal prompt, and status never takes the optional index lock: workers run git in
 // these folders at the same time. Its messages stay in English (a Homebrew git follows LANG), which the panel reads.
 export const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
+/** Without a terminal, no credential prompt can ever wait for an answer either. */
+export const READ_ENV = { ...GIT_ENV, GCM_INTERACTIVE: 'never' };
 
 /**
  * The hub's sign-in for its own git commands, offered only to URLs under `prefix` ("https://github.com"): a token,
@@ -93,22 +95,30 @@ function credential(sign: NonNullable<GitSignIn>, once: boolean): { args: string
 export function git(cwd: string, args: string[], { timeout = 15_000, interactive = false, auth, hooks = true }: GitOptions = {}): Promise<string> {
   const sign = auth ? signIn() : null;
   const cred = sign && auth && servedBy(auth, sign.prefix) ? credential(sign, hooks) : null;
-  const env = interactive ? GIT_ENV : { ...GIT_ENV, GCM_INTERACTIVE: 'never' };
+  const env = interactive ? GIT_ENV : READ_ENV;
   // fsmonitor would run a program named in the repo's own config, which a session may have written.
   const config = ['-c', 'core.fsmonitor=false', ...(hooks ? [] : NO_HOOKS), ...(cred?.args ?? [])];
   return new Promise<string>((resolve, reject) => {
     execFile('git', [...config, '-C', cwd, ...args], { env, timeout, windowsHide: true, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (!err) return resolve(stdout);
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return reject(new GitError(t('git.notFound'), ''));
-      if (err.killed) return reject(new GitError(t('git.timeout'), ''));
-      const output = stripCredentials(`${stderr}\n${stdout}`.trim());
-      const lines = output.split('\n').map((l) => l.trim()).filter(Boolean);
-      // Never err.message: it repeats the whole command line, commit message included.
-      const line = lines.find((l) => /^(fatal|error):/.test(l)) ?? lines.find((l) => !l.startsWith('hint:')) ?? t('git.failed', { cmd: args[0], code: String(err.code) });
-      // No output at all: the exit code goes to the "Details" fold, not in a sentence (scm.ts).
-      reject(new GitError(line, output || line));
+      reject(gitFailure(err, stdout, stderr, args[0]));
     });
   }).finally(() => cred?.cleanup());
+}
+
+/** Command line of a read run elsewhere (gitReader.ts): what git() runs without sign-in, prompt nor hook change. */
+export const readArgv = (cwd: string, args: string[]) => ['-c', 'core.fsmonitor=false', '-C', cwd, ...args];
+
+/** The error of a failed git run, as execFile reports it. */
+export function gitFailure(err: { code?: unknown; killed?: boolean }, stdout: string, stderr: string, cmd: string): GitError {
+  if (err.code === 'ENOENT') return new GitError(t('git.notFound'), '');
+  if (err.killed) return new GitError(t('git.timeout'), '');
+  const output = stripCredentials(`${stderr}\n${stdout}`.trim());
+  const lines = output.split('\n').map((l) => l.trim()).filter(Boolean);
+  // Never err.message: it repeats the whole command line, commit message included.
+  const line = lines.find((l) => /^(fatal|error):/.test(l)) ?? lines.find((l) => !l.startsWith('hint:')) ?? t('git.failed', { cmd, code: String(err.code) });
+  // No output at all: the exit code goes to the "Details" fold, not in a sentence (scm.ts).
+  return new GitError(line, output || line);
 }
 
 export const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));

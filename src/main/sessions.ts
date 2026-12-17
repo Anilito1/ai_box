@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
@@ -37,6 +37,7 @@ import { atLaunch, atMessage } from './pluginGovernance';
 import { outputFileOf, portOfRun, runFor, runOf, type BackgroundRun } from './backgroundPorts';
 import { busyReasons, type BusyReason } from './busy';
 import { Subagents } from './subagents';
+import { StateWriter } from './stateWriter';
 import { memoryTopicOf, TopicMemory, type Provenance } from './topicMemory';
 import { git } from './git';
 import { DecisionQueue, DecisionStore } from './decisions';
@@ -682,6 +683,7 @@ export class SessionManager extends EventEmitter {
   private readonly pingsInFlight = new Set<AbortController>();
   private quitting = false;
   private readonly stateFile: string;
+  private readonly stateWriter: StateWriter;
   private readonly contextMemory: TopicMemory;
   /** Failed hook runs of every session: told once, past a threshold. */
   private readonly hookFailures = new HookFailures();
@@ -727,6 +729,7 @@ export class SessionManager extends EventEmitter {
     super();
     this.net = opts.network ? new NetworkWatch(opts.network, () => this.needsNetwork(), () => this.networkChanged()) : null;
     this.stateFile = join(opts.dataDir, 'state.json');
+    this.stateWriter = new StateWriter(this.stateFile);
     this.attachDir = join(opts.dataDir, 'attachments');
     this.toolImages = new ToolImageStore(join(opts.dataDir, 'tool-images'));
     this.contextMemory = new TopicMemory(join(opts.dataDir, 'context-memory.sqlite'));
@@ -6258,11 +6261,16 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     this.saveTimer ??= setTimeout(() => {
       this.saveTimer = null;
       // killAll() saved which sessions were working; the teardowns that follow must not overwrite it.
-      if (!this.quitting) this.save();
+      if (!this.quitting) this.stateWriter.write(this.stateText());
     }, 1000);
   }
 
+  /** On disk when it returns: for the moments a crash or a quit must not lose (the timer's saves are asynchronous). */
   private save(): void {
+    this.stateWriter.writeSync(this.stateText());
+  }
+
+  private stateText(): string {
     const sessions: Persisted[] = [...this.sessions.values()].map((s) => ({
       id: s.id,
       role: s.role,
@@ -6315,17 +6323,9 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       // delivery like the others).
       ...(s.inbox && !s.started && !s.userOpened && (!s.roleId || s.owesReport) ? { resume: 'mission' as const } : s.inbox && this.isWorking(s) ? { resume: 'work' as const } : {}),
     }));
-    // Write-then-rename: a crash mid-save can never leave a truncated state.json behind.
-    const tmp = `${this.stateFile}.tmp`;
     const master = this.sessions.get(MASTER_ID);
     const topics = master ? this.topics.state(master.sessionId) : undefined;
-    const fd = openSync(tmp, 'w', 0o600);
-    try {
-      writeFileSync(fd, JSON.stringify({ sessions, topics, memoryTopic: this.memoryTopic, cooldowns: this.cooldowns.state() }, null, 2));
-      fsyncSync(fd);
-    } finally { closeSync(fd); }
-    renameSync(tmp, this.stateFile);
-    // The rename must survive power loss too (some platforms do not support directory fsync).
-    try { const dir = openSync(dirname(this.stateFile), 'r'); try { fsyncSync(dir); } finally { closeSync(dir); } } catch { /* file data already synced */ }
+    // Compact: about a seventh smaller than indented, for a file rewritten every few seconds.
+    return JSON.stringify({ sessions, topics, memoryTopic: this.memoryTopic, cooldowns: this.cooldowns.state() });
   }
 }

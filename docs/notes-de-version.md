@@ -16,6 +16,10 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 - Réglages › Fournisseurs : la fiche Alibaba montre le vrai quota du forfait Token Plan.
 
+### Modifié
+
+- L'app ne se fige plus par moments quand plusieurs workers tournent : la sauvegarde et le suivi des dépôts se font en arrière-plan, et les dépôts sont relus moins souvent quand la fenêtre n'est pas au premier plan.
+
 ## 2026-12-16
 
 ### Modifié

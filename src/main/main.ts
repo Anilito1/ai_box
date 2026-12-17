@@ -93,6 +93,7 @@ import { clientIdOf, cloneRepo, DEFAULT_CLIENT_ID, DeviceFlow, ghLogin, ghPath, 
 import { setLang, t, tn } from './i18n';
 import { setGitSignIn } from './git';
 import { RepoWatcher } from './repoStatus';
+import { GitReader } from './gitReader';
 import { findRepos, remoteOf } from './repos';
 import { parseAction, readBranches, readDetails, readGraph } from './scm';
 import { Secrets } from './secrets';
@@ -142,6 +143,7 @@ let dictation: Dictation | undefined;
 /** A restart from the settings: an update left for the close waits, the new hub starts right away. */
 let relaunching = false;
 let repoWatchers: RepoWatcher[] = [];
+const gitReader = new GitReader(join(here, 'git-worker.cjs'));
 let rendererReady = false;
 
 const send = (channel: string, ...args: unknown[]) => {
@@ -224,8 +226,12 @@ function createWindow(mgr: SessionManager, lang: Lang): void {
   win.on('focus', () => {
     win?.flashFrame(false);
     send('hub:focus', true);
+    for (const repo of repoWatchers) repo.setAway(false);
   });
-  win.on('blur', () => send('hub:focus', false));
+  win.on('blur', () => {
+    send('hub:focus', false);
+    for (const repo of repoWatchers) repo.setAway(true);
+  });
   win.on('close', (e) => {
     if (quitting) return; // Confirmed by before-quit.
     if (process.platform === 'darwin') {
@@ -1162,7 +1168,8 @@ class Hub {
     repoWatchers = paths.map((path) => {
       const kept = repoWatchers.find((r) => r.path === path);
       if (kept) return kept;
-      const repo = new RepoWatcher(path);
+      const repo = new RepoWatcher(path, gitReader.read);
+      repo.setAway(!win?.isFocused());
       added.push(repo);
       return repo;
     });
@@ -1762,6 +1769,7 @@ if (!app.requestSingleInstanceLock()) {
     if (!relaunching) updater?.atQuit();
     updater?.stop();
     for (const repo of repoWatchers) repo.stop();
+    gitReader.stop();
     manager?.killAll();
     dictation?.cancel();
     bridge?.stop();
