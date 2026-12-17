@@ -880,6 +880,8 @@ export interface HubSettings {
   allowAllFolders: boolean;
   /** December's snow and snowman over the window (renderer/season.ts); on by default, nothing the other months. */
   seasonDecor: boolean;
+  /** Claude sessions signed in to claude.ai start with Claude in Chrome (the user's browser, through its extension); on by default. */
+  claudeInChrome: boolean;
   github: {
     /** Client ID of the GitHub OAuth App used for the device flow; empty = the build's default. */
     clientId: string;

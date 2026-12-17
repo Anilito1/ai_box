@@ -15,6 +15,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 ### Ajouté
 
 - Réglages › Fournisseurs : la fiche Alibaba montre le vrai quota du forfait Token Plan.
+- Les sessions Claude pilotent votre Chrome avec l'extension Claude in Chrome (réglable dans Réglages › Sessions).
 
 ### Modifié
 

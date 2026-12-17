@@ -75,6 +75,7 @@ function defaults(lang: Lang): HubConfig {
     clientDataRule: true,
     allowAllFolders: false,
     seasonDecor: true,
+    claudeInChrome: true,
     github: { clientId: '', source: 'none', login: '', shareWithSessions: false },
     updates: 'auto',
     topicGroups: { order: [], collapsed: [] },
@@ -143,6 +144,7 @@ function merge(cfg: HubConfig, raw: Raw): string | null {
   take('clientDataRule', raw.clientDataRule, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.clientDataRule = v));
   take('allowAllFolders', raw.allowAllFolders, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.allowAllFolders = v));
   take('seasonDecor', raw.seasonDecor, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.seasonDecor = v));
+  take('claudeInChrome', raw.claudeInChrome, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.claudeInChrome = v));
   take('updates', raw.updates, (v): v is UpdateMode => UPDATE_MODES.includes(v as UpdateMode), (v) => (cfg.updates = v));
   take('background', raw.background, (v): v is string => v === '' || isStr(v, 7, /^#[0-9a-f]{6}$/), (v) => (cfg.background = v));
   take('topicGroups', raw.topicGroups, isGroupPrefs, (v) => (cfg.topicGroups = { order: v.order, collapsed: v.collapsed }));

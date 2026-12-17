@@ -185,6 +185,8 @@ export interface LaunchSpec {
   plugins?: Record<string, boolean>;
   /** A worker may load the Notion connector too (settings.workersNotion); the master always has it. */
   workersNotion?: boolean;
+  /** Claude Code only: Claude in Chrome on (true) or off (false) for this session; absent = the user's own setting. */
+  chrome?: boolean;
   mode: Mode | null;
   /** The hub's instructions for this session, added to the program's own. */
   instructions: string;

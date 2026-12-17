@@ -1074,7 +1074,22 @@ export class SetupView {
     area.addEventListener('change', () => void this.flush(false));
     f.append(area);
     this.instructionFile(f, area);
-    el.append(f, this.clientDataField(s), this.workersNotionField(s));
+    el.append(f, this.clientDataField(s), this.workersNotionField(s), this.chromeField(s));
+  }
+
+  /** Claude in Chrome for the Claude sessions: on by default, they then drive the user's own browser and its sign-ins. */
+  private chromeField(s: HubSettings): HTMLElement {
+    const f = h('div', 'setup-field');
+    const on = h('label', 'setup-toggle');
+    const box = h('input');
+    box.type = 'checkbox';
+    box.checked = s.claudeInChrome;
+    box.addEventListener('change', () => void this.save({ claudeInChrome: box.checked }));
+    const text = h('span', 'setup-choice-text');
+    text.append(h('span', 'setup-choice-title', t('setup.sessions.chrome')), h('span', 'setup-choice-hint', t('setup.sessions.chrome.hint')));
+    on.append(box, text);
+    f.append(on);
+    return f;
   }
 
   /** Notion for the workers too: off by default, the connector's tools then weigh on the master's turns alone. */

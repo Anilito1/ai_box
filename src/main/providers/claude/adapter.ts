@@ -103,6 +103,12 @@ export function launchSettings(spec: Pick<LaunchSpec, 'role' | 'ultracode' | 'us
   };
 }
 
+/** Claude in Chrome as the settings ask, over the user's own default from /chrome; nothing when the hub has no say. */
+export function chromeArgs(spec: Pick<LaunchSpec, 'chrome'>): Record<string, null> {
+  if (spec.chrome === undefined) return {};
+  return spec.chrome ? { chrome: null } : { 'no-chrome': null };
+}
+
 const hasPlugins = (spec: Pick<LaunchSpec, 'plugins'>) => Object.keys(spec.plugins ?? {}).length > 0;
 /** How long a prompt waits for a plugin reload the program does not answer. */
 const PLUGIN_SYNC_MS = 30_000;
@@ -120,6 +126,8 @@ function sessionOptions(spec: LaunchSpec): Options {
     ...(spec.model ? { model: fullWindow(spec.model, wholeWindow(spec)) } : {}),
     ...(spec.effort ? { effort: spec.effort } : {}),
     ...(spec.executable ? { pathToClaudeCodeExecutable: spec.executable } : {}),
+    // A keep-alive loads the same tools as its conversation, or it would read another cache.
+    ...(spec.chrome === undefined ? {} : { extraArgs: chromeArgs(spec) }),
     systemPrompt: { type: 'preset', preset: 'claude_code', append: spec.instructions, ...(spec.stableInstructions ? { snapshot: false } : {}) },
     // A worker gets no Workflow (its subagents would each inherit its whole context) and no self-paced wakeups,
     // unless it was asked to run in Ultracode: that mode is the Workflow tool, used for every task of weight.
@@ -328,7 +336,7 @@ export const claudeAdapter: ProviderAdapter = {
       // writes to workers through the hub (message_worker), which delivers its words as a user turn: a peer message
       // carries no user authority, so a "go" sent that way would not unblock a commit or a push.
       // replay-user-messages surfaces incoming cross-session messages (origin.kind === 'peer') on the stream.
-      extraArgs: { name: spec.name, 'replay-user-messages': null },
+      extraArgs: { ...chromeArgs(spec), name: spec.name, 'replay-user-messages': null },
       includePartialMessages: true,
       // Hook runs come on the stream: the hub counts the failed ones (hookFailures.ts).
       includeHookEvents: true,

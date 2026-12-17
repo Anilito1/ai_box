@@ -2377,6 +2377,8 @@ export class SessionManager extends EventEmitter {
       stableInstructions: isMaster || !!post || governed.instructions !== '',
       ...(Object.keys(governed.plugins).length > 0 ? { plugins: governed.plugins } : {}),
       ...(!isMaster && this.opts.cfg.workersNotion ? { workersNotion: true } : {}),
+      // The extension signs in to claude.ai: a key or a compatible server cannot reach it, and Claude Code would keep it off.
+      ...(harness === 'claude' ? { chrome: this.opts.cfg.claudeInChrome && remoteCapable(this.kindOf(account), this.opts.cfg.provider) } : {}),
       tools,
       mcp: s.mcpLease ? { url: s.mcpLease.url, token: s.mcpLease.token } : null,
       executable,

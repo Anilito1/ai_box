@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Query } from '@anthropic-ai/claude-agent-sdk';
 import type { LaunchSpec } from '../types';
-import { allowedHubTools, askedByRule, hookAsks, ClaudeProcess, disallowedTools, fullWindow, keepAliveOptions, launchSettings } from './adapter';
+import { allowedHubTools, askedByRule, chromeArgs, hookAsks, ClaudeProcess, disallowedTools, fullWindow, keepAliveOptions, launchSettings } from './adapter';
 
 test('a worker has no Workflow tool, unless it runs in Ultracode', () => {
   assert.ok(disallowedTools({ role: 'worker', readOnly: false, ultracode: false }).includes('Workflow'));
@@ -274,4 +274,15 @@ test('a refused plugin switch does not hold the prompt', async () => {
   const proc = new ClaudeProcess(q, 'conv', () => undefined);
   proc.setPlugins({ 'adhd@adhd': true });
   await proc.pluginsSettled();
+});
+
+test('Claude in Chrome follows the settings, over the user\'s own default, and a keep-alive loads the same tools', () => {
+  assert.deepEqual(chromeArgs({ chrome: true }), { chrome: null });
+  assert.deepEqual(chromeArgs({ chrome: false }), { 'no-chrome': null });
+  assert.deepEqual(chromeArgs({}), {});
+  const spec = {
+    role: 'worker', name: 'hub-x', cwd: '/repo', extraDirs: [], readDirs: [], readOnly: false, model: '', effort: null, ultracode: false, chrome: true,
+    mode: null, instructions: '', stableInstructions: false, mcp: null, executable: '', env: {}, conversation: { id: 'c-1', resume: true }, tools: [],
+  } as unknown as LaunchSpec;
+  assert.deepEqual(keepAliveOptions(spec, new AbortController()).extraArgs, { chrome: null });
 });
