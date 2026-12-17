@@ -7383,6 +7383,65 @@ input[type='radio']:focus-visible {
 .acct-quota .acct-field:has(input[type='number']) {
   max-width: 180px;
 }
+.acct-plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-4) var(--sp-3) calc(var(--sp-4) + 44px + var(--sp-3));
+}
+.acct-plan-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+.acct-plan-at,
+.acct-plan-reset {
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+.acct-plan-row {
+  display: grid;
+  grid-template-columns: 72px minmax(80px, 200px) 5ch auto;
+  justify-content: start;
+  align-items: center;
+  gap: var(--sp-3);
+  font-size: var(--fs-sm);
+}
+.acct-plan-name {
+  color: var(--text-2);
+}
+.acct-plan-bar {
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--r-full);
+  background: var(--line-strong);
+}
+.acct-plan-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--text-2);
+}
+.acct-plan-fill.warn {
+  background: var(--warn);
+}
+.acct-plan-fill.danger {
+  background: var(--danger);
+}
+.acct-plan-pct {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.acct-plan-signin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+}
+.acct-plan-signin .acct-hint {
+  flex: 1 1 260px;
+}
 .acct-video[hidden] {
   display: none;
 }

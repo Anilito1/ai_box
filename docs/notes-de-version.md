@@ -10,6 +10,12 @@ réécrire une ligne déjà publiée : modifiée, elle serait montrée à nouvea
 n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis la dernière modification de ce fichier ;
 `npm test` vérifie sa forme.
 
+## 2026-12-17
+
+### Ajouté
+
+- Réglages › Fournisseurs : la fiche Alibaba montre le vrai quota du forfait Token Plan.
+
 ## 2026-12-16
 
 ### Modifié

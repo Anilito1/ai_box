@@ -68,6 +68,7 @@ import {
   type SettingsView,
   type TeamRole,
 } from '../shared/types';
+import { tokenPlanCliAccount } from '../shared/tokenPlan';
 import { isTopicId } from '../shared/topics';
 import { UPDATE_CHOICES, type UpdateChoice } from '../shared/update';
 import { accountDir, accountEnv, checkAnthropicCompatible, checkCustom, checkOpenAI, claudeLogout, isOpenAIKey, prepareClaudeDir, prepareCodexDir, prepareGeminiDir, removeClaudeDir, removeCodexDir, removeGeminiDir, testChat, type ListedStatus } from './accounts';
@@ -84,6 +85,7 @@ import { checkApiKey, claudeEnv, claudeExecutable, claudeStatus, claudeVersion }
 import { applyPatch, isDir, knownAccounts, loadConfig, mainRepoPath, saveConfig, type HubConfig } from './config';
 import { CostLog } from './costLog';
 import { QuotaFile } from './quotaFile';
+import { TokenPlanCli } from './tokenPlanCli';
 import { PriceBook } from './providers/pricing';
 import { errorCode } from './errors';
 import { Forum } from './forum';
@@ -350,6 +352,7 @@ class Hub {
   readonly media = new MediaFiles();
   /** The text models the addresses of the providers the user added listed last: their forms show them at once. */
   readonly modelLists = new ModelLists(join(this.dataDir, 'model-lists.json'));
+  readonly tokenPlan = new TokenPlanCli();
   readonly forum = new Forum(this.dataDir, this.secrets, app.getVersion());
   readonly mgr: SessionManager;
   readonly caps: CapabilityStore;
@@ -425,6 +428,7 @@ class Hub {
       costLog: this.costLog,
       // The desktop widget's file is the installed app's alone: an instance on a data folder of its own (a test) leaves it.
       quotaFile: process.platform === 'linux' && !app.commandLine.hasSwitch('user-data-dir') ? new QuotaFile() : undefined,
+      tokenPlan: this.tokenPlan,
       prices: this.prices,
       capabilities: async () => capabilitiesText(await this.caps.fresh(CAPS_MAX_AGE)),
       video: this.video,
@@ -571,6 +575,9 @@ class Hub {
     this.gemini = (await geminiExecutable()) || this.gemini;
     const claudeAccounts = this.cfg.accounts.filter((a) => a.kind === 'claude');
     const customs = this.cfg.accounts.filter(isCustomAccount);
+    // The Token Plan's quota as last read: the card asks for a fresh read on its own (providers:token-plan), never
+    // holding the providers' states back.
+    const plan = tokenPlanCliAccount(this.cfg.accounts);
     const [claude, codexVersionText, chatgpt, apikey, deepseek, geminiVersionText, google, geminiKey, others, customViews] = await Promise.all([
       claudeStatus(this.cfg, this.mgr.environment(OWN_ACCOUNT)),
       codexVersion(this.codex, this.mgr.toolEnv()),
@@ -650,7 +657,7 @@ class Hub {
         method: customViews[i].connected ? ('apikey' as const) : ('' as const),
         methods: { apikey: customViews[i] },
         cli: null,
-        custom: { accountId: a.id, baseUrl: a.baseUrl, models: a.models, smallModel: a.smallModel, consoleUrl: a.consoleUrl ?? '', quota: a.quota ?? null, video: this.video.view(a), listed: this.modelLists.get(a.baseUrl)?.models ?? [], listedAt: this.modelLists.get(a.baseUrl)?.at ?? 0 },
+        custom: { accountId: a.id, baseUrl: a.baseUrl, models: a.models, smallModel: a.smallModel, consoleUrl: a.consoleUrl ?? '', quota: a.quota ?? null, video: this.video.view(a), listed: this.modelLists.get(a.baseUrl)?.models ?? [], listedAt: this.modelLists.get(a.baseUrl)?.at ?? 0, ...(a === plan ? { plan: this.tokenPlan.view() } : {}) },
       })),
     ];
     const states: Record<string, ProviderState> = {
@@ -1425,6 +1432,17 @@ class Hub {
     on('cli-update:dismiss', (provider) => isProviderId(provider) && this.cliUpdates.dismiss(provider));
     on('providers:ack-news', (provider) => {
       if (isProviderId(provider)) this.news.acknowledge(provider);
+    });
+    handle('providers:token-plan', async () => {
+      const plan = tokenPlanCliAccount(this.cfg.accounts);
+      if (!plan) return null;
+      await this.tokenPlan.cardRefresh(plan.baseUrl);
+      return this.tokenPlan.view();
+    });
+    handle('providers:token-plan-sign-in', async () => {
+      const plan = tokenPlanCliAccount(this.cfg.accounts);
+      if (plan) await this.tokenPlan.signIn(plan.baseUrl);
+      return this.providerViews();
     });
     handle('providers:install', (provider) => (isProviderId(provider) ? this.installCli(provider) : { ok: false, error: 'unsupported', field: '', opened: false, views: [] }));
     handle('providers:connect', (provider, method, key) => {

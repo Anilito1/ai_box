@@ -2,10 +2,11 @@ import { OWN_ACCOUNT, parsePercent } from '../shared/accounts';
 import { CLI_PACKAGES } from '../shared/news';
 import { isProviderId, PROVIDER_DEFS, providerDef, type ProviderId, type ProviderMethod } from '../shared/providers';
 import { LIST_FRESH_MS, toggleFavorite } from '../shared/favorites';
+import type { TokenPlanView, TokenPlanWindow } from '../shared/tokenPlan';
 import type { CustomProviderAction, CustomProviderDraft, HubApi, ModelOption, ProviderAccountView, ProviderBadge, ProviderView } from '../shared/types';
 import { videoApiOf } from '../shared/video';
-import { errorNote, h, icon, ICONS } from './dom';
-import { t, type Key } from './i18n';
+import { errorNote, h, icon, ICONS, techDetails } from './dom';
+import { LANG, t, type Key } from './i18n';
 import { mascotMark } from './mascot';
 import { shortcut } from './palette';
 
@@ -58,6 +59,32 @@ interface CustomForm {
 }
 
 const blankForm = (id: string): CustomForm => ({ id, name: '', baseUrl: '', key: '', models: '', smallModel: '', consoleUrl: '', quotaPct: '', quotaAt: '', quotaReset: '', quotaEnd: '', listed: [], filter: '', videoListed: [], videoModels: [], videoTyped: '', busy: '', error: '', field: '', detail: '', passed: '' });
+
+const clock = (ms: number) => new Date(ms).toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' });
+
+/** When a window starts afresh, in the user's time zone: the hour alone today, else the day with its hour. */
+function resetText(ms: number): string {
+  const at = new Date(ms);
+  const now = new Date();
+  if (at.toDateString() === now.toDateString()) return t('provider.plan.resetsAt', { time: clock(ms) });
+  const date = at.toLocaleDateString(LANG, { day: 'numeric', month: 'short', ...(at.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+  return t('provider.plan.resets', { date, time: clock(ms) });
+}
+
+/** One window of the plan: its name, a bar, the percent, and when it starts afresh. */
+function planWindow(w: TokenPlanWindow): HTMLElement {
+  const pct = w.pct ?? 0;
+  const one = { Month: 'provider.plan.month', Week: 'provider.plan.week', Day: 'provider.plan.day', Hour: '' } as const;
+  const name = w.count === 1 && one[w.unit] ? t(one[w.unit] as Key) : t(`provider.plan.${w.unit.toLowerCase() as 'hour' | 'day' | 'week' | 'month'}s`, { count: w.count });
+  const row = h('div', 'acct-plan-row');
+  const bar = h('span', 'acct-plan-bar');
+  const fill = h('span', pct >= 90 ? 'acct-plan-fill danger' : pct >= 70 ? 'acct-plan-fill warn' : 'acct-plan-fill');
+  fill.style.width = `${Math.min(100, pct)}%`;
+  bar.append(fill);
+  const reset = w.resetsAt ? resetText(w.resetsAt) : '';
+  row.append(h('span', 'acct-plan-name', name), bar, h('span', 'acct-plan-pct', `${pct.toLocaleString(LANG, { maximumFractionDigits: pct < 10 ? 1 : 0 })} %`), h('span', 'acct-plan-reset', reset));
+  return row;
+}
 
 /** A moment as an input[type=datetime-local] shows it, in the user's own time zone. */
 const localInput = (ms: number): string => {
@@ -120,6 +147,9 @@ export class ProvidersPanel {
   private readonly errors: Record<string, { code: string; retry: () => void }> = {};
   private readonly phases = new Map<string, Phase>();
   private confirming = '';
+  /** The Token Plan's console sign-in is open in the browser; each click opens it again, the last one's answer counts. */
+  private planWaiting = false;
+  private planSignIns = 0;
   /** The provider the user adds or changes, while its form is open. */
   private form: CustomForm | null = null;
   /** The providers' state could not be read: every row says so and offers to try again. */
@@ -172,6 +202,7 @@ export class ProvidersPanel {
     try {
       this.views = await this.hub.providers();
       this.unreadable = false;
+      void this.readPlan();
     } catch {
       this.unreadable = this.views === null;
     } finally {
@@ -671,8 +702,61 @@ export class ProvidersPanel {
     }
     row.append(mascotMark(v.id, 'acct-mark', v.label, c.models), text, state, actions);
     item.append(row);
+    if (c.plan && c.plan.state !== 'unchecked') item.append(this.planQuota(c.plan));
     if (editing) item.append(this.customForm());
     return item;
+  }
+
+  /**
+   * The Token Plan's quota, as Model Studio's CLI reads it from the console: each window the plan returns (the month,
+   * sometimes 5 h or a week), with its reset and the time of the read. Without the CLI or its sign-in, what to do once.
+   */
+  private planQuota(p: TokenPlanView): HTMLElement {
+    const box = h('div', 'acct-plan');
+    const head = h('div', 'acct-plan-head');
+    head.append(h('span', 'setup-label', t('provider.plan.title')));
+    box.append(head);
+    const windows = p.reading?.windows.filter((w) => w.pct !== null) ?? [];
+    for (const w of windows) box.append(planWindow(w));
+    if (p.reading && windows.length > 0) head.append(h('span', 'acct-plan-at', t('provider.plan.readAt', { time: clock(p.reading.at) })));
+    if (p.state === 'nodata') box.append(h('p', 'acct-hint', t('provider.plan.nodata')));
+    else if (p.state === 'failed') box.append(h('p', 'acct-hint', t(windows.length > 0 ? 'provider.plan.failedKept' : 'provider.plan.failed')));
+    else if (p.state === 'missing') box.append(h('p', 'acct-hint', t('provider.plan.missing')), techDetails('npm install -g bailian-cli'));
+    else if (p.state === 'signin') {
+      // Waiting for the browser, the button opens the page again (closed by mistake): the CLI's first wait stops.
+      const waiting = p.signingIn || this.planWaiting;
+      const line = h('div', 'acct-plan-signin');
+      line.append(h('p', 'acct-hint', t(waiting ? 'provider.plan.signingIn' : 'provider.plan.signinHint')), this.button(t(waiting ? 'provider.plan.reopen' : 'provider.plan.signIn'), 'btn small', () => void this.planSignIn()));
+      box.append(line);
+    }
+    return box;
+  }
+
+  /** The plan's quota read again in the background (the CLI takes a second or two): the card follows when it lands. */
+  private async readPlan(): Promise<void> {
+    const c = this.views?.find((v) => v.custom?.plan)?.custom;
+    if (!c) return;
+    const plan = await this.hub.tokenPlan().catch(() => null);
+    if (!plan || !this.views?.some((v) => v.custom === c)) return;
+    c.plan = plan;
+    this.host.rerender();
+  }
+
+  private async planSignIn(): Promise<void> {
+    const n = ++this.planSignIns;
+    this.planWaiting = true;
+    this.host.rerender();
+    try {
+      const views = await this.hub.tokenPlanSignIn();
+      if (n === this.planSignIns) this.views = views;
+    } catch {
+      // The row keeps its state: the button comes back.
+    } finally {
+      if (n === this.planSignIns) {
+        this.planWaiting = false;
+        this.host.rerender();
+      }
+    }
   }
 
   /** The last line of the list: add a provider of one's own. */

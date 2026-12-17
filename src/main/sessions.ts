@@ -17,6 +17,7 @@ import { parseSlash, visibleCli, type CliCommand } from '../shared/slash';
 import { FILE_LIMITS, type AttachedFile, type FileInput } from '../shared/attachments';
 import { keepRemoteDue, KEEP_RETRY_MS, MASTER_RESTART_DELAY_MS, masterRestart, remoteAfter, remoteCapable, remoteEnds } from '../shared/remote';
 import { closedFigures, lastQuotaReset, quotaFigures } from '../shared/quotaFile';
+import { tokenPlanAccount, tokenPlanConsole } from '../shared/tokenPlan';
 import { canonAccount, DEFAULT_ACCOUNT, findAccount, firstAccount, harnessOf, isBuiltinAccount, isClaudeModel, modelStreams, OWN_ACCOUNT, pinsModel, runsClaude } from '../shared/accounts';
 import { effortsFor } from '../shared/models';
 import { NO_NEWS, type ProviderNews } from '../shared/news';
@@ -96,6 +97,7 @@ import {
 import { claudeModels, mainRepoPath, masterCwd, prepareGroup, prepareRole, type GroupCheck, type HubConfig } from './config';
 import type { CostLog } from './costLog';
 import type { QuotaFile } from './quotaFile';
+import type { TokenPlanCli } from './tokenPlanCli';
 import { assistantError, humanError } from './errors';
 import { lang, t, tn } from './i18n';
 import { AttachmentLimitError, AttachmentStore } from './attachments';
@@ -444,6 +446,8 @@ export interface ManagerOptions {
   costLog: CostLog;
   /** The plan quotas file a desktop widget reads; none on an instance that must not touch it. */
   quotaFile?: QuotaFile;
+  /** The Token Plan's own quota, read by Model Studio's CLI when it is installed and signed in to the console. */
+  tokenPlan?: Pick<TokenPlanCli, 'poll' | 'lastReading'>;
   /** The prices the providers' model lists give: the turns spent there are priced with them (else the hub's own). */
   prices?: { rate(provider: string, model: string, at?: number): Rate | undefined };
   /** The MCP servers and skills installed, as list_capabilities gives them. */
@@ -3366,7 +3370,8 @@ export class SessionManager extends EventEmitter {
 
   /**
    * The plan quotas for the desktop widget: the active Anthropic account's week, the ChatGPT account's 5 h and week,
-   * and the Alibaba Token Plan's month, estimated from the reading the user pasted. Written only when a figure changed.
+   * and the Alibaba Token Plan's month: read by Model Studio's CLI when it can, else estimated from the reading the user
+   * pasted. Written only when a figure changed.
    */
   private async publishQuotas(): Promise<void> {
     const file = this.opts.quotaFile;
@@ -3378,7 +3383,10 @@ export class SessionManager extends EventEmitter {
     try {
       const now = Date.now();
       const codex = this.codexAccount();
-      const plan = this.opts.cfg.accounts.find((a) => isCustomAccount(a) && (a.slug === 'qwen' || /\.aliyuncs\.com/i.test(a.baseUrl)));
+      const plan = tokenPlanAccount(this.opts.cfg.accounts);
+      // The plan's own figure, read by Model Studio's CLI at most every 5 minutes: a new one is published as it lands.
+      const reads = plan && tokenPlanConsole(plan.baseUrl) ? plan : undefined;
+      if (reads) this.opts.tokenPlan?.poll(reads.baseUrl, () => void this.publishQuotas());
       let deepseek: AccountSpend | null = null;
       let sinceReset = 0;
       if (plan) {
@@ -3390,7 +3398,8 @@ export class SessionManager extends EventEmitter {
         // Past the reading's reset, a calibrated rate tells the new cycle from the tokens spent since it began.
         if (q?.weightedRate && q.resetDay > 0 && deepseek.anchorStale) sinceReset = await this.opts.costLog.quotaWeightOf(provider, lastQuotaReset(q.resetDay, q.at, now), now + 1, known);
       }
-      const figures = quotaFigures({ claude: this.usage.get(this.canon(DEFAULT_ACCOUNT)), openai: codex && this.usage.get(codex.id), deepseek, deepseekSinceReset: sinceReset }, now);
+      const tokenPlan = reads ? this.opts.tokenPlan?.lastReading() : null;
+      const figures = quotaFigures({ claude: this.usage.get(this.canon(DEFAULT_ACCOUNT)), openai: codex && this.usage.get(codex.id), deepseek, deepseekSinceReset: sinceReset, tokenPlan }, now);
       if (!this.quitting) file.write(figures, now);
     } catch {
       // The turn log could not be read: the file keeps its figures until the next try.

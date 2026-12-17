@@ -10,6 +10,7 @@ import type { ForumAction, ForumResult } from './forum';
 import type { Lang } from './i18n';
 import type { NewsToast, ProviderNews } from './news';
 import type { GovView, PluginRules } from './pluginGovernance';
+import type { TokenPlanView } from './tokenPlan';
 import type { CliRun, UpdateAction } from './cliUpdate';
 import type { KeepReason } from './parallel';
 import type { Notes } from './releaseNotes';
@@ -724,6 +725,8 @@ export interface ProviderView {
     /** The text models its address last listed, kept across starts, and when (epoch ms, 0 when never). */
     listed: string[];
     listedAt: number;
+    /** The Token Plan's own quota, read by Model Studio's CLI: on the plan's provider only. */
+    plan?: TokenPlanView;
   };
 }
 
@@ -1098,6 +1101,10 @@ export interface HubApi {
    * null for the stored one (used only while the address stays the same).
    */
   customProvider(action: CustomProviderAction, draft: CustomProviderDraft, key: string | null): Promise<CustomProviderResult>;
+  /** The Token Plan's quota, read again through Model Studio's CLI unless it was within 5 minutes; null without the plan's provider. */
+  tokenPlan(): Promise<TokenPlanView | null>;
+  /** Opens the Token Plan's console sign-in through Model Studio's CLI, then gives the views with the plan read again. */
+  tokenPlanSignIn(): Promise<ProviderView[]>;
   /**
    * Creates (empty id) or changes an account. `key`: an API key to check and store, null to keep the stored one,
    * '' to remove it. A key is checked with its service first; `field` names the field refused.

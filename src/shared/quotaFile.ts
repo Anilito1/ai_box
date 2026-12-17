@@ -1,4 +1,5 @@
 import { nextQuotaReset, type AccountSpend } from './costs';
+import { monthWindow, type TokenPlanReading } from './tokenPlan';
 import type { UsageRecord } from './usage';
 
 // The plan quotas the hub writes for a desktop widget (quotas.json): a fixed contract, read by another program.
@@ -27,6 +28,8 @@ export interface QuotaInputs {
   deepseek?: AccountSpend | null;
   /** That account's turns since its last reset, weighed as the plan bills them (quotaWeight); 0 when unknown. */
   deepseekSinceReset?: number;
+  /** The plan's own figures, read by Model Studio's CLI: when fresh, they replace the estimate. */
+  tokenPlan?: TokenPlanReading | null;
 }
 
 const off = (reason: string): Off => ({ ok: false, reason });
@@ -65,12 +68,17 @@ function openaiQuota(rec: UsageRecord | undefined, now: number): OpenaiQuota {
 }
 
 /**
- * The Token Plan's month, estimated: the percent the user pasted from the console, plus the turns spent since (weighed
+ * The Token Plan's month: the plan's own figure when Model Studio's CLI read it within the half hour. Else estimated: the percent the user pasted from the console, plus the turns spent since (weighed
  * as the plan bills them) times the rate calibrated from two readings (none yet: the pasted percent as is). Past the reading's reset, only a
  * calibrated rate can tell the new cycle (tokens since the reset); without one, nothing is claimed.
  */
-function deepseekQuota(spend: AccountSpend | null | undefined, sinceReset: number, now: number): DeepseekQuota {
+function deepseekQuota(spend: AccountSpend | null | undefined, sinceReset: number, live: TokenPlanReading | null | undefined, now: number): DeepseekQuota {
   if (!spend) return off('no account');
+  const month = live && now - live.at <= QUOTA_STALE_MS ? monthWindow(live.windows) : undefined;
+  if (month && month.resetsAt !== null && month.resetsAt > now) {
+    const end = spend.anchor?.planEnd ? { plan_ends_at: new Date(spend.anchor.planEnd).toISOString() } : {};
+    return { pct: round(month.pct), window: 'month', resets_at: new Date(month.resetsAt).toISOString(), ...end, estimated: false, ok: true };
+  }
   const anchor = spend.anchor;
   if (!anchor) return off('no console reading');
   if (anchor.resetDay <= 0) return off('no reset day');
@@ -91,7 +99,7 @@ function deepseekQuota(spend: AccountSpend | null | undefined, sinceReset: numbe
 export function quotaFigures(inputs: QuotaInputs, now: number): QuotaFigures {
   return {
     claude: claudeQuota(inputs.claude, now),
-    deepseek: deepseekQuota(inputs.deepseek, inputs.deepseekSinceReset ?? 0, now),
+    deepseek: deepseekQuota(inputs.deepseek, inputs.deepseekSinceReset ?? 0, inputs.tokenPlan, now),
     openai: openaiQuota(inputs.openai, now),
   };
 }
