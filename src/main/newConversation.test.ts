@@ -149,10 +149,10 @@ test('the master sees it in list_workers but gets no notice about it, and cannot
     inner.chaseSilence(s, s.query);
     inner.notifyMaster('crashed', 'note', s);
     assert.deepEqual(toMaster(), []);
-    // A worker of the master's is chased as before.
+    // A worker of the master's, once the hub's reminder went unanswered, is chased as before.
     const theirs = inner.create('w-theirs', 'worker', 'hub-theirs', 'TASK', work, '', null);
     running(inner, theirs);
-    Object.assign(theirs, { owesReport: true, activeAt: 0 });
+    Object.assign(theirs, { owesReport: true, nudged: true, activeAt: 0 });
     inner.chaseSilence(theirs, theirs.query);
     assert.equal(toMaster().length, 1);
     assert.match(toMaster()[0], /^\[Hub\] .*theirs/);

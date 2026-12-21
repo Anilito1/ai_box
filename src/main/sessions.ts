@@ -256,6 +256,12 @@ interface Session extends Omit<SessionView, 'idleSince' | 'post' | 'instance' | 
   effortResolved: boolean;
   /** The master wrote to this worker and has not heard back yet. */
   owesReport: boolean;
+  /** The hub already reminded it of that report, once: its next silence goes to the master. */
+  nudged: boolean;
+  /** Its last turn ended on an error or was cut: a reminder would only fail the same way. */
+  turnFailed: boolean;
+  /** When the user last wrote to it from the hub. 0 = not since the hub started. */
+  userWroteAt: number;
   /** Session id of the group lead whose message it works on: its report and its silence go there. Null: the master. */
   reportTo: string | null;
   /** The master closed it mid-turn: it closes once the turn and its background tasks are over. */
@@ -2854,6 +2860,7 @@ export class SessionManager extends EventEmitter {
         s.handoff = false;
         // A turn that ended on an error carries the program's error text, not a note.
         const ok = ev.subtype === 'success' && !ev.isError;
+        s.turnFailed = !ok;
         if (handoff) {
           const note = ok ? ev.result.trim().slice(0, NOTE_MAX) : '';
           if (note) Object.assign(s, { note, noteFresh: true });
@@ -4022,6 +4029,14 @@ export class SessionManager extends EventEmitter {
       setTimeout(() => this.chaseSilence(s, q), SILENCE_MS); // Something moved meanwhile: look again once it is quiet.
       return;
     }
+    // Most silent workers only forgot: the hub asks once for the report, and the master hears of it only if that turn
+    // ends silent too. Never after a failed turn, a limit or a close under way: the reminder would end the same way.
+    if (!s.nudged && !s.turnFailed && !s.error && !s.limit && !s.closeWhenDone) {
+      s.nudged = true;
+      const to = this.reportLead(s);
+      this.deliver(s, { text: `${tags().hub} ${to ? t('hub.nudgeLead', { lead: to.name }) : t('hub.nudge')}`, images: [], from: 'hub' });
+      return;
+    }
     s.owesReport = false;
     // A random tag the worker's text cannot guess: nothing inside it can pass for the hub's own words.
     const tag = `worker-output-${randomTag()}`;
@@ -4851,6 +4866,7 @@ export class SessionManager extends EventEmitter {
           : this.setAccount(s.id, accountId, false);
     // The user's own conversation answers if it sees fit: the hub chases no report from it.
     s.owesReport = !s.userOpened;
+    s.nudged = false;
     // Its report goes to whoever wrote last: the lead, or the master (who may reach a member directly).
     s.reportTo = by?.id ?? null;
     s.closeWhenDone = false;
@@ -6144,6 +6160,9 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       fixedEffort: effort,
       effortResolved: false,
       owesReport: false,
+      nudged: false,
+      turnFailed: false,
+      userWroteAt: 0,
       closeWhenDone: false,
       activeAt: Date.now(),
       warmSpec: null,

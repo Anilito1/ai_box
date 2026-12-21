@@ -23,6 +23,7 @@ interface Fake {
   started: boolean;
   closeWhenDone: boolean;
   owesReport: boolean;
+  nudged: boolean;
   activeAt: number;
   runAccount: string;
   signalAt: number | null;
@@ -39,6 +40,9 @@ interface Inner {
   consume(s: Fake, q: unknown, isMissing: () => boolean, adapter: unknown): Promise<void>;
   askPermission(s: Fake, req: unknown, inbox: unknown): Promise<unknown>;
   pushUser(s: Fake, prompt: unknown): void;
+  deliver(s: Fake, prompt: { text: string }): void;
+  notifyMaster(shown: string, note: string, about?: Fake): void;
+  closeIdle(): void;
 }
 
 const pending = () => new Promise<never>(() => undefined);
@@ -266,7 +270,7 @@ test('a worker held by an approval after its turn is still asked for its report'
   await approvalAfterTurn(
     t,
     (s) => (s.owesReport = true),
-    (s) => assert.equal(s.owesReport, false, 'chased'),
+    (s) => assert.equal(s.nudged, true, 'chased'),
   );
 });
 
@@ -281,9 +285,74 @@ test('a worker whose background tasks held its report back is asked for it when 
     feed({ type: 'background', tasks: [] });
     t.mock.timers.tick(6_000);
     t.mock.timers.tick(6_000);
-    assert.equal(s.owesReport, false);
+    assert.equal(s.nudged, true);
   } finally {
     done();
     t.mock.timers.reset();
+  }
+});
+
+/** A worker that owes its report, with what the hub then sends: reminders to it, alerts to the master. */
+async function silentWorker(t: TestContext) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const h = await hub();
+  const reminders: string[] = [];
+  const alerts: string[] = [];
+  h.inner.deliver = (to, prompt) => void (to === h.s && reminders.push(prompt.text));
+  h.inner.notifyMaster = (shown) => void alerts.push(shown);
+  h.s.owesReport = true;
+  const quiet = () => (t.mock.timers.tick(6_000), t.mock.timers.tick(6_000));
+  return { ...h, reminders, alerts, quiet, done: () => (h.done(), t.mock.timers.reset()) };
+}
+
+test('a silent worker is reminded of its report once; the master only hears of a second silence', async (t) => {
+  const { s, feed, reminders, alerts, quiet, done } = await silentWorker(t);
+  try {
+    feed(started, turnEnd);
+    quiet();
+    assert.equal(reminders.length, 1);
+    assert.match(reminders[0], /message_master/);
+    assert.deepEqual(alerts, [], 'the master is not told yet');
+    assert.equal(s.owesReport, true, 'the report is still owed');
+    // The reminder's own turn ends without a report either.
+    feed(started, turnEnd);
+    quiet();
+    assert.equal(reminders.length, 1, 'one reminder per turn asked, never a loop');
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0], /without writing to you/);
+    assert.equal(s.owesReport, false);
+    feed(started, turnEnd);
+    quiet();
+    assert.deepEqual([reminders.length, alerts.length], [1, 1], 'nothing more until the master writes again');
+  } finally {
+    done();
+  }
+});
+
+test('a worker that reports after the reminder raises no alert', async (t) => {
+  const { s, feed, reminders, alerts, quiet, done } = await silentWorker(t);
+  try {
+    feed(started, turnEnd);
+    quiet();
+    assert.equal(reminders.length, 1);
+    feed(started, { type: 'assistant', id: 'r', blocks: [{ type: 'tool_use', id: 'm', name: 'SendMessage', input: { to: 'hub-master' } }], error: '', contextTokens: 0 }, turnEnd);
+    quiet();
+    assert.equal(s.owesReport, false);
+    assert.deepEqual(alerts, []);
+  } finally {
+    done();
+  }
+});
+
+test('a worker whose turn ended on an error is not reminded: the master hears of it as before', async (t) => {
+  const { s, feed, reminders, alerts, quiet, done } = await silentWorker(t);
+  try {
+    feed(started, { ...turnEnd, subtype: 'error_during_execution', isError: true, result: '' });
+    quiet();
+    assert.deepEqual(reminders, []);
+    assert.equal(alerts.length, 1);
+    assert.equal(s.owesReport, false);
+  } finally {
+    done();
   }
 });
