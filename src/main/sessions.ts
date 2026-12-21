@@ -39,7 +39,7 @@ import { busyReasons, type BusyReason } from './busy';
 import { Subagents } from './subagents';
 import { StateWriter } from './stateWriter';
 import { memoryTopicOf, TopicMemory, type Provenance } from './topicMemory';
-import { git } from './git';
+import { contentOnRemote, git } from './git';
 import { DecisionQueue, DecisionStore } from './decisions';
 import { DecisionDesk, type DeskHost } from './decisionDesk';
 import { speedrunNote } from './decisionPrompt';
@@ -5412,8 +5412,10 @@ export class SessionManager extends EventEmitter {
     if (!(await fetchRemote(s.cwd, { quiet: true, timeout: 20_000 }))) return '';
     const missing: string[] = [];
     for (const sha of shas) {
-      const held = await git(s.cwd, ['branch', '-r', '--contains', sha], { hooks: false }).catch(() => null);
-      if (held !== null && !held.trim()) missing.push(sha);
+      // A commit this repo does not know is another repo's: nothing to say about it from here.
+      const known = await git(s.cwd, ['cat-file', '-e', `${sha}^{commit}`], { hooks: false }).then(() => true, () => false);
+      const held = known ? await git(s.cwd, ['branch', '-r', '--contains', sha], { hooks: false }).catch(() => null) : null;
+      if (held !== null && !held.trim() && !(await contentOnRemote(s.cwd, sha))) missing.push(sha);
     }
     return missing.length ? t('hub.pushUnverified', { list: missing.join(', ') }) : '';
   }

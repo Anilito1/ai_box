@@ -14,3 +14,16 @@ test('a report that says a commit is pushed names it; one that says it is not, o
   // Intent or failure is no claim; an id inside another name is no commit.
   for (const line of ['Commit a1b2c3d prêt, à merger sur main.', 'Push failed for a1b2c3d.', 'I will push a1b2c3d to main.', 'Mission m-1a2b3c4d poussée sur main.']) assert.deepEqual(announcedCommits(line), [], line);
 });
+
+test('a commit the worker calls local, a preview or not merged is no push claim', () => {
+  for (const line of [
+    'Commit local a1b2c3d, poussé plus tard par toi.',
+    'Aperçu a1b2c3d sur la branche, pas poussé.',
+    'Preview commit a1b2c3d, pushed nowhere.',
+    'a1b2c3d non mergé sur main.',
+    'a1b2c3d not merged into main yet.',
+    'Commit a1b2c3d sans push, à valider sur main.',
+  ]) assert.deepEqual(announcedCommits(line), [], line);
+  // A word that only contains "local" still lets the claim through.
+  assert.deepEqual(announcedCommits('Localisation poussée sur main (a1b2c3d).'), ['a1b2c3d']);
+});

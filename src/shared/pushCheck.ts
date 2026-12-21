@@ -1,7 +1,7 @@
 /** Words that say a commit is on the remote; on a line with a commit id, the report claims it was pushed. */
 const PUSHED = /(^|[^a-z])(pushed|pouss[ée]e?s?|merged|merg[ée]e?s?|publi[ée]e?s?|published|sur (main|master|origin)|on (main|master|origin))(?![a-z])/i;
 /** ...unless the line says the opposite. */
-const NOT_PUSHED = /non pouss|pas (encore )?pouss|not (yet )?pushed|unpushed|en local|locally|local only|à pousser|to push|à merger|to merge|will push|va pousser|failed|échou|refus|rejected/i;
+const NOT_PUSHED = /non pouss|pas (encore )?pouss|not (yet )?pushed|unpushed|sans push|without push|(^|[^a-zà-ÿ])local(e|es|ement|ly)?(?![a-zà-ÿ])|aper[çc]u|preview|non merg|pas (encore )?merg|not (yet )?merged|unmerged|à pousser|to push|à merger|to merge|will push|va pousser|failed|échou|refus|rejected/i;
 /** A commit id: 7 to 40 hex characters, with a letter and a digit (a plain number or word is not one). */
 const SHA = /(?<![\w-])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}(?![\w-])/gi;
 

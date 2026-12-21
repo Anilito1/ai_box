@@ -10,6 +10,12 @@ réécrire une ligne déjà publiée : modifiée, elle serait montrée à nouvea
 n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis la dernière modification de ce fichier ;
 `npm test` vérifie sa forme.
 
+## 2026-12-21
+
+### Modifié
+
+- Un commit déjà sur le dépôt distant après un rebase ou un squash, ou qu'un worker annonce comme local, n'est plus signalé « non poussé », et son dossier de travail n'est plus gardé pour rien.
+
 ## 2026-12-17
 
 ### Ajouté

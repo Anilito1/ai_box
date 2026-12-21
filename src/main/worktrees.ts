@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { cleanupVerdict, firstFree, isSafeBranch, treeNames, type KeepReason } from '../shared/parallel';
-import { git } from './git';
+import { contentOnRemote, git } from './git';
 import { realPath, repoOf, samePath } from './repos';
 import { parseStatus, repoState, STATUS_ARGS } from './scm';
 
@@ -183,9 +183,11 @@ async function retire(t: WorkTree, canRemove: () => boolean): Promise<{ removed:
   }
   // Commits of HEAD and of the branch that no remote branch, no other local branch and not the base holds.
   const tips = [head, branchExists ? branchRef : ''].filter(Boolean);
-  const unpushed = tips.length
+  let unpushed = tips.length
     ? Number((await git(t.repo, ['rev-list', '--count', ...tips, '--not', '--remotes', `--exclude=${t.branch}`, '--branches', t.base])).trim()) || 0
     : 0;
+  // Rebased or squashed onto a remote branch: the commits differ, their content is there, nothing would be lost.
+  if (unpushed > 0 && (await Promise.all(tips.map((tip) => contentOnRemote(t.repo, tip)))).every(Boolean)) unpushed = 0;
   const verdict = cleanupVerdict({
     exists,
     changes,

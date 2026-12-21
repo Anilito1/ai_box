@@ -122,3 +122,20 @@ export function gitFailure(err: { code?: unknown; killed?: boolean }, stdout: st
 }
 
 export const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/**
+ * Whether a commit's content is already on a remote branch even though no remote branch holds the commit itself (it
+ * was rebased, squashed or cherry-picked there): merging it into one of the 20 most recently updated remote branches
+ * changes nothing. A conflict, an unknown commit or a git too old for merge-tree --write-tree (< 2.38) says no.
+ */
+export async function contentOnRemote(cwd: string, rev: string): Promise<boolean> {
+  const refs = (await git(cwd, ['for-each-ref', '--sort=-committerdate', '--count=20', '--format=%(refname)', 'refs/remotes'], { hooks: false }).catch(() => ''))
+    .split('\n')
+    .filter((r) => r && !r.endsWith('/HEAD'));
+  for (const ref of refs) {
+    const merged = await git(cwd, ['merge-tree', '--write-tree', ref, rev], { hooks: false }).catch(() => '');
+    const tree = await git(cwd, ['rev-parse', `${ref}^{tree}`], { hooks: false }).catch(() => '');
+    if (merged && merged.split('\n')[0].trim() === tree.trim()) return true;
+  }
+  return false;
+}
