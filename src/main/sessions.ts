@@ -26,6 +26,7 @@ import { costProviderOf, DEEPSEEK_MODELS, deepseekAlias, isCustomAccount, isProv
 import { Cooldowns, isPaid, pickTarget, returnDue, type FallbackStep } from '../shared/fallback';
 import { keepAlive, MAX_PINGS, pingRead, programStamp, sameProgram } from '../shared/keepAlive';
 import { pingCap, sleepMinOf } from '../shared/lifecycle';
+import { ServeError, Servers } from './serve';
 import { buildHandoff } from '../shared/passation';
 import { USAGE_MIN_GAP_MS, USAGE_POLL_MS, usageAccount, usageFailed, usageRead, usageState, type UsageRecord } from '../shared/usage';
 import { faultKind, faultWait, waitsOf, type FaultKind } from '../shared/providerFault';
@@ -736,6 +737,17 @@ export class SessionManager extends EventEmitter {
   /** When the network last changed (0: not seen since the hub started). */
   private netChangedAt = 0;
 
+  /** Demo servers held for the sessions, outside them (serve.ts); they end with the hub. */
+  private readonly servers = new Servers({
+    env: () => this.toolEnv(),
+    changed: () => this.changed(),
+    ended: (server, why, code, output) => {
+      const owner = [...this.sessions.values()].find((s) => s.name === server.owner);
+      // Stopped on request: whoever asked knows. Otherwise its owner's conversation says why the link is dead.
+      if (owner && why !== 'stop') this.notice(owner, why === 'expired' ? t('notice.serveExpired', { url: server.url }) : t('notice.serveEnded', { url: server.url, code: code ?? '?' }), why === 'expired' ? 'info' : 'error', output);
+    },
+  });
+
   constructor(private readonly opts: ManagerOptions) {
     super();
     this.net = opts.network ? new NetworkWatch(opts.network, () => this.needsNetwork(), () => this.networkChanged()) : null;
@@ -1041,6 +1053,7 @@ export class SessionManager extends EventEmitter {
     if (this.masterRestartTimer) clearTimeout(this.masterRestartTimer);
     this.autonomy.stop();
     this.net?.stop();
+    this.servers.stopAll();
     try {
       this.save();
     } catch {
@@ -2186,7 +2199,7 @@ export class SessionManager extends EventEmitter {
     for (const a of this.opts.cfg.accounts) if (this.ownCatalog(a.id)) catalogs[a.id] = this.optionsOf(this.catalogOf(a.id));
     this.fileTopicsByRepo();
     const spend = this.spend && this.spend.id === shown && this.kindOf(shown) === 'openai' ? this.spend : null;
-    return { sessions, costToday: this.opts.costLog.today(), models: this.modelOptions(), catalogs, usage: this.kindOf(shown) === 'openai' || this.kindOf(shown) === 'anthropic-compatible' ? null : usageState(this.usage.get(shown), this.planOf(shown), this.providerOf(shown)), spend, topics: this.topics.list(), accounts: this.accountBadges(), providers: this.providerBadges(), decisions: this.decisions.list(), autonomy: this.autonomy.state() };
+    return { sessions, costToday: this.opts.costLog.today(), models: this.modelOptions(), catalogs, usage: this.kindOf(shown) === 'openai' || this.kindOf(shown) === 'anthropic-compatible' ? null : usageState(this.usage.get(shown), this.planOf(shown), this.providerOf(shown)), spend, topics: this.topics.list(), accounts: this.accountBadges(), providers: this.providerBadges(), decisions: this.decisions.list(), autonomy: this.autonomy.state(), servers: this.servers.list() };
   }
 
   /** The file of a tool step's result image: only one main itself put on the step. */
@@ -4326,6 +4339,22 @@ export class SessionManager extends EventEmitter {
     const listWorkers = tool('list_workers', t('tool.listWorkers'), listShape, (a) => run(() => this.listWorkers(undefined, a as ListOptions)));
     const teamStatus = tool('team_status', t('tool.teamStatus'), {}, () => run(() => this.teamStatus()));
     const listRepos = tool('list_repos', t('tool.listRepos', { roots: cfg.workspaces.join(', ') }), {}, () => run(() => this.listRepos()));
+    // Demo servers: started by any session, held by the hub, stopped by any (the master, from the phone too).
+    const serve = [
+      tool(
+        'serve',
+        t('tool.serve'),
+        {
+          command: z.string().min(1).max(2000).describe(t('tool.serve.command')),
+          port: z.number().int().describe(t('tool.serve.port')),
+          dir: z.string().nullish().describe(t('tool.serve.dir')),
+          life: z.enum(['30m', '2h', 'stop']).nullish().describe(t('tool.serve.life')),
+        },
+        (a) => run(() => this.serveStart(s, a)),
+      ),
+      tool('serve_list', t('tool.serveList'), {}, () => run(() => this.serveList() || t('serve.none'))),
+      tool('serve_stop', t('tool.serveStop'), { server: z.string().describe(t('tool.serveStop.server')) }, ({ server }) => run(() => this.stopServer(String(server)))),
+    ];
     const listCapabilities = tool('list_capabilities', t('tool.listCapabilities'), {}, () => run(async () => [await this.opts.capabilities(), modelsText(this.providerLines())].filter(Boolean).join('\n\n')));
     // Videos are made by the hub with a provider's video model, for any session that asks; such a model runs none.
     // The videos one of its calls queues are this session's spending.
@@ -4404,7 +4433,7 @@ export class SessionManager extends EventEmitter {
       // A diagnosis worker reads who does what and reports: no message to a worker, no topic memory to write.
       if (s.diagOf) return [listWorkers, toMaster];
       const exploreTool = harness === 'claude' ? [this.exploreTool(s, run)] : [];
-      return [...(this.topics.linkOf(s.name) ? [memory] : []), ...leadTools, listRepos, listCapabilities, ...video, toMaster, ...toLead, ...exploreTool, ...(harness === 'claude' ? [] : [sendMessage])];
+      return [...(this.topics.linkOf(s.name) ? [memory] : []), ...leadTools, listRepos, listCapabilities, ...video, ...serve, toMaster, ...toLead, ...exploreTool, ...(harness === 'claude' ? [] : [sendMessage])];
     }
     const signalOf = (extra: unknown) => (extra as { signal?: AbortSignal } | undefined)?.signal ?? new AbortController().signal;
 
@@ -4484,6 +4513,7 @@ export class SessionManager extends EventEmitter {
         teamStatus,
         listRepos,
         listCapabilities,
+        ...serve,
         tool('worker_report', t('tool.report'), { name: byName }, ({ name }) => run(() => this.workerReport(name))),
         tool(
           'close_worker',
@@ -5562,7 +5592,39 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     const workers = this.visible()
       .filter((s) => s.role === 'worker' && !this.ended(s))
       .map((s) => ({ name: s.name, state: this.briefState(s), minutes: s.busySince ? minutesSince(s.busySince) : null, error: s.error }));
-    return teamStatus(workers, this.topics.list().filter((topic) => topic.awaiting));
+    const servers = this.serveList();
+    return teamStatus(workers, this.topics.list().filter((topic) => topic.awaiting)) + (servers ? `\n${t('status.brief.servers', { n: this.servers.list().length })}\n${servers}` : '');
+  }
+
+  /** The demo servers, a line each: link, command, folder, who asked, time left. Empty when there is none. */
+  private serveList(): string {
+    const left = (endsAt: number | null) => (endsAt === null ? t('serve.noEnd') : t('serve.left', { min: Math.max(1, Math.round((endsAt - Date.now()) / 60_000)) }));
+    return this.servers.list().map((v) => `- ${v.url} · ${oneLine(v.command, 80)} · ${v.cwd} · ${v.owner} · ${left(v.endsAt)}`).join('\n');
+  }
+
+  private async serveStart(s: Session, a: { command: string; port: number; dir?: string | null; life?: '30m' | '2h' | 'stop' | null }): Promise<string> {
+    const life = a.life ?? '2h';
+    try {
+      const r = await this.servers.start({ command: a.command, cwd: a.dir?.trim() ? resolve(s.cwd, a.dir.trim()) : s.cwd, port: a.port, life, owner: s.name });
+      const facts = { url: r.server.url, port: r.server.port, life: t(`serve.life.${life}`) };
+      return r.listening ? t('serve.started', facts) : t('serve.starting', { ...facts, output: r.output || t('hub.noText') });
+    } catch (err) {
+      throw this.serveError(err);
+    }
+  }
+
+  /** Stops a demo server by its port or its id: the `serve_stop` tool, and the Stop button of the window. */
+  stopServer(ref: string): string {
+    try {
+      const v = this.servers.stop(ref);
+      return t('serve.stopped', { url: v.url, command: oneLine(v.command, 80) });
+    } catch (err) {
+      throw this.serveError(err);
+    }
+  }
+
+  private serveError(err: unknown): unknown {
+    return err instanceof ServeError ? new Error(t(`serve.err.${err.problem}`, { detail: err.detail })) : err;
   }
 
   private briefState(s: Session): WorkerState {

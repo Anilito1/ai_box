@@ -53,6 +53,8 @@ const teamList = $('team-list');
 const teamGroup = $('team-group');
 const folders = new TeamFolders(window.hub, teamList, teamGroup.querySelector('.side-label') as HTMLElement, () => render());
 const reposRoot = $('repos');
+const serversGroup = $('servers-group');
+const serversList = $('servers-list');
 
 translateDom();
 initDictation(hub);
@@ -146,7 +148,7 @@ interface Card {
 const cards = new Map<string, Card>();
 const repoPanel = new RepoPanel(hub);
 const store = new Map<string, Map<string, ChatItem>>();
-let snapshot: HubSnapshot = { sessions: [], costToday: { day: 0, cost: 0 }, models: [], catalogs: {}, usage: null, spend: null, topics: [], accounts: [], providers: [], decisions: [], autonomy: { enabled: false, minutes: 20, nextAt: null, pending: false } };
+let snapshot: HubSnapshot = { sessions: [], costToday: { day: 0, cost: 0 }, models: [], catalogs: {}, usage: null, spend: null, topics: [], accounts: [], providers: [], decisions: [], servers: [], autonomy: { enabled: false, minutes: 20, nextAt: null, pending: false } };
 // Worker whose conversation is open beside the master; null = the master alone.
 let opened: string | null = null;
 /** A conversation the user just opened: shown beside the master as soon as a snapshot has it. */
@@ -470,6 +472,39 @@ closedGroup.addEventListener('toggle', () => {
   }
 });
 
+let serversKey = '';
+/** Demo servers the hub holds for the sessions: the link, who asked for it and until when, a button to stop it. */
+function renderServers(): void {
+  const { servers } = snapshot;
+  serversGroup.hidden = servers.length === 0;
+  $('servers-count').textContent = servers.length ? String(servers.length) : '';
+  const key = servers.map((v) => `${v.id}\t${v.endsAt}`).join('\n');
+  if (key === serversKey) return;
+  serversKey = key;
+  serversList.replaceChildren(
+    ...servers.map((v) => {
+      const row = h('div', 'serve-row');
+      row.title = `${v.command}\n${v.cwd}\n${v.owner}`;
+      const link = h('a', 'serve-link', `localhost:${v.port}`);
+      link.href = v.url;
+      link.addEventListener('click', (e) => {
+        e.preventDefault();
+        hub.openExternal(v.url);
+      });
+      const until = v.endsAt === null ? t('serve.noEnd') : t('serve.until', { time: new Date(v.endsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+      const stop = h('button', 'btn ghost small', t('serve.stop'));
+      stop.type = 'button';
+      stop.setAttribute('aria-label', t('serve.stop.label', { port: v.port }));
+      stop.addEventListener('click', () => {
+        stop.disabled = true;
+        void hub.stopServer(v.id);
+      });
+      row.append(link, h('span', 'serve-what', `${until} · ${v.owner}`), stop);
+      return row;
+    }),
+  );
+}
+
 function renderRepos(): void {
   repoPanel.setWorkers(snapshot.sessions);
   repoPanel.setFocus(snapshot.sessions.find((s) => s.id === opened)?.cwd ?? null);
@@ -643,6 +678,7 @@ function render(): void {
   const worker = sessions.find((s) => s.id === opened);
   workerView.show(worker, worker && store.get(worker.id), models, snapshot.accounts, snapshot.catalogs, snapshot.providers);
   renderStatusbar(snapshot.usage);
+  renderServers();
   renderRepos();
   refreshSubagent();
 }

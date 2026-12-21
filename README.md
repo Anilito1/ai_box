@@ -137,10 +137,12 @@ Your password may be asked once (git, or the security sandbox on Ubuntu 23.10+).
 | Fresh start with a handoff | After a real mission, a worker starts a new conversation with its handoff note instead of carrying the old one. |
 | Worker window capped at 300K | Workers compact at 300K tokens instead of 1M: about **−39 %** of their input tokens, measured. The master and your own chats keep their full window. |
 | Topic memory sent once | The topic memory goes in full once per conversation, then only what changed: **31.6M** tokens of re-reads removed over two measured days (1.5 % of spend). |
-| Warm prompt cache | Between 45 and 55 min of silence, a throwaway copy re-reads a conversation over 100K tokens so its 1-hour cache stays warm. Replayed over 15 days: **5.5–6 %** saved. |
+| Warm prompt cache | Between 45 and 55 min of silence, a throwaway copy re-reads a conversation over 100K tokens so its 1-hour cache stays warm. Replayed over 15 days: **5.5–6 %** saved. The pings in a row are capped per role (master 10, one-off worker 4, post 1), and the master can be kept warm only while you wrote within the hour: Settings › Sessions. |
 | Grouped tool calls | Workers send independent calls in one message: **−19 %** requests, **−7 %** cost on a test task. |
 | Cheap helpers | Workers get an `explore` tool (a fast Haiku assistant reads code and answers in a few lines), Haiku for mechanical lookups, a browser driven by CLI instead of an MCP server. |
-| Sleep | Posts sleep after 5 min idle, one-off workers close after 15 min; anyone untouched for 4 h sleeps. A message wakes them up. |
+| Sleep | Posts sleep after 5 min idle, one-off workers close after 15 min; anyone untouched for 4 h sleeps. A message wakes them up. The three times are set in Settings › Sessions; a post can have its own sleep time. |
+| Silent worker reminded | A worker that ends its turn without reporting is asked once for its report by the hub; the master only hears of it if it stays silent. |
+| Demo servers held by the hub | The `serve` tool starts a localhost server outside the session (30 min, 2 h, or until stopped): it outlives the worker, shows in the sidebar with its link and a Stop button, and ends with the hub. |
 
 Measured on real use (anonymous totals of one heavy user's local log, 26 Oct – 9 Dec 2026, 6,409 turns): **97.8 %** of input tokens were cache reads, 2.0 % cache writes, 0.3 % new. Across 294 missions the master chose the model 67 % of the time.
 

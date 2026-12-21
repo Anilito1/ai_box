@@ -12,10 +12,17 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ## 2026-12-21
 
+### Ajouté
+
+- Serveurs de démo : un worker lance son localhost par le hub, qui le garde en vie après sa fermeture (30 min, 2 h ou jusqu'à l'arrêt) ; le lien et un bouton Stop sont dans la barre latérale, et le maître peut les lister ou les arrêter depuis le téléphone.
+- Réglages › Sessions : les durées de veille (poste, worker ponctuel, veille forcée) et le nombre de pings qui gardent le cache chaud se règlent ; le maître peut n'être gardé chaud que si vous avez écrit dans l'heure.
+- Réglages › Équipe : un poste peut avoir sa propre durée avant la veille.
+
 ### Modifié
 
 - Un commit déjà sur le dépôt distant après un rebase ou un squash, ou qu'un worker annonce comme local, n'est plus signalé « non poussé », et son dossier de travail n'est plus gardé pour rien.
 - La passation d'un worker s'enregistre dans la mémoire du sujet même quand d'autres workers du sujet travaillent en même temps.
+- Un worker qui finit sans rapport est d'abord relancé une fois par le hub ; le maître n'est prévenu que s'il reste silencieux.
 
 ## 2026-12-17
 

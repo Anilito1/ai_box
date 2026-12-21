@@ -36,6 +36,7 @@ const api: HubApi = {
   repoDetails: (path, id) => ipcRenderer.invoke('repo:details', path, id),
   repoBranches: (path) => ipcRenderer.invoke('repo:branches', path),
   repoAction: (path, action) => ipcRenderer.invoke('repo:action', path, action),
+  stopServer: (id) => ipcRenderer.invoke('serve:stop', id),
   open: (id) => ipcRenderer.send('session:open', id),
   send: (id, text, images, topic, files) => ipcRenderer.send('session:send', id, text, images, topic, files),
   pathOf: (file) => webUtils.getPathForFile(file),

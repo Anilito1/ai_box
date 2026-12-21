@@ -1266,6 +1266,9 @@ class Hub {
       if (!parsed) throw new Error(t('repo.badAction'));
       return c.repo.act(c.path, parsed);
     });
+    handle('serve:stop', (id) => {
+      if (isStr(id)) mgr.stopServer(id);
+    });
     // Looked up at each call: a test replaces shell's methods once the app is up.
     const fileShell: LocalFileShell = { openPath: (p) => shell.openPath(p), showItemInFolder: (p) => shell.showItemInFolder(p), launch: launchDetached };
     handle('session:open-file', (id, path, action, digest) =>

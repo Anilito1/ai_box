@@ -640,6 +640,38 @@ kbd,
 }
 
 /* ---------- source control (bottom of the sidebar): VS Code's SCM view and Source Control Graph, denser ---------- */
+/* Demo servers the hub holds: the link, who asked and until when, a button to stop it. */
+.side-servers {
+  flex: none;
+  padding: 0 var(--sp-2) var(--sp-2);
+}
+.serve-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: 2px var(--sp-2);
+  font-size: var(--fs-sm);
+}
+.serve-link {
+  flex: none;
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.serve-link:hover {
+  color: var(--accent);
+}
+.serve-what {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .side-repos {
   display: flex;
   flex: 0 1 auto;

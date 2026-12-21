@@ -4,6 +4,11 @@ import { EFFORTS } from '../shared/types';
 
 const en = {
   'side.workers': 'Workers',
+  'side.servers': 'Demo servers',
+  'serve.stop': 'Stop',
+  'serve.stop.label': 'Stop the demo server on port {port}',
+  'serve.noEnd': 'until stopped',
+  'serve.until': 'until {time}',
   'side.noWorker': 'No active worker.\nAsk the master to start a mission.',
   'side.closed': 'Done',
   'side.clearClosed': 'Clear all done sessions',
@@ -1780,6 +1785,11 @@ export type Key = keyof typeof en;
 
 const fr: Record<Key, string> = {
   'side.workers': 'Workers',
+  'side.servers': 'Serveurs de démo',
+  'serve.stop': 'Stop',
+  'serve.stop.label': 'Arrêter le serveur de démo du port {port}',
+  'serve.noEnd': 'jusqu’à l’arrêt',
+  'serve.until': 'jusqu’à {time}',
   'side.noWorker': 'Aucun worker actif.\nDemande au maître de lancer une mission.',
   'side.closed': 'Terminés',
   'side.clearClosed': 'Effacer toutes les sessions terminées',

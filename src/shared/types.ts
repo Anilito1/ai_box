@@ -642,6 +642,25 @@ export interface HubSnapshot {
   decisions: DecisionCard[];
   /** Autonomy check rounds: whether they run, their interval, and when the next one is due. */
   autonomy: AutonomyState;
+  /** Demo servers the hub holds for the sessions (main/serve.ts), oldest first. */
+  servers: ServerView[];
+}
+
+/** How long a demo server lives: half an hour, two hours, or until it is stopped. */
+export type ServeLife = '30m' | '2h' | 'stop';
+
+/** A demo server on localhost, started by a session with the `serve` tool and held by the hub. */
+export interface ServerView {
+  id: string;
+  port: number;
+  url: string;
+  command: string;
+  cwd: string;
+  /** Session that asked for it, by name. */
+  owner: string;
+  startedAt: number;
+  /** Epoch ms of its end; null = until it is stopped. */
+  endsAt: number | null;
 }
 
 /** What the composer and the post editor show of a provider. */
@@ -1015,6 +1034,8 @@ export interface HubApi {
   repoDetails(path: string, id: string): Promise<CommitDetails>;
   repoBranches(path: string): Promise<RepoBranch[]>;
   repoAction(path: string, action: RepoAction): Promise<RepoActionResult>;
+  /** Stops a demo server the hub holds (its id). */
+  stopServer(id: string): Promise<void>;
   /** Claude Code's commands and skills for a session's composer (those it runs as typed). */
   sessionCommands(id: string): Promise<CliCommand[]>;
   compact(id: string, instructions: string): void;
