@@ -4324,10 +4324,13 @@ export class SessionManager extends EventEmitter {
         if (args.action === 'decision' && !args.source) throw new Error('A decision needs its source: the user message it comes from');
         const provenance: Provenance = { actor: s.name, source: args.source ?? s.name, anonymized: true };
         if (args.action === 'remember') return JSON.stringify(this.contextMemory.remember(topic, args.text ?? '', provenance));
-        // Left out, version and covered_event are what this session last saw of the topic (its read, the packet the hub
-        // gave it, its own last write): a change made since by another session is still a conflict, never overwritten.
+        // Left out, covered_event is what this session last saw of the topic (its read, the packet the hub gave it, its
+        // own last write): a note stored since by another session is a conflict. The version is the current one for a
+        // decision or a handoff, which add to the latest state; for an update, the one last seen, so that a field
+        // another session changed since is never overwritten.
         const seen = this.memorySeen.get(`${s.id}:${topic}`);
-        const version = args.version ?? seen?.version ?? this.contextMemory.get(topic)?.version ?? 0;
+        const current = this.contextMemory.get(topic)?.version ?? 0;
+        const version = args.version ?? (args.action === 'update' ? (seen?.version ?? current) : current);
         const covered = args.covered_event ?? seen?.event ?? this.contextMemory.lastEvent(topic);
         const written = (result: unknown) => {
           this.sawMemory(s, topic);
@@ -4335,7 +4338,7 @@ export class SessionManager extends EventEmitter {
         };
         if (args.action === 'decision') return written(this.contextMemory.decision(topic, args.text ?? '', provenance, version, args.supersedes));
         if (args.action === 'compact') return written(this.contextMemory.compact(topic, args.text ?? args.state?.summary ?? '', provenance, version, covered));
-        if (args.state?.summary !== undefined && covered !== this.contextMemory.lastEvent(topic)) throw new Error('New activity since that read: read the packet again before summarizing');
+        if (args.state?.summary !== undefined && this.contextMemory.noteAfter(topic, covered)) throw new Error('New activity since that read: read the packet again before summarizing');
         return written(this.contextMemory.update(topic, args.state ?? {}, provenance, version));
       }));
     if (role === 'worker') {

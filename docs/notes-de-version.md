@@ -15,6 +15,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 ### Modifié
 
 - Un commit déjà sur le dépôt distant après un rebase ou un squash, ou qu'un worker annonce comme local, n'est plus signalé « non poussé », et son dossier de travail n'est plus gardé pour rien.
+- La passation d'un worker s'enregistre dans la mémoire du sujet même quand d'autres workers du sujet travaillent en même temps.
 
 ## 2026-12-17
 

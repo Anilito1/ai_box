@@ -118,7 +118,8 @@ export class TopicMemory {
     check(text, provenance);
     return this.transaction(() => {
       if (!this.get(topic)) throw new Error('Unknown topic');
-      const body = JSON.stringify({ text, provenance, at: Date.now() });
+      // The note keeps its event: a handoff that covers an older one would miss it (noteAfter).
+      const body = JSON.stringify({ text, provenance, at: Date.now(), event: this.lastEvent(topic) + 1 });
       if (this.pressure(topic).tokens + estimateTokens(body) >= this.limits.hard) throw new Error('Context hard limit: compact before adding more memory');
       this.database().prepare('INSERT INTO messages(topic,body) VALUES(?,?)').run(topic, body);
       this.trackEvent(topic);
@@ -130,7 +131,7 @@ export class TopicMemory {
     return this.transaction(() => {
       const beforeTokens = this.pressure(topic).tokens, old = this.get(topic);
       if (!old) throw new Error('Unknown topic');
-      if (coveredEvent !== this.lastEvent(topic)) throw new Error('Memory event conflict; retrieve latest packet before summarizing');
+      if (this.noteAfter(topic, coveredEvent)) throw new Error('Memory event conflict; retrieve latest packet before summarizing');
       const state = this.writeState(topic, { summary, summaryVersion: old.summaryVersion + 1 }, provenance, expectedVersion);
       const db = this.database();
       db.prepare('INSERT INTO handoffs VALUES(?,?,?)').run(topic, state.summaryVersion, JSON.stringify({ state, beforeTokens, at: Date.now() }));
@@ -139,6 +140,16 @@ export class TopicMemory {
       while (this.pressure(topic).tokens >= this.limits.compact) db.prepare('DELETE FROM messages WHERE seq=(SELECT seq FROM messages WHERE topic=? ORDER BY seq LIMIT 1)').run(topic);
       return { state, beforeTokens, afterTokens: this.pressure(topic).tokens };
     });
+  }
+  /**
+   * Whether a note was stored after event `covered`: the only part of the packet a summary written from an older read
+   * could miss (state changes go through the version). Other events count messages to the topic's sessions, which no
+   * packet holds: re-reading would not show them, so they never make a handoff conflict. Notes from before events
+   * were kept with them count as covered.
+   */
+  noteAfter(topic: string, covered: number): boolean {
+    const row = this.database().prepare('SELECT body FROM messages WHERE topic=? ORDER BY seq DESC LIMIT 1').get(cleanId(topic));
+    return !!row && Number(JSON.parse(String(row.body)).event ?? 0) > covered;
   }
   packet(topic: string): { state: TopicState; lastEvent: number; summary_stale: boolean; compaction_required: boolean; recent: unknown[]; estimatedTokens: number; truncated: boolean } {
     const stored = this.get(topic); if (!stored) throw new Error('Unknown topic');
