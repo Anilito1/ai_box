@@ -471,7 +471,14 @@ export type RoleSave = { role: TeamRole; before: TeamRole | null; notes: ChoiceN
 type PermissionItem = Extract<ChatItem, { kind: 'permission' }>;
 
 /** list_workers: one line per worker, or the full cards (`detail`), or one worker's card (`name`). */
-type ListOptions = { detail?: boolean | null; name?: string | null };
+type ListOptions = { detail?: boolean | null; name?: string | null; all?: boolean | null };
+/** Ended workers list_workers shows by default, the most recent: the others are only counted, unless all=true. */
+const ENDED_SHOWN = 5;
+
+/** The ended workers past the `keep` most recently active: what a list folds into a count. */
+export function foldedEnded<T extends { activeAt: number }>(workers: T[], ended: (w: T) => boolean, keep: number): Set<T> {
+  return new Set(workers.filter(ended).sort((x, y) => y.activeAt - x.activeAt).slice(keep));
+}
 
 const MASTER_ID = 'master';
 /** The master's tool that answers a waiting request for the user, from the phone: asked of the user at every call. */
@@ -4295,7 +4302,7 @@ export class SessionManager extends EventEmitter {
       }
     };
     const byName = z.string().describe(t('tool.byName'));
-    const listShape = { detail: z.boolean().nullish().describe(t('tool.listWorkers.detail')), name: z.string().nullish().describe(t('tool.listWorkers.name')) };
+    const listShape = { detail: z.boolean().nullish().describe(t('tool.listWorkers.detail')), name: z.string().nullish().describe(t('tool.listWorkers.name')), all: z.boolean().nullish().describe(t('tool.listWorkers.all')) };
     const listWorkers = tool('list_workers', t('tool.listWorkers'), listShape, (a) => run(() => this.listWorkers(undefined, a as ListOptions)));
     const teamStatus = tool('team_status', t('tool.teamStatus'), {}, () => run(() => this.teamStatus()));
     const listRepos = tool('list_repos', t('tool.listRepos', { roots: cfg.workspaces.join(', ') }), {}, () => run(() => this.listRepos()));
@@ -5552,7 +5559,9 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     const mine = lead ? all.filter((w) => w === lead || leads(cfg.groups, lead, w)) : all;
     // One worker by name: its full card. Unknown: said, rather than the whole list.
     const wanted = opts.name ? opts.name.trim().replace(/^hub-/, '') : '';
-    const workers = wanted ? mine.filter((w) => displayName(w) === wanted) : mine;
+    // Ended instances pile up (dozens per post): past the most recent ones, only their number, unless asked for all.
+    const folded = wanted || opts.all ? new Set<Session>() : foldedEnded(mine, (w) => !w.roleId && this.ended(w), ENDED_SHOWN);
+    const workers = wanted ? mine.filter((w) => displayName(w) === wanted) : mine.filter((w) => !folded.has(w));
     if (wanted && workers.length === 0) return t('workers.unknown', { name: opts.name ?? '' });
     const detail = !!opts.detail || !!wanted;
     const outside = lead ? all.length - mine.length : 0;
@@ -5591,6 +5600,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       posts.length > 0 ? `${t('workers.team')}\n${posts.flatMap((p) => [p, ...under(p)]).map(block).join('\n')}` : '',
       adhoc.length > 0 ? `${t('workers.adhoc')}\n${adhoc.map(block).join('\n')}` : '',
       outside > 0 ? t('workers.notMine', { n: outside }) : '',
+      folded.size > 0 ? t('workers.folded', { n: folded.size }) : '',
       detail ? '' : t('workers.more'),
     ]
       .filter(Boolean)

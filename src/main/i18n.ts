@@ -130,6 +130,7 @@ const en = {
     'Every hub worker, the team (permanent workers) first, one line each: status (asleep, ready, working…), model, effort, context, mission. detail=true adds post, folder (cwd), account, cost, background tasks and the preview of its last message; name=<worker> gives one worker in full.',
   'tool.listWorkers.detail': 'Full cards (post, folder, account, cost, background tasks, last message) instead of one line per worker.',
   'tool.listWorkers.name': 'One worker only (hub-xxx or xxx), in full.',
+  'tool.listWorkers.all': 'Every ended worker too, not only the 5 most recent.',
   'tool.listRepos': "Local git repositories under {roots} (worktrees included): name, path, remote, current branch. A worker's cwd = the folder's root.",
   'tool.listCapabilities':
     'Read only. MCP servers (connected first, then to connect, then in error) and skills installed on this computer, one line each: name, source, state, who can use it (master+workers, master only, or only sessions whose cwd is a given repo). Use it to name the right skills and connectors in a brief. Ends with the models of each provider, the favourites of the user starred.',
@@ -537,6 +538,7 @@ const en = {
   'workers.leads': '  lead of group {list}',
   'workers.groups': 'Groups (lead → members): {list}',
   'workers.notMine': '{n} other worker(s) outside your group: ask the master.',
+  'workers.folded': '+{n} ended worker(s) not shown: list_workers with all=true.',
   'tool.lead.listWorkers': 'The workers of your group(s), you first, one line each: status, model, effort, context, mission. detail=true adds post, account, cost and the preview of their last message.',
   'tool.lead.message':
     'Writes to a member of your group: precise instruction, answer to its question. It receives it as an instruction from you, its lead. A sleeping or closed member is woken or restarted with its whole conversation, on its own provider; a working one reads it at the end of its current step. Its report comes back to you as a message. Only your members.',
@@ -862,6 +864,7 @@ const fr: Record<Key, string> = {
     "Tous les workers du hub, l'équipe (workers permanents) d'abord, une ligne chacun : statut (endormi, prêt, en cours…), modèle, effort, contexte, mission. detail=true ajoute poste, dossier (cwd), compte, coût, tâches de fond et aperçu du dernier message ; name=<worker> donne un seul worker en entier.",
   'tool.listWorkers.detail': 'Fiches complètes (poste, dossier, compte, coût, tâches de fond, dernier message) au lieu d’une ligne par worker.',
   'tool.listWorkers.name': 'Un seul worker (hub-xxx ou xxx), en entier.',
+  'tool.listWorkers.all': 'Aussi tous les workers terminés, pas seulement les 5 derniers.',
   'tool.listRepos': "Dépôts git locaux sous {roots} (worktrees compris) : nom, chemin, remote, branche courante. Le cwd d'un worker = la racine du dossier.",
   'tool.listCapabilities':
     "Lecture seule. Serveurs MCP (connectés d'abord, puis à connecter, puis en erreur) et skills installés sur cet ordinateur, une ligne chacun : nom, source, état, qui peut s'en servir (maître+workers, maître seul, ou seulement les sessions dont le cwd est un repo donné). Sert à citer les bons skills et connecteurs dans un brief. Finit par les modèles de chaque fournisseur, les favoris de l'utilisateur étoilés.",
@@ -1277,6 +1280,7 @@ const fr: Record<Key, string> = {
   'workers.leads': '  chef du groupe {list}',
   'workers.groups': 'Groupes (chef → membres) : {list}',
   'workers.notMine': '{n} autre(s) worker(s) hors de ton groupe : passe par le maître.',
+  'workers.folded': '+{n} worker(s) terminé(s) non affiché(s) : list_workers avec all=true.',
   'tool.lead.listWorkers': "Les workers de ton ou tes groupes, toi d'abord, une ligne chacun : état, modèle, effort, contexte, mission. detail=true ajoute poste, compte, coût et aperçu de leur dernier message.",
   'tool.lead.message':
     "Écrit à un membre de ton groupe : consigne précise, réponse à sa question. Il la reçoit comme une consigne de toi, son chef. Un membre endormi ou fermé est réveillé ou relancé avec toute sa conversation, sur son propre fournisseur ; un membre au travail la lit à la fin de son étape. Son rapport te revient en message. Tes membres seulement.",

@@ -62,3 +62,25 @@ test('read then compact passes while other workers of the topic write and get me
     done();
   }
 });
+
+test('list_workers folds the ended workers past the 5 most recent into a count; all=true lists them', async () => {
+  const { m, work, tool, done } = hub();
+  try {
+    const master = m.create('master', 'master', 'hub-master', '', work, '', null);
+    m.create('id-live', 'worker', 'live', '', work, '', null);
+    for (let i = 0; i < 8; i++) Object.assign(m.create(`id-old${i}`, 'worker', `old${i}`, '', work, '', null), { inbox: null, tree: { state: 'removed' }, activeAt: 1000 + i });
+    const list = tool(master, 'list_workers');
+    const text = (await list({})).content[0].text;
+    assert.match(text, /- live ·/);
+    for (let i = 3; i < 8; i++) assert.match(text, new RegExp(`- old${i} ·`));
+    for (let i = 0; i < 3; i++) assert.doesNotMatch(text, new RegExp(`- old${i} ·`));
+    assert.match(text, /\+3 ended worker\(s\) not shown/);
+    const all = (await list({ all: true })).content[0].text;
+    for (let i = 0; i < 8; i++) assert.match(all, new RegExp(`- old${i} ·`));
+    assert.doesNotMatch(all, /not shown/);
+    // By name, a folded one is still found.
+    assert.match((await list({ name: 'old0' })).content[0].text, /old0 ·/);
+  } finally {
+    done();
+  }
+});
