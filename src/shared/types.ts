@@ -20,6 +20,7 @@ import type { TeamFolderPrefs } from './teamFolders';
 import type { TopicGroupPrefs } from './topicGroups';
 import type { Topic } from './topics';
 import type { DecisionAction, DecisionCard, DecisionGrouping } from './decisions';
+import type { LifecycleSettings } from './lifecycle';
 import type { UltracodeAccess } from './ultracode';
 import type { UpdateChoice, UpdateMode, UpdateState } from './update';
 
@@ -113,6 +114,8 @@ export interface TeamRole {
   effort: Effort | '';
   /** Its worker runs in Ultracode (Claude Code's standing workflow mode), where its account's plan allows it. */
   ultracode: boolean;
+  /** Minutes of idleness before it sleeps; left out = the setting of all posts (shared/lifecycle.ts). */
+  sleepMin?: number;
   /** Empty = the mode of the other sessions. */
   mode: Mode | '';
   /** Account its worker runs on (an account id, or "default"); empty = the workers' account. */
@@ -858,6 +861,8 @@ export interface HubSettings {
   fallback: FallbackConfig;
   /** Instances of one post at the same time (its own worker included), and workers running at the same time. */
   parallel: { perPost: number; maxWorkers: number };
+  /** When idle workers sleep or close, and how long a paused conversation's cache is kept warm (shared/lifecycle.ts). */
+  lifecycle: LifecycleSettings;
   /** Linux: how much memory the sessions' programs, and what they start, may take (scopes.ts). */
   memoryCaps: MemoryCaps;
   /** Permission mode of every session at launch; empty = Claude Code's own default (settings, else auto or manual). */

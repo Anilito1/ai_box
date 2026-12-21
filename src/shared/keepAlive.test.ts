@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { keepAlive, KEEP_ALIVE_EVERY_MS, KEEP_ALIVE_MAX_PINGS, KEEP_ALIVE_MIN_TOKENS, KEEP_ALIVE_TOO_LATE_MS, pingRead, programStamp, sameProgram, type KeepAliveState } from './keepAlive';
+import { keepAlive, KEEP_ALIVE_EVERY_MS, KEEP_ALIVE_MAX_PINGS, KEEP_ALIVE_MIN_TOKENS, KEEP_ALIVE_TOO_LATE_MS, KEEP_ALIVE_USER_RECENT_MS, pingRead, programStamp, sameProgram, type KeepAliveState } from './keepAlive';
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
@@ -71,4 +71,24 @@ test('the gate: a worker is not pinged while the hub has been quiet since its la
   // The gate never overrides the other verdicts.
   assert.equal(keepAlive(master({ role: 'worker', hubActiveAt: NOW, contextTokens: 10 }), at), 'small');
   assert.equal(keepAlive(master({ role: 'worker', hubActiveAt: NOW, pings: 4 }), at), 'spent');
+});
+
+test('a cap the user set replaces the role figure: fewer pings, more, or none at all', () => {
+  const due = NOW + KEEP_ALIVE_EVERY_MS;
+  assert.equal(keepAlive(master({ pings: 3, maxPings: 3 }), due), 'spent');
+  assert.equal(keepAlive(master({ pings: 2, maxPings: 3 }), due), 'ping');
+  assert.equal(keepAlive(master({ pings: KEEP_ALIVE_MAX_PINGS.master, maxPings: 15 }), due), 'ping');
+  assert.equal(keepAlive(master({ maxPings: 0 }), due), 'spent');
+  assert.equal(keepAlive(master({ role: 'post', pings: 1, maxPings: 2, hubActiveAt: NOW + 1 }), due), 'ping');
+});
+
+test('the master kept warm only while the user wrote within the hour', () => {
+  const due = NOW + KEEP_ALIVE_EVERY_MS;
+  assert.equal(keepAlive(master({ userWroteAt: due - KEEP_ALIVE_USER_RECENT_MS + 1 }), due), 'ping');
+  assert.equal(keepAlive(master({ userWroteAt: due - KEEP_ALIVE_USER_RECENT_MS }), due), 'quiet');
+  assert.equal(keepAlive(master({ userWroteAt: 0 }), due), 'quiet', 'never written since the hub started');
+  assert.equal(keepAlive(master(), due), 'ping', 'mode off: pinged through any pause, as before');
+  // The second ping of a pause is always more than an hour after the user's message: one ping per message at most.
+  assert.equal(keepAlive(master({ warmAt: due, pings: 1, userWroteAt: NOW - MIN }), due + KEEP_ALIVE_EVERY_MS), 'quiet');
+  assert.equal(keepAlive(master({ role: 'worker', userWroteAt: 0, hubActiveAt: NOW + 1 }), due), 'ping', 'only the master');
 });

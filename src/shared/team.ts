@@ -1,5 +1,6 @@
 import { isAccountRef } from './accounts';
 import type { Lang } from './i18n';
+import { inRange, LIFECYCLE_LIMITS } from './lifecycle';
 import { EFFORTS, type Effort, type Metrics, type Mode, type TeamRole } from './types';
 
 // The team of permanent workers: checks, templates, and the rules that pick a mission's model and effort.
@@ -45,6 +46,7 @@ export function normalizeRole(raw: unknown): TeamRole {
     model: str(o.model).trim(),
     effort: EFFORTS.includes(o.effort as Effort) ? (o.effort as Effort) : '',
     ultracode: o.ultracode === true,
+    ...(inRange(o.sleepMin, LIFECYCLE_LIMITS.sleepMin) ? { sleepMin: o.sleepMin } : {}),
     mode: ROLE_MODES.includes(o.mode as Mode) ? (o.mode as Mode) : '',
     account: str(o.account).trim(),
     enabled: o.enabled !== false,

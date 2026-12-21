@@ -9,6 +9,7 @@ import { applyBackground } from './background';
 import { ProvidersPanel } from './providers';
 import { LANG_NAMES, LANGS } from '../shared/i18n';
 import { PARALLEL_LIMITS } from '../shared/parallel';
+import { inRange, LIFECYCLE_LIMITS, type LifecycleSettings } from '../shared/lifecycle';
 import { AUTONOMY_MINUTES_LIMITS, AUTONOMY_PROMPT_MAX, isAutonomyMinutes } from '../shared/autonomy';
 import { checkGroup, GROUP_LIMITS, GROUPS_MAX, isPostRef, normalizeGroup, refName, type GroupError } from '../shared/groups';
 import { checkRole, FOLDERS_MAX, fromTemplate, normalizeRole, ROLE_LIMITS, ROLE_MODES, sessionNameOf, slugify, TEAM_MAX, TEMPLATE_IDS, type RoleError } from '../shared/team';
@@ -1060,7 +1061,7 @@ export class SetupView {
       el.append(h('p', 'setup-fine', t('setup.sessions.later')));
       return;
     }
-    el.append(this.autoChoice(s), this.masterRemoteField(s), this.autonomyField(s));
+    el.append(this.autoChoice(s), this.masterRemoteField(s), this.autonomyField(s), this.lifecycleField(s));
 
     const f = this.field(t('setup.sessions.instructions'), t('setup.sessions.instructions.hint'));
     const area = h('textarea', 'setup-textarea');
@@ -1075,6 +1076,54 @@ export class SetupView {
     f.append(area);
     this.instructionFile(f, area);
     el.append(f, this.clientDataField(s), this.workersNotionField(s), this.chromeField(s));
+  }
+
+  /** When idle workers sleep or close, and how long a paused conversation's prompt cache is kept warm. */
+  private lifecycleField(s: HubSettings): HTMLElement {
+    const life = s.lifecycle;
+    const wrap = h('div', 'setup-lifecycle');
+    const grid = h('div', 'setup-grid');
+    const num = (id: string, value: number, range: { min: number; max: number }, patch: (n: number) => LifecycleSettings) => {
+      const label = t(`setup.life.${id}` as Key);
+      const f = this.field(label, t(`setup.life.${id}.hint` as Key, range));
+      const input = h('input', 'setup-input setup-num');
+      input.type = 'number';
+      input.id = `life-${id}`;
+      input.min = String(range.min);
+      input.max = String(range.max);
+      input.step = '1';
+      input.value = String(value);
+      input.disabled = this.busy;
+      input.setAttribute('aria-label', label);
+      input.addEventListener('change', () => {
+        const n = Number(input.value);
+        if (inRange(n, range) && n !== value) void this.save({ lifecycle: patch(n) });
+        else input.value = String(value);
+      });
+      f.append(input);
+      return f;
+    };
+    const pings = (role: keyof LifecycleSettings['keepAlive']) =>
+      num(`pings.${role}`, life.keepAlive[role], LIFECYCLE_LIMITS.pings, (n) => ({ ...life, keepAlive: { ...life.keepAlive, [role]: n } }));
+    grid.append(
+      num('sleep', life.sleepMin, LIFECYCLE_LIMITS.sleepMin, (n) => ({ ...life, sleepMin: n })),
+      num('close', life.closeMin, LIFECYCLE_LIMITS.closeMin, (n) => ({ ...life, closeMin: n })),
+      num('stale', life.staleHours, LIFECYCLE_LIMITS.staleHours, (n) => ({ ...life, staleHours: n })),
+      pings('master'),
+      pings('worker'),
+      pings('post'),
+    );
+    const on = h('label', 'setup-toggle');
+    const box = h('input');
+    box.type = 'checkbox';
+    box.id = 'life-masterRecent';
+    box.checked = life.masterKeepAliveRecent;
+    box.addEventListener('change', () => void this.save({ lifecycle: { ...life, masterKeepAliveRecent: box.checked } }));
+    const text = h('span', 'setup-choice-text');
+    text.append(h('span', 'setup-choice-title', t('setup.life.masterRecent')), h('span', 'setup-choice-hint', t('setup.life.masterRecent.hint')));
+    on.append(box, text);
+    wrap.append(grid, on);
+    return wrap;
   }
 
   /** Claude in Chrome for the Claude sessions: on by default, they then drive the user's own browser and its sign-ins. */
@@ -2110,6 +2159,29 @@ export class SetupView {
     mark('mode', modeField, mode);
     if (this.confirmPostBypass) modeField.append(this.postBypassConfirm(d, changed));
     grid.append(modeField);
+
+    // Its own idle time before it sleeps; empty = the setting of all posts.
+    const sleepField = this.field(t('team.sleepMin'), t('team.sleepMin.hint', { min: s.lifecycle.sleepMin }));
+    const sleep = h('input', 'setup-input setup-num');
+    sleep.type = 'number';
+    sleep.id = 'team-sleepMin';
+    sleep.min = String(LIFECYCLE_LIMITS.sleepMin.min);
+    sleep.max = String(LIFECYCLE_LIMITS.sleepMin.max);
+    sleep.step = '1';
+    sleep.placeholder = String(s.lifecycle.sleepMin);
+    sleep.value = d.sleepMin ? String(d.sleepMin) : '';
+    sleep.setAttribute('aria-label', t('team.sleepMin'));
+    sleep.addEventListener('change', () => {
+      const n = Number(sleep.value);
+      if (sleep.value.trim() !== '' && inRange(n, LIFECYCLE_LIMITS.sleepMin)) d.sleepMin = n;
+      else {
+        delete d.sleepMin;
+        sleep.value = '';
+      }
+      changed();
+    });
+    sleepField.append(sleep);
+    grid.append(sleepField);
     el.append(grid);
 
     // Ultracode: only for a post that runs on Anthropic; hidden on a Pro plan, shown but off when the plan is not known.

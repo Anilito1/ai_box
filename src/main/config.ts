@@ -10,6 +10,7 @@ import { DICTATION_DEFAULTS, isDictationKey, isDictationLanguage, isSttEngine, i
 import { isLang, type Lang } from '../shared/i18n';
 import { FALLBACK_DEFAULTS, isFallback } from '../shared/fallback';
 import { isFavoriteMap } from '../shared/favorites';
+import { isLifecycle, LIFECYCLE_DEFAULTS } from '../shared/lifecycle';
 import { isParallel, PARALLEL_DEFAULTS } from '../shared/parallel';
 import { isPluginRules } from '../shared/pluginGovernance';
 import { checkGroup, GROUP_ID, GROUPS_MAX, normalizeGroup, withoutPosts, type GroupError } from '../shared/groups';
@@ -64,6 +65,7 @@ function defaults(lang: Lang): HubConfig {
     anthropicActive: '',
     fallback: structuredClone(FALLBACK_DEFAULTS),
     parallel: { ...PARALLEL_DEFAULTS },
+    lifecycle: structuredClone(LIFECYCLE_DEFAULTS),
     memoryCaps: { ...MEMORY_CAPS_DEFAULTS },
     permissionMode: '',
     masterInstructions: '',
@@ -128,6 +130,7 @@ function merge(cfg: HubConfig, raw: Raw): string | null {
   take('workerAccount', raw.workerAccount, isAccountRef, (v) => (cfg.workerAccount = v));
   take('fallback', raw.fallback, isFallback, (v) => (cfg.fallback = v));
   take('parallel', raw.parallel, isParallel, (v) => (cfg.parallel = { perPost: v.perPost, maxWorkers: v.maxWorkers }));
+  take('lifecycle', raw.lifecycle, isLifecycle, (v) => (cfg.lifecycle = { sleepMin: v.sleepMin, closeMin: v.closeMin, staleHours: v.staleHours, keepAlive: { master: v.keepAlive.master, worker: v.keepAlive.worker, post: v.keepAlive.post }, masterKeepAliveRecent: v.masterKeepAliveRecent }));
   take('memoryCaps', raw.memoryCaps, isMemoryCaps, (v) => (cfg.memoryCaps = { sessionHigh: v.sessionHigh, sessionMax: v.sessionMax, allHigh: v.allHigh, allMax: v.allMax }));
   take('permissionMode', raw.permissionMode, (v): v is Mode | '' => v === '' || MODES.includes(v as Mode), (v) => (cfg.permissionMode = v));
   take('masterInstructions', raw.masterInstructions, (v): v is string => isStr(v, 20_000), (v) => (cfg.masterInstructions = v));

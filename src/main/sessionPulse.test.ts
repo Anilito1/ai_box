@@ -356,3 +356,26 @@ test('a worker whose turn ended on an error is not reminded: the master hears of
     done();
   }
 });
+
+test('an idle post sleeps after the time of the settings, or after its own', async () => {
+  const { inner, s, q, cfg, done } = await hub();
+  try {
+    const idle = (min: number) => Object.assign(s, { query: q, inbox: new Inbox(), status: 'idle', activeAt: Date.now() - min * 60_000 });
+    idle(4);
+    inner.closeIdle();
+    assert.equal(s.query, q, 'under the 5 minutes it always had');
+    idle(6);
+    inner.closeIdle();
+    assert.equal(s.query, null, 'asleep');
+    cfg.lifecycle.sleepMin = 30;
+    idle(6);
+    inner.closeIdle();
+    assert.equal(s.query, q, 'the setting moved it to 30 minutes');
+    (cfg.team[0] as TeamRole).sleepMin = 2;
+    idle(3);
+    inner.closeIdle();
+    assert.equal(s.query, null, 'its own 2 minutes win over the setting');
+  } finally {
+    done();
+  }
+});

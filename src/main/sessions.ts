@@ -24,7 +24,8 @@ import { NO_NEWS, type ProviderNews } from '../shared/news';
 import { modelsText, type ProviderLine } from '../shared/favorites';
 import { costProviderOf, DEEPSEEK_MODELS, deepseekAlias, isCustomAccount, isProviderId, PROVIDER_DEFS, providerOfAccount, resolveProvider, type ProviderId, type ProviderState } from '../shared/providers';
 import { Cooldowns, isPaid, pickTarget, returnDue, type FallbackStep } from '../shared/fallback';
-import { keepAlive, KEEP_ALIVE_MAX_PINGS, MAX_PINGS, pingRead, programStamp, sameProgram } from '../shared/keepAlive';
+import { keepAlive, MAX_PINGS, pingRead, programStamp, sameProgram } from '../shared/keepAlive';
+import { pingCap, sleepMinOf } from '../shared/lifecycle';
 import { buildHandoff } from '../shared/passation';
 import { USAGE_MIN_GAP_MS, USAGE_POLL_MS, usageAccount, usageFailed, usageRead, usageState, type UsageRecord } from '../shared/usage';
 import { faultKind, faultWait, waitsOf, type FaultKind } from '../shared/providerFault';
@@ -111,13 +112,10 @@ import {
   groupsText,
   handoffBlock,
   handoffRequest,
-  IDLE_CLOSE_MIN,
   inside,
   masterName,
   masterPrompt,
   missionNote,
-  PERMANENT_SLEEP_MIN,
-  STALE_WAKE_HOURS,
   postProvider,
   postUpdate,
   rosterBlock,
@@ -859,6 +857,7 @@ export class SessionManager extends EventEmitter {
     const s = this.sessions.get(id);
     const shown = text.trim();
     if (!s || (!shown && images.length === 0 && files.length === 0)) return;
+    s.userWroteAt = Date.now();
     if (this.ended(s)) return this.refuse(id, text, t('refuse.ended'));
     if (!s.inbox && this.orphan(s)) return this.refuse(id, text, t('refuse.orphan'));
     // Saved images get their path in the text, so the master can hand them to a worker (which opens them with Read).
@@ -2800,6 +2799,7 @@ export class SessionManager extends EventEmitter {
       }
       case 'remotePrompt': {
         // Written on claude.ai or in the Claude app: Claude Code took it in itself, no input of the hub's waits on it.
+        s.userWroteAt = Date.now();
         const id = `remote-${ev.id ?? randomUUID()}`;
         const item = userTextItem(ev.blocks, id);
         if (!item) break;
@@ -4066,7 +4066,7 @@ export class SessionManager extends EventEmitter {
     }
     this.stop(s.id);
     // A note is only asked of a worker closed for idleness: one the master closes has ended its job.
-    this.notice(s, s.diagOf ? t('notice.diagClosed') : s.handoffDone ? t('notice.closedIdle', { min: IDLE_CLOSE_MIN }) : t('notice.closedByMaster'), 'info');
+    this.notice(s, s.diagOf ? t('notice.diagClosed') : s.handoffDone ? t('notice.closedIdle', { min: this.opts.cfg.lifecycle.closeMin }) : t('notice.closedByMaster'), 'info');
     this.tellKept(s);
   }
 
@@ -4101,7 +4101,10 @@ export class SessionManager extends EventEmitter {
       if (!spec || s.pinging || !s.started || this.ended(s) || s.closeWhenDone || s.handoffDone || s.limit) continue;
       const startedAt = Date.now();
       const role = this.costRole(s);
-      if (keepAlive({ role, warmAt: s.warmAt, pings: s.pings, contextTokens: s.metrics?.contextTokens ?? 0, hubActiveAt }, startedAt) !== 'ping') continue;
+      const life = this.opts.cfg.lifecycle;
+      const maxPings = pingCap(life, role);
+      const userWroteAt = role === 'master' && life.masterKeepAliveRecent ? { userWroteAt: s.userWroteAt } : {};
+      if (keepAlive({ role, warmAt: s.warmAt, pings: s.pings, contextTokens: s.metrics?.contextTokens ?? 0, hubActiveAt, maxPings, ...userWroteAt }, startedAt) !== 'ping') continue;
       if (!sameProgram(s.warmProgram, programStamp(spec.executable, statSync))) continue;
       if (this.pingsInFlight.size >= MAX_PINGS) break;
       s.pinging = true;
@@ -4131,7 +4134,7 @@ export class SessionManager extends EventEmitter {
           // Renewed meanwhile (another conversation, another cache), or a real reply came in: its state stands.
           if (s.sessionId !== sessionId || s.warmAt !== warmAt) return;
           // A ping that found the cache cold, or failed: no other until a real reply.
-          s.pings = read ? s.pings + 1 : KEEP_ALIVE_MAX_PINGS[role];
+          s.pings = read ? s.pings + 1 : Math.max(s.pings, maxPings);
           if (read) s.warmAt = startedAt;
         });
     }
@@ -4139,20 +4142,22 @@ export class SessionManager extends EventEmitter {
 
   /** Idle workers are closed, permanent ones sooner: their conversation stays on disk and the next message resumes them. */
   private closeIdle(): void {
+    const life = this.opts.cfg.lifecycle;
     for (const s of this.sessions.values()) {
       if (s.role !== 'worker' || !s.query) continue;
+      const sleepMin = sleepMinOf(life, s.roleId ? this.opts.cfg.team.find((r) => r.id === s.roleId) : null);
       // A forgotten background task or a Remote Control nobody drives keeps a worker awake forever otherwise: past
-      // STALE_WAKE_HOURS without any message it sleeps anyway, told. Its tasks end with the process; the next
+      // `staleHours` without any message it sleeps anyway, told. Its tasks end with the process; the next
       // message resumes the conversation. A turn under way is never cut — only what keeps it from settling.
-      const stale = Date.now() - s.activeAt >= STALE_WAKE_HOURS * 3_600_000 && !this.turnUnderWay(s);
+      const stale = Date.now() - s.activeAt >= life.staleHours * 3_600_000 && !this.turnUnderWay(s);
       if (!stale && !this.settled(s)) continue;
       // Driven from claude.ai or the Claude app: the user may be away from the hub, not from the session — unless
       // nobody has written for hours.
       if (s.remote && !stale) continue;
-      if (!stale && Date.now() - s.activeAt < (s.roleId ? PERMANENT_SLEEP_MIN : IDLE_CLOSE_MIN) * 60_000) continue;
+      if (!stale && Date.now() - s.activeAt < (s.roleId ? sleepMin : life.closeMin) * 60_000) continue;
       if (stale) {
-        this.notice(s, t('notice.staleSleep', { hours: STALE_WAKE_HOURS }), 'info');
-        if (s.roleId) this.sleep(s, PERMANENT_SLEEP_MIN);
+        this.notice(s, t('notice.staleSleep', { hours: life.staleHours }), 'info');
+        if (s.roleId) this.sleep(s, sleepMin);
         else if (!s.userOpened && this.askHandoff(s)) continue;
         else {
           this.event(s, 'idle_closed');
@@ -4161,7 +4166,7 @@ export class SessionManager extends EventEmitter {
         continue;
       }
       if (s.roleId) {
-        this.sleep(s, PERMANENT_SLEEP_MIN);
+        this.sleep(s, sleepMin);
         continue;
       }
       // The user's own conversation falls asleep as it is: no handoff note (its next message goes on with the whole
@@ -4169,13 +4174,13 @@ export class SessionManager extends EventEmitter {
       if (s.userOpened) {
         this.event(s, 'idle_closed');
         this.stop(s.id);
-        this.notice(s, t('notice.asleepIdle', { min: IDLE_CLOSE_MIN }), 'info');
+        this.notice(s, t('notice.asleepIdle', { min: this.opts.cfg.lifecycle.closeMin }), 'info');
         continue;
       }
       if (this.askHandoff(s)) continue;
       this.event(s, 'idle_closed');
       this.stop(s.id);
-      this.notice(s, t('notice.closedIdle', { min: IDLE_CLOSE_MIN }), 'info');
+      this.notice(s, t('notice.closedIdle', { min: this.opts.cfg.lifecycle.closeMin }), 'info');
       this.tellKept(s);
     }
   }

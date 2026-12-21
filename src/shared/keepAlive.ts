@@ -19,6 +19,8 @@ export const KEEP_ALIVE_TOO_LATE_MS = 55 * 60_000;
 /** Pings in a row without a real reply between them: about 8 hours of silence for the master, 3 for a one-off worker. */
 export const KEEP_ALIVE_MAX_PINGS: Record<CostRole, number> = { master: 10, worker: 4, post: 1, instance: 1 };
 export const KEEP_ALIVE_MIN_TOKENS = 100_000;
+/** "The user wrote within the hour": the life of the cache a ping renews. */
+export const KEEP_ALIVE_USER_RECENT_MS = 60 * 60_000;
 /** Keep-alives running at once: each is a Claude Code process. The others go at the next sweep, still in their window. */
 export const MAX_PINGS = 2;
 
@@ -34,6 +36,13 @@ export interface KeepAliveState {
    * is in use: a night of pings on workers nobody comes back to keeps warm what nothing will read. 0 = never.
    */
   hubActiveAt?: number;
+  /** Pings this conversation gets, when the user set it (Settings › Sessions); else the role's own figure. */
+  maxPings?: number;
+  /**
+   * When the user last wrote to this conversation, given only for a master kept warm "while the user wrote within
+   * the hour": past that, no ping. Left out, the master is pinged through any pause, as measured.
+   */
+  userWroteAt?: number;
 }
 
 export type KeepAliveVerdict = 'ping' | 'wait' | 'expired' | 'spent' | 'small' | 'quiet';
@@ -46,8 +55,9 @@ export type KeepAliveVerdict = 'ping' | 'wait' | 'expired' | 'spent' | 'small' |
 export function keepAlive(s: KeepAliveState, now: number): KeepAliveVerdict {
   if (s.contextTokens < KEEP_ALIVE_MIN_TOKENS) return 'small';
   if (s.warmAt <= 0 || now - s.warmAt >= KEEP_ALIVE_TOO_LATE_MS) return 'expired';
-  if (s.pings >= KEEP_ALIVE_MAX_PINGS[s.role]) return 'spent';
+  if (s.pings >= (s.maxPings ?? KEEP_ALIVE_MAX_PINGS[s.role])) return 'spent';
   if (now - s.warmAt < KEEP_ALIVE_EVERY_MS) return 'wait';
+  if (s.role === 'master' && s.userWroteAt !== undefined && now - s.userWroteAt >= KEEP_ALIVE_USER_RECENT_MS) return 'quiet';
   // The hub has been quiet since this conversation's last read: nothing will read what a ping keeps warm. The
   // master is the exception — the user comes back to it from most pauses, whatever the hour.
   if (s.role !== 'master' && (s.hubActiveAt ?? 0) <= s.warmAt) return 'quiet';

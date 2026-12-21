@@ -5626,6 +5626,12 @@ kbd,
 .setup-input.wide {
   max-width: 560px;
 }
+/* A short number in a grid of fields: never stretched to the height of a longer hint beside it. */
+.setup-input.setup-num {
+  flex: none;
+  align-self: flex-start;
+  width: 88px;
+}
 .setup-textarea {
   width: 100%;
   resize: vertical;
