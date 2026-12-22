@@ -243,7 +243,7 @@ export class DecisionDesk {
         options: optionsOf([], t('decision.yes'), t('decision.no')),
         recommended: '',
         reason: '',
-        links: topic.workers.flatMap((name): DecisionLink[] => (this.host.worker(name) ? [{ kind: 'report', worker: name }] : [])).slice(0, DECISION_LIMITS.links),
+        links: topic.workers.flatMap((name): DecisionLink[] => (this.host.worker(name) ? [{ kind: 'report', worker: name }] : [])).slice(-DECISION_LIMITS.links), // the latest: a topic keeps them all
         items: [],
         declaredRisk: 'low',
         topic: topic.id,

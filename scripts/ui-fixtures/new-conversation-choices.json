@@ -6,7 +6,7 @@
    "entries": [
     {
      "id": "anthropic:opus",
-     "label": "Opus 5.5",
+     "label": "Opus 5.6",
      "hint": "Le plus capable",
      "target": {
       "kind": "model",
@@ -23,7 +23,7 @@
     },
     {
      "id": "anthropic:sonnet",
-     "label": "Sonnet 5.5",
+     "label": "Sonnet 5.6",
      "hint": "Rapide et équilibré",
      "target": {
       "kind": "model",

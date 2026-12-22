@@ -126,6 +126,16 @@ test('a worker no topic was named for gets its own, made from its name', () => {
   assert.equal(tracker.get('worker:hub-brain')?.title, 'brain');
 });
 
+test('a topic keeps every worker named for it, past forty', () => {
+  const names = Array.from({ length: 45 }, (_, i) => `job-${i + 1}`);
+  const { tracker } = setup();
+  tracker.declare(parseTopicCall({ id: 'big', title: 'Big', workers: names }) as TopicCall);
+  assert.equal(tracker.list()[0].workers.length, 45);
+  const again = setup().tracker;
+  again.restore(tracker.state('conv'), 'conv');
+  assert.equal(again.list()[0].workers.length, 45);
+});
+
 test('a general reply, or one about several workers, stays in All', () => {
   const { tracker, filed } = setup();
   tracker.shown('u1', { user: true }, false);

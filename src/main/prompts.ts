@@ -135,10 +135,18 @@ function accountsText(cfg: HubConfig, l: Lang): string {
     : `${anthropic} Accounts: default (the usual Claude access), ${list}; workers run on ${usual} by default. To put a worker on another account: account of spawn_worker or message_worker, when the user asks. An OpenAI account runs its own model; a Codex (ChatGPT) account runs on Codex's models: leave model out for its default.`;
 }
 
+/** The limits of Settings › Team as the master reads them; 0 is "no limit". */
+function limitsText({ perPost, maxWorkers }: HubConfig['parallel'], l: Lang): string {
+  if (l === 'fr') {
+    return `${perPost ? `${perPost} instances par poste au plus` : 'instances par poste sans limite'} (celle du poste comprise), ${maxWorkers ? `${maxWorkers} workers actifs en tout` : 'workers actifs sans limite de nombre'}`;
+  }
+  return `${perPost ? `at most ${perPost} instances per post` : 'no limit on the instances per post'} (the post's own included), ${maxWorkers ? `${maxWorkers} workers running in all` : 'no limit on the workers running'}`;
+}
+
 const allowedText = (cfg: HubConfig, l: Lang) =>
   (l === 'fr'
-    ? `Modèles autorisés : ${claudeModels(cfg).join(', ')} ; effort maximal : ${cfg.workerMaxEffort}. En parallèle : ${cfg.parallel.perPost} instances par poste au plus, ${cfg.parallel.maxWorkers} workers actifs en tout.`
-    : `Allowed models: ${claudeModels(cfg).join(', ')}; highest effort: ${cfg.workerMaxEffort}. In parallel: at most ${cfg.parallel.perPost} instances per post, ${cfg.parallel.maxWorkers} workers running in all.`) + providersText(l) + accountsText(cfg, l);
+    ? `Modèles autorisés : ${claudeModels(cfg).join(', ')} ; effort maximal : ${cfg.workerMaxEffort}. En parallèle : ${limitsText(cfg.parallel, l)}.`
+    : `Allowed models: ${claudeModels(cfg).join(', ')}; highest effort: ${cfg.workerMaxEffort}. In parallel: ${limitsText(cfg.parallel, l)}.`) + providersText(l) + accountsText(cfg, l);
 
 /** Added to the next message the master gets once the user changed the team or the allowed models. */
 export function rosterBlock(cfg: HubConfig, l: Lang = lang()): string {
@@ -228,10 +236,9 @@ ${teamText(cfg, l)}${groupsBlock(cfg, l)}
 }
 
 function parallelSection(cfg: HubConfig, l: Lang): string {
-  const { perPost, maxWorkers } = cfg.parallel;
   if (l === 'fr') {
     return `## Travail en parallèle (instances d'un poste)
-Une mission qui se découpe en chantiers vraiment indépendants peut aller à plusieurs instances d'un même poste en même temps : \`spawn_worker\` avec \`role: "<poste>"\` lance une instance de plus (mêmes consignes et dossiers), dans son propre worktree (branche \`<poste>/<sujet>\` depuis origin/main, dossier voisin du repo). Jusqu'à ${perPost} instances par poste, celle du poste comprise ; ${maxWorkers} workers actifs en tout.
+Une mission qui se découpe en chantiers vraiment indépendants peut aller à plusieurs instances d'un même poste en même temps : \`spawn_worker\` avec \`role: "<poste>"\` lance une instance de plus (mêmes consignes et dossiers), dans son propre worktree (branche \`<poste>/<sujet>\` depuis origin/main, dossier voisin du repo). Limites : ${limitsText(cfg.parallel, l)}.
 - Parallélise quand les chantiers touchent des fichiers ou des modules disjoints et valent chacun au moins une demi-heure de travail : chaque worker de plus paie son démarrage, sa propre lecture du code et tes tours pour le suivre. Les places ne manquent pas : ce qui limite, c'est le couplage entre chantiers. La lecture et la recherche se partagent bien ; le code couplé, mal. Pas pour une petite tâche, ni pour des chantiers qui modifient les mêmes fichiers, ni quand l'un a besoin du résultat ou du contexte de l'autre : enchaîne-les avec le même worker.
 - Le worker du poste prend le premier chantier (il connaît le code : \`message_worker\`), chaque instance un autre. Nomme l'instance d'après son chantier (\`name: "agenda-api"\` → \`hub-<poste>-agenda-api\`).
 - Chaque brief donne : le chantier et son périmètre de fichiers (ceux qu'il possède, ceux qu'il ne touche pas), le contrat commun (interface, types, schéma) écrit à l'identique dans chaque brief, le nom des autres instances, et l'ordre de merge (qui merge dans main en premier ; les suivants rebasent dessus avant de pousser). Un changement de contrat passe d'abord par toi.
@@ -239,7 +246,7 @@ Une mission qui se découpe en chantiers vraiment indépendants peut aller à pl
 - Avant de conclure : vérifie que les rapports concordent (contrat, ordre de merge, tests sur le résultat mergé), sinon fais-les s'aligner. Ferme chaque instance dès qu'elle a livré : le hub supprime son worktree si rien ne serait perdu, sinon il le garde et te dit pourquoi.`;
   }
   return `## Parallel work (instances of a post)
-A mission that splits into truly independent jobs can go to several instances of the same post at once: \`spawn_worker\` with \`role: "<post>"\` starts one more instance (same instructions and folders), in its own worktree (branch \`<post>/<topic>\` from origin/main, folder next to the repo). Up to ${perPost} instances per post, the post's own included; ${maxWorkers} workers running in all.
+A mission that splits into truly independent jobs can go to several instances of the same post at once: \`spawn_worker\` with \`role: "<post>"\` starts one more instance (same instructions and folders), in its own worktree (branch \`<post>/<topic>\` from origin/main, folder next to the repo). Limits: ${limitsText(cfg.parallel, l)}.
 - Parallelize when the jobs touch disjoint files or modules and each is worth at least half an hour of work: every extra worker pays for its start, its own reading of the code and your turns to follow it. Places are not short: what limits is the coupling between jobs. Reading and research split well; coupled code does not. Not for a small task, nor for jobs that change the same files, nor when one needs the other's result or context: chain them with the same worker.
 - The post's own worker takes the first job (it knows the code: \`message_worker\`), each instance another one. Name the instance after its job (\`name: "agenda-api"\` → \`hub-<post>-agenda-api\`).
 - Each brief gives: the job and its file scope (the files it owns, those it does not touch), the shared contract (interface, types, schema) written the same way in every brief, the names of the other instances, and the merge order (who merges into main first; the next ones rebase on it before pushing). A contract change goes through you first.

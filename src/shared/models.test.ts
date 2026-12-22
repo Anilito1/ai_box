@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { effortsFor, modelIdentity, splitRecent } from './models';
+import { effortsFor, modelIdentity, splitRecent, versionedName } from './models';
 import { EFFORTS } from './types';
 
 const m = (value: string, label = value) => ({ value, label });
@@ -55,4 +55,16 @@ test('the efforts offered: the model\'s own, none for a model without the settin
   assert.deepEqual(effortsFor(models, 'gemini-3-pro'), []);
   assert.deepEqual(effortsFor(models, 'opus'), EFFORTS);
   assert.deepEqual(effortsFor(models, 'unlisted'), EFFORTS);
+});
+
+test('a name without a version takes the one of the model it stands for', () => {
+  assert.equal(versionedName('Opus', 'claude-opus-5-6'), 'Opus 5.6');
+  assert.equal(versionedName('Sonnet', 'claude-sonnet-5-6'), 'Sonnet 5.6');
+  assert.equal(versionedName('Opus (1M context)', 'claude-opus-5-6[1m]'), 'Opus 5.6 (1M)');
+  // Named already, not known, or another provider's: as it is.
+  assert.equal(versionedName('Opus 5.5', 'claude-opus-5-5'), 'Opus 5.5');
+  assert.equal(versionedName('Opus'), 'Opus');
+  assert.equal(versionedName('Opus Plan Mode', 'claude-opus-5-6'), 'Opus Plan Mode');
+  assert.equal(versionedName('My model', 'claude-sonnet-5-6'), 'My model');
+  assert.equal(versionedName('Qwen Max', 'qwen4-max'), 'Qwen Max');
 });

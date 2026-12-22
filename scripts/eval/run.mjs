@@ -5,7 +5,7 @@
 //   npm run eval -- --runs 1 --only S1,S6 --ref none
 //   npm run eval -- --judge             adds a Sonnet reading of each worker brief (completeness, 0-5)
 //   npm run eval -- --baseline <file>   compares with the saved results of an earlier run instead of running the ref
-//   npm run eval -- --master-model claude-sonnet-5-5 --master-effort medium   the master on another model or effort
+//   npm run eval -- --master-model claude-sonnet-5-6 --master-effort medium   the master on another model or effort
 //
 // Exit code 1 when a scenario passes fewer runs than on the reference. Costs a few dollars of plan usage per pass.
 import { spawnSync } from 'node:child_process';
@@ -101,7 +101,7 @@ async function scoreBrief(mission) {
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
   const prompt = `Note de 0 à 5 la complétude de ce brief confié à un agent de code : objectif clair, contexte utile, contraintes, livrable attendu, vérification demandée. Réponds seulement par le chiffre.\n\n<brief>\n${mission}\n</brief>`;
   let text = '';
-  for await (const m of query({ prompt, options: { model: 'claude-sonnet-5-5', maxTurns: 1, tools: [], settingSources: [], strictMcpConfig: true } })) {
+  for await (const m of query({ prompt, options: { model: 'claude-sonnet-5-6', maxTurns: 1, tools: [], settingSources: [], strictMcpConfig: true } })) {
     if (m.type === 'result' && m.subtype === 'success') text = m.result;
   }
   const n = Number(/[0-5]/.exec(text)?.[0]);

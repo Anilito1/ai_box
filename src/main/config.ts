@@ -11,7 +11,7 @@ import { isLang, type Lang } from '../shared/i18n';
 import { FALLBACK_DEFAULTS, isFallback } from '../shared/fallback';
 import { isFavoriteMap } from '../shared/favorites';
 import { isLifecycle, LIFECYCLE_DEFAULTS } from '../shared/lifecycle';
-import { isParallel, PARALLEL_DEFAULTS } from '../shared/parallel';
+import { isParallel, PARALLEL_DEFAULTS, parallelFromFile, parallelToFile } from '../shared/parallel';
 import { isPluginRules } from '../shared/pluginGovernance';
 import { checkGroup, GROUP_ID, GROUPS_MAX, normalizeGroup, withoutPosts, type GroupError } from '../shared/groups';
 import { isGroupPrefs } from '../shared/topicGroups';
@@ -273,7 +273,7 @@ export function loadConfig(dataDir: string, systemLang: Lang): HubConfig {
   // Before version 3 the master's Remote Control was on by default, and every save wrote it: an explicit choice cannot
   // be told from the default, so it starts off once; what the user sets from then on is kept.
   if (typeof raw.version !== 'number' || raw.version < 3) raw = { ...raw, masterRemote: false };
-  merge(cfg, raw);
+  merge(cfg, { ...raw, parallel: parallelFromFile(raw.parallel) });
   mergeOwn(cfg, raw);
   knownAccounts(cfg);
   // A post deleted while the folders were not saved leaves them here.
@@ -297,7 +297,7 @@ export function knownAccounts(cfg: HubConfig): void {
 export function saveConfig(dataDir: string, cfg: HubConfig): void {
   const file = join(dataDir, 'config.json');
   // Write-then-rename: a crash mid-save never leaves a truncated file.
-  writeFileSync(`${file}.tmp`, JSON.stringify({ version: VERSION, ...cfg }, null, 2));
+  writeFileSync(`${file}.tmp`, JSON.stringify({ version: VERSION, ...cfg, parallel: parallelToFile(cfg.parallel) }, null, 2));
   renameSync(`${file}.tmp`, file);
 }
 

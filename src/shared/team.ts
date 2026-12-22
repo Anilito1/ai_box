@@ -248,7 +248,7 @@ export interface GridRow {
 }
 
 const FAMILIES = ['haiku', 'sonnet', 'opus', 'fable'];
-/** "claude-sonnet-5-5" and "Sonnet" are the same family; '' for a model of another provider. */
+/** "claude-sonnet-5-6" and "Sonnet" are the same family; '' for a model of another provider. */
 export const familyOf = (model: string) => FAMILIES.find((f) => model.toLowerCase().includes(f)) ?? '';
 
 /** The allowed model of a family as the settings spell it, its 1M variant first ("claude-fable-5-2[1m]"); '' if none. */

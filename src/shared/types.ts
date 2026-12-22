@@ -12,7 +12,7 @@ import type { NewsToast, ProviderNews } from './news';
 import type { GovView, PluginRules } from './pluginGovernance';
 import type { TokenPlanView } from './tokenPlan';
 import type { CliRun, UpdateAction } from './cliUpdate';
-import type { KeepReason } from './parallel';
+import type { KeepReason, Parallel } from './parallel';
 import type { Notes } from './releaseNotes';
 import type { CliCommand } from './slash';
 import type { AgentDrop } from './team';
@@ -878,8 +878,8 @@ export interface HubSettings {
   anthropicActive: string;
   /** Automatic fallback to another account when one reaches a limit. */
   fallback: FallbackConfig;
-  /** Instances of one post at the same time (its own worker included), and workers running at the same time. */
-  parallel: { perPost: number; maxWorkers: number };
+  /** Instances of one post at the same time (its own worker included), and workers running at the same time; 0: no limit. */
+  parallel: Parallel;
   /** When idle workers sleep or close, and how long a paused conversation's cache is kept warm (shared/lifecycle.ts). */
   lifecycle: LifecycleSettings;
   /** Linux: how much memory the sessions' programs, and what they start, may take (scopes.ts). */

@@ -19,7 +19,7 @@ import { keepRemoteDue, KEEP_RETRY_MS, MASTER_RESTART_DELAY_MS, masterRestart, r
 import { closedFigures, lastQuotaReset, quotaFigures } from '../shared/quotaFile';
 import { tokenPlanAccount, tokenPlanConsole } from '../shared/tokenPlan';
 import { canonAccount, DEFAULT_ACCOUNT, findAccount, firstAccount, harnessOf, isBuiltinAccount, isClaudeModel, modelStreams, OWN_ACCOUNT, pinsModel, runsClaude } from '../shared/accounts';
-import { effortsFor } from '../shared/models';
+import { effortsFor, versionedName } from '../shared/models';
 import { NO_NEWS, type ProviderNews } from '../shared/news';
 import { modelsText, type ProviderLine } from '../shared/favorites';
 import { costProviderOf, DEEPSEEK_MODELS, deepseekAlias, isCustomAccount, isProviderId, PROVIDER_DEFS, providerOfAccount, resolveProvider, type ProviderId, type ProviderState } from '../shared/providers';
@@ -551,7 +551,7 @@ const ruleSubject = (s: Session) => ({ id: s.id, master: s.role === 'master', po
 const pulseOf = (s: Session): SessionPulse => ({ signalAt: s.signalAt, tokens: s.tokens.count, estimated: s.tokens.estimated });
 
 /** A model as the interface names it: Claude Code's name, its "default" choice said in the user's language. */
-const modelLabel = (value: string, label: string) => (value === 'default' ? t('model.default') : label.replace(/\s*\(recommended\)\s*$/i, ''));
+const modelLabel = (value: string, label: string, resolved?: string) => (value === 'default' ? t('model.default') : versionedName(label.replace(/\s*\(recommended\)\s*$/i, ''), resolved));
 
 /** One line on what a model is for, in the user's language (Claude Code's own description is English). */
 function modelHint(value: string, label: string): string {
@@ -5415,7 +5415,7 @@ export class SessionManager extends EventEmitter {
     const run =
       r.model || r.effort
         ? t('ask.fact.run', {
-            // Claude Code's own name for it once a session reported the models ("Opus 5.5"), else the alias, capitalized.
+            // Claude Code's own name for it once a session reported the models ("Opus 5.6"), else the alias, capitalized.
             model: r.model ? this.labelFor(r.model, r.model).replace(/^\w/, (c) => c.toUpperCase()) : t('ask.fact.byMaster'),
             effort: r.effort ? t(`post.effort.${r.effort}`) : t('ask.fact.byMaster'),
           })
@@ -6035,7 +6035,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
   private optionsOf(models: AgentModel[]): ModelOption[] {
     return models.map((m) => ({
       value: m.value,
-      label: modelLabel(m.value, m.displayName),
+      label: modelLabel(m.value, m.displayName, m.resolvedModel),
       description: m.description && !this.modelInfos.includes(m) ? m.description : modelHint(m.value, m.displayName),
       efforts: m.efforts,
       ...(m.noEffort ? { noEffort: true } : {}),
@@ -6160,7 +6160,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
 
   private labelFor(value: string, modelId: string): string {
     const info = this.modelInfos.find((m) => m.value === value) ?? this.modelInfos.find((m) => m.resolvedModel === modelId);
-    return info ? modelLabel(info.value, info.displayName) : modelId.replace(/^claude-/, '');
+    return info ? modelLabel(info.value, info.displayName, info.resolvedModel) : modelId.replace(/^claude-/, '');
   }
 
   // ---------- state ----------

@@ -7,10 +7,12 @@ export const DATA = process.env.CACHE_STUDY_DATA ?? path.join(process.env.AIBOX_
 export const load = () => JSON.parse(fs.readFileSync(DATA, 'utf8'));
 
 /**
- * $ per million tokens: input, output, cache read (platform.claude.com/docs/en/about-claude/pricing, 2026-11-17).
+ * $ per million tokens: input, output, cache read (platform.claude.com/docs/en/about-claude/pricing, 2026-12-22).
  * Writes are 1.25x input (5 min) and 2x input (1 h) on every model. Haiku 5.5: prompts up to 100K tokens.
  */
 const PRICES = {
+  'claude-opus-5-6': [4, 20, 0.2],
+  'claude-sonnet-5-6': [2, 10, 0.1],
   'claude-opus-5-5': [4, 20, 0.2],
   'claude-sonnet-5-5': [2, 10, 0.1],
   'claude-fable-5-1': [10, 50, 0.25],

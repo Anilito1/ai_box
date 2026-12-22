@@ -2,7 +2,7 @@
 // with an answer computed from the repo itself, run on a cheap and on a mid model: is the cheap one right as often?
 // Each run is a fresh read-only Claude Code session in this checkout that answers with a JSON array.
 //
-//   node scripts/routing-study/mechanical.mjs [--models claude-haiku-5-5:medium,claude-sonnet-5-5:low] [--runs 2] [--only M1,M2]
+//   node scripts/routing-study/mechanical.mjs [--models claude-haiku-5-5:medium,claude-sonnet-5-6:low] [--runs 2] [--only M1,M2]
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,7 +11,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const arg = (name, d) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : d);
-const configs = arg('models', 'claude-haiku-5-5:medium,claude-sonnet-5-5:low,claude-sonnet-5-5:medium').split(',').map((c) => c.split(':'));
+const configs = arg('models', 'claude-haiku-5-5:medium,claude-sonnet-5-6:low,claude-sonnet-5-6:medium').split(',').map((c) => c.split(':'));
 const runs = Number(arg('runs', 2));
 const only = arg('only', '') ? arg('only', '').split(',') : null;
 

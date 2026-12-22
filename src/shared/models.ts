@@ -1,3 +1,4 @@
+import { modelName } from './costs';
 import { EFFORTS, type Effort, type ModelOption } from './types';
 
 /**
@@ -22,7 +23,7 @@ const NOISE = /\([^)]*\)|\[[^\]]*\]/g;
 const VERSION = /\d+(?:\.\d+)*/;
 const TAGS = /\b(preview|latest|exp|experimental)\b/g;
 
-/** The family and version of a model, read from its name ("Opus 5.5", "gpt-5.4-mini", "gemini-3-pro-preview"). */
+/** The family and version of a model, read from its name ("Opus 5.6", "gpt-5.4-mini", "gemini-3-pro-preview"). */
 export function modelIdentity(m: Named): { family: string; version: number[] } {
   const text = [m.label, m.value].map((s) => s.replace(NOISE, ' ')).find((s) => VERSION.test(s)) ?? m.label.replace(NOISE, ' ');
   const found = VERSION.exec(text)?.[0];
@@ -33,6 +34,15 @@ export function modelIdentity(m: Named): { family: string; version: number[] } {
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
   return { family: family || m.value.toLowerCase(), version: found ? found.split('.').map(Number) : [] };
+}
+
+/**
+ * Claude Code's name of a model, with the version of the one it stands for when it is the bare family: "Opus" → "Opus 5.6".
+ * Any other name ("Opus Plan Mode", one the user gave) says something of its own and stays.
+ */
+export function versionedName(label: string, resolved = ''): string {
+  const family = /^claude-([a-z]+)-\d/i.exec(resolved)?.[1];
+  return family?.toLowerCase() === label.replace(NOISE, ' ').trim().toLowerCase() ? modelName(resolved) : label;
 }
 
 function compare(a: number[], b: number[]): number {

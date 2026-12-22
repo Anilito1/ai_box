@@ -200,7 +200,7 @@ export async function runScenario(sc: Scenario, opts: { lang: 'fr' | 'en'; signa
       prompt: prompts,
       options: {
         cwd: String(self.cwd),
-        model: sc.model ?? (sc.role === 'master' ? (opts.model ?? 'claude-opus-5-5') : 'claude-sonnet-5-5'),
+        model: sc.model ?? (sc.role === 'master' ? (opts.model ?? 'claude-opus-5-6') : 'claude-sonnet-5-6'),
         effort: (sc.effort ?? (sc.role === 'master' ? (opts.effort ?? 'high') : 'medium')) as never,
         systemPrompt: { type: 'preset', preset: 'claude_code', append },
         disallowedTools: disallowed,

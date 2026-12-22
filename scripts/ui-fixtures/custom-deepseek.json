@@ -11,7 +11,7 @@
       "connected": true,
       "accountId": "default",
       "news": { "models": [], "cli": null, "unseen": false },
-      "models": [{ "value": "claude-opus-5-5", "label": "Opus 5.5", "description": "", "efforts": ["low", "medium", "high"] }]
+      "models": [{ "value": "claude-opus-5-6", "label": "Opus 5.6", "description": "", "efforts": ["low", "medium", "high"] }]
     },
     {
       "id": "deepseek-uncensored",

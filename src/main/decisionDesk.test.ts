@@ -270,6 +270,14 @@ test('a topic that waits for the user has one card, gone once it is answered els
   assert.equal(desk.list().filter((c) => c.source === 'topic' && c.status === 'open').length, 0);
 });
 
+test('a topic with many workers links the reports of its latest ones', () => {
+  const names = Array.from({ length: 40 }, (_, i) => `hub-job-${i + 1}`);
+  const { desk, state } = hub({ worker: (name) => ({ name, cwd: 'A:/repo-wt', alive: true }) });
+  state.topics = [topic({ awaiting: true, question: 'On garde ?', workers: names })];
+  desk.syncTopics();
+  assert.deepEqual(desk.list()[0].links, names.slice(-4).map((worker) => ({ kind: 'report', worker })));
+});
+
 test('the detail of a card reads the stat of its git links and counts as a look', async () => {
   const { desk, log } = hub();
   desk.ask(ask({ title: 'Déployer en production maintenant ?', risk: 'high', worker: 'search', links: [{ kind: 'diff', ref: 'main..hub/search' }, { kind: 'commit', ref: 'abc1234' }, { kind: 'url', url: 'https://example.org/pr/1' }] }));

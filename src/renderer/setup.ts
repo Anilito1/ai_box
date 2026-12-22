@@ -8,7 +8,7 @@ import { parseHex } from '../shared/background';
 import { applyBackground } from './background';
 import { ProvidersPanel } from './providers';
 import { LANG_NAMES, LANGS } from '../shared/i18n';
-import { PARALLEL_LIMITS } from '../shared/parallel';
+import { NO_LIMIT, PARALLEL_LIMITS } from '../shared/parallel';
 import { inRange, LIFECYCLE_LIMITS, type LifecycleSettings } from '../shared/lifecycle';
 import { AUTONOMY_MINUTES_LIMITS, AUTONOMY_PROMPT_MAX, isAutonomyMinutes } from '../shared/autonomy';
 import { checkGroup, GROUP_LIMITS, GROUPS_MAX, isPostRef, normalizeGroup, refName, type GroupError } from '../shared/groups';
@@ -1714,6 +1714,7 @@ export class SetupView {
       if (hintEl) select.setAttribute('aria-describedby', (hintEl.id = `team-${key}-hint`));
       const { min, max } = PARALLEL_LIMITS[key];
       for (let n = min; n <= max; n++) select.append(new Option(text(n), String(n)));
+      select.append(new Option(t('team.unlimited'), String(NO_LIMIT)));
       select.value = String(s.parallel[key]);
       select.disabled = this.busy;
       select.addEventListener('change', () => void this.save({ parallel: { ...s.parallel, [key]: Number(select.value) } }));

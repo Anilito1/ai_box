@@ -48,9 +48,9 @@ const turn = (ago, id, name, role, m, more = {}) => ({ t: now - ago, id, n: name
 const master = (ago, m, more) => turn(ago, 'master', 'hub-maitre', 'master', m, { w: shop, ...more });
 const lines = [
   // Logged before the provider was kept: read as Anthropic's from its model's name.
-  master(300 * MIN, { 'claude-opus-5-5': [38.2, 120_000, 41_000, 9_800_000, 600_000] }),
-  master(120 * MIN, { 'claude-opus-5-5': [42.6, 140_000, 52_000, 11_200_000, 520_000] }, { p: 'anthropic' }),
-  turn(90 * MIN, 'w-front', 'hub-front', 'worker', { 'claude-sonnet-5-5': [19.4, 300_000, 90_000, 14_000_000, 900_000] }, { w: shop, p: 'anthropic', mi: 'm-front', e: 'high', d: 25 * MIN, k: 48 }),
+  master(300 * MIN, { 'claude-opus-5-6': [38.2, 120_000, 41_000, 9_800_000, 600_000] }),
+  master(120 * MIN, { 'claude-opus-5-6': [42.6, 140_000, 52_000, 11_200_000, 520_000] }, { p: 'anthropic' }),
+  turn(90 * MIN, 'w-front', 'hub-front', 'worker', { 'claude-sonnet-5-6': [19.4, 300_000, 90_000, 14_000_000, 900_000] }, { w: shop, p: 'anthropic', mi: 'm-front', e: 'high', d: 25 * MIN, k: 48 }),
   turn(88 * MIN, 'w-front', 'hub-front', 'worker', { 'claude-haiku-4-5': [0.12, 40_000, 3000, 0, 0] }, { w: shop, p: 'anthropic', mi: 'm-front', kd: 'explore' }),
   turn(80 * MIN, 'w-api', 'hub-api', 'worker', { 'gpt-6.1-sol': [13.1, 2_600_000, 590_000, 3_000_000, 0], 'gpt-6-luna': [0.8, 3_000_000, 900_000, 0, 0] }, { w: api, p: 'openai', mi: 'm-api', e: 'high', d: 31 * MIN, k: 62 }),
   turn(70 * MIN, 'w-trad', 'hub-traduction', 'worker', { 'venice-uncensored': [1.62, 2_100_000, 285_000, 0, 0] }, { w: shop, p: 'venice', mi: 'm-trad', e: 'medium', d: 12 * MIN, k: 9 }),
@@ -61,16 +61,16 @@ const lines = [
   turn(55 * MIN, 'w-trad', 'hub-traduction', 'worker', { 'kling-2.6-pro-text-to-video': [0, 0, 0, 0, 0] }, { w: shop, p: 'venice', up: ['kling-2.6-pro-text-to-video'], mi: 'm-trad', kd: 'video' }),
   turn(40 * MIN, 'w-tests', 'hub-tests', 'worker', { 'deepseek-v4-pro': [1.21, 820_000, 160_000, 2_400_000, 0], 'deepseek-flash': [0.18, 400_000, 50_000, 0, 0] }, { w: api, p: 'deepseek', mi: 'm-tests', e: 'high', d: 18 * MIN, k: 33 }),
   // Earlier days, for 7 days, 30 days and this month.
-  master(DAY + 60 * MIN, { 'claude-opus-5-5': [64.3, 200_000, 70_000, 15_000_000, 800_000] }, { p: 'anthropic' }),
+  master(DAY + 60 * MIN, { 'claude-opus-5-6': [64.3, 200_000, 70_000, 15_000_000, 800_000] }, { p: 'anthropic' }),
   turn(DAY + 30 * MIN, 'w-api', 'hub-api', 'worker', { 'gpt-6.1-sol': [8.4, 1_900_000, 400_000, 0, 0] }, { w: api, p: 'openai' }),
   turn(3 * DAY, 'w-trad', 'hub-traduction', 'worker', { 'venice-uncensored': [0.94, 1_300_000, 140_000, 0, 0] }, { w: shop, p: 'venice' }),
   turn(3 * DAY + 10 * MIN, 'w-tests', 'hub-tests', 'worker', { 'deepseek-flash': [0.32, 1_100_000, 90_000, 600_000, 0] }, { w: api, p: 'deepseek' }),
-  turn(12 * DAY, 'w-front', 'hub-front', 'worker', { 'claude-sonnet-5-5': [27.5, 400_000, 120_000, 20_000_000, 1_000_000] }, { w: shop, p: 'anthropic' }),
+  turn(12 * DAY, 'w-front', 'hub-front', 'worker', { 'claude-sonnet-5-6': [27.5, 400_000, 120_000, 20_000_000, 1_000_000] }, { w: shop, p: 'anthropic' }),
 ];
 if (many) {
   for (let i = 1; i <= 12; i++) {
     const id = `w-extra${i}`;
-    lines.push(turn((30 + i) * MIN, id, `hub-extra-${i}`, 'worker', { [i % 2 ? 'claude-sonnet-5-5' : 'claude-haiku-4-5']: [1.5 + i * 0.4, 90_000, 20_000, 1_000_000, 0] }, { w: `A:\\DEV\\demo-${i}`, p: 'anthropic', mi: `m-extra${i}`, e: 'medium', d: (5 + i) * MIN, k: 4 + i }));
+    lines.push(turn((30 + i) * MIN, id, `hub-extra-${i}`, 'worker', { [i % 2 ? 'claude-sonnet-5-6' : 'claude-haiku-4-5']: [1.5 + i * 0.4, 90_000, 20_000, 1_000_000, 0] }, { w: `A:\\DEV\\demo-${i}`, p: 'anthropic', mi: `m-extra${i}`, e: 'medium', d: (5 + i) * MIN, k: 4 + i }));
     lines.push(turn((29 + i) * MIN, 'w-trad', 'hub-traduction', 'worker', { [`venice-model-${i}`]: [0.05 * i, 200_000, 30_000, 0, 0] }, { w: shop, p: 'venice' }));
   }
 }

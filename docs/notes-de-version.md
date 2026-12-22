@@ -10,6 +10,17 @@ réécrire une ligne déjà publiée : modifiée, elle serait montrée à nouvea
 n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis la dernière modification de ce fichier ;
 `npm test` vérifie sa forme.
 
+## 2026-12-22
+
+### Ajouté
+
+- Réglages › Équipe : « Illimité » au bout des deux listes, pour le nombre d'instances par poste et le nombre de workers actifs.
+
+### Modifié
+
+- Les modèles s'affichent de nouveau avec leur version (Opus 5.6, Sonnet 5.6), même quand Claude Code ne donne que leur nom.
+- Un sujet garde tous ses workers, au lieu des 12 derniers.
+
 ## 2026-12-21
 
 ### Ajouté

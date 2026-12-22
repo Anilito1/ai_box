@@ -5,19 +5,43 @@ import { slugify } from './team';
 
 /** Instances of a post at the same time, its own worker included; and workers running at the same time. */
 export const PARALLEL_DEFAULTS = { perPost: 3, maxWorkers: 8 } as const;
+/** The numbers the settings offer; above them, only "no limit". */
 export const PARALLEL_LIMITS = { perPost: { min: 1, max: 5 }, maxWorkers: { min: 1, max: 20 } } as const;
+/** "No limit", as for the memory caps. */
+export const NO_LIMIT = 0;
+export interface Parallel {
+  perPost: number;
+  maxWorkers: number;
+}
 const TOPIC_MAX = 20;
 
-const inRange = (v: unknown, r: { min: number; max: number }): v is number => Number.isInteger(v) && (v as number) >= r.min && (v as number) <= r.max;
-export const isParallel = (v: unknown): v is { perPost: number; maxWorkers: number } => {
+const inRange = (v: unknown, r: { min: number; max: number }): v is number => v === NO_LIMIT || (Number.isInteger(v) && (v as number) >= r.min && (v as number) <= r.max);
+export const isParallel = (v: unknown): v is Parallel => {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
   return inRange(o.perPost, PARALLEL_LIMITS.perPost) && inRange(o.maxWorkers, PARALLEL_LIMITS.maxWorkers);
 };
 
+/**
+ * The setting in config.json: "no limit" is a mark next to the highest number, since a version from before it refuses
+ * 0 and would put both limits back to their defaults. That version reads the number and drops the mark.
+ */
+export function parallelToFile(p: Parallel): Parallel & { unlimited?: string[] } {
+  const unlimited = (['perPost', 'maxWorkers'] as const).filter((k) => p[k] === NO_LIMIT);
+  if (unlimited.length === 0) return p;
+  return { perPost: p.perPost || PARALLEL_LIMITS.perPost.max, maxWorkers: p.maxWorkers || PARALLEL_LIMITS.maxWorkers.max, unlimited };
+}
+
+export function parallelFromFile(raw: unknown): unknown {
+  const marks = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).unlimited : undefined;
+  if (!Array.isArray(marks)) return raw;
+  const none = (['perPost', 'maxWorkers'] as const).filter((k) => marks.includes(k));
+  return { ...(raw as object), ...Object.fromEntries(none.map((k) => [k, NO_LIMIT])) };
+}
+
 /** What a new worker may not exceed: the workers running, then the instances of its post. */
 export function capReached(i: { maxWorkers: number; running: number; perPost?: number; instances?: number }): 'workers' | 'post' | null {
-  if (i.running >= i.maxWorkers) return 'workers';
-  if (i.perPost !== undefined && (i.instances ?? 0) >= i.perPost) return 'post';
+  if (i.maxWorkers !== NO_LIMIT && i.running >= i.maxWorkers) return 'workers';
+  if (i.perPost !== undefined && i.perPost !== NO_LIMIT && (i.instances ?? 0) >= i.perPost) return 'post';
   return null;
 }
 
@@ -30,11 +54,9 @@ export function topicOf(raw: string, post = ''): string {
 
 /** `base`, else `base-2`, `base-3`…: the first one `taken` refuses not. */
 export function firstFree(base: string, taken: (candidate: string) => boolean): string {
-  for (let i = 1; i < 100; i++) {
-    const candidate = i === 1 ? base : `${base}-${i}`;
-    if (!taken(candidate)) return candidate;
-  }
-  throw new Error(`no free name for ${base}`);
+  let candidate = base;
+  for (let i = 2; taken(candidate); i++) candidate = `${base}-${i}`;
+  return candidate;
 }
 
 /** Lowercase slug segments joined by "/": never a leading dash, "..", a space or anything git or a shell reads. */

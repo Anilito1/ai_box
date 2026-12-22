@@ -11,7 +11,7 @@ import { GROUP_LIMITS } from './topicGroups';
 /** `worker`: longest session name slug a worker can have ("<post>-<job>" of 48, plus "-2"…). */
 /** `links`: workers whose topic is remembered; `also`: further topics of one message. */
 /** `removed`: topics the user deleted that are remembered, `removedItems`: the items each one took away. */
-export const TOPIC_LIMITS = { id: 48, title: 60, question: 200, workers: 12, topics: 80, worker: 64, links: 400, also: 12, removed: 40, removedItems: 1500 } as const;
+export const TOPIC_LIMITS = { id: 48, title: 60, question: 200, workers: 200, topics: 80, worker: 64, links: 400, also: 12, removed: 40, removedItems: 1500 } as const;
 
 /** A topic the hub made for a worker the master never filed (older conversations): a slug never holds a colon. */
 const IMPLICIT = 'worker:';
@@ -77,7 +77,7 @@ export function parseTopicCall(raw: unknown): TopicCall | null {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const id = typeof o.id === 'string' ? slug(o.id, TOPIC_LIMITS.id) : '';
   if (!id) return null;
-  const names = Array.isArray(o.workers) ? o.workers.slice(0, 40).map((w) => (typeof w === 'string' ? workerName(w) : '')) : [];
+  const names = Array.isArray(o.workers) ? o.workers.slice(0, TOPIC_LIMITS.workers).map((w) => (typeof w === 'string' ? workerName(w) : '')) : [];
   const awaiting = o.awaiting_user === true;
   return {
     id,

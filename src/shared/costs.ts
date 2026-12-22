@@ -566,7 +566,7 @@ export function accountSpend(
 /** Local midnight of the day of `at`. */
 export const dayOf = (at: number) => midnight(new Date(at));
 
-/** "claude-opus-5-5" → "Opus 5.5", "claude-sonnet-4-5-20250929[1m]" → "Sonnet 4.5 (1M)"; anything else as is. */
+/** "claude-opus-5-6" → "Opus 5.6", "claude-sonnet-4-5-20250929[1m]" → "Sonnet 4.5 (1M)"; anything else as is. */
 export function modelName(id: string): string {
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/i.exec(id);
   if (!m) return id;

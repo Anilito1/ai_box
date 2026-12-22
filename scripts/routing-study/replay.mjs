@@ -4,7 +4,7 @@
 // test files (restored first) and the typecheck. Nothing is pushed or committed outside the run's folder.
 //
 //   node scripts/routing-study/replay.mjs --verify                      tests fail before each commit, pass at it
-//   node scripts/routing-study/replay.mjs --model claude-sonnet-5-5 --effort medium [--only T1,T3] [--runs 1] [--parallel 3]
+//   node scripts/routing-study/replay.mjs --model claude-sonnet-5-6 --effort medium [--only T1,T3] [--runs 1] [--parallel 3]
 //
 // Runs live under the scratch folder of this checkout, so they find its node_modules.
 import { spawnSync } from 'node:child_process';
@@ -16,7 +16,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const arg = (name, d) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : d);
 const base = path.resolve(arg('dir', path.join(process.env.AIBOX_SCRATCH_DIR ?? path.join(root, '.aibox', 'scratch'), 'replay')));
 const only = arg('only', '') ? arg('only', '').split(',') : null;
-const model = arg('model', 'claude-sonnet-5-5');
+const model = arg('model', 'claude-sonnet-5-6');
 const effort = arg('effort', 'medium');
 const runs = Number(arg('runs', 1));
 const parallel = Number(arg('parallel', 3));

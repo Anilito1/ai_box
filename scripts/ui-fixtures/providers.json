@@ -8,7 +8,7 @@
       "plan": "max",
       "news": {
         "models": [
-          "claude-opus-5-5"
+          "claude-opus-5-6"
         ],
         "cli": {
           "tool": "claude",
@@ -21,8 +21,8 @@
       },
       "models": [
         {
-          "value": "claude-opus-5-5",
-          "label": "Opus 5.5",
+          "value": "claude-opus-5-6",
+          "label": "Opus 5.6",
           "description": "Le plus capable",
           "efforts": [
             "low",
@@ -31,8 +31,8 @@
           ]
         },
         {
-          "value": "claude-sonnet-5-5",
-          "label": "Sonnet 5.5",
+          "value": "claude-sonnet-5-6",
+          "label": "Sonnet 5.6",
           "description": "Rapide et équilibré",
           "efforts": [
             "low",
@@ -74,8 +74,8 @@
   ],
   "models": [
     {
-      "value": "claude-opus-5-5",
-      "label": "Opus 5.5",
+      "value": "claude-opus-5-6",
+      "label": "Opus 5.6",
       "description": "Le plus capable",
       "efforts": [
         "low",
@@ -84,8 +84,8 @@
       ]
     },
     {
-      "value": "claude-sonnet-5-5",
-      "label": "Sonnet 5.5",
+      "value": "claude-sonnet-5-6",
+      "label": "Sonnet 5.6",
       "description": "Rapide et équilibré",
       "efforts": [
         "low",
