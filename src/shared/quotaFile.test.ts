@@ -71,7 +71,7 @@ test('past the reading reset, only a calibrated rate tells the new cycle', () =>
 test('the plan’s own month, read by the CLI within the half hour, replaces the estimate; else the estimate stands', () => {
   const anchor: QuotaAnchor = { pct: 31.29, at: NOW - 3600_000, resetDay: 2, weightedRate: 0.5, planEnd: Date.parse('2027-06-01T16:00:00Z') };
   const month: TokenPlanWindow = { key: 'per1Month', count: 1, unit: 'Month', pct: 34.72, resetsAt: Date.parse('2027-01-01T16:00:00Z') };
-  const live = (at: number, windows = [month]) => ({ windows, at });
+  const live = (at: number, windows = [month]) => ({ state: 'ok' as const, reading: { windows, at } });
   assert.deepEqual(quotaFigures({ deepseek: spend(anchor, 10e6), tokenPlan: live(NOW - 60_000) }, NOW).deepseek, { pct: 35, window: 'month', resets_at: '2027-01-01T16:00:00.000Z', plan_ends_at: '2027-06-01T16:00:00.000Z', estimated: false, ok: true });
   assert.deepEqual(quotaFigures({ deepseek: spend(undefined), tokenPlan: live(NOW) }, NOW).deepseek, { pct: 35, window: 'month', resets_at: '2027-01-01T16:00:00.000Z', estimated: false, ok: true }, 'no pasted reading is needed');
   const estimate = quotaFigures({ deepseek: spend(anchor, 10e6) }, NOW).deepseek;
@@ -110,4 +110,17 @@ test('the readings of 15/12 (31.29 % then 31.81 %, 77 M tokens nearly all cached
 
 test('a closed hub turns every figure off', () => {
   assert.equal(Object.values(closedFigures()).every((q) => !q.ok), true);
+});
+
+test('the widget distinguishes CLI failures and a cached month cannot certify a new read', () => {
+  for (const [state, reason] of [['failed', 'temporary read failure'], ['signin', 'console sign-in required'], ['missing', 'bl command missing']] as const) {
+    const f = quotaFigures({ deepseek: spend(), tokenPlan: { state, reading: null } }, NOW);
+    assert.deepEqual(f.deepseek, { ok: false, reason });
+    assert.equal(f.measuredAt, null);
+  }
+  const reading = { at: NOW - 60_000, windows: [{ key: 'per1Month', count: 1, unit: 'Month' as const, pct: 35, resetsAt: NOW + 1000 }] };
+  const cached = quotaFigures({ deepseek: spend(), tokenPlan: { state: 'failed', reading } }, NOW);
+  assert.equal(cached.deepseek.ok, true);
+  assert.equal(cached.measuredAt, null);
+  assert.equal(quotaFigures({ deepseek: spend(), tokenPlan: { state: 'ok', reading } }, NOW).measuredAt, reading.at);
 });

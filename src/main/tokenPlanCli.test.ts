@@ -52,15 +52,15 @@ test('the plan is read through the CLI, quietly, on the plan’s console; a fail
     bl.answer('offline');
     await cli.refresh(PLAN, 0);
     assert.equal(cli.view().state, 'failed');
-    assert.equal(cli.lastReading(), view.reading, 'offline: the last figures stay');
+    assert.equal(cli.lastReading().reading, view.reading, 'offline: the last figures stay');
 
     bl.answer('nodata');
     await cli.refresh(PLAN, 0);
-    assert.deepEqual([cli.view().state, cli.lastReading()?.windows], ['nodata', []]);
+    assert.deepEqual([cli.view().state, cli.lastReading().reading?.windows], ['nodata', []]);
 
     bl.answer('signin');
     await cli.refresh(PLAN, 0);
-    assert.deepEqual([cli.view().state, cli.lastReading()], ['signin', null]);
+    assert.deepEqual([cli.view().state, cli.lastReading().reading], ['signin', null]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -77,14 +77,14 @@ test('another address of the plan (its region changed) drops the reading and rea
     await cli.cardRefresh(PLAN);
     assert.equal(bl.calls().length, 1, 'the card keeps a reading under five minutes old');
     await cli.refresh('https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1');
-    assert.deepEqual([cli.view().state, cli.lastReading()], ['signin', null]);
+    assert.deepEqual([cli.view().state, cli.lastReading().reading], ['signin', null]);
     assert.match(bl.calls()[1], /--console-site domestic --console-region cn-beijing/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('the background poll reads again only after the gap, and tells only of a new reading', async () => {
+test('the background poll does not repeat the same sign-in warning during backoff', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'hub-token-plan-'));
   try {
     const bl = fakeBl(dir);
@@ -94,7 +94,7 @@ test('the background poll reads again only after the gap, and tells only of a ne
     await cli.refresh(PLAN);
     cli.poll(PLAN, () => told++);
     await cli.refresh(PLAN);
-    assert.deepEqual([bl.calls().length, told], [1, 0], 'signed out: the poll waits half an hour');
+    assert.deepEqual([bl.calls().length, told], [1, 0], 'signed out: the poll waits before retrying');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -128,4 +128,40 @@ test('without the CLI, the plan says so and nothing runs', async () => {
   await cli.refresh(PLAN);
   assert.deepEqual(cli.view(), { state: 'missing', reading: null, signingIn: false });
   assert.equal(await cli.signIn(PLAN), false);
+});
+
+test('card and poll share progressive retries, report failure without a reading and reset after recovery', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-token-plan-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const bl = fakeBl(dir);
+  const cli = new TokenPlanCli(async () => bl.exe);
+  const states: string[] = [];
+  const poll = () => cli.poll(PLAN, () => states.push(cli.lastReading().state));
+  bl.answer('offline');
+  poll();
+  await cli.cardRefresh(PLAN);
+  assert.deepEqual(states, ['failed']);
+  let calls = 1;
+  for (const delay of [1, 2, 5, 10, 30, 30]) {
+    t.mock.timers.tick(delay * 60_000 - 1);
+    poll();
+    await cli.cardRefresh(PLAN);
+    assert.equal(bl.calls().length, calls);
+    t.mock.timers.tick(1);
+    if (calls === 6) bl.answer('ok');
+    poll();
+    await cli.cardRefresh(PLAN);
+    assert.equal(bl.calls().length, ++calls);
+  }
+  assert.deepEqual(states, ['failed', 'ok']);
+  bl.answer('signin');
+  t.mock.timers.tick(5 * 60_000);
+  await cli.refresh(PLAN);
+  assert.equal(cli.lastReading().state, 'signin');
+  bl.answer('ok');
+  t.mock.timers.tick(60_000);
+  poll();
+  await cli.cardRefresh(PLAN);
+  assert.equal(cli.lastReading().state, 'ok');
 });

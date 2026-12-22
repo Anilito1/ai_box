@@ -4,12 +4,13 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseTokenPlanUsage, tokenPlanConsole, tokenPlanFailure, type TokenPlanReading, type TokenPlanState, type TokenPlanView } from '../shared/tokenPlan';
 
-/** At most one read of the plan every five minutes: the console counts slowly, and each read starts a Node process. */
+/** After success, one read of the plan every five minutes: the console counts slowly, and each read starts a Node process. */
 export const TOKEN_PLAN_GAP_MS = 5 * 60_000;
-/** Without a figure (no CLI, no console session, a failed read), the card asks again after this: the user may have just fixed it. */
+/** Without the CLI, the card asks again after this: the user may have just fixed it. */
 const CARD_RETRY_MS = 30_000;
-/** Without the CLI or its console session, the background poll looks again only every half hour. */
+/** Without the CLI, the background poll looks again only every half hour. */
 const IDLE_GAP_MS = 30 * 60_000;
+const RETRY_MINUTES = [1, 2, 5, 10, 30];
 const READ_TIMEOUT_MS = 30_000;
 /** The browser sign-in: the CLI waits for its local callback; the hub stops waiting after this. */
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
@@ -54,7 +55,8 @@ export class TokenPlanCli {
   private reading: TokenPlanReading | null = null;
   /** The plan's address the state was read for: another address (its region changed) starts afresh. */
   private readFor = '';
-  private checkedAt = 0;
+  private checkedAt = -Infinity;
+  private failures = 0;
   private reading$: Promise<void> | null = null;
   private signInChild: ChildProcess | null = null;
   private signIns = 0;
@@ -65,8 +67,9 @@ export class TokenPlanCli {
     return { state: this.state, reading: this.reading, signingIn: this.signInChild !== null };
   }
 
-  lastReading(): TokenPlanReading | null {
-    return this.reading;
+  /** The widget needs the outcome even when there is no reading or the last good one is cached. */
+  lastReading(): Pick<TokenPlanView, 'state' | 'reading'> {
+    return { state: this.state, reading: this.reading };
   }
 
   /** Reads the plan unless it was within `gap`; a read under way is awaited rather than doubled. */
@@ -75,12 +78,18 @@ export class TokenPlanCli {
       this.readFor = baseUrl;
       this.state = 'unchecked';
       this.reading = null;
-      this.checkedAt = 0;
+      this.checkedAt = -Infinity;
+      this.failures = 0;
     }
     if (this.reading$) return this.reading$;
+    // A console auth error can also clear on its own. Card and background share the
+    // same backoff. Only a completed interactive login forces an immediate check.
+    if (gap && this.failures) gap = RETRY_MINUTES[Math.min(this.failures, RETRY_MINUTES.length) - 1] * 60_000;
     if (Date.now() - this.checkedAt < gap) return Promise.resolve();
     this.checkedAt = Date.now();
-    this.reading$ = this.read(baseUrl).finally(() => (this.reading$ = null));
+    this.reading$ = this.read(baseUrl).then(() => {
+      if (baseUrl === this.readFor) this.failures = this.state === 'failed' || this.state === 'signin' ? this.failures + 1 : 0;
+    }).finally(() => (this.reading$ = null));
     return this.reading$;
   }
 
@@ -89,12 +98,13 @@ export class TokenPlanCli {
     return this.refresh(baseUrl, this.state === 'ok' || this.state === 'nodata' ? TOKEN_PLAN_GAP_MS : CARD_RETRY_MS);
   }
 
-  /** The background read for the widget's file; `changed` when it brought a new reading. */
+  /** The background read for the widget's file; `changed` on a new reading or failure state. */
   poll(baseUrl: string, changed: () => void): void {
     const before = this.reading;
-    const idle = this.state === 'missing' || this.state === 'signin';
+    const state = this.state;
+    const idle = state === 'missing';
     void this.refresh(baseUrl, idle ? IDLE_GAP_MS : TOKEN_PLAN_GAP_MS).then(() => {
-      if (this.reading !== before) changed();
+      if (this.reading !== before || this.state !== state) changed();
     });
   }
 

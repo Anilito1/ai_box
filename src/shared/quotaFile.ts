@@ -1,5 +1,5 @@
 import { nextQuotaReset, type AccountSpend } from './costs';
-import { monthWindow, type TokenPlanReading } from './tokenPlan';
+import { monthWindow, type TokenPlanReading, type TokenPlanView } from './tokenPlan';
 import type { UsageRecord } from './usage';
 
 // The plan quotas the hub writes for a desktop widget (quotas.json): a fixed contract, read by another program.
@@ -29,7 +29,7 @@ export interface QuotaInputs {
   /** That account's turns since its last reset, weighed as the plan bills them (quotaWeight); 0 when unknown. */
   deepseekSinceReset?: number;
   /** The plan's own figures, read by Model Studio's CLI: when fresh, they replace the estimate. */
-  tokenPlan?: TokenPlanReading | null;
+  tokenPlan?: Pick<TokenPlanView, 'state' | 'reading'> | null;
 }
 
 const off = (reason: string): Off => ({ ok: false, reason });
@@ -96,12 +96,35 @@ function deepseekQuota(spend: AccountSpend | null | undefined, sinceReset: numbe
   return { pct: round((sinceReset * rate) / 1e6), window: 'month', resets_at: resets, ...end, estimated: true, ok: true };
 }
 
-export function quotaFigures(inputs: QuotaInputs, now: number): QuotaFigures {
-  return {
-    claude: claudeQuota(inputs.claude, now),
-    deepseek: deepseekQuota(inputs.deepseek, inputs.deepseekSinceReset ?? 0, inputs.tokenPlan, now),
-    openai: openaiQuota(inputs.openai, now),
+/** Internal timestamp, excluded from the widget payload. A cached figure after a failure
+ * is still displayable but cannot extend the lifetime of the file. */
+export interface QuotaSnapshot extends QuotaFigures {
+  measuredAt: number | null;
+}
+
+export function quotaFigures(inputs: QuotaInputs, now: number): QuotaSnapshot {
+  const { claude, openai, tokenPlan } = inputs;
+  const live = tokenPlan?.reading;
+  const figures = {
+    claude: claudeQuota(claude, now),
+    deepseek: deepseekQuota(inputs.deepseek, inputs.deepseekSinceReset ?? 0, live, now),
+    openai: openaiQuota(openai, now),
   };
+  if (inputs.deepseek && !figures.deepseek.ok && tokenPlan) {
+    const reasons = {
+      missing: 'bl command missing', signin: 'console sign-in required', failed: 'temporary read failure',
+      unchecked: 'not read yet', nodata: 'no quota data', ok: live && now - live.at > QUOTA_STALE_MS ? 'stale' : 'no monthly figure',
+    };
+    figures.deepseek = off(reasons[tokenPlan.state]);
+  }
+  // Only live measurements count. An estimate can change when a turn is logged.
+  const reset = live && monthWindow(live.windows)?.resetsAt;
+  const times = [
+    figures.claude.ok && !claude?.failed && claude?.measuredAt,
+    figures.openai.ok && !openai?.failed && openai?.measuredAt,
+    figures.deepseek.ok && tokenPlan?.state === 'ok' && reset && reset > now && live?.at,
+  ].filter((at): at is number => typeof at === 'number' && now - at <= QUOTA_STALE_MS);
+  return { ...figures, measuredAt: times.length ? Math.max(...times) : null };
 }
 
 /** The last reset of a plan at or before `now`, counted from its reading's own (which `now` has passed). */
