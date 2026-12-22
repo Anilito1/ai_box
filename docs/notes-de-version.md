@@ -20,6 +20,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Modifié
 
+- Le maître reçoit toujours la dernière passation d'un sujet : le résumé qu'une note a suivi est signalé comme périmé, et le suivant lui est transmis.
 - Au lancement, l'app ne touche plus au dossier isolé d'un worker actif il y a moins de 4 heures ou coupé en plein travail : il reprend là où il en était.
 - La ronde automatique saute son tour quand une tâche planifiée du maître vient déjà de faire le tour des workers (moins de 15 minutes).
 - Quand un worker s'endort avec des rappels programmés, le maître l'apprend : ils ne peuvent pas sonner tant qu'il dort.

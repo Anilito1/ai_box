@@ -734,8 +734,8 @@ export class SessionManager extends EventEmitter {
   private readonly hookFailures = new HookFailures();
   /** Per session and topic, the memory version and event it last saw: what an omitted version or covered_event means. */
   private readonly memorySeen = new Map<string, { version: number; event: number }>();
-  /** Per session and topic, what its conversation has of the memory (state, last note): the next prompts carry only what changed. */
-  private readonly memorySent = new Map<string, { conversation: string; state: TopicState; note: number }>();
+  /** Per session and topic, what its conversation has of the memory (state, last note, handoff signalled stale): the next prompts carry only what changed. */
+  private readonly memorySent = new Map<string, { conversation: string; state: TopicState; note: number; stale?: string }>();
   /** Per worker, its current mission (missions log) and the tool calls and failures of its turn in progress. */
   private readonly missions = new Map<string, { id: string; tools: number; errors: number; since: number }>();
   private memoryTopic: string | null = null;
@@ -3965,8 +3965,16 @@ export class SessionManager extends EventEmitter {
       // The full packet goes when the conversation opens, resumes or was compacted; the messages after it carry only
       // the fields and the notes it does not have. Everything sent is read again by every later request.
       const sent = this.memorySent.get(`${s.id}:${topic}`);
-      const payload = !sent || !s.inbox || sent.conversation !== s.sessionId ? this.contextMemory.packet(topic) : this.memoryDelta(s, topic, state, sent);
-      this.sawMemory(s, topic);
+      let payload: unknown;
+      if (!sent || !s.inbox || sent.conversation !== s.sessionId) {
+        // The packet itself says whether the handoff is stale; what it left out is not told again by a delta.
+        payload = this.contextMemory.packet(topic);
+        this.sawMemory(s, topic);
+      } else {
+        const delta = this.memoryDelta(s, topic, state, sent);
+        payload = delta.payload;
+        this.sawMemory(s, topic, false, delta.told);
+      }
       if (!payload) return prompt;
       // Stored model-authored text is data, enclosed with the existing untrusted-note mechanism.
       const packet = JSON.stringify(payload);
@@ -3977,14 +3985,29 @@ export class SessionManager extends EventEmitter {
     }
   }
 
-  /** What a conversation does not have yet of a topic's memory, null when it has it all. */
-  private memoryDelta(s: Session, topic: string, state: TopicState, sent: { state: TopicState; note: number }): Record<string, unknown> | null {
+  /** What a conversation does not have yet of a topic's memory (null payload when it has it all), and the handoff it holds after. */
+  private memoryDelta(
+    s: Session,
+    topic: string,
+    state: TopicState,
+    sent: { state: TopicState; note: number; stale?: string },
+  ): { payload: Record<string, unknown> | null; told?: { summary: string; stale?: string } } {
     const changed = stateDelta(sent.state, state);
-    // A handoff is told while it covers everything stored: an older one is never presented as current.
-    if (state.summary !== sent.state.summary && !this.contextMemory.noteAfter(topic, state.summaryEvent)) changed.summary = state.summary;
+    let told: { summary: string; stale?: string } | undefined;
+    if (state.summary !== sent.state.summary) {
+      // A handoff is told while it covers everything stored: an older one is never presented as current, only signalled
+      // stale, once. Until then it is not counted as told, so a later message that can carry it does.
+      if (!this.contextMemory.noteAfter(topic, state.summaryEvent)) {
+        changed.summary = state.summary;
+        told = { summary: state.summary };
+      } else {
+        if (sent.stale !== state.summary) changed.summary_stale = true;
+        told = { summary: sent.state.summary, stale: state.summary };
+      }
+    }
     const notes = this.contextMemory.notesSince(topic, sent.note, s.name).map(({ text, provenance }) => ({ from: provenance.actor, text }));
     if (notes.length > 0) changed.notes = notes;
-    return Object.keys(changed).length > 0 ? { delta: true, topic, version: state.version, ...changed } : null;
+    return { payload: Object.keys(changed).length > 0 ? { delta: true, topic, version: state.version, ...changed } : null, told };
   }
 
   /** The first message of a worker's conversation after a context renewal carries its handoff note. */
@@ -5863,13 +5886,17 @@ export class SessionManager extends EventEmitter {
   /**
    * What a session saw of a topic's memory (read, packet, own write): its later writes go from there, and nothing of it
    * is sent again. A write answers with the state alone: the notes others left meanwhile are still to be sent.
+   * `told` is the handoff the conversation now holds as current when it is not the stored one: a handoff left out of
+   * what was sent is never counted as told, so a later message carries it, or signals it stale.
    */
-  private sawMemory(s: Session, topic: string, wrote = false): void {
+  private sawMemory(s: Session, topic: string, wrote = false, told?: { summary: string; stale?: string }): void {
     const key = `${s.id}:${topic}`;
     const state = this.contextMemory.get(topic);
     this.memorySeen.set(key, { version: state?.version ?? 0, event: this.contextMemory.lastEvent(topic) });
     const sent = this.memorySent.get(key);
-    if (state && (!wrote || sent)) this.memorySent.set(key, { conversation: s.sessionId, state, note: wrote && sent ? sent.note : this.contextMemory.lastNoteSeq(topic) });
+    if (!state || (wrote && !sent)) return;
+    const shown = told ? { ...state, summary: told.summary } : state;
+    this.memorySent.set(key, { conversation: s.sessionId, state: shown, note: wrote && sent ? sent.note : this.contextMemory.lastNoteSeq(topic), ...(told?.stale ? { stale: told.stale } : {}) });
   }
 
   /** A compacted conversation lost what the hub told it: the memory goes in full again, and the team is compared with its prompt's. */
