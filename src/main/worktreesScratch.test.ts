@@ -217,3 +217,25 @@ test('a restart keeps a locked worktree and its scratch, and its worker starts a
       after.killAll();
     }
   }));
+
+test('once unlocked, a worktree kept for its lock goes with its closed worker, its scratch first moved to the repo', () =>
+  inRepo(async (repo, tree, dir) => {
+    const note = scratch(tree.path, 'ROOT');
+    run(repo, 'worktree', 'lock', '--reason', 'hub: scratch to keep', tree.path);
+    const { hub, s } = worker(dir, tree);
+    try {
+      await hub.retire(s);
+      assert.deepEqual([tree.state, tree.kept], ['kept', ['locked']]);
+      run(repo, 'worktree', 'unlock', tree.path); // The command given in docs/purge-ephemeres.md: it touches no file.
+      assert.equal(readFileSync(note, 'utf8'), 'ROOT');
+      s.status = 'exited';
+      hub.remove([s.id]); // Taken off the list by the user.
+      await s.retiring;
+      assert.equal(tree.state, 'removed');
+      assert.equal(existsSync(tree.path), false);
+      assert.equal(readFileSync(join(repo, '.aibox', 'scratch', basename(tree.path), 'hub-w', 'deep', 'note.md'), 'utf8'), 'ROOT');
+      assert.doesNotMatch(run(repo, 'worktree', 'list'), /topic/);
+    } finally {
+      hub.killAll();
+    }
+  }));

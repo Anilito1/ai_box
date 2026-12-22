@@ -23,6 +23,18 @@ hub supprime ce worktree, il déplace d'abord le brouillon (s'il contient un fic
 `<dossier principal du repo>/.aibox/scratch/<nom du worktree>/`, par un simple renommage qui n'écrase rien ; si le
 déplacement échoue, le worktree est gardé.
 
+Un worktree verrouillé (`git worktree lock`) n'est jamais supprimé par le hub. Le verrou n'est plus nécessaire pour
+protéger un brouillon. Pour le lever sans rien toucher d'autre, depuis n'importe quel dossier :
+
+```
+git -C <dossier principal du repo> worktree list             # les verrouillés portent « locked »
+git -C <dossier principal du repo> worktree unlock <chemin du worktree>
+```
+
+Le hub refait ensuite son contrôle habituel à la prochaine fermeture du worker, ou quand on retire de la liste un worker
+déjà fermé : il supprime le worktree si rien ne s'y perd, brouillon déplacé d'abord. Ne pas lancer `git worktree remove` à la main : git y efface sans prévenir les fichiers
+ignorés, donc le brouillon.
+
 Le chemin est donné de trois façons, pour tous les fournisseurs :
 
 1. **Les instructions du worker** (section « Fichiers jetables » de `workerPrompt`). Le hub les passe par le champ
