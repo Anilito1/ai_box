@@ -19,6 +19,8 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 ### Modifié
 
 - La barre Linux garde les quotas à jour même quand ils ne changent pas, et DeepSeek réessaie plus vite après une coupure.
+- En « Tout autoriser », plus aucune carte de permission à valider : ni pour une commande que Claude Code juge douteuse, ni pour un hook, ni pour un dossier hors de l'espace de travail. La conversation dit ce qui a été autorisé et pourquoi.
+- En « Tout autoriser », l'app refuse d'office quelques commandes irréparables : supprimer le dossier personnel, le Bureau ou un dépôt entier, formater un disque, éteindre l'ordinateur.
 - Les modèles s'affichent de nouveau avec leur version (Opus 5.6, Sonnet 5.6), même quand Claude Code ne donne que leur nom.
 - Un sujet garde tous ses workers, au lieu des 12 derniers.
 - Quand le worktree d'un worker est supprimé, son brouillon est conservé dans le dossier principal du projet.

@@ -10,6 +10,7 @@ import {
   type Query,
   type Settings,
   type SDKUserMessage,
+  type HookCallback,
 } from '@anthropic-ai/claude-agent-sdk';
 import { workerDeniedMcp } from '../../../shared/capabilities';
 import { totalsOf } from '../../../shared/costs';
@@ -59,6 +60,13 @@ export function askedByRule(o: { tool?: string; decisionReasonType?: string; dec
  */
 export const hookAsks = (msg: { hook_event: string; stdout: string; output: string }): boolean =>
   msg.hook_event === 'PreToolUse' && /"permissionDecision"\s*:\s*"ask"/.test(msg.stdout || msg.output);
+
+/** The hub's own refusals, as a hook of Claude Code: it blocks a command or says nothing, it never allows one. */
+export const refusalHook = (refuse: NonNullable<LaunchSpec['refuseCommand']>): HookCallback => async (e) => {
+  if (e.hook_event_name !== 'PreToolUse') return {};
+  const reason = refuse(e.tool_name, (e.tool_input ?? {}) as Record<string, unknown>, e.cwd);
+  return reason ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } } : {};
+};
 
 /**
  * The model as Claude Code is asked for it. Fable's 1M variant is asked for the master and the user's own
@@ -365,6 +373,8 @@ export const claudeAdapter: ProviderAdapter = {
         if (answer.behavior === 'deny') return { behavior: 'deny', message: answer.message };
         return { behavior: 'allow', updatedInput: input, ...(answer.always && o.suggestions ? { updatedPermissions: o.suggestions } : {}) };
       },
+      // Before any permission rule, in the subagents too: "Allow everything" never reaches canUseTool for a plain command.
+      ...(spec.refuseCommand ? { hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell|Monitor', hooks: [refusalHook(spec.refuseCommand)] }] } } : {}),
       onElicitation: (req, o) => spec.onElicitation({ serverName: req.serverName, message: req.message, mode: req.mode, requestedSchema: req.requestedSchema }, o.signal),
       ...(spec.conversation.resume ? { resume: spec.conversation.id } : { sessionId: spec.conversation.id }),
     };

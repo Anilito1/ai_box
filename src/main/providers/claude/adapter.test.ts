@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Query } from '@anthropic-ai/claude-agent-sdk';
 import type { LaunchSpec } from '../types';
-import { allowedHubTools, askedByRule, chromeArgs, hookAsks, ClaudeProcess, disallowedTools, fullWindow, keepAliveOptions, launchSettings } from './adapter';
+import { allowedHubTools, askedByRule, chromeArgs, hookAsks, ClaudeProcess, disallowedTools, fullWindow, keepAliveOptions, launchSettings, refusalHook } from './adapter';
 
 test('a worker has no Workflow tool, unless it runs in Ultracode', () => {
   assert.ok(disallowedTools({ role: 'worker', readOnly: false, ultracode: false }).includes('Workflow'));
@@ -285,4 +285,11 @@ test('Claude in Chrome follows the settings, over the user\'s own default, and a
     mode: null, instructions: '', stableInstructions: false, mcp: null, executable: '', env: {}, conversation: { id: 'c-1', resume: true }, tools: [],
   } as unknown as LaunchSpec;
   assert.deepEqual(keepAliveOptions(spec, new AbortController()).extraArgs, { chrome: null });
+});
+
+test("the hub's refusal reaches Claude Code as a hook that blocks, and never allows", async () => {
+  const hook = refusalHook((tool, input, cwd) => (input.command === 'rm -rf ~' ? `${tool} refused in ${cwd}` : null));
+  const call = (command: string) => hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: '/w', session_id: '', transcript_path: '', tool_use_id: '' } as never, undefined, { signal: new AbortController().signal });
+  assert.deepEqual(await call('rm -rf ~'), { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Bash refused in /w' } });
+  assert.deepEqual(await call('ls'), {});
 });

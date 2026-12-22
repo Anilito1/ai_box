@@ -207,6 +207,8 @@ export interface LaunchSpec {
   /** The program's process exists: its PID, so the hub can end what it leaves running once closed. */
   onSpawn?(pid: number): void;
   onPermission(req: PermissionRequest): Promise<PermissionAnswer>;
+  /** Before every shell command, asked about or not (Claude Code): why the hub refuses it, or null. */
+  refuseCommand?(tool: string, input: Record<string, unknown>, cwd: string): string | null;
   onElicitation(req: ElicitationRequest, signal: AbortSignal): Promise<ElicitationAnswer>;
 }
 

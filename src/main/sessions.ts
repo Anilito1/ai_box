@@ -103,6 +103,7 @@ import type { QuotaFile } from './quotaFile';
 import type { TokenPlanCli } from './tokenPlanCli';
 import { assistantError, humanError } from './errors';
 import { lang, t, tn } from './i18n';
+import { irreversible } from './irreversible';
 import { AttachmentLimitError, AttachmentStore } from './attachments';
 import { ToolImageStore } from './toolImages';
 import {
@@ -2439,6 +2440,7 @@ export class SessionManager extends EventEmitter {
         });
       },
       onPermission: (req) => this.askPermission(s, req, inbox),
+      refuseCommand: (tool, input, cwd) => this.refuseCommand(s, tool, input, cwd),
       onElicitation: (req, signal) => this.answerElicitation(s, req, signal, inbox),
     };
     const q = adapter.start(spec);
@@ -3469,15 +3471,34 @@ export class SessionManager extends EventEmitter {
     }
   }
 
+  /**
+   * "Allow everything" asks nothing, so the hub itself refuses the few commands no one can undo: what the agent is
+   * told, or null. In any other mode the user is asked.
+   */
+  private refuseCommand(s: Session, tool: string, input: Record<string, unknown>, cwd: string): string | null {
+    if (s.mode !== 'bypassPermissions' || !/^(Bash|PowerShell|Monitor|serve)$/.test(tool) || typeof input.command !== 'string') return null;
+    const found = irreversible(input.command, { cwd, powershell: tool === 'PowerShell' });
+    if (!found) return null;
+    const what = t(`guard.${found}`);
+    this.notice(s, t('notice.guardRefused', { what, summary: oneLine(input.command, 200) }), 'info');
+    return t('perm.guard', { what });
+  }
+
   private askPermission(s: Session, req: PermissionRequest, inbox: Session['inbox']): Promise<PermissionAnswer> {
     // A process that was replaced or stopped: no one is left to answer it, and the session is no longer its own.
     if (req.signal.aborted || s.inbox !== inbox) return Promise.resolve({ behavior: 'deny', message: t('perm.cancelled') });
     // Before anything else: never allowed by a mode or a rule, whatever the session runs in.
     if (req.tool === `mcp__hub__${REMOTE_ANSWER}`) return this.askRemoteAnswer(s, req);
-    // "Allow everything": Claude Code still stops on a repo's permissions.ask rule (a deploy, `gh api`), but the user
-    // chose not to be asked. Its own safety checks and the hooks that ask still come to the user; deny rules never ask.
-    if (req.byRule && s.mode === 'bypassPermissions') {
-      this.notice(s, t('notice.askRuleAllowed', { tool: toolLabel(req.tool), summary: oneLine(toolSummary(req.tool, req.input), 200) }), 'info');
+    // "Allow everything": Claude Code still stops there on a permissions.ask rule, on a hook that asks and on its own
+    // safety checks (a script it cannot read "can't rule out a dangerous removal"). The user chose not to be asked:
+    // all go through, said in the conversation. Deny rules and hooks that block never come here.
+    if (s.mode === 'bypassPermissions') {
+      const refused = this.refuseCommand(s, req.tool, req.input, typeof req.input.cwd === 'string' && req.input.cwd ? req.input.cwd : s.cwd);
+      if (refused) return Promise.resolve({ behavior: 'deny', message: refused });
+      const said = { tool: toolLabel(req.tool), summary: oneLine(toolSummary(req.tool, req.input), 200) };
+      // eslint-disable-next-line no-control-regex
+      const reason = oneLine(req.reason.replace(/\x1b\[[0-9;]*m/g, ''), 200);
+      this.notice(s, req.byRule ? t('notice.askRuleAllowed', said) : t('notice.autoAllowed', { ...said, reason: reason || t('notice.autoAllowed.noReason') }), 'info');
       return Promise.resolve({ behavior: 'allow', always: false });
     }
     const item: PermissionItem = {
@@ -5323,6 +5344,7 @@ export class SessionManager extends EventEmitter {
     const outside = role.folders.filter((f) => !this.inScope(f) && !before?.folders.some((b) => samePath(b, f)));
     if (outside.length === 0) return '';
     const list = outside.map(shortPath).join(', ');
+    if (this.folderGiven(role.name, list)) return '';
     const answer = await this.confirm(
       {
         tool: t('ask.folder.tool', { name: role.name }),
@@ -5349,6 +5371,7 @@ export class SessionManager extends EventEmitter {
     if (isNetworkPath(folder) || !isAbsolute(folder) || !existsSync(folder) || !statSync(folder).isDirectory()) throw new Error(t('spawn.badDir', { cwd: folder }));
     if (this.inScope(folder)) return '';
     const name = slugify(args.name, 28) || 'worker';
+    if (this.folderGiven(name, shortPath(folder))) return '';
     const answer = await this.confirm(
       {
         tool: t('ask.cwd.tool', { name }),
@@ -5363,6 +5386,14 @@ export class SessionManager extends EventEmitter {
       signal,
     );
     return answer.ok ? '' : t('spawn.cwdRefused', { name, reason: answer.reason ? ` (${answer.reason})` : '' });
+  }
+
+  /** The master in "Allow everything": a folder outside the user's own is not asked about either, only said. */
+  private folderGiven(name: string, list: string): boolean {
+    const master = this.sessions.get(MASTER_ID);
+    if (master?.mode !== 'bypassPermissions') return false;
+    this.notice(master, t('notice.folderAllowed', { name, list }), 'info');
+    return true;
   }
 
   /** Where the user lets the hub's sessions work without asking: anywhere if they allowed every folder, else inside one of the working folders or followed repos. */
@@ -5613,6 +5644,8 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
 
   private async serveStart(s: Session, a: { command: string; port: number; dir?: string | null; life?: '30m' | '2h' | 'stop' | null }): Promise<string> {
     const life = a.life ?? '2h';
+    const refused = this.refuseCommand(s, 'serve', { command: a.command }, a.dir?.trim() ? resolve(s.cwd, a.dir.trim()) : s.cwd);
+    if (refused) throw new Error(refused);
     try {
       const r = await this.servers.start({ command: a.command, cwd: a.dir?.trim() ? resolve(s.cwd, a.dir.trim()) : s.cwd, port: a.port, life, owner: s.name });
       const facts = { url: r.server.url, port: r.server.port, life: t(`serve.life.${life}`) };

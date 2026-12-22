@@ -12,6 +12,7 @@ import { SessionManager } from './sessions';
 // its worktrees next to it): a user who wants the master to work anywhere had to say yes every time.
 
 interface Fake {
+  mode: string | null;
   pending: Map<string, (d: { behavior: 'allow' | 'deny' } | null) => void>;
 }
 interface Inner {
@@ -61,6 +62,18 @@ test('every folder allowed: the master starts a worker or gives a post a folder 
   assert.ok(cfg.team.some((r) => r.name === 'dotfiles'));
   assert.equal(master.pending.size, 0);
   // Still checked: a folder that does not exist starts nothing.
+  await assert.rejects(inner.allowCwd({ name: 'x', mission: 'x', cwd: join(outside, 'missing') }, signal));
+});
+
+test('a master in "Allow everything" gives a folder anywhere without a question; a deletion still asks', async (t) => {
+  const { inner, cfg, master, outside, sibling, signal } = hub(t);
+  master.mode = 'bypassPermissions';
+  assert.equal(cfg.allowAllFolders, false);
+  assert.equal(await soon(inner.allowCwd({ name: 'audit-interface', mission: 'x', cwd: sibling }, signal)), '');
+  assert.match(String(await soon(inner.createRole({ name: 'dotfiles', description: 'dotfiles', folders: [outside] }, signal))), /dotfiles/);
+  assert.equal(master.pending.size, 0);
+  assert.equal(await soon(inner.deleteAsked('dotfiles', signal)), 'still waiting for the user');
+  assert.equal(master.pending.size, 1);
   await assert.rejects(inner.allowCwd({ name: 'x', mission: 'x', cwd: join(outside, 'missing') }, signal));
 });
 
