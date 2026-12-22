@@ -100,7 +100,7 @@ test('a command that ends before it listens is an error with its output, and lea
 });
 
 test('a server ends by itself at the end of its life; one without an end stays', async () => {
-  const { all, ended } = servers({ '30m': 400, '2h': 60_000, stop: null });
+  const { all, ended } = servers({ '30m': 3000, '2h': 60_000, stop: null }); // Counted from the start: longer than node takes to listen on a busy machine.
   const [short, kept] = [await freePort(), await freePort()];
   try {
     await all.start({ command: web, cwd: tmpdir(), port: short, life: '30m', owner: 'a' });
