@@ -11,7 +11,10 @@ import {
   type Settings,
   type SDKUserMessage,
   type HookCallback,
+  type HookCallbackMatcher,
+  type HookEvent,
 } from '@anthropic-ai/claude-agent-sdk';
+import type { CronCreateInput, CronCreateOutput } from '@anthropic-ai/claude-agent-sdk/sdk-tools';
 import { workerDeniedMcp } from '../../../shared/capabilities';
 import { totalsOf } from '../../../shared/costs';
 import type { Effort, Mode, RateLimits } from '../../../shared/types';
@@ -67,6 +70,28 @@ export const refusalHook = (refuse: NonNullable<LaunchSpec['refuseCommand']>): H
   const reason = refuse(e.tool_name, (e.tool_input ?? {}) as Record<string, unknown>, e.cwd);
   return reason ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } } : {};
 };
+
+/**
+ * The reminders of the session: every turn's end lists them, and the ones set since come from the tool itself (the app
+ * may stop before the turn ends). Those kept on disk are in neither: Claude Code brings them up itself. One that rings
+ * is a prompt whose source says so, or whose text alone does (2.1.355 gives no source).
+ */
+export const reminderHooks = (told: NonNullable<LaunchSpec['onReminders']>, rang?: LaunchSpec['onRing']): Partial<Record<HookEvent, HookCallbackMatcher[]>> => ({
+  Stop: [{ hooks: [async (e) => {
+    if (e.hook_event_name === 'Stop' && e.session_crons) told(e.session_crons.map((c) => ({ id: c.id, cron: c.schedule, recurring: c.recurring, prompt: c.prompt })), true);
+    return {};
+  }] }],
+  UserPromptSubmit: [{ hooks: [async (e) => {
+    if (e.hook_event_name === 'UserPromptSubmit' && /^$|_wakeup$/.test(e.source ?? '')) rang?.(e.prompt);
+    return {};
+  }] }],
+  PostToolUse: [{ matcher: 'CronCreate', hooks: [async (e) => {
+    if (e.hook_event_name !== 'PostToolUse') return {};
+    const input = e.tool_input as Partial<CronCreateInput> | null, made = e.tool_response as Partial<CronCreateOutput> | null;
+    if (input?.cron && made?.id && !made.durable) told([{ id: made.id, cron: input.cron, recurring: made.recurring !== false, prompt: input.prompt ?? '' }], false);
+    return {};
+  }] }],
+});
 
 /**
  * The model as Claude Code is asked for it. Fable's 1M variant is asked for the master and the user's own
@@ -374,7 +399,10 @@ export const claudeAdapter: ProviderAdapter = {
         return { behavior: 'allow', updatedInput: input, ...(answer.always && o.suggestions ? { updatedPermissions: o.suggestions } : {}) };
       },
       // Before any permission rule, in the subagents too: "Allow everything" never reaches canUseTool for a plain command.
-      ...(spec.refuseCommand ? { hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell|Monitor', hooks: [refusalHook(spec.refuseCommand)] }] } } : {}),
+      hooks: {
+        ...(spec.refuseCommand ? { PreToolUse: [{ matcher: 'Bash|PowerShell|Monitor', hooks: [refusalHook(spec.refuseCommand)] }] } : {}),
+        ...(spec.onReminders ? reminderHooks(spec.onReminders, spec.onRing) : {}),
+      },
       onElicitation: (req, o) => spec.onElicitation({ serverName: req.serverName, message: req.message, mode: req.mode, requestedSchema: req.requestedSchema }, o.signal),
       ...(spec.conversation.resume ? { resume: spec.conversation.id } : { sessionId: spec.conversation.id }),
     };

@@ -1,5 +1,6 @@
 import type { ZodRawShape } from 'zod';
 import type { Totals } from '../../shared/costs';
+import type { ProgramReminder } from '../../shared/reminders';
 import type { Effort, HarnessId, Mode, RateLimits } from '../../shared/types';
 import type { Block } from './blocks';
 import type { EffectivePolicy, ProviderCapabilities } from './capabilities';
@@ -209,6 +210,10 @@ export interface LaunchSpec {
   onPermission(req: PermissionRequest): Promise<PermissionAnswer>;
   /** Before every shell command, asked about or not (Claude Code): why the hub refuses it, or null. */
   refuseCommand?(tool: string, input: Record<string, unknown>, cwd: string): string | null;
+  /** The reminders living in the process: all of them when a turn ends (`whole`), or the one just set. */
+  onReminders?(reminders: ProgramReminder[], whole: boolean): void;
+  /** One of them rings: its text. */
+  onRing?(prompt: string): void;
   onElicitation(req: ElicitationRequest, signal: AbortSignal): Promise<ElicitationAnswer>;
 }
 

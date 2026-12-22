@@ -27,6 +27,7 @@ import { keepAlive, MAX_PINGS, pingRead, programStamp, sameProgram } from '../sh
 import { pingCap, sleepMinOf } from '../shared/lifecycle';
 import { ServeError, Servers } from './serve';
 import { addOrder, buildHandoff, hasHandoff, type HandoffReason, type Order } from '../shared/passation';
+import { missed, nextRun, remindersText, rung, sync, whenText, type ProgramReminder, type Reminder } from '../shared/reminders';
 import { USAGE_MIN_GAP_MS, USAGE_POLL_MS, usageAccount, usageFailed, usageRead, usageState, type UsageRecord } from '../shared/usage';
 import { faultKind, faultWait, waitsOf, type FaultKind } from '../shared/providerFault';
 import { NetworkWatch, type NetworkWatchDeps } from './networkWatch';
@@ -208,6 +209,8 @@ interface Session extends Omit<SessionView, 'idleSince' | 'post' | 'instance' | 
   fallbackPending: { step: FallbackStep; signal: LimitSignal } | null;
   /** What it is told with its next message: what happened while it was away, or the summary of a conversation left behind. */
   backNote: string;
+  /** The reminders it set itself that live in its process: they ring only while it runs. */
+  reminders: Reminder[];
   /** The account and the program that hold its conversation (`sessionId`), as they were: the account may be gone since. */
   convOn: { account: string; name: string; harness: HarnessId } | null;
   /** What it was asked in its conversation, and in the ones that one took over: all of it is lost with the conversation. */
@@ -431,6 +434,7 @@ type Persisted = {
   | 'backNote'
   | 'noteDue'
   | 'orders'
+  | 'reminders'
   | 'procs'
   | 'deliveries'
   | 'isolatedDirs'
@@ -806,12 +810,21 @@ export class SessionManager extends EventEmitter {
     setMasterName(master.name);
     void this.launch(master, master.started);
     const report: string[] = [];
+    const reminders: string[] = [];
+    const cite = (s: Session, asleep: boolean) => {
+      const { lines, full } = this.missedReminders(s, asleep);
+      report.push(...lines);
+      if (full) reminders.push(full);
+    };
+    cite(master, false);
     for (const [id, saved] of this.resumeOnStart) {
       const s = this.sessions.get(id);
       if (!s || s.inbox) continue;
       const why = this.restartDecision(s, saved);
       if (!s.userOpened) report.push(`${oneLine(displayName(s), 100)} — ${t(`restart.${why}`)}`);
-      if (why !== 'turn' && why !== 'background') {
+      const resumed = why === 'turn' || why === 'background';
+      cite(s, !resumed);
+      if (!resumed) {
         // Preserve the journal for diagnosis, but never feed an old instruction to
         // a new conversation, even when the next message wakes this worker.
         this.dropWaiting(s);
@@ -823,12 +836,14 @@ export class SessionManager extends EventEmitter {
         continue;
       }
       s.owesReport = !s.userOpened;
+      if (s.backNote && this.prefixQueued(s, s.backNote)) s.backNote = '';
       if (s.queued) void this.launch(s, true);
-      else if (s.userOpened) void this.launch(s, true, { text: `${tags().hub} ${t('hub.restartedUser')}`, images: [], from: 'hub' });
-      else void this.launch(s, true, { text: `${tags().master}\n${t('hub.restarted')}`, images: [], from: masterName() });
+      else if (s.userOpened) void this.launch(s, true, this.withBackNote(s, { text: `${tags().hub} ${t('hub.restartedUser')}`, images: [], from: 'hub' }));
+      else void this.launch(s, true, this.withBackNote(s, { text: `${tags().master}\n${t('hub.restarted')}`, images: [], from: masterName() }));
     }
     this.resumeOnStart.clear();
-    if (report.length) this.notifyMaster(report.join('\n'), t('restart.note'));
+    const note = reminders.length > 0 ? `${t('restart.note')}\n\n${t('restart.missed.note')}\n${inside(reminders.join('\n'))}` : t('restart.note');
+    if (report.length) this.notifyMaster(report.join('\n'), note);
     this.sweepTimer = setInterval(() => {
       this.closeIdle();
       this.returnIdle();
@@ -1032,20 +1047,22 @@ export class SessionManager extends EventEmitter {
     const note = this.withUntold(s, work ? `${summary}\n\n${work}` : summary);
     const memo = s.note && !s.noteSending ? handoffBlock(s.note) : '';
     const joined = this.prefixQueued(s, memo ? `${note}\n\n${memo}` : note);
-    s.backNote = joined ? '' : note;
+    Object.assign(s, { backNote: joined ? '' : note, reminders: [] });
     if (memo) Object.assign(s, joined ? { noteSending: true, noteDue: false } : { noteDue: true });
     this.notice(s, moved ? t('notice.accountSummary', { account: this.accountName(to) }) : t('notice.conversationLost'), 'info');
     if (!moved && s.role === 'worker') this.notifyMaster(t('hub.conversationLost', { name: displayName(s) }), t('hub.conversationLost.note'), s);
   }
 
   /** A new conversation that takes nothing over from the last one. */
-  private blank(): Pick<Session, 'sessionId' | 'started' | 'historyLoad' | 'convOn' | 'orders' | 'backNote'> {
-    return { sessionId: randomUUID(), started: false, historyLoad: null, convOn: null, orders: [], backNote: '' };
+  private blank(): Pick<Session, 'sessionId' | 'started' | 'historyLoad' | 'convOn' | 'orders' | 'reminders' | 'backNote'> {
+    return { sessionId: randomUUID(), started: false, historyLoad: null, convOn: null, orders: [], reminders: [], backNote: '' };
   }
 
   /** A worker that wrote its handoff note: its next launch is a new conversation, seeded with the note. */
   private freshStart(s: Session): void {
-    Object.assign(s, { ...this.blank(), noteFresh: false });
+    // It did not ask for a new conversation: it hears of the reminders it loses.
+    const backNote = s.reminders.length > 0 ? this.remindersNote('hub.remindersLost', s.reminders) : '';
+    Object.assign(s, { ...this.blank(), backNote, noteFresh: false });
     if (s.metrics) s.metrics = { ...s.metrics, contextTokens: 0, contextPct: 0 };
     this.notice(s, t('notice.freshStart'), 'info');
   }
@@ -1859,6 +1876,40 @@ export class SessionManager extends EventEmitter {
     this.changed();
   }
 
+  // ---------- reminders ----------
+
+  private setReminders(s: Session, listed: ProgramReminder[], whole: boolean): void {
+    const now = Date.now();
+    s.reminders = whole ? sync(s.reminders, listed, now) : [...s.reminders.filter((r) => !listed.some((l) => l.id === r.id)), ...sync([], listed, now)];
+    this.changed();
+  }
+
+  private remindersNote(head: Parameters<typeof t>[0], reminders: Reminder[]): string {
+    return `<hub-note>\n${t(head)}\n${inside(remindersText(reminders, lang()))}\n</hub-note>`;
+  }
+
+  /**
+   * At the start: the reminders whose time went by while the app was stopped, which Claude Code drops without a word
+   * when it takes the conversation up again. Each is said once, to the session that set it and in the lines returned
+   * for the master, with those of a worker that stays closed (once too, for as long as it is closed).
+   */
+  private missedReminders(s: Session, asleep: boolean): { lines: string[]; full: string } {
+    const now = Date.now();
+    const gone = missed(s.reminders, now);
+    const silent = asleep ? s.reminders.filter((r) => !gone.includes(r) && !r.cited).map((r): Reminder => ({ ...r, at: r.recurring ? nextRun(r.cron, now) : r.at, cited: true })) : [];
+    s.reminders = s.reminders.filter((r) => !gone.includes(r)).map((r) => silent.find((c) => c.id === r.id) ?? r);
+    const told = [...gone, ...silent];
+    if (gone.length > 0 && s.role === 'worker') {
+      const note = this.remindersNote('restart.missed.own', gone);
+      s.backNote = s.backNote ? `${s.backNote}\n\n${note}` : note;
+    }
+    const lines = told.map((r) => t(gone.includes(r) ? 'restart.missed' : 'restart.asleep', { at: whenText(r, lang()), text: oneLine(r.prompt, 120) }));
+    if (s.userOpened) for (const line of lines) this.notice(s, line, 'info');
+    if (s.userOpened || told.length === 0) return { lines: [], full: '' };
+    const name = s.role === 'worker' ? displayName(s) : '';
+    return { lines: lines.map((line) => (name ? `${oneLine(name, 100)} — ${line}` : line)), full: `${name ? `${name}\n` : ''}${remindersText(told, lang())}` };
+  }
+
   // ---------- fallback ----------
 
   private limitedSeconds(account: string): number | null {
@@ -1913,7 +1964,7 @@ export class SessionManager extends EventEmitter {
   private async handoffNote(s: Session, kind: 'away' | 'back', from: string, to: string, reason: HandoffReason): Promise<string> {
     const waiting = new Set(s.deliveries.filter((e) => e.state === 'queued').map((e) => e.id)); // It gets these themselves.
     const items = [...s.items.values()].slice(kind === 'back' ? s.fallbackMark : 0).filter((i) => !waiting.has(i.id));
-    return buildHandoff({
+    const summary = buildHandoff({
       lang: lang(),
       kind,
       fromName: s.convOn?.account === from ? s.convOn.name : this.accountName(from),
@@ -1924,6 +1975,8 @@ export class SessionManager extends EventEmitter {
       items,
       git: await repoStates(s.cwd, items),
     });
+    const lost = kind === 'away' && s.reminders.length > 0 ? this.remindersNote('hub.remindersLost', s.reminders) : '';
+    return lost ? `${summary}\n\n${lost}` : summary;
   }
 
   /** The session leaves the account that is limited, for the step's: a new conversation there, with a summary. */
@@ -1977,7 +2030,6 @@ export class SessionManager extends EventEmitter {
     return true;
   }
 
-  /** A new process on another account, in a new conversation (away) or the old one (back). */
   /** A new summary, then what it had yet to be told: an older one still holds what the app no longer has after a restart. */
   private withUntold(s: Session, note: string): string {
     const all = s.backNote ? `${note}\n\n${s.backNote}` : note;
@@ -1985,6 +2037,7 @@ export class SessionManager extends EventEmitter {
     return all;
   }
 
+  /** A new process on another account, in a new conversation (away) or the old one (back). */
   private switchProcess(s: Session, to: string, conversation: string | null, prompt?: Prompt): void {
     const q = s.query;
     const from = s.runAccount || this.accountOf(s);
@@ -1996,6 +2049,7 @@ export class SessionManager extends EventEmitter {
     s.sessionId = conversation ?? randomUUID();
     s.started = conversation !== null;
     s.convOn = s.started ? this.holder(this.accountOf(s)) : null;
+    if (!s.started) s.reminders = [];
     this.changed();
     void this.launch(s, conversation !== null, prompt);
   }
@@ -2527,6 +2581,14 @@ export class SessionManager extends EventEmitter {
       },
       onPermission: (req) => this.askPermission(s, req, inbox),
       refuseCommand: (tool, input, cwd) => this.refuseCommand(s, tool, input, cwd),
+      onReminders: (listed, whole) => {
+        if (s.inbox === inbox) this.setReminders(s, listed, whole);
+      },
+      onRing: (prompt) => {
+        if (s.inbox !== inbox) return;
+        s.reminders = rung(s.reminders, prompt);
+        this.save();
+      },
       onElicitation: (req, signal) => this.answerElicitation(s, req, signal, inbox),
     };
     const q = adapter.start(spec);
@@ -3780,14 +3842,19 @@ export class SessionManager extends EventEmitter {
     // A worker closed before its CLI took the mission gets it back, ahead of the new message (a post's missions come one by one).
     // The user's own conversation has no mission: its first message was the user's, delivered like this one.
     const lostMission = !s.inbox && s.role === 'worker' && !s.roleId && !s.userOpened && !s.started && !hasHandoff(s.backNote) && s.mission && !s.deliveries.some(e => e.state === 'queued' || e.state === 'unknown' || e.state === 'failed');
-    if (s.backNote && !prompt.command && !prompt.handoff) {
-      prompt = { ...prompt, text: `${s.backNote}\n\n${prompt.text}` };
-      s.backNote = '';
-    }
+    if (lostMission) prompt = { ...prompt, command: false, text: `${this.missionPrompt(s).text}\n\n${prompt.text}` };
+    prompt = this.withBackNote(s, prompt);
     prompt = this.withTopicMemory(s, prompt);
     prompt = this.withNote(s, prompt);
     if (s.inbox) return this.pushUser(s, this.withNews(s, this.withPlugins(s, prompt)));
-    void this.launch(s, s.started, lostMission ? { ...prompt, command: false, text:`${this.missionPrompt(s).text}\n\n${prompt.text}` } : prompt);
+    void this.launch(s, s.started, prompt);
+  }
+
+  private withBackNote(s: Session, prompt: Prompt): Prompt {
+    if (!s.backNote || prompt.command || prompt.handoff) return prompt;
+    const text = `${s.backNote}\n\n${prompt.text}`;
+    s.backNote = '';
+    return { ...prompt, text };
   }
 
   /** The master starts afresh only at 90% of its window, with a saved handoff, never while it works or has messages queued. */
@@ -3806,6 +3873,7 @@ export class SessionManager extends EventEmitter {
         if (hard && safeHandoff && (!s.inbox || this.settled(s)) && s.queued === 0) {
           this.stop(s.id);
           this.freshStart(s);
+          prompt = this.withBackNote(s, prompt);
         }
         if (!s.inbox || this.settled(s)) this.memoryTopic = topic;
       }
@@ -6441,6 +6509,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       backNote: '',
       convOn: null,
       orders: [],
+      reminders: [],
       userAccount: false,
     };
     this.sessions.set(id, s);
@@ -6579,9 +6648,9 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       roleId: s.roleId,
       note: s.note,
       noteFresh: s.noteFresh,
+      noteDue: s.noteDue,
       contextBase: s.contextBase,
       activeAt: s.activeAt,
-      noteDue: s.noteDue,
       noteSentTo: s.noteSentTo,
       userModel: s.userModel,
       userEffort: s.userEffort,
@@ -6601,6 +6670,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       convOn: s.convOn,
       backNote: s.backNote,
       orders: s.orders,
+      reminders: s.reminders,
       procs: s.procs,
       reportTo: s.reportTo,
       deliveries: s.deliveries,

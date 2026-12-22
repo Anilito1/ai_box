@@ -342,3 +342,33 @@ test('the paths its commands name: absolute or from home, most named first, not 
   assert.equal(paths.length, 2);
   assert.match(paths[1], /^\/.*\/dotfiles$/);
 });
+
+test('moved again before it read the first summary: the reminders lost then, and its own note, still reach it', async () => {
+  const h = await hub();
+  const all: SessionManager[] = [];
+  try {
+    const s = await h.onCodex();
+    h.m.stop(h.id);
+    s.note = 'Never touch the KDE theme.';
+    s.reminders = [{ id: 'r', cron: '0 21 22 12 *', recurring: false, prompt: 'Look at the deploy', at: new Date(2026, 11, 22, 21).getTime() }];
+    h.inner.setAccount(h.id, 'default', false);
+    h.m.send(h.id, '/review');
+    await h.at(h.inner, 2);
+    for (const e of s.deliveries) e.state = 'accepted';
+    h.inner.onEvent(s, s.query, { type: 'conversation', id: s.sessionId, mode: 'default', model: 'opus' });
+    h.m.stop(h.id);
+    h.m.killAll();
+
+    const next = h.open();
+    all.push(next.m);
+    next.inner.setAccount(h.id, 'a-openai01', false);
+    await next.inner.messageWorker({ name: 'hub-codex1', message: MOVE });
+    const [prompt] = h.prompts(await h.at(next.inner, 3));
+    assert.equal(h.launches[2].harness, 'codex');
+    assert.match(prompt, /on “ChatGPT”, after “Anthropic \(Claude\)”[\s\S]*## Your last message\nThe window opens; pause is not wired yet\./);
+    assert.match(prompt, /- 22\/12 21:00: Look at the deploy/);
+    assert.match(prompt, /Never touch the KDE theme/);
+  } finally {
+    h.done(...all);
+  }
+});

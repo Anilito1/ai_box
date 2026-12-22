@@ -30,6 +30,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Quand le worktree d'un worker est supprimé, son brouillon est conservé dans le dossier principal du projet.
 - Une session qui change de fournisseur ne repart plus de zéro : elle reçoit sa mission, les consignes d'après, son dernier message et l'état de ses fichiers.
 - Le maître voit l'état réel de chaque fournisseur, et l'heure à laquelle une limite atteinte se lève.
+- Au redémarrage, les rappels programmés dont l'heure est passée pendant l'arrêt sont cités dans le bilan, avec leur texte, au lieu de disparaître.
 - Un worktree qui contient des fichiers locaux absents du dossier principal (comme un `.env`) est gardé, et l'app le dit.
 
 ## 2026-12-21
