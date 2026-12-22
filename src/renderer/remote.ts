@@ -1,7 +1,7 @@
 import { encode } from 'uqr';
 import { remoteChip } from '../shared/remote';
 import type { HubApi, RemoteView, SessionView } from '../shared/types';
-import { copyButton, h, icon, ICONS } from './dom';
+import { copyButton, h, icon, ICONS, setHidden } from './dom';
 import { t } from './i18n';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -81,7 +81,7 @@ export class RemoteControl {
   }
 
   close(): void {
-    this.panel.hidden = true;
+    setHidden(this.panel, true);
   }
 
   /** Redrawn only when what it shows changed: a snapshot comes at every turn of every session. */

@@ -1,4 +1,5 @@
-import { onPresence, presence } from '../presence';
+import { atBeat } from '../beat';
+import { lively, onPresence, presence } from '../presence';
 import type { Stage } from './stage';
 
 declare global {
@@ -34,7 +35,8 @@ export async function clawdStage(): Promise<Stage | null> {
   const stage = (await load()) && window.hubClawdStage ? await window.hubClawdStage() : null;
   if (stage && stage !== watched) {
     watched = stage;
-    const show = () => stage.setPresence(!presence.focused, presence.onBattery);
+    stage.atBeat = atBeat;
+    const show = () => stage.setPresence(!presence.focused, !lively(), presence.onBattery);
     onPresence(show);
     show();
   }

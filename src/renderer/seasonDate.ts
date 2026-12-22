@@ -1,3 +1,5 @@
+import { CALM_BEATS } from './beat';
+
 // December's decoration, the parts tested without a page: when it shows, and where its flakes are.
 
 /** December in the user's own time zone. */
@@ -37,9 +39,9 @@ export const HEAD: Flake[] = [
   [91, 9, 6.8, 4.2, '❅'],
 ];
 
-/** Images of snow a second. A flake moves under 9 pixels a second: from one image to the next, less than half a pixel,
- * smooth to the eye, where the screen's own rate (60 to 144 a second) would only cost more. */
-export const SNOW_FPS = 20;
+/** Images of snow a second, on the beat of the mascots so both share the window's images. A flake moves under 9 pixels a
+ * second: from one image to the next, less than a pixel, smooth to the eye. */
+export const SNOW_FPS = CALM_BEATS;
 
 export const flakeSize = (flake: Flake): number => (flake[5] ? 8 : 11);
 

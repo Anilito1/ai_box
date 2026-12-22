@@ -146,6 +146,8 @@ try {
   say(`ready ${secs()}s`);
 
   const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  // What the hub sends shows on the page's next beat (src/renderer/beat.ts), a twelfth of a second at most.
+  const shown = () => page.waitForTimeout(100).then(settle);
   const resize = async (w, h) => {
     const [cw, ch] = await app.evaluate(({ BrowserWindow }, [W, H]) => {
       const win = BrowserWindow.getAllWindows()[0];
@@ -278,7 +280,7 @@ try {
       const blank = { background: [], limit: null, tool: null, approvedAt: null, modelStreams: true, pulse: { signalAt: null, tokens: 0, estimated: false } };
       if (patch.sessions) patch.sessions = patch.sessions.map((s) => ({ ...blank, ...s }));
       await sendToPage('hub:snapshot', [{ ...base, ...patch }]);
-      await settle();
+      await shown();
       return `merged ${Object.keys(patch).join(', ')}`;
     },
     async mock(a) {
@@ -291,7 +293,7 @@ try {
     },
     async send(a) {
       await sendToPage(a._[0], jsonArg(a._.slice(1).join(' ')));
-      await settle();
+      await shown();
       return 'ok';
     },
     async reload() {

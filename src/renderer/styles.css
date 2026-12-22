@@ -4969,7 +4969,9 @@ kbd,
 .avatar .clawd.still * {
   animation: none !important;
 }
-.away .clawd * {
+.away .clawd *,
+.calm .avatar:not(.live, .waiting) .clawd *,
+.calm .acct-mark {
   animation-play-state: paused !important;
 }
 .avatar.drawn .clawd.still {

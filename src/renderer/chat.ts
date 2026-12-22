@@ -27,7 +27,7 @@ import { isProviderId } from '../shared/providers';
 import { asFile, fileChip, fileInput, toAttachment, type Attachment } from './attachments';
 import { Avatar } from './avatar';
 import { cliUpdateBox } from './cliUpdate';
-import { copyButton, displayName, failed, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, openLightbox, openMenu, statusDot, statusLabel, techDetails } from './dom';
+import { copyButton, displayName, failed, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, openLightbox, openMenu, setClass, setHidden, setText, setTitle, statusDot, statusLabel, techDetails } from './dom';
 import { cancelDictation, createDictationUi, isDictating, stopDictation } from './dictation';
 import { openFileActions } from './fileActions';
 import { effortLabel, LANG, PLATFORM, t } from './i18n';
@@ -130,6 +130,14 @@ const LATER_BATCH = 40;
 type Items = Map<string, ChatItem>;
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+/** What each button of the composer shows: its content is built again only when that changes, not at each render. */
+const shownIn = new WeakMap<HTMLButtonElement, string>();
+function setButton(button: HTMLButtonElement, key: string, content: () => Node[]): void {
+  if (shownIn.get(button) === key) return;
+  shownIn.set(button, key);
+  button.replaceChildren(...content());
+}
 
 const modeLabel = (mode: Mode) => t(`mode.${mode}`);
 /** The model menu's Favourites tab: never a provider's id (a slug starts with a letter). */
@@ -516,7 +524,7 @@ export class ChatView {
 
   upsert(items: ChatItem[]): void {
     for (const item of items) this.place(item);
-    this.empty.hidden = this.nodes.size + this.pending.length > 0;
+    setHidden(this.empty, this.nodes.size + this.pending.length > 0);
     this.syncWorking();
   }
 
@@ -561,17 +569,17 @@ export class ChatView {
   private renderChrome(): void {
     const s = this.session;
     if (!s) return;
-    this.head.dot.className = statusDot(s);
-    this.head.name.textContent = displayName(s);
-    this.head.status.textContent = statusLabel(s);
+    setClass(this.head.dot, statusDot(s));
+    setText(this.head.name, displayName(s));
+    setText(this.head.status, statusLabel(s));
     this.head.status.classList.toggle('error', failed(s));
-    this.head.mission.textContent = s.role === 'worker' ? oneLine(s.mission) : '';
-    this.head.mission.title = s.mission;
-    this.head.cwd.textContent = s.cwd.split(/[\\/]/).filter(Boolean).pop() ?? s.cwd;
-    this.head.cwd.title = s.cwd;
-    this.head.name.title = this.action ? t('chat.cwdTitle', { cwd: s.cwd }) : '';
+    setText(this.head.mission, s.role === 'worker' ? oneLine(s.mission) : '');
+    setTitle(this.head.mission, s.mission);
+    setText(this.head.cwd, s.cwd.split(/[\\/]/).filter(Boolean).pop() ?? s.cwd);
+    setTitle(this.head.cwd, s.cwd);
+    setTitle(this.head.name, this.action ? t('chat.cwdTitle', { cwd: s.cwd }) : '');
 
-    this.input.placeholder =
+    const placeholder =
       s.status === 'exited'
         ? t(s.post ? 'chat.asleepPlaceholder' : 'chat.closedPlaceholder')
         : s.role === 'master'
@@ -579,33 +587,37 @@ export class ChatView {
             ? t('topics.placeholder', { title: this.topic.title })
             : t('chat.masterPlaceholder')
           : t('chat.workerPlaceholder');
+    if (this.input.placeholder !== placeholder) this.input.placeholder = placeholder;
 
-    this.modeBtn.replaceChildren(icon(ICONS.shield), h('span', '', s.mode ? modeLabel(s.mode) : t('chat.modeDefault')));
+    setButton(this.modeBtn, s.mode ?? '', () => [icon(ICONS.shield), h('span', '', s.mode ? modeLabel(s.mode) : t('chat.modeDefault'))]);
     this.modeBtn.classList.toggle('danger', s.mode === 'bypassPermissions');
-    this.modeBtn.title = s.mode ? modeHint(s.mode) : t('chat.modeTitle');
+    setTitle(this.modeBtn, s.mode ? modeHint(s.mode) : t('chat.modeTitle'));
     // One button for the provider and the model: "DeepSeek · V4 Pro", the effort beside it.
     const badge = this.accounts.find((a) => a.id === s.account);
     const provider = this.providers.find((p) => p.id === badge?.provider)?.label ?? badge?.name ?? '';
     const shown = provider && s.modelLabel.startsWith(provider) ? s.modelLabel.slice(provider.length).trim() || s.modelLabel : s.modelLabel;
     const note = s.fallbackFrom ? t('chat.fallbackFrom', { name: this.accounts.find((a) => a.id === s.fallbackFrom)?.name ?? s.fallbackFrom }) : s.accountPending ? t('chat.accountPending') : '';
-    this.modelBtn.replaceChildren(
+    const muted = [s.effort ? effortLabel(s.effort) : '', s.ultracode && s.ultracodeAccess === 'allowed' ? t('chat.ultracode') : '', note].filter(Boolean).join(' · ');
+    const news = this.providers.some((p) => p.connected && p.news.unseen);
+    setButton(this.modelBtn, JSON.stringify([provider, shown, muted, news]), () => [
       ...(provider ? [h('span', 'cbtn-provider', provider)] : []),
       h('span', '', shown),
-      h('span', 'cbtn-muted', [s.effort ? effortLabel(s.effort) : '', s.ultracode && s.ultracodeAccess === 'allowed' ? t('chat.ultracode') : '', note].filter(Boolean).join(' · ')),
+      h('span', 'cbtn-muted', muted),
       icon(ICONS.chevron, 'ico small'),
-      ...(this.providers.some((p) => p.connected && p.news.unseen) ? [h('span', 'news-dot')] : []),
-    );
-    this.modelBtn.title = t('chat.modelTitle');
+      ...(news ? [h('span', 'news-dot')] : []),
+    ]);
+    setTitle(this.modelBtn, t('chat.modelTitle'));
     this.modelBtn.classList.toggle('warn', s.fallbackFrom !== '');
 
     const m = s.metrics;
     const pct = m?.contextPct ?? null;
     const circumference = 2 * Math.PI * 7;
-    this.ctx.arc.setAttribute('stroke-dasharray', `${(circumference * Math.min(100, pct ?? 0)) / 100} ${circumference}`);
-    this.ctx.root.className = `ctx ${level(pct)}`;
-    this.ctx.text.textContent = fmtPct(pct, m?.estimated);
-    this.ctx.root.title = m && m.contextSize ? t('chat.context', { used: fmtTokens(m.contextTokens), size: fmtTokens(m.contextSize) }) : t('chat.contextShort');
-    this.autonomyBtn.hidden = s.role !== 'master';
+    const dashes = `${(circumference * Math.min(100, pct ?? 0)) / 100} ${circumference}`;
+    if (this.ctx.arc.getAttribute('stroke-dasharray') !== dashes) this.ctx.arc.setAttribute('stroke-dasharray', dashes);
+    setClass(this.ctx.root, `ctx ${level(pct)}`);
+    setText(this.ctx.text, fmtPct(pct, m?.estimated));
+    setTitle(this.ctx.root, m && m.contextSize ? t('chat.context', { used: fmtTokens(m.contextTokens), size: fmtTokens(m.contextSize) }) : t('chat.contextShort'));
+    setHidden(this.autonomyBtn, s.role !== 'master');
     this.syncSend();
   }
 
@@ -627,10 +639,11 @@ export class ChatView {
 
   private syncSend(): void {
     const stop = this.isBusy() && !this.hasContent() && this.preparing === 0;
-    this.sendBtn.replaceChildren(icon(stop ? ICONS.stop : ICONS.send));
+    setButton(this.sendBtn, stop ? 'stop' : 'send', () => [icon(stop ? ICONS.stop : ICONS.send)]);
     this.sendBtn.classList.toggle('stop', stop);
-    this.sendBtn.disabled = !stop && !this.sendable();
-    this.sendBtn.title = stop ? t('chat.interrupt') : this.preparing > 0 ? t('chat.preparing') : t('chat.send');
+    const disabled = !stop && !this.sendable();
+    if (this.sendBtn.disabled !== disabled) this.sendBtn.disabled = disabled;
+    setTitle(this.sendBtn, stop ? t('chat.interrupt') : this.preparing > 0 ? t('chat.preparing') : t('chat.send'));
   }
 
   /** Up/down in the field recall the messages already sent here; the draft comes back after the newest. */

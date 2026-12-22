@@ -20,7 +20,7 @@ import {
   type DecisionLink,
 } from '../shared/decisions';
 import { cancelDictation, createDictationUi, dictationReady, isDictating, startDictation, stopDictation, type DictationUi } from './dictation';
-import { ago, folderName, h, icon, ICONS, oneLine } from './dom';
+import { ago, folderName, h, icon, ICONS, oneLine, setHidden, setText, setTitle } from './dom';
 import { t, tn, type Key } from './i18n';
 
 /** What the queue asks of the window around it. */
@@ -178,9 +178,9 @@ export class SpeedrunView {
     if (!this.covering) this.heard = this.said;
     for (const [id, state] of this.pending) if (state === 'done') this.pending.delete(id);
     const open = cards.filter((c) => c.status === 'open').length;
-    this.badge.textContent = String(open);
-    this.badge.hidden = open === 0;
-    this.button.title = open > 0 ? `${t('speedrun.button.title')} · ${tn('speedrun.count', open)}` : t('speedrun.button.title');
+    setText(this.badge, String(open));
+    setHidden(this.badge, open === 0);
+    setTitle(this.button, open > 0 ? `${t('speedrun.button.title')} · ${tn('speedrun.count', open)}` : t('speedrun.button.title'));
     this.render();
   }
 

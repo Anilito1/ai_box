@@ -8,7 +8,8 @@ import { ForumView } from './forum';
 import { SeasonDecor } from './season';
 import { SpeedrunView } from './speedrun';
 import { toggleCostPanel } from './cost';
-import { asleep, displayName, failed, fmtCost, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, statusDot, statusLabel } from './dom';
+import { atBeat, BEATS, CALM_BEATS, nextBeat, offBeat } from './beat';
+import { asleep, displayName, failed, fmtCost, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, setClass, setHidden, setText, setTitle, statusDot, statusLabel } from './dom';
 import { taskView } from '../shared/backgroundTask';
 import { dayOf, tokenCount } from '../shared/costs';
 import { arrangeTeam, type Arranged } from '../shared/teamFolders';
@@ -32,7 +33,7 @@ import { activityOf, lastOf } from './working';
 import { fileActionsOpen } from './fileActions';
 import { newConversationOpen, openNewConversation } from './newConversation';
 import { openSubagent, refreshSubagent, renderSubagentRows, setSubagentSource } from './subagents';
-import { onPresence, presence } from './presence';
+import { onPresence, presence, sinceActed } from './presence';
 import { Unshown } from './unshown';
 import { splitBackground } from '../shared/subagentList';
 
@@ -321,11 +322,6 @@ function ensureCard(s: SessionView): Card {
   return card;
 }
 
-/** Writes only what changed: a streamed reply re-renders the cards 25 times a second. */
-function setText(el: HTMLElement, text: string): void {
-  if (el.textContent !== text) el.textContent = text;
-}
-
 /** What the card says under the meter: live activity while working, else the latest news. */
 /** The first background task for the compact card: its summary and, for a server, its address. */
 function cardTask(s: SessionView, label: string): string {
@@ -377,27 +373,26 @@ function renderCard(s: SessionView): void {
   c.root.classList.toggle('instance', inTeam);
   c.root.classList.toggle('member', inGroup(s));
   c.avatar.update(s, last, sessionMascot(s, snapshot.accounts), s.role === 'master' ? workersBusy() : 0);
-  // Written when it changes only: a `hidden` set again to the same value still restyles the card.
-  if (c.tree.hidden !== (s.tree?.state !== 'active')) c.tree.hidden = s.tree?.state !== 'active';
-  if (c.mine.hidden !== !s.userOpened) c.mine.hidden = !s.userOpened;
-  if (c.remote.hidden !== !s.remote) c.remote.hidden = !s.remote;
+  setHidden(c.tree, s.tree?.state !== 'active');
+  setHidden(c.mine, !s.userOpened);
+  setHidden(c.remote, !s.remote);
   setText(c.name, inTeam && s.instance ? s.instance.topic : displayName(s));
   setText(c.model, [s.modelLabel, s.effort ? effortLabel(s.effort) : ''].filter(Boolean).join(' · '));
   setText(c.pct, fmtPct(m?.contextPct, m?.estimated));
   // A scale on the compositor rather than a width: the meter moves without a layout.
   c.fill.style.transform = `scaleX(${Math.min(100, m?.contextPct ?? 0) / 100})`;
-  c.fill.className = `meter-fill ${level(m?.contextPct)}`;
+  setClass(c.fill, `meter-fill ${level(m?.contextPct)}`);
   const sub = cardSub(s, last);
   setText(c.sub, sub.text);
-  c.sub.className = `card-sub ${sub.cls}`;
+  setClass(c.sub, `card-sub ${sub.cls}`);
   // A closed card stays compact: what its subagents did is in its view.
-  if (isClosed(s)) c.subs.hidden = true;
+  if (isClosed(s)) setHidden(c.subs, true);
   else renderSubagentRows(c.subs, s, 'card', openSub);
   // A worktree is named by its branch, never by its path.
   const where = s.instance && s.tree ? t('card.instanceTip', { post: s.instance.post, branch: s.tree.branch }) : s.tree ? t('card.treeTip', { branch: s.tree.branch }) : s.cwd;
   const groups = [s.userOpened ? t('card.userOpened') : '', s.leads?.length > 0 ? t('card.leadOf', { list: s.leads.join(', ') }) : '', s.group ? t('card.memberOf', { name: s.group.name }) : ''].filter(Boolean);
   const tip = groups.length > 0 ? `${groups.join(' · ')}\n${where}` : where;
-  if (c.root.title !== tip && c.root.dataset.tip !== tip) c.root.title = tip;
+  setTitle(c.root, tip);
   renderActions(c, s);
 }
 
@@ -476,8 +471,8 @@ let serversKey = '';
 /** Demo servers the hub holds for the sessions: the link, who asked for it and until when, a button to stop it. */
 function renderServers(): void {
   const { servers } = snapshot;
-  serversGroup.hidden = servers.length === 0;
-  $('servers-count').textContent = servers.length ? String(servers.length) : '';
+  setHidden(serversGroup, servers.length === 0);
+  setText($('servers-count'), servers.length ? String(servers.length) : '');
   const key = servers.map((v) => `${v.id}\t${v.endsAt}`).join('\n');
   if (key === serversKey) return;
   serversKey = key;
@@ -656,18 +651,18 @@ function render(): void {
   const posts = team.filter((s) => s.post).length;
   const nodeOf = (s: SessionView) => (cards.get(s.id) as Card).root;
   folders.render(tree, extra, nodeOf);
-  teamGroup.hidden = posts === 0;
-  $('team-count').textContent = posts ? String(posts) : '';
+  setHidden(teamGroup, posts === 0);
+  setText($('team-count'), posts ? String(posts) : '');
   syncList(activeList, active.map(nodeOf));
   syncList(closedList, closed.map(nodeOf));
-  closedGroup.hidden = closed.length === 0;
+  setHidden(closedGroup, closed.length === 0);
   closedIds = closed.map((s) => s.id);
   // The question names what the group holds now: one resumed or closed meanwhile changes the count.
   if (clearing && clearing.join() !== closedIds.join()) askClearClosed(closed.length ? closedIds : null);
-  $('closed-count').textContent = String(closed.length);
+  setText($('closed-count'), String(closed.length));
   // Instances at work under their post count as active workers: "no active worker" would be wrong.
-  $('worker-empty').hidden = active.length > 0 || team.length > posts;
-  $('worker-count').textContent = active.length ? String(active.length) : '';
+  setHidden($('worker-empty'), active.length > 0 || team.length > posts);
+  setText($('worker-count'), active.length ? String(active.length) : '');
 
   workspace.classList.toggle('expanded', opened !== null);
   const master = sessions.find((s) => s.role === 'master');
@@ -795,23 +790,39 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- boot ----------
 
-hub.onSnapshot((next) => {
-  snapshot = next;
+// While nobody watches (out of focus), the screen follows once a second.
+const AWAY_MS = 1000;
+/** After a click or a key, what it changed shows at once rather than on the next beat. */
+const ACTING_MS = 1000;
+let renderDue = false;
+let renderedAt = -Infinity;
+
+function renderNow(): void {
+  offBeat(renderNow);
+  renderDue = false;
+  renderedAt = performance.now();
   render();
   openPending();
+}
+
+// Sessions at work send a snapshot up to 12 times a second: they show on the beat the mascots move on (beat.ts).
+hub.onSnapshot((next) => {
+  snapshot = next;
+  const now = performance.now();
+  if (now - renderedAt >= AWAY_MS || (presence.focused && sinceActed() < ACTING_MS)) return renderNow();
+  renderDue = true;
+  atBeat(renderNow, presence.focused ? nextBeat(now, CALM_BEATS) : renderedAt + AWAY_MS);
 });
 // A streaming reply sends its items up to 25 times a second per session. The store takes them at once; the screen
-// once per frame for every session together, or once a second while nobody watches (out of focus). A new
-// conversation or an approval asked shows at once.
-const AWAY_ITEMS_MS = 1000;
+// shows every session's together: text being written on the beat, a card alone on the slow one, anything else in an
+// open conversation (a message, a step) at the next frame. A new conversation or an approval asked shows at once.
 const unshown = new Unshown();
-let showTimer = 0;
 let showFrame = 0;
 
 function showItems(): void {
-  window.clearTimeout(showTimer);
+  offBeat(showItems);
   window.cancelAnimationFrame(showFrame);
-  showTimer = showFrame = 0;
+  showFrame = 0;
   for (const [id, changed] of unshown.take()) {
     const map = store.get(id);
     if (!map) continue;
@@ -833,11 +844,17 @@ hub.onItems((id, items, reset) => {
   for (const item of items) map.set(item.id, item);
   unshown.add(id, items, fresh);
   if (fresh || items.some((i) => i.kind === 'permission')) return showItems();
-  if (presence.focused) showFrame ||= window.requestAnimationFrame(showItems);
-  else showTimer ||= window.setTimeout(showItems, AWAY_ITEMS_MS);
+  const now = performance.now();
+  if (!presence.focused) return atBeat(showItems, now + AWAY_MS);
+  if (!viewFor(id)) return atBeat(showItems, nextBeat(now, CALM_BEATS));
+  const writing = items.every((i) => i.kind === 'thinking' || (i.kind === 'assistant' && i.live));
+  if (writing) atBeat(showItems, nextBeat(now, BEATS));
+  else showFrame ||= window.requestAnimationFrame(showItems);
 });
 onPresence(() => {
-  if (presence.focused && unshown.size > 0) showItems();
+  if (!presence.focused) return;
+  if (renderDue) renderNow();
+  if (unshown.size > 0) showItems();
 });
 // No render: the working line reads its session's pulse at its next tick.
 hub.onPulse((pulses) => {

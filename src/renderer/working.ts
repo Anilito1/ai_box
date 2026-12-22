@@ -4,7 +4,8 @@ import { splitBackground } from '../shared/subagentList';
 import { pulseState, shortTokens } from '../shared/pulse';
 import type { ChatItem, SessionView } from '../shared/types';
 import { workView } from '../shared/workView';
-import { h, oneLine } from './dom';
+import { CALM_BEATS, onBeat } from './beat';
+import { h, oneLine, setHidden, setText } from './dom';
 import { LANG, t } from './i18n';
 import { onPresence, presence } from './presence';
 import { SubagentSection } from './subagents';
@@ -14,36 +15,38 @@ const FRAMES = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '�
 const FRAME_MS = 120;
 const AWAY_MS = 1000;
 const VERB_MS = 3200;
+/** A new verb slides in over this, on the beat: an animation would draw the window at the screen's own rate meanwhile. */
+const VERB_IN_MS = 250;
 // Under this a tool's length would only flicker from one step to the next.
 const TOOL_SHOWN_MS = 10_000;
 const VERBS = t('work.verbs').split(',');
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const active = new Set<WorkingLine>();
-let ticker: number | null = null;
+let stopTicker: (() => void) | null = null;
+
+function tickAll(): void {
+  const now = Date.now();
+  for (const line of active) line.tick(now);
+  if (active.size > 0) return;
+  stopTicker?.();
+  stopTicker = null;
+}
 
 function startTicker(): void {
-  ticker ??= window.setInterval(() => {
-    const now = Date.now();
-    for (const line of active) line.tick(now);
-    if (active.size === 0 && ticker !== null) {
-      window.clearInterval(ticker);
-      ticker = null;
-    }
-  }, presence.focused ? FRAME_MS : AWAY_MS);
+  if (stopTicker) return;
+  if (presence.focused) return void (stopTicker = onBeat(CALM_BEATS, tickAll));
+  const timer = window.setInterval(tickAll, AWAY_MS);
+  stopTicker = () => window.clearInterval(timer);
 }
 
 // Out of focus the starburst holds still and only the clock moves.
 onPresence(() => {
-  if (ticker === null) return;
-  window.clearInterval(ticker);
-  ticker = null;
+  if (!stopTicker) return;
+  stopTicker();
+  stopTicker = null;
   startTicker();
 });
-
-const setText = (el: HTMLElement, text: string) => {
-  if (el.textContent !== text) el.textContent = text;
-};
 
 function fmtElapsed(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -93,6 +96,8 @@ export class WorkingLine {
   private tasksKey = '';
   private readonly glyph = h('span', 'working-glyph');
   private readonly verb = h('span', 'working-verb');
+  /** When the verb shown came. */
+  private verbAt = 0;
   private readonly meta = h('span', 'working-meta');
   private readonly facts = h('span', 'working-facts');
   private readonly pulse = h('span', 'working-pulse');
@@ -163,13 +168,13 @@ export class WorkingLine {
     const local = this.diagRefused;
     const d = local && (!server || server.startedAt < local.startedAt) ? local : server;
     const running = d?.state === 'running';
-    this.diagBtn.hidden = !s || s.role !== 'worker' || !!s.diagFor;
+    setHidden(this.diagBtn, !s || s.role !== 'worker' || !!s.diagFor);
     this.diagBtn.classList.toggle('running', running);
     this.diagBtn.disabled = running || this.diagAsking;
     setText(this.diagBtn, t(running ? 'diag.running' : 'diag.analyze'));
     const shown = d && !running && d.startedAt !== this.diagHidden ? d : null;
     const key = shown ? `${s?.id}\t${shown.state}\t${shown.startedAt}\t${shown.endedAt}\t${shown.text.length}\t${shown.cause}` : '';
-    this.diagPanel.hidden = !shown;
+    setHidden(this.diagPanel, !shown);
     if (key === this.diagKey) return;
     this.diagKey = key;
     if (!shown) return this.diagPanel.replaceChildren();
@@ -214,8 +219,8 @@ export class WorkingLine {
       this.diagHidden = 0;
     }
     this.showDiag(session ?? undefined);
-    this.root.hidden = !turn && tasks.length === 0 && this.subs.empty && this.diagPanel.hidden;
-    this.line.hidden = !turn;
+    setHidden(this.root, !turn && tasks.length === 0 && this.subs.empty && this.diagPanel.hidden);
+    setHidden(this.line, !turn);
     if (!turn) {
       active.delete(this);
       this.since = 0;
@@ -231,14 +236,14 @@ export class WorkingLine {
     }
     active.add(this);
     startTicker();
-    this.tick(Date.now());
+    this.tick(Date.now(), false);
   }
 
   /** "En arrière-plan" and one line per task; rebuilt only when the list changes (it renders 25 times a second while a reply streams). */
   private showTasks(all: string[], ports: Record<string, number>, session: SessionView | undefined): void {
     // A subagent listed above is not listed again: its line here points to its row.
     const { tasks, linked } = splitBackground(all, session?.subagents);
-    this.tasks.hidden = all.length === 0;
+    setHidden(this.tasks, all.length === 0);
     const key = [...tasks.map((task) => `${task}\t${ports[task] ?? ''}`), ...linked.map((l) => `${l.label}\t${l.id}`)].join('\n');
     if (key === this.tasksKey) return;
     this.tasksKey = key;
@@ -293,7 +298,7 @@ export class WorkingLine {
 
   private tickPulse(s: SessionView, now: number): void {
     const state = pulseState(s, now);
-    this.pulse.hidden = !state;
+    setHidden(this.pulse, !state);
     this.line.classList.toggle('stuck', state?.tone === 'stuck');
     setText(this.hintEsc, state?.tone === 'stuck' ? ` · ${t('work.escHint')}` : t('work.escHint'));
     if (!state) return;
@@ -303,14 +308,24 @@ export class WorkingLine {
     setText(this.pulseShort, time);
   }
 
-  tick(now: number): void {
+  private slideVerb(now: number): void {
+    const left = Math.max(0, 1 - (now - this.verbAt) / VERB_IN_MS) ** 2;
+    const opacity = left > 0 ? (1 - left).toFixed(2) : '';
+    if (this.verb.style.opacity === opacity) return;
+    this.verb.style.opacity = opacity;
+    this.verb.style.transform = left > 0 ? `translateY(${(5 * left).toFixed(1)}px)` : '';
+  }
+
+  /** `onBeat`: false for a render, between two beats: it writes what changed without moving the starburst. */
+  tick(now: number, onBeat = true): void {
     const s = this.session;
     if (!s) return;
     const limited = this.mode === 'busy' && s.limit !== null;
     // Reduced motion or nobody watching: a still starburst, verbs swap without sliding in.
     const calm = reducedMotion.matches || !presence.focused;
     const still = this.mode === 'waiting' || limited || calm;
-    setText(this.glyph, still ? '✻' : FRAMES[Math.floor(now / FRAME_MS) % FRAMES.length]);
+    if (still) setText(this.glyph, '✻');
+    else if (onBeat || !this.glyph.textContent) setText(this.glyph, FRAMES[Math.floor(now / FRAME_MS) % FRAMES.length]);
     const verb =
       this.mode === 'waiting'
         ? t('work.waiting')
@@ -321,11 +336,13 @@ export class WorkingLine {
             : s.compacting
               ? t('slash.compacting')
               : `${VERBS[(this.seed + Math.floor((now - this.since) / VERB_MS)) % VERBS.length]}…`;
-    if (this.verb.textContent !== verb) {
+    const next = this.verb.textContent !== verb;
+    if (next) {
       this.verb.textContent = verb;
-      if (!calm)
-        this.verb.animate([{ opacity: 0, transform: 'translateY(5px)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' });
+      this.verbAt = calm ? 0 : now;
     }
+    // A new verb starts its slide with the write, or it would show in full until the next beat.
+    if (next || onBeat) this.slideVerb(now);
     this.tickInfo(s, now);
     this.tickPulse(s, now);
   }

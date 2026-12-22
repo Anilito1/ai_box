@@ -26,6 +26,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import glb from '../../../assets/clawd.glb';
+import { atBeat, CALM_BEATS, nextBeat, SLACK_MS, untilBeat } from '../beat';
 import type { MascotId } from '../mascot';
 import { CLIPS, frameRate, MAX_STEP_S, REST, SLOWEST_FPS, type Clip, type Hat, type Mind, type Pose } from './state';
 
@@ -40,17 +41,18 @@ declare global {
 // offscreen canvas, then handed to its own canvas as an ImageBitmap, a GPU copy (drawImage into a small 2D canvas
 // would read the pixels back to the CPU). Scrolling, clipping and hiding stay with the DOM.
 //
-// Every frame put on a canvas costs the same whatever draws it, so frames are only drawn while something moves:
-// - at work, the pace of frameRate (state.ts): fastest for the large mascot of the open conversation, slower for the
-//   sidebar cards and calm loops, half as fast on battery;
-// - at rest, a still pose, livened now and then by a blink or a fidget at 12 fps;
+// Every frame put on a canvas costs the same whatever draws it, so all the mascots' go on screen together, on the beat
+// the rest of the window moves on (beat.ts), and frames are only drawn while something moves:
+// - at work, the pace of frameRate (state.ts): 12 fps, 24 for a reaction of the large mascot of the open conversation,
+//   half as fast on battery;
+// - at rest, a still pose, livened now and then by a blink or a fidget while someone is at the hub (presence.ts);
 // - a closed session, or any with the hub out of focus, is drawn once per change; a hidden hub draws nothing.
 
+/** Frames are drawn this long before the beat they show on: the GPU hands a bitmap back a few milliseconds later. */
+const LEAD_MS = 20;
 const BASE_FADE_S = 0.25;
 const SHOT_FADE_S = 0.1;
 const OVERLAY_FADE_S = 0.3;
-/** Timers fire a little late: a frame this close to due is drawn now. */
-const TIMER_SLACK_MS = 4;
 /** A resting view still checks its mind this often (drowsiness, a fidget due), without drawing. */
 const REST_CHECK_MS = 1000;
 const HAT_BONES: Record<Hat, string> = {
@@ -85,11 +87,17 @@ class Stage {
   reduced = reducedMotion.matches;
   /** Nobody watches the hub (out of focus): every mascot holds still. */
   quiet = false;
+  /** Nobody is at the hub, or on battery: mascots with nothing to do neither blink nor fidget. */
+  calm = false;
   /** Every pace halved. */
   onBattery = false;
   private timer = 0;
   private timerAt = Infinity;
   private lost = false;
+  /** Frames drawn, waiting for the beat. */
+  private readonly ready = new Map<StageView, ImageBitmap>();
+  /** The main bundle's own (beat.ts), set by load.ts: this file has a copy that shares no timer with it. */
+  atBeat = atBeat;
 
   constructor(
     readonly renderer: WebGLRenderer,
@@ -119,14 +127,15 @@ class Stage {
   }
 
   /** Set by the main bundle (presence.ts), at start and on every change. */
-  setPresence(quiet: boolean, onBattery: boolean): void {
-    if (quiet === this.quiet && onBattery === this.onBattery) return;
+  setPresence(quiet: boolean, calm: boolean, onBattery: boolean): void {
+    if (quiet === this.quiet && calm === this.calm && onBattery === this.onBattery) return;
     this.quiet = quiet;
+    this.calm = calm;
     this.onBattery = onBattery;
     this.wake();
   }
 
-  /** `large`: the mascot atop an open conversation, animated at the full rate. */
+  /** `large`: the mascot atop an open conversation, its reactions at the full rate. */
   attach(canvas: HTMLCanvasElement, mind: Mind, model: Model, color: string, large: boolean, onLost: () => void): StageView {
     const view = new StageView(this, canvas, mind, model, color, large, onLost);
     this.views.add(view);
@@ -177,6 +186,18 @@ class Stage {
     this.timer = window.setTimeout(this.tick, delay);
   }
 
+  show(view: StageView, bitmap: ImageBitmap): void {
+    this.ready.get(view)?.close();
+    this.ready.set(view, bitmap);
+    const t = performance.now();
+    this.atBeat(this.showReady, t + untilBeat(t));
+  }
+
+  private readonly showReady = (): void => {
+    for (const [view, bitmap] of this.ready) view.put(bitmap);
+    this.ready.clear();
+  };
+
   private stop(): void {
     window.clearTimeout(this.timer);
     this.timer = 0;
@@ -195,6 +216,9 @@ class Stage {
 }
 
 export type { Stage };
+
+/** When to draw the frame of the beat after the one `t` draws for. */
+const dueBefore = (t: number, fps: number): number => nextBeat(t + LEAD_MS, fps) - LEAD_MS;
 
 /** One mascot on screen: its own copy of the rig, animation mixer and tinted body. */
 export class StageView {
@@ -293,8 +317,8 @@ export class StageView {
   /** Advances and draws this view if due; returns when it next needs to run (performance clock), Infinity if never. */
   frame(now: number, t: number): number {
     if (!this.visible || this.canvas.width === 0 || this.canvas.height === 0) return Infinity;
-    const quiet = this.stage.quiet;
-    const pose = this.mind.pose(now, quiet);
+    const { quiet, calm } = this.stage;
+    const pose = this.mind.pose(now, quiet || calm);
     const dressed = this.dress(pose);
     // Closed, reduced motion or nobody watching: one frame per change, of the base loop. Out of focus the mind is
     // still checked once a second, as at rest: a worker done or dozing off shows on the next still frame.
@@ -321,7 +345,7 @@ export class StageView {
       this.start(pose, resting, t);
     }
     this.overlay(pose.sweat, resting, t);
-    const blinks = this.mind.blinks(now);
+    const blinks = resting && calm ? this.blinked : this.mind.blinks(now);
     if (blinks !== this.blinked) {
       this.blinked = blinks;
       if (!this.model.expressions.has(pose.clip)) {
@@ -339,13 +363,11 @@ export class StageView {
         this.draw();
         this.last = 0;
       }
-      return t + Math.max(0, Math.min(REST_CHECK_MS, this.mind.nextChange(now) - now));
+      // On the beat, as everything that moves. Calm, a blink stays due: it waits for someone to come back.
+      return dueBefore(t + (calm ? REST_CHECK_MS : Math.max(0, Math.min(REST_CHECK_MS, this.mind.nextChange(now) - now))), CALM_BEATS);
     }
-    if (t < this.nextAt - TIMER_SLACK_MS) return this.nextAt;
-    // Frames fall on a grid per rate, so views at the same pace share the timer's wake-ups (12 fps is every other
-    // 24 fps frame).
-    const step = 1000 / frameRate(pose.clip, this.large, this.stage.onBattery);
-    this.nextAt = (Math.floor(t / step) + 1) * step;
+    if (t < this.nextAt - SLACK_MS) return this.nextAt;
+    this.nextAt = dueBefore(t, frameRate(pose.clip, this.large, pose.reps !== Infinity, this.stage.onBattery));
     const dt = this.last ? Math.min(MAX_STEP_S, (t - this.last) / 1000) : 0;
     this.last = t;
     this.mixer.update(dt);
@@ -453,6 +475,11 @@ export class StageView {
     }
   }
 
+  put(bitmap: ImageBitmap): void {
+    if (this.disposed) bitmap.close();
+    else this.ctx.transferFromImageBitmap(bitmap);
+  }
+
   private draw(): void {
     const { renderer, scene } = this.stage;
     const { camera } = this.model;
@@ -473,7 +500,7 @@ export class StageView {
     createImageBitmap(source, 0, source.height - height, width, height).then(
       (bitmap) => {
         if (this.disposed || frame !== this.sent) bitmap.close();
-        else this.ctx.transferFromImageBitmap(bitmap);
+        else this.stage.show(this, bitmap);
       },
       () => undefined, // Context lost meanwhile: that handler switches the mascots to SVG; this frame just goes.
     );

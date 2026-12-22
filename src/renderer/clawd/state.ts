@@ -1,4 +1,5 @@
 import type { ChatItem, HubEventKind, Mode, Role, SessionView, Status } from '../../shared/types';
+import { BEATS, CALM_BEATS } from '../beat';
 
 // What a worker's Clawd plays, decided from its session alone: no DOM, no three.js, the clock and dice passed in.
 
@@ -57,14 +58,12 @@ export type MindEvent = HubEventKind | 'poke' | 'party';
 
 /** Resting loops: held as a still pose, only blinks and fidgets move it. */
 export const REST = new Set<Clip>(['idle_breathe', 'idle_drowsy', 'sleep_loop', 'ko_loop']);
-/** Slow loops that keep moving at half pace: waiting on a background task, the master conducting. */
-export const CALM = new Set<Clip>(['wait_coffee', 'master_conduct']);
-/** Everyday fidgets of a resting Clawd, drawn at the slow pace too. */
+/** Everyday fidgets of a resting Clawd, drawn at the slow pace whatever its size. */
 export const FIDGETS = new Set<Clip>(['idle_look_around', 'idle_hop', 'idle_stretch']);
-/** The rig's own rate, for the large mascot at work. */
-const FULL_FPS = 24;
-/** Calm loops, fidgets and blinks; also the cards at work. */
-const SLOW_FPS = 12;
+/** The rig's own rate, for the short reactions of the large mascot. */
+const FULL_FPS = BEATS;
+/** Everything else: 48 to 64 pixel characters look alive at it. */
+const SLOW_FPS = CALM_BEATS;
 /** On battery every pace is halved, down to this one: the longest frame. */
 export const SLOWEST_FPS = SLOW_FPS / 2;
 /** A longer mixer step is a pause (a view off screen, a late timer), not a frame: the move resumes without a jump. */
@@ -72,12 +71,12 @@ export const MAX_STEP_S = 0.25;
 
 /**
  * Frames per second of a moving mascot. Each frame drawn makes the whole window composite again, which costs more
- * than the drawing: every rate divides 24, so views at different paces share the same frames of the window.
- * `large`: the mascot atop the open conversation (the rig's own rate); `onBattery`: every pace halved.
- * Blinks and fidgets of a resting Clawd go slow; reactions (a celebration, a push) keep the view's full rate.
+ * than the drawing: every rate falls on the shared beat (beat.ts), so views at different paces share the same images.
+ * `large`: the mascot atop the open conversation; `reacting`: a one-shot plays (a celebration, a push), over in a
+ * second or two; loops, however long the work, stay slow. `onBattery`: every pace halved.
  */
-export function frameRate(clip: Clip, large: boolean, onBattery: boolean): number {
-  const rate = large && !CALM.has(clip) && !REST.has(clip) && !FIDGETS.has(clip) ? FULL_FPS : SLOW_FPS;
+export function frameRate(clip: Clip, large: boolean, reacting: boolean, onBattery: boolean): number {
+  const rate = large && reacting && !FIDGETS.has(clip) ? FULL_FPS : SLOW_FPS;
   return onBattery ? rate / 2 : rate;
 }
 
@@ -307,7 +306,7 @@ export class Mind {
     if (this.play(reaction.clip, reaction.prio, reaction.reps ?? 1, now)) this.lastPlayed.set(reaction.clip, now);
   }
 
-  /** `quiet`: nobody watches the hub, the Clawd does not fidget. */
+  /** `quiet`: nobody is at the hub, the Clawd does not fidget. */
   pose(now: number, quiet = false): Pose {
     const sig = this.sig;
     if (!sig) throw new Error('Mind.pose before update');

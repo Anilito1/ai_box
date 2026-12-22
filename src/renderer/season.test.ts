@@ -30,16 +30,16 @@ describe('season decoration', () => {
     assert.equal(nextLook(new Date(2026, 11, 31, 23, 30)), 1_801_000);
   });
 
-  it('lets snow fall without a break, fifteen flakes at most, each image moving a flake less than half a pixel', () => {
+  it('lets snow fall without a break, fifteen flakes at most, each image moving a flake less than a pixel', () => {
     const flakes = [...SIDE, ...HEAD];
     assert.ok(flakes.length <= 15);
-    assert.ok(SNOW_FPS >= 15 && SNOW_FPS <= 24, 'smooth to the eye, far below the screen\'s own rate');
+    assert.ok(SNOW_FPS >= 12 && SNOW_FPS <= 24, 'smooth to the eye, far below the screen\'s own rate');
     for (const flake of flakes) {
       for (let t = 0; t < 120; t += 0.05) {
         const now = flakeAt(flake, t, 1000);
         const next = flakeAt(flake, t + 1 / SNOW_FPS, 1000);
         const wrapped = next.y < now.y;
-        if (!wrapped) assert.ok(Math.hypot(next.x - now.x, next.y - now.y) < 0.5, `${flake.join()} at ${t.toFixed(2)} s`);
+        if (!wrapped) assert.ok(Math.hypot(next.x - now.x, next.y - now.y) < 0.8, `${flake.join()} at ${t.toFixed(2)} s`);
         assert.ok(now.alpha >= 0 && now.alpha <= 0.8);
       }
     }

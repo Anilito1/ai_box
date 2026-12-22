@@ -1,6 +1,6 @@
 import { ENDED_SHOWN, subagentRows, subagentTime } from '../shared/subagentList';
 import type { SessionView, SubagentView } from '../shared/types';
-import { h, oneLine } from './dom';
+import { h, oneLine, setHidden, setText } from './dom';
 import { LANG, t, tn } from './i18n';
 
 // A session's subagents: indented rows under its card, a "Sous-agents" section in its view, and the read-only
@@ -27,8 +27,7 @@ function startClock(): void {
     }
     const now = Date.now();
     for (const el of live) {
-      const text = subagentTime({ startedAt: Number(el.dataset.subStart), endedAt: null }, now, el.dataset.subShort === '1');
-      if (el.textContent !== text) el.textContent = text;
+      setText(el, subagentTime({ startedAt: Number(el.dataset.subStart), endedAt: null }, now, el.dataset.subShort === '1'));
     }
   }, 1000);
 }
@@ -121,13 +120,13 @@ export class SubagentSection {
 
   update(s: SessionView | undefined): void {
     if (!s || (s.subagents ?? []).length === 0) {
-      this.root.hidden = true;
-      this.list.replaceChildren();
+      setHidden(this.root, true);
+      if (this.list.hasChildNodes()) this.list.replaceChildren();
       delete this.list.dataset.key;
       return;
     }
     renderSubagentRows(this.list, s, 'view', (session, id) => openSubagent(session.id, id));
-    this.root.hidden = this.list.hidden;
+    setHidden(this.root, this.list.hidden);
   }
 
   /** The "En arrière-plan" block points here: the row shows itself for a moment. */

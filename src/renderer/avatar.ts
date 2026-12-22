@@ -2,7 +2,7 @@ import type { ChatItem, SessionView } from '../shared/types';
 import { clawdStage } from './clawd/load';
 import type { StageView } from './clawd/stage';
 import { hash, Mind, signalsOf, type MindEvent } from './clawd/state';
-import { h, statusDot, statusLabel } from './dom';
+import { h, setClass, setTitle, statusDot, statusLabel } from './dom';
 import { t } from './i18n';
 import { mascotPicture, type MascotId } from './mascot';
 
@@ -152,11 +152,10 @@ export class Avatar {
     this.root.classList.toggle('live', live);
     this.root.classList.toggle('waiting', s.status === 'attention');
     this.root.classList.toggle('off', s.status === 'exited');
-    if (this.badge) this.badge.className = `${statusDot(s)} avatar-badge`;
+    if (this.badge) setClass(this.badge, `${statusDot(s)} avatar-badge`);
     const status = statusLabel(s);
     const title = s.background.length > 0 && s.status !== 'busy' ? t('avatar.background', { status }) : status;
-    // Written when it changes only: renders come 25 times a second while a reply streams (the tooltip watches it).
-    if (title !== this.root.title && title !== this.root.dataset.tip) this.root.title = title;
+    setTitle(this.root, title);
   }
 
   dispose(): void {

@@ -179,6 +179,7 @@ Share of one CPU core, measured on an isolated instance of the app on screen (`n
 | Whole app, real use (11 min, several workers busy, 12 cores) | about **4.8 %** of the machine |
 | 3 of 6 workers busy, window focused | 34.1 % → **23.6 %** after drawing every mascot on one 24 fps grid |
 | Same, window in the background | 20.9 % → **14.2 %** (mascots at 8 fps) |
+| 8 workers and the master busy, window focused, December decor (3 runs of 3 s, nested 144 Hz compositor) | 45 → **14** window redraws a second, page 18 % → **10 %**, GPU process 17 % → **9 %**, after moving everything on one shared beat |
 | Reduced motion, 3 busy workers | about **0.5 %** (mascots still) |
 | Hidden or minimized window | nothing is drawn; live replies refresh once a second while unfocused |
 

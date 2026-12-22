@@ -1,6 +1,6 @@
 import { addFolder, FOLDER_LIMITS, moveFolder, NO_FOLDERS, placePost, removeFolder, renameFolder, toggleFolder, type Arranged, type TeamFolder, type TeamFolderPrefs } from '../shared/teamFolders';
 import type { HubApi, SessionView } from '../shared/types';
-import { h, icon, ICONS, openMenu } from './dom';
+import { h, icon, ICONS, openMenu, setHidden } from './dom';
 import { t, tn } from './i18n';
 
 /** A post with what the sidebar shows under it (its instances at work, its group's posts): it moves as one. */
@@ -142,7 +142,7 @@ export class TeamFolders {
     if (this.editing !== 'new') this.newRow = null;
     else this.newRow ??= this.makeNewRow();
     syncList(this.list, [...sections, ...(this.newRow ? [this.newRow] : []), this.rootList, this.rootDrop, this.line]);
-    this.rootDrop.hidden = !this.rootDropShown();
+    setHidden(this.rootDrop, !this.rootDropShown());
   }
 
   /** A post dragged out of a folder needs somewhere to land when the root has no other post. */
@@ -257,7 +257,7 @@ export class TeamFolders {
       e.dataTransfer.effectAllowed = 'move';
       e.dataTransfer.setData('text/plain', this.drag.id);
     }
-    this.rootDrop.hidden = !this.rootDropShown();
+    setHidden(this.rootDrop, !this.rootDropShown());
   }
 
   private dragOver(e: DragEvent): void {

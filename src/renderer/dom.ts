@@ -24,6 +24,22 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?
   return el;
 }
 
+// Renders come up to 25 times a second and mostly say what is already on screen. The same value written again still
+// restyles the element, and for a text lays it out and repaints the window: these write only what changed.
+export function setText(el: Element, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
+}
+export function setHidden(el: HTMLElement, hidden: boolean): void {
+  if (el.hidden !== hidden) el.hidden = hidden;
+}
+export function setClass(el: HTMLElement, cls: string): void {
+  if (el.className !== cls) el.className = cls;
+}
+/** A hovered element's title is in `data-tip` meanwhile (tooltip.ts). */
+export function setTitle(el: HTMLElement, title: string): void {
+  if (el.title !== title && el.dataset.tip !== title) el.title = title;
+}
+
 export function icon(path: string, cls = 'ico'): SVGSVGElement {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');

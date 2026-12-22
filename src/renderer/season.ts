@@ -1,10 +1,11 @@
+import { onBeat } from './beat';
 import { h } from './dom';
-import { onPresence, presence } from './presence';
+import { lively, onPresence } from './presence';
 import { type Flake, HEAD, SIDE, SNOW_FPS, flakeAt, flakeSize, nextLook, seasonOn } from './seasonDate';
 
 // December's decoration: snow falling behind the top band of the window, a thin layer of it on the master's composer,
 // a snowman at the foot of the topics' column. Out of December, or switched off in the settings, nothing of it is in
-// the page. The snow is drawn on a canvas, 20 times a second, by one timer: while a CSS animation runs, however slowly,
+// the page. The snow is drawn on a canvas, on the shared beat (beat.ts): while a CSS animation runs, however slowly,
 // Chromium makes a new image of the whole window at every refresh of the screen (up to 144 a second), and each image
 // costs about the same whatever changed; a canvas makes one only when it is drawn.
 
@@ -134,7 +135,8 @@ export class SeasonDecor {
   private timer = 0;
   private parts: HTMLElement[] = [];
   private skies: Sky[] = [];
-  private snowTimer = 0;
+  /** Stops the snow; null while it holds still. */
+  private stopSnow: (() => void) | null = null;
   /** The snow's own clock (s): it stops while the snow holds still, and the flakes go on from where they were. */
   private elapsed = 0;
   private since = 0;
@@ -192,23 +194,23 @@ export class SeasonDecor {
     this.run();
   }
 
-  /** Snow falls while someone looks at the window; hidden, out of focus or with reduced motion, it holds still (the
-   * last image stays) and costs nothing. */
+  /** Snow falls while someone is at the window; hidden, out of focus, untouched for a while, on battery or with reduced
+   * motion, it holds still (the last image stays) and costs nothing. */
   private run(): void {
-    const falling = this.skies.length > 0 && !document.hidden && presence.focused && !reducedMotion.matches;
-    if (falling === (this.snowTimer !== 0)) return;
+    const falling = this.skies.length > 0 && !document.hidden && lively() && !reducedMotion.matches;
+    if (falling === (this.stopSnow !== null)) return;
     if (falling) {
       this.since = performance.now() - this.elapsed * 1000;
-      this.snowTimer = window.setInterval(() => this.draw(), 1000 / SNOW_FPS);
+      this.stopSnow = onBeat(SNOW_FPS, () => this.draw());
     } else {
       this.elapsed = this.clock();
-      window.clearInterval(this.snowTimer);
-      this.snowTimer = 0;
+      this.stopSnow?.();
+      this.stopSnow = null;
     }
   }
 
   private clock(): number {
-    return this.snowTimer ? (performance.now() - this.since) / 1000 : this.elapsed;
+    return this.stopSnow ? (performance.now() - this.since) / 1000 : this.elapsed;
   }
 
   private resized(entries: ResizeObserverEntry[]): void {
