@@ -1,8 +1,9 @@
 import { execFile, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { cleanupVerdict, firstFree, isSafeBranch, treeNames, type KeepReason } from '../shared/parallel';
+import { cleanupVerdict, firstFree, isRegenerated, isSafeBranch, treeNames, type KeepReason } from '../shared/parallel';
+import { SCRATCH_DIR, SCRATCH_IGNORE, SCRATCH_PARENT } from '../shared/purge';
 import { contentOnRemote, git } from './git';
 import { realPath, repoOf, samePath } from './repos';
 import { parseStatus, repoState, STATUS_ARGS } from './scm';
@@ -24,6 +25,8 @@ export interface WorkTree {
   state: 'active' | 'kept' | 'removed';
   /** Why it was kept at the last close. */
   kept: KeepReason[];
+  /** Where its scratch folders went when it was removed. */
+  scratch?: string[];
 }
 
 const NETWORK_MS = 60_000;
@@ -150,12 +153,114 @@ async function listTrees(repo: string): Promise<{ path: string; branch: string; 
   return out;
 }
 
+/** Most file names given for a worktree kept for its ignored files; one more is looked for, to say there are others. */
+export const NAMED_FILES = 5;
+
+/** What `read` gives, or null when the file is gone. */
+const unlessGone = <T>(read: Promise<T>): Promise<T | null> =>
+  read.catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  });
+
+/** Whether the main folder holds the same content at the same place. */
+async function sameInMain(t: WorkTree, file: string, size: number): Promise<boolean> {
+  const there = join(t.repo, file);
+  const main = await lstat(there).catch(() => null);
+  if (!main?.isFile() || main.size !== size) return false;
+  return Promise.all([readFile(join(t.path, file)), readFile(there)]).then(([a, b]) => a.equals(b), no);
+}
+
+/**
+ * What git ignores in a worktree and would go with it: its scratch folders that hold files, and the files the main
+ * folder does not hold as they are. What a tool makes again (dependencies, build output) is passed over, and so are
+ * links: they hold nothing. Stops once there are enough files to name: the worktree stays for one.
+ */
+async function onlyHere(t: WorkTree): Promise<{ files: string[]; scratch: string[] }> {
+  const files: string[] = [];
+  const scratch: string[] = [];
+  const seen = new Set<string>();
+  const visit = async (path: string): Promise<void> => {
+    // git may name a folder and, apart, what is in it.
+    if (!path || seen.has(path) || files.length > NAMED_FILES || isRegenerated(path)) return;
+    seen.add(path);
+    const here = join(t.path, path);
+    const inAibox = basename(dirname(here)) === SCRATCH_PARENT;
+    if (inAibox && basename(here) === '.gitignore') return;
+    const stat = await unlessGone(lstat(here));
+    if (stat?.isDirectory()) {
+      if (inAibox && basename(here) === basename(SCRATCH_DIR)) {
+        if (holdsFiles(here)) scratch.push(here);
+        return;
+      }
+      for (const name of (await unlessGone(readdir(here))) ?? []) await visit(`${path}/${name}`);
+    } else if (stat?.isFile() && !(await sameInMain(t, path, stat.size))) files.push(path);
+  };
+  const ignored = await git(t.path, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']);
+  for (const path of ignored.split('\0')) await visit(path.replace(/\/$/, ''));
+  return { files, scratch };
+}
+
+/** At least one file in a folder, at any depth (each launch makes an empty scratch folder). */
+const holdsFiles = (dir: string): boolean => readdirSync(dir, { withFileTypes: true }).some((e) => !e.isDirectory() || holdsFiles(join(dir, e.name)));
+
+/** Renames a folder. Windows refuses while a file in it is open: the worker's processes take a few seconds to let go. */
+async function renameFolder(from: string, to: string): Promise<void> {
+  for (let left = process.platform === 'win32' ? 6 : 0; ; left--) {
+    try {
+      return renameSync(from, to);
+    } catch (err) {
+      if (left === 0 || !['EPERM', 'EBUSY', 'EACCES'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+}
+
+/**
+ * Moves the scratch folders of a worktree about to go to the scratch folder of the repo's main folder, under the
+ * worktree's name. Renamed, never copied: at once, on the same disk or not at all; a name already taken is never
+ * reused. All of them or none. `undo` puts them back; `to` then holds those that could not go back.
+ */
+async function moveScratch(t: WorkTree, folders: string[]): Promise<{ ok: boolean; to: () => string[]; undo: () => Promise<void> }> {
+  let moved: { from: string; to: string }[] = [];
+  const to = () => moved.map((m) => m.to);
+  const undo = async () => {
+    const stuck: typeof moved = [];
+    for (const m of moved) await renameFolder(m.to, m.from).catch(() => stuck.push(m));
+    moved = stuck;
+  };
+  try {
+    for (const from of folders) {
+      const root = join(t.repo, SCRATCH_DIR);
+      mkdirSync(root, { recursive: true });
+      const ignore = join(t.repo, SCRATCH_PARENT, '.gitignore');
+      if (!existsSync(ignore)) writeFileSync(ignore, SCRATCH_IGNORE);
+      const target = join(root, firstFree(basename(t.path), (name) => !!lstatSync(join(root, name), { throwIfNoEntry: false })));
+      await renameFolder(from, target);
+      moved.push({ from, to: target });
+    }
+  } catch {
+    await undo();
+    return { ok: false, to, undo };
+  }
+  return { ok: true, to, undo };
+}
+
+export interface Retired {
+  removed: boolean;
+  why: KeepReason[];
+  /** Where its scratch folders are now, when they were moved out of it. */
+  scratch?: string[];
+  /** Kept for `ignored`: these files, relative to the worktree; more than NAMED_FILES: there may be others still. */
+  files?: string[];
+}
+
 /**
  * Removes the worktree of a closed worker when nothing would be lost (shared/parallel.ts decides), after a fetch so
  * a branch merged upstream counts as merged; `canRemove` is asked last (the worker may have started again). Git
- * removes it without --force: a file changed meanwhile still keeps it.
+ * removes it without --force: a file changed meanwhile still keeps it. Its workers' scratch files move to the main folder.
  */
-export async function retireTree(t: WorkTree, canRemove: () => boolean): Promise<{ removed: boolean; why: KeepReason[] }> {
+export async function retireTree(t: WorkTree, canRemove: () => boolean): Promise<Retired> {
   try {
     return await retire(t, canRemove);
   } catch {
@@ -164,7 +269,7 @@ export async function retireTree(t: WorkTree, canRemove: () => boolean): Promise
   }
 }
 
-async function retire(t: WorkTree, canRemove: () => boolean): Promise<{ removed: boolean; why: KeepReason[] }> {
+async function retire(t: WorkTree, canRemove: () => boolean): Promise<Retired> {
   const url = await originUrl(t.repo);
   if (url) await fetchOrigin(t.repo, url, 0);
   const exists = existsSync(t.path);
@@ -175,11 +280,14 @@ async function retire(t: WorkTree, canRemove: () => boolean): Promise<{ removed:
   let changes = 0;
   let operation = false;
   let head = '';
+  let files: string[] = [];
+  let scratch: string[] = [];
   if (exists) {
     // New files count whatever the user's status.showUntrackedFiles says: they would be lost with the folder.
     changes = parseStatus(await git(t.path, [...STATUS_ARGS, '--untracked-files=normal']), 0).total;
     operation = repoState((await git(t.path, ['rev-parse', '--absolute-git-dir'])).trim()) !== '';
     head = (await git(t.path, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(() => '')).trim();
+    ({ files, scratch } = await onlyHere(t));
   }
   // Commits of HEAD and of the branch that no remote branch, no other local branch and not the base holds.
   const tips = [head, branchExists ? branchRef : ''].filter(Boolean);
@@ -193,20 +301,24 @@ async function retire(t: WorkTree, canRemove: () => boolean): Promise<{ removed:
     changes,
     operation,
     locked: !!mine?.locked,
+    ignored: files.length,
     unpushed,
     branchExists,
     branchElsewhere: trees.some((w) => w.branch === branchRef && !samePath(w.path, t.path)),
   });
-  if (!verdict.removeTree || !canRemove()) return { removed: false, why: verdict.why };
+  if (!verdict.removeTree || !canRemove()) return { removed: false, why: verdict.why, files };
   // Only a folder git lists as a worktree of this repo is ever deleted: anything else at that path is left alone.
   if (exists && !mine) return { removed: false, why: ['unknown'] };
   let leftover = false;
+  const moved = await moveScratch(t, scratch);
+  if (!moved.ok) return { removed: false, why: ['scratch'], scratch: moved.to() };
   if (exists) {
     try {
       leftover = await removeTree(t);
     } catch {
+      await moved.undo();
       // Git refused before touching anything (a file changed meanwhile): kept, nothing lost.
-      return { removed: false, why: ['inUse'] };
+      return { removed: false, why: ['inUse'], scratch: moved.to() };
     }
   } else if (!trees.some((w) => w.prunable && !samePath(w.path, t.path))) {
     // Prune forgets every worktree whose folder is gone: only when this one is the only such worktree (another one may
@@ -216,7 +328,7 @@ async function retire(t: WorkTree, canRemove: () => boolean): Promise<{ removed:
   // Only the branch the hub made for this worktree, still the one it holds.
   if (verdict.deleteBranch && (!mine || mine.branch === branchRef)) await git(t.repo, ['branch', '-D', t.branch]).catch(() => undefined);
   // Forgotten by git, its work safe, but part of its folder still there: `inUse` says so.
-  return { removed: true, why: leftover ? ['inUse'] : verdict.why };
+  return { removed: true, why: leftover ? ['inUse'] : verdict.why, scratch: moved.to() };
 }
 
 /**

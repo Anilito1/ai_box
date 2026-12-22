@@ -5,6 +5,8 @@
 /** Where a worker's scratch folders live inside the folder it works in. */
 export const SCRATCH_PARENT = '.aibox';
 export const SCRATCH_DIR = `${SCRATCH_PARENT}/scratch`;
+/** What `.aibox/.gitignore` holds: git ignores the whole folder, itself included. */
+export const SCRATCH_IGNORE = '# AI Box: scratch folders of its workers, emptied from the app.\n*\n';
 /** The environment variable that carries a worker's scratch folder. */
 export const SCRATCH_ENV = 'AIBOX_SCRATCH_DIR';
 /** Days a file stays in the app's quarantine (when the system trash refused it) before it goes to that trash. */

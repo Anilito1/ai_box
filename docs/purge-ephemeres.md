@@ -18,8 +18,10 @@ toute une liste de cas (fichier suivi par git, livrable cité, fichier retouché
   personnel, racine d'un disque, dossier de travail qui contient les repos, comme le Bureau).
 
 `.aibox/` reçoit un `.gitignore` qui contient `*` : git ignore le brouillon sans qu'on touche au `.gitignore` du
-projet ni au réglage global de l'utilisateur. Dans un worktree, le brouillon vit dans le worktree : il part avec lui,
-et un fichier ignoré n'empêche pas `git worktree remove`.
+projet ni au réglage global de l'utilisateur. Dans un worktree, le brouillon vit dans le worktree. Quand le
+hub supprime ce worktree, il déplace d'abord le brouillon (s'il contient un fichier) dans
+`<dossier principal du repo>/.aibox/scratch/<nom du worktree>/`, par un simple renommage qui n'écrase rien ; si le
+déplacement échoue, le worktree est gardé.
 
 Le chemin est donné de trois façons, pour tous les fournisseurs :
 

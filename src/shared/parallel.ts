@@ -85,6 +85,8 @@ export interface TreeFacts {
   operation: boolean;
   /** Locked with `git worktree lock`. */
   locked: boolean;
+  /** Files git ignores (.env...) that the repo's main folder does not hold as they are: they exist only here. */
+  ignored: number;
   /** Commits of HEAD and of its branch found on no remote branch and not in the base it was made from. */
   unpushed: number;
   /** Its branch still exists, and no other checkout has it. */
@@ -92,12 +94,23 @@ export interface TreeFacts {
   branchElsewhere: boolean;
 }
 
-/** `inUse`: git could not delete it (a file still open); `unknown`: git could not tell, so it stays. */
-export type KeepReason = 'changes' | 'unpushed' | 'operation' | 'locked' | 'inUse' | 'unknown';
+/**
+ * `ignored`: files git ignores, found only here; `scratch`: its workers' scratch files could not be moved out of it;
+ * `inUse`: git could not delete it (a file still open); `unknown`: git could not tell, so it stays.
+ */
+export const KEEP_REASONS = ['changes', 'unpushed', 'operation', 'locked', 'ignored', 'scratch', 'inUse', 'unknown'] as const;
+export type KeepReason = (typeof KEEP_REASONS)[number];
+
+/** What git ignores and a tool writes again by itself (dependencies, build output, logs, caches): never a reason to keep a worktree. */
+const REGENERATED_DIR =
+  /(?:^|\/)(?:node_modules|bower_components|\.pnpm-store|\.yarn\/(?:cache|unplugged)|dist|build|out|target|coverage|__pycache__|\.?venv|\.(?:next|nuxt|output|svelte-kit|astro|angular|vite|turbo|cache|parcel-cache|wrangler|temp|tox|gradle|nyc_output|pytest_cache|mypy_cache|ruff_cache)|test-results|playwright-report)(?:\/|$)/;
+const REGENERATED = /(?:^|\/)(?:[^/]+\.(?:tsbuildinfo|log|pyc)|next-env\.d\.ts|\.DS_Store|Thumbs\.db|\.(?:eslint|stylelint)cache|\.pnp\.[^/]+|install-state\.gz)$/;
+export const isRegenerated = (path: string) => REGENERATED_DIR.test(path) || REGENERATED.test(path);
 
 /**
- * Removes a worktree only when nothing would be lost: nothing uncommitted, nothing left in progress, every commit on
- * a remote (pushed, or merged upstream) or still the base. Its branch goes with it, unless another checkout uses it.
+ * Removes a worktree only when nothing would be lost: nothing uncommitted, nothing left in progress, no ignored file
+ * found only there, every commit on a remote (pushed, or merged upstream) or still the base. Its branch goes with it,
+ * unless another checkout uses it.
  * A folder deleted by hand is only forgotten by git; a branch with unpushed commits always stays.
  */
 export function cleanupVerdict(f: TreeFacts): { removeTree: boolean; deleteBranch: boolean; why: KeepReason[] } {
@@ -106,6 +119,7 @@ export function cleanupVerdict(f: TreeFacts): { removeTree: boolean; deleteBranc
     if (f.changes > 0) why.push('changes');
     if (f.operation) why.push('operation');
     if (f.locked) why.push('locked');
+    if (f.ignored > 0) why.push('ignored');
   }
   if (f.unpushed > 0) why.push('unpushed');
   const removeTree = !f.exists || why.length === 0;

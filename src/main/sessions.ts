@@ -8,7 +8,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { z, type ZodRawShape } from 'zod';
 import { ContextWindows } from '../shared/contextWindow';
 import { addUsage, sumUsage, turnDelta, ZERO, type AccountSpend, type CostRole, type MissionEvent, type Totals, type TurnRecord, type Usage } from '../shared/costs';
-import { capReached, isSafeBranch, topicOf, type KeepReason } from '../shared/parallel';
+import { capReached, isSafeBranch, KEEP_REASONS, topicOf } from '../shared/parallel';
 import { pruneFolders } from '../shared/teamFolders';
 import { resolveTopicRepo } from '../shared/topicGroups';
 import { isPostRef, leads, ledBy, memberOf, refName, refsOf, withoutPosts } from '../shared/groups';
@@ -33,7 +33,7 @@ import { faultKind, faultWait, waitsOf, type FaultKind } from '../shared/provide
 import { NetworkWatch, type NetworkWatchDeps } from './networkWatch';
 import { tokensOf, TurnTokens } from '../shared/pulse';
 import { portOf } from '../shared/backgroundTask';
-import { SCRATCH_DIR, SCRATCH_ENV, SCRATCH_PARENT, scratchName } from '../shared/purge';
+import { SCRATCH_DIR, SCRATCH_ENV, SCRATCH_IGNORE, SCRATCH_PARENT, scratchName } from '../shared/purge';
 import type { ActivityRecord } from './purgeIndex';
 import { atLaunch, atMessage } from './pluginGovernance';
 import { outputFileOf, portOfRun, runFor, runOf, type BackgroundRun } from './backgroundPorts';
@@ -146,7 +146,7 @@ import { frameSteps, replayInput, spawnedName, TOPIC_TOOL, topicAnswer, topicBlo
 import { teamStatus, type WorkerState } from './teamStatus';
 import { AutonomyRounds } from './autonomy';
 import { autonomyText } from '../shared/autonomy';
-import { installPlan, makeTrees, planText, retireTree, runInstall, type InstallPlan, type NewTree, type WorkTree } from './worktrees';
+import { installPlan, makeTrees, NAMED_FILES, planText, retireTree, runInstall, type InstallPlan, type NewTree, type WorkTree } from './worktrees';
 import { adapterFor } from './providers';
 import { claudeLimit } from './providers/claude/events';
 import { Inbox, type InboxEntry } from './providers/inbox';
@@ -617,7 +617,6 @@ const oneLine = (text: string, max: number): string => {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
-const KEEP_REASONS: KeepReason[] = ['changes', 'unpushed', 'operation', 'locked', 'inUse', 'unknown'];
 /** A worktree read back from state.json, as makeTree() makes them. */
 const validTree = (t: WorkTree): boolean =>
   [t.repo, t.source, t.path].every((p) => typeof p === 'string' && isAbsolute(p)) &&
@@ -3139,7 +3138,7 @@ export class SessionManager extends EventEmitter {
     try {
       mkdirSync(dir, { recursive: true });
       const ignore = join(s.cwd, SCRATCH_PARENT, '.gitignore');
-      if (!wide && !existsSync(ignore)) writeFileSync(ignore, '# AI Box: scratch folders of its workers, emptied from the app.\n*\n');
+      if (!wide && !existsSync(ignore)) writeFileSync(ignore, SCRATCH_IGNORE);
       return dir;
     } catch {
       return null;
@@ -4238,6 +4237,15 @@ export class SessionManager extends EventEmitter {
         const reasons = r.why.map((why) => t(`tree.why.${why}`)).join(' · ');
         if (this.sessions.get(s.id) === s) this.notice(s, leftover ? t('notice.treeLeftover') : r.removed ? t('notice.treeRemoved') : t('notice.treeKept', { reasons }), 'info');
         outcomes.push(leftover ? t('tree.leftover', { name: s.name, path: tree.path }) : r.removed ? t('tree.removed', { name: s.name }) : t('tree.kept', { name: s.name, path: tree.path, branch: tree.branch, reasons }));
+        if (r.files?.length) {
+          const names = r.files.slice(0, NAMED_FILES).map((file) => oneLine(file, 120)).join(', ');
+          outcomes.push(t('tree.ignoredFiles', { files: r.files.length > NAMED_FILES ? t('tree.andOthers', { files: names }) : names }));
+        }
+        if (r.scratch?.length) {
+          tree.scratch = r.scratch;
+          if (this.sessions.get(s.id) === s) this.notice(s, t('notice.scratchMoved'), 'info');
+          outcomes.push(t('tree.scratchMoved', { path: r.scratch.join(', ') }));
+        }
       }
       this.changed();
       return outcomes.join('\n');
@@ -5578,13 +5586,14 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     return `${s.instanceOf ? '  ↳ ' : '- '}${s.name} · ${status}${since} · ${model} · ${ctx}${busy}${mission}`;
   }
 
-  /** Its worktree as the master reads it: branch, and what was kept at the last close. */
+  /** Its worktree as the master reads it: branch, and what was kept at the last close, where its scratch files went. */
   private treeLine(s: Session): string {
     const tree = s.tree;
     if (!tree) return s.readOnly ? t('workers.readOnly') : '';
     const kept = tree.state === 'kept' ? t('workers.treeKept', { reasons: tree.kept.map((w) => t(`tree.why.${w}`)).join(' · ') }) : '';
+    const scratch = tree.scratch?.length ? t('workers.treeScratch', { path: tree.scratch.join(', ') }) : '';
     const install = s.installing ? t('workers.installing') : s.installFailed ? t('workers.installFailed') : '';
-    return t('workers.tree', { branch: tree.branch, state: t(`tree.state.${tree.state}`) }) + kept + install;
+    return t('workers.tree', { branch: tree.branch, state: t(`tree.state.${tree.state}`) }) + kept + scratch + install;
   }
 
   /** The master's team_status: every worker by what it waits on, and the topics waiting for the user. */

@@ -20,6 +20,8 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 - Les modèles s'affichent de nouveau avec leur version (Opus 5.6, Sonnet 5.6), même quand Claude Code ne donne que leur nom.
 - Un sujet garde tous ses workers, au lieu des 12 derniers.
+- Quand le worktree d'un worker est supprimé, son brouillon est conservé dans le dossier principal du projet.
+- Un worktree qui contient des fichiers locaux absents du dossier principal (comme un `.env`) est gardé, et l'app le dit.
 
 ## 2026-12-21
 
