@@ -35,7 +35,9 @@ async function inRepo(body: (repo: string, tree: WorkTree, dir: string) => Promi
   }
 }
 
-/** A hub with one worker, idle, in this worktree. */
+const hours = (n: number) => Date.now() - n * 3_600_000;
+
+/** A hub with one worker, idle since yesterday, in this worktree. */
 function worker(dir: string, tree: WorkTree) {
   const cfg = loadConfig(dir, 'en');
   cfg.workspaces = [dir];
@@ -46,7 +48,7 @@ function worker(dir: string, tree: WorkTree) {
   };
   const hub: Internal = new SessionManager(options);
   const s = hub.create('w-1', 'worker', 'hub-w', 'TASK', tree.path, '', null);
-  Object.assign(s, { started: true, tree });
+  Object.assign(s, { started: true, tree, activeAt: hours(24) });
   return { hub, s, options };
 }
 
@@ -277,6 +279,57 @@ test('a kept worktree is looked at again at each start: said once, another reaso
       hub.killAll();
     }
   }));
+
+test('a start leaves the worktree of a worker that worked in the last hours, or was cut in its work, to its next message', () =>
+  inRepo(async (_repo, tree, dir) => {
+    const { hub, s } = worker(dir, tree);
+    try {
+      s.activeAt = hours(1);
+      assert.deepEqual(await startAgain(hub), []);
+      assert.deepEqual([tree.state, existsSync(tree.path)], ['active', true]);
+      s.activeAt = hours(24);
+      await hub.retireLeftovers(new Set([s]));
+      assert.deepEqual([tree.state, existsSync(tree.path)], ['active', true]);
+      await startAgain(hub);
+      assert.equal(tree.state, 'removed');
+    } finally {
+      hub.killAll();
+    }
+  }));
+
+for (const [saved, ageH, kept] of [
+  ['idle', 1, true],
+  ['turn', 9, true],
+  ['approval', 9, true],
+  ['pending', 9, true],
+  ['failed', 9, true],
+  ['failed', 100, false],
+  ['idle', 9, false],
+  ['closed', 9, false],
+] as const) {
+  test(`a restart ${kept ? 'keeps' : 'may remove'} the clean worktree of a worker left "${saved}" ${ageH} h ago`, () =>
+    inRepo(async (_repo, tree, dir) => {
+      const { hub, options } = worker(dir, tree);
+      hub.killAll();
+      const file = join(dir, 'state.json');
+      const state = JSON.parse(readFileSync(file, 'utf8'));
+      for (const w of state.sessions) if (w.id === 'w-1') Object.assign(w, { restart: saved, activeAt: hours(ageH) });
+      writeFileSync(file, JSON.stringify(state));
+      const after: Internal = new SessionManager(options);
+      const pass = after.retireLeftovers.bind(after);
+      let done: Promise<void> | undefined;
+      after.launch = async () => undefined;
+      after.retireLeftovers = (unfinished: unknown) => (done = pass(unfinished));
+      try {
+        after.startMaster();
+        await done;
+        assert.equal(existsSync(tree.path), kept);
+        assert.equal(after.sessions.get('w-1').tree.state, kept ? 'active' : 'removed');
+      } finally {
+        after.killAll();
+      }
+    }));
+}
 
 test('at a start, a build output or a log found only in the worktree keeps it; dependencies do not', () =>
   inRepo(async (repo, tree, dir) => {

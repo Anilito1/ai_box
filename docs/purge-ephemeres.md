@@ -34,8 +34,10 @@ git -C <dossier principal du repo> worktree unlock <chemin du worktree>
 Le hub refait ensuite son contrôle au prochain démarrage de l'app, à la prochaine fermeture du worker, ou quand on retire
 de la liste un worker déjà fermé : il supprime le worktree si rien ne s'y perd, brouillon déplacé d'abord. Au démarrage, un
 fichier ignoré par git qui n'existe que là suffit à le garder, même une sortie de build ou un log (seuls les dépendances et
-les caches ne comptent pas) ; le maître l'apprend une fois. Ne pas lancer `git worktree remove` à la main : git y efface sans prévenir les fichiers
-ignorés, donc le brouillon.
+les caches ne comptent pas) ; le maître l'apprend une fois. Le dossier d'un worker actif dans les dernières heures
+(« Veille forcée après », Réglages, 4 h par défaut), coupé en plein travail par l'arrêt, ou en échec depuis moins de
+trois jours, n'est pas examiné : son prochain message le reprend là. Ne pas lancer `git worktree remove` à la main : git
+y efface sans prévenir les fichiers ignorés, donc le brouillon.
 
 Le chemin est donné de trois façons, pour tous les fournisseurs :
 

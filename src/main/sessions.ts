@@ -384,6 +384,9 @@ interface Session extends Omit<SessionView, 'idleSince' | 'post' | 'instance' | 
   procs: CliProc[];
 }
 
+/** How long a start leaves the worktree of a worker stopped by a failure to its next message. */
+const FAILED_KEPT_MS = 72 * 3_600_000;
+
 type Restart = 'turn' | 'background' | 'idle' | 'closed' | 'failed' | 'folder' | 'stale' | 'pending' | 'approval';
 
 type Persisted = {
@@ -820,6 +823,7 @@ export class SessionManager extends EventEmitter {
     void this.launch(master, master.started);
     const report: string[] = [];
     const reminders: string[] = [];
+    const unfinished = new Set<Session>();
     const cite = (s: Session, asleep: boolean) => {
       const { lines, full } = this.missedReminders(s, asleep);
       report.push(...lines);
@@ -832,12 +836,15 @@ export class SessionManager extends EventEmitter {
       const why = this.restartDecision(s, saved);
       if (!s.userOpened) report.push(`${oneLine(displayName(s), 100)} — ${t(`restart.${why}`)}`);
       const resumed = why === 'turn' || why === 'background';
+      const failed = why === 'failed' || why === 'folder';
+      // A failure is on record at every start, unlike the other cuts: past FAILED_KEPT_MS, nobody is coming back to it.
+      if (failed ? Date.now() - s.activeAt < FAILED_KEPT_MS : why !== 'closed' && why !== 'idle') unfinished.add(s);
       cite(s, !resumed);
       if (!resumed) {
         // Preserve the journal for diagnosis, but never feed an old instruction to
         // a new conversation, even when the next message wakes this worker.
         this.dropWaiting(s);
-        if (why === 'folder' || why === 'failed') {
+        if (failed) {
           s.stoppedOn = why;
           s.error = t(`restart.${why}`);
           this.notice(s, s.error, 'error');
@@ -864,17 +871,21 @@ export class SessionManager extends EventEmitter {
     this.autonomy.sync();
     if (this.contextMemory.status.mode === 'unavailable') this.notice(master, this.contextMemory.status.reason!, 'error');
     this.pruneAttachments();
-    void this.retireLeftovers();
+    void this.retireLeftovers(unfinished);
   }
 
   /**
    * Worktrees of workers the hub closed when it quit, idle, and those an earlier close kept (unlocked or merged since):
    * checked one at a time, removed if nothing is lost. The user's own conversations keep theirs: they are asleep, not
-   * done. The master hears once that one is kept, and why, then only what changes: another reason, or gone.
+   * done. Nor is a worker the restart cut (`unfinished`), or one that worked in the last hours: the master may well write
+   * to it next, and without its folder it could not go on. The master hears once that one is kept, and why, then only
+   * what changes: another reason, or gone.
    */
-  private async retireLeftovers(): Promise<void> {
+  private async retireLeftovers(unfinished: ReadonlySet<Session> = new Set()): Promise<void> {
     const told: string[] = [];
+    const recent = Date.now() - this.opts.cfg.lifecycle.staleHours * 3_600_000;
     for (const s of [...this.sessions.values()]) {
+      if (unfinished.has(s) || !(s.activeAt < recent)) continue;
       const trees = this.sessionTrees(s).filter((tree) => tree.state !== 'removed');
       if (trees.length === 0 || s.inbox || s.userOpened || this.quitting) continue;
       const kept = trees.some((tree) => tree.state === 'kept');

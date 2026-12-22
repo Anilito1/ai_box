@@ -14,11 +14,13 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Ajouté
 
+- Un message en cours d'écriture est gardé quand l'app redémarre ou se met à jour (à partir de la prochaine mise à jour).
 - Si l'affichage de l'app plante, il se recharge tout seul avec la conversation ouverte et le texte en cours d'écriture, sans toucher aux workers. Au troisième plantage en cinq minutes, l'app s'arrête de recharger et te le dit.
 - Réglages › Équipe : « Illimité » au bout des deux listes, pour le nombre d'instances par poste et le nombre de workers actifs.
 
 ### Modifié
 
+- Au lancement, l'app ne touche plus au dossier isolé d'un worker actif il y a moins de 4 heures ou coupé en plein travail : il reprend là où il en était.
 - La ronde automatique saute son tour quand une tâche planifiée du maître vient déjà de faire le tour des workers (moins de 15 minutes).
 - Quand un worker s'endort avec des rappels programmés, le maître l'apprend : ils ne peuvent pas sonner tant qu'il dort.
 - Le dossier isolé d'un worker fermé, gardé parce qu'il y restait du travail, est réexaminé à chaque lancement et supprimé quand plus rien ne peut s'y perdre.
