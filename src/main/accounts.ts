@@ -241,16 +241,17 @@ export async function readCapped(res: Response, max: number): Promise<string> {
  * Checks a provider the user added with its model list. A server without one (404, 405, 501) is ready all the same,
  * unchecked: its key shows at the first request. A plan endpoint (Alibaba's Token Plan) may answer the list with a
  * login page or a refusal while its chat calls work: the key is then asked against a real one-token chat call, and
- * an account whose calls answer is connected. A refused key or an unreachable server is an error.
+ * an account whose calls answer is connected. A refused key or an unreachable server is an error; a key refused while
+ * sessions get replies with it (`answering`) is asked against a chat call too.
  */
-export async function checkCustom(baseUrl: string, key: string, model = ''): Promise<ListedStatus> {
+export async function checkCustom(baseUrl: string, key: string, model = '', answering = false): Promise<ListedStatus> {
   const st = await checkOpenAI(baseUrl, key);
   if (st.ready) return st;
   if (/^http-(404|405|501)$/.test(st.error)) return { ready: true, detail: 'unchecked', error: '', models: [] };
   // The server answered but its list said nothing about the key (a page, an error of its own) and a model is known
   // to ask with: one real call decides. A key it refused (401, 403), an unreachable server, a 5xx or a throttle: no
   // chat call — it would cost the plan's credits to learn nothing the next check will tell for free.
-  if (model && (st.detail === 'unchecked' || /^http-(400|422)$/.test(st.error))) {
+  if (model && (st.detail === 'unchecked' || /^http-(400|422)$/.test(st.error) || (answering && /^(unauthorized|forbidden)$/.test(st.error)))) {
     const chat = await testChat(baseUrl, key, model);
     if (chat.ok) return { ready: true, detail: 'unchecked', error: '', models: [] };
   }

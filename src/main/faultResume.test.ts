@@ -273,3 +273,13 @@ test('no network watch while no session works', (t) => {
   t.mock.timers.tick(10_000);
   assert.equal(inner.net.watching, false);
 });
+
+test('a reply proves its account works; an error frame proves nothing', (t) => {
+  const { manager, inner, s, q, cut } = fixture(t);
+  const account = inner.accountOf(s);
+  cut();
+  assert.equal(manager.answeredAt(account), 0);
+  inner.onEvent(s, q, { type: 'assistant', id: 'reply', blocks: [{ type: 'text', text: 'OK' }], error: '', contextTokens: 0 });
+  assert.ok(Date.now() - manager.answeredAt(account) < 1000);
+  manager.killAll();
+});

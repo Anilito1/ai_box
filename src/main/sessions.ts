@@ -693,6 +693,8 @@ export class SessionManager extends EventEmitter {
   private quotaAgain = false;
   /** Which providers are connected, as the main process last checked them. */
   private providerStates: Record<string, ProviderState> = {};
+  /** Per account, when a session last got a reply on it. */
+  private readonly answered = new Map<string, number>();
   /** What is new at each provider (models, program version), as the main process read it. */
   private providerNews: Partial<Record<ProviderId, ProviderNews>> = {};
   private plans = new Map<string, string>();
@@ -1591,6 +1593,11 @@ export class SessionManager extends EventEmitter {
   }
 
   // ---------- providers ----------
+
+  /** When a session last got a reply on an account (epoch ms), 0 for never: the proof that it works. */
+  answeredAt(account: string): number {
+    return this.answered.get(this.canon(account)) ?? 0;
+  }
 
   /** The providers' connection, as the main process checked it: the composer, the roster and the tools follow. */
   setProviderStates(states: Record<string, ProviderState>): void {
@@ -2892,7 +2899,10 @@ export class SessionManager extends EventEmitter {
       case 'assistant': {
         s.retrying = false;
         // An error frame is how a provider goes on to say the limit it just signalled: only a real reply ends it.
-        if (!ev.error) s.limit = null;
+        if (!ev.error) {
+          s.limit = null;
+          this.answered.set(this.canon(s.runAccount || this.accountOf(s)), Date.now());
+        }
         s.fault = ev.error;
         s.faultText = ev.error ? ev.blocks.map((b) => (b.type === 'text' ? String(b.text ?? '') : '')).join('\n').trim() : '';
         this.markBusy(s, true);

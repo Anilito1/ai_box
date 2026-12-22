@@ -18,6 +18,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Modifié
 
+- Un fournisseur qui répond à tes agents n'est plus annoncé « non connecté » quand une simple vérification échoue.
 - L'app redessine beaucoup moins : personnages, neige et texte qui s'écrit bougent au même rythme. L'ordinateur travaille moins et la conversation reste fluide pendant les longues réponses.
 - La neige et les petits gestes des personnages au repos s'arrêtent après une minute sans toucher à la fenêtre, et sur batterie. Ils reprennent dès que tu bouges la souris. Les personnages au travail continuent de bouger.
 - Un worker garde le sujet de sa mission en cours. Il peut aussi écrire une note dans un autre sujet qui le nomme en le précisant.

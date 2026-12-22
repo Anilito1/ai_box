@@ -92,6 +92,7 @@ import { Forum } from './forum';
 import { clientIdOf, cloneRepo, DEFAULT_CLIENT_ID, DeviceFlow, ghLogin, ghPath, githubGitEnv, githubLogin, githubRepos, githubSignIn, SLUG } from './github';
 import { setLang, t, tn } from './i18n';
 import { setGitSignIn } from './git';
+import { ProviderChecks } from './providerChecks';
 import { RepoWatcher } from './repoStatus';
 import { GitReader } from './gitReader';
 import { findRepos, remoteOf } from './repos';
@@ -361,6 +362,7 @@ class Hub {
   readonly tokenPlan = new TokenPlanCli();
   readonly forum = new Forum(this.dataDir, this.secrets, app.getVersion());
   readonly mgr: SessionManager;
+  private readonly checks = new ProviderChecks((id) => this.mgr.answeredAt(id));
   readonly caps: CapabilityStore;
   /** The purge of ephemeral files, project by project (docs/purge-ephemeres.md). */
   readonly purge: PurgeService;
@@ -566,14 +568,18 @@ class Hub {
    * the key works), and handed to the session manager: the composer, the roster and the master's tools follow it.
    */
   async providerViews(): Promise<ProviderView[]> {
-    let offline = false;
+    let unsure = false;
+    const unknown = new Set<string>();
     const method = async (account: Account | undefined, keyDetail = false): Promise<MethodView> => {
       if (!account) return { connected: false, detail: '', error: '' };
       let st = await this.checkAccount(account.id);
       // A network blip is not a sign-out: a key-based account the check could not reach is asked once more before
       // it is called disconnected — a false "not connected" refuses spawns and messages.
       if (!st.ready && st.error === 'network' && (account.kind === 'openai' || account.kind === 'anthropic-compatible')) st = await this.checkAccount(account.id);
-      if (!st.ready && st.error === 'network') offline = true;
+      const settled = this.checks.settle(account.id, st);
+      st = settled.status;
+      if (settled.unsure) unsure = true;
+      if (!settled.known) unknown.add(account.id);
       const noSignIn = (account.kind === 'codex' || account.kind === 'gemini') && !st.ready && !st.error;
       return { connected: st.ready, detail: keyDetail && st.ready ? '' : st.detail, error: noSignIn ? '' : st.error };
     };
@@ -596,9 +602,9 @@ class Hub {
       Promise.all(claudeAccounts.map((a) => claudeStatus(this.cfg, this.mgr.environment(a.id)))),
       Promise.all(customs.map((a) => method(a, true))),
     ]);
-    // A server out of reach (the network comes back a little after a start or a wake-up): asked again after 1, 2,
-    // then 3 minutes rather than at the next round, so the master is not told a provider is off for ten.
-    if (offline) this.recheckSoon();
+    // A server out of reach (the network comes back a little after a start or a wake-up), throttled or failing: asked
+    // again after 1, 2, then 3 minutes rather than at the next round, so nothing rests for ten on a check that failed.
+    if (unsure) this.recheckSoon();
     else this.quickChecks = 0;
     this.executable = claude.executable || this.executable;
     // Ultracode is offered by the plan of each Claude Code sign-in, and by the Claude Code installed.
@@ -681,6 +687,11 @@ class Hub {
           : { connected: false, accountId: '', method: '' },
     };
     customs.forEach((a, i) => (states[a.slug] = customViews[i].connected ? { connected: true, accountId: a.id, method: 'apikey' } : { connected: false, accountId: '', method: '' }));
+    // An account no check got an answer about yet: "not checked yet", not "not connected".
+    for (const a of this.cfg.accounts) {
+      const provider = isCustomAccount(a) ? a.slug : providerOfAccount(a);
+      if (unknown.has(a.id) && provider && !states[provider]?.connected) delete states[provider];
+    }
     this.mgr.setProviderStates(states);
     // What is new at the connected providers (models, program versions): told in the background, never holds the views back.
     void this.news
@@ -1011,7 +1022,7 @@ class Hub {
       : a.kind === 'anthropic-compatible'
         ? await checkAnthropicCompatible(a.baseUrl, key)
         : custom
-          ? await checkCustom(a.baseUrl, key, a.model)
+          ? await checkCustom(a.baseUrl, key, a.model, this.checks.answering(a.id))
           : await checkOpenAI(a.baseUrl, key);
     if (prices) this.prices.set(costProviderOf(a), prices);
     await video;
@@ -1071,6 +1082,7 @@ class Hub {
     if (storesKey && typed && !this.secrets.available()) return fail('no-keychain', 'key');
     if (!account.id) account.id = `a-${randomBytes(6).toString('base64url').toLowerCase().replace(/[^a-z0-9]/g, '0').slice(0, 8)}`;
     if (storesKey) await this.secrets.set(`account:${account.id}`, typed || null);
+    if (storesKey || before?.baseUrl !== account.baseUrl) this.checks.forget(account.id);
     this.cfg.accounts = before ? this.cfg.accounts.map((a) => (a.id === account.id ? account : a)) : [...this.cfg.accounts, account];
     if (account.kind === 'claude') prepareClaudeDir(accountDir(this.dataDir, account.id));
     if (account.kind === 'codex' && account.isolated) prepareCodexDir(accountDir(this.dataDir, account.id));

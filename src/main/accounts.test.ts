@@ -197,6 +197,9 @@ test('a provider the user added: checked with its list, tested with a short chat
     assert.deepEqual(asked.map((a) => a.path), ['/api/v1/models'], 'no billed chat call on a server error');
     answer = () => ({ status: 401, body: { error: { message: 'bad key' } } });
     assert.equal((await checkCustom(url, KEY, 'qwen4-max')).error, 'unauthorized', 'a refused key stays refused');
+    answer = (body) => ('messages' in body ? { status: 200, body: { choices: [{ message: { content: 'OK' } }] } } : { status: 403, body: {} });
+    assert.equal((await checkCustom(url, KEY, 'qwen4-max')).error, 'forbidden', 'no session answers with it: the refusal stands');
+    assert.equal((await checkCustom(url, KEY, 'qwen4-max', true)).ready, true, 'sessions get replies with the refused key: a real call decides');
     answer = (body) => ('messages' in body ? { status: 401, body: { error: { message: 'bad key' } } } : { status: 500, body: {} });
     assert.equal((await checkCustom(url, KEY, 'qwen4-max')).error, 'http-500', 'both unreadable: the list’s error stands');
     answer = () => ({ status: 200, body: { data: [{ id: 'venice-uncensored' }] } });
