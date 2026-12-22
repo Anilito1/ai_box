@@ -260,6 +260,10 @@ interface Session extends Omit<SessionView, 'idleSince' | 'post' | 'instance' | 
   nudged: boolean;
   /** Its last turn ended on an error or was cut: a reminder would only fail the same way. */
   turnFailed: boolean;
+  /** Provider activity in this turn, beyond a message entering the queue. */
+  turnConfirmed: boolean;
+  /** A stopped launch, kept across restarts without storing provider error text. */
+  stoppedOn?: 'folder' | 'failed';
   /** When the user last wrote to it from the hub. 0 = not since the hub started. */
   userWroteAt: number;
   /** Session id of the group lead whose message it works on: its report and its silence go there. Null: the master. */
@@ -368,8 +372,11 @@ interface Session extends Omit<SessionView, 'idleSince' | 'post' | 'instance' | 
   procs: CliProc[];
 }
 
+type Restart = 'turn' | 'background' | 'idle' | 'closed' | 'failed' | 'folder' | 'stale' | 'pending' | 'approval';
+
 type Persisted = {
-  /** What to do at the next start: deliver a mission never received, or resume work cut by the close. */
+  restart?: Restart;
+  /** Older states only distinguished a pending mission from interrupted work. */
   resume?: 'mission' | 'work';
   geminiUsage?: Totals;
 } & Pick<
@@ -718,7 +725,7 @@ export class SessionManager extends EventEmitter {
   /** Posts whose worker the sidebar shows: one coming back from a disabled post gets its conversation sent again. */
   private readonly shownPosts = new Set<string>();
   /** Workers to relaunch at start, from the state saved when the hub last closed. */
-  private readonly resumeOnStart = new Map<string, 'mission' | 'work'>();
+  private readonly resumeOnStart = new Map<string, Restart>();
   private spawnQueue: Promise<unknown> = Promise.resolve();
   /** The master's questions about a folder outside the user's folders that wait for an answer. */
   private readonly folderQuestions = new Set<string>();
@@ -788,23 +795,31 @@ export class SessionManager extends EventEmitter {
       this.create(MASTER_ID, 'master', defaultMasterName(), '', masterCwd(cfg), cfg.master.model, cfg.master.effort || null);
     setMasterName(master.name);
     void this.launch(master, master.started);
-    // Idle workers stay closed: a message resumes them on demand. Only cut work is picked up again.
-    for (const [id, why] of this.resumeOnStart) {
+    const report: string[] = [];
+    for (const [id, saved] of this.resumeOnStart) {
       const s = this.sessions.get(id);
-      if (!s) continue;
-      // The user's own conversation picks up its cut turn for the user: the master waits on nothing there.
+      if (!s || s.inbox) continue;
+      const why = this.restartDecision(s, saved);
+      if (!s.userOpened) report.push(`${oneLine(displayName(s), 100)} — ${t(`restart.${why}`)}`);
+      if (why !== 'turn' && why !== 'background') {
+        // Preserve the journal for diagnosis, but never feed an old instruction to
+        // a new conversation, even when the next message wakes this worker.
+        for (const entry of s.deliveries) if (entry.state === 'queued') entry.state = 'failed';
+        s.queued = this.inFlight(s);
+        if (why === 'folder' || why === 'failed') {
+          s.stoppedOn = why;
+          s.error = t(`restart.${why}`);
+          this.notice(s, s.error, 'error');
+        }
+        continue;
+      }
       s.owesReport = !s.userOpened;
-      if (s.deliveries.some(e => e.state === 'queued')) void this.launch(s, s.started);
-      else if (s.userOpened) void this.launch(s, s.started, s.started ? { text: `${tags().hub} ${t('hub.restartedUser')}`, images: [], from: 'hub' } : undefined);
-      else if (why === 'mission' || !s.started) void this.launch(s, false, this.missionPrompt(s));
-      else
-        void this.launch(s, true, {
-          text: `${tags().master}\n${t('hub.restarted')}`,
-          images: [],
-          from: masterName(),
-        });
+      if (s.queued) void this.launch(s, true);
+      else if (s.userOpened) void this.launch(s, true, { text: `${tags().hub} ${t('hub.restartedUser')}`, images: [], from: 'hub' });
+      else void this.launch(s, true, { text: `${tags().master}\n${t('hub.restarted')}`, images: [], from: masterName() });
     }
     this.resumeOnStart.clear();
+    if (report.length) this.notifyMaster(report.join('\n'), t('restart.note'));
     this.sweepTimer = setInterval(() => {
       this.closeIdle();
       this.returnIdle();
@@ -958,7 +973,6 @@ export class SessionManager extends EventEmitter {
       return;
     }
     const q = s.query;
-    s.inbox.close();
     this.teardown(s);
     q?.close();
     this.reap(s, s.procs.splice(0));
@@ -2525,6 +2539,7 @@ export class SessionManager extends EventEmitter {
 
   /** A session whose folder was deleted or moved: putting it back is the fix, not the program or the account. */
   private folderGone(s: Session): void {
+    s.stoppedOn = 'folder';
     s.error = t('error.noFolder');
     this.event(s, 'crashed');
     this.notice(s, t('notice.noFolder'), 'error', s.cwd);
@@ -2543,6 +2558,8 @@ export class SessionManager extends EventEmitter {
   private teardown(s: Session): void {
     // Keep queued inputs; a sent input without receipt becomes unknown rather than disappearing.
     s.generation++;
+    // close() synchronously journals the session. It must already be stopped.
+    s.status = 'exited';
     const unconfirmed = s.inbox ? s.deliveries.some(e => e.state === 'sent') : false;
     s.inbox?.close();
     // Said now; at a quit the saved state still has them sent, and the next start says it.
@@ -2568,7 +2585,6 @@ export class SessionManager extends EventEmitter {
     s.remote = null;
     // Withdrawn, not refused: nobody answered them.
     for (const finish of [...s.pending.values()]) finish(null);
-    s.status = 'exited';
     this.endActivity(s);
     s.busySince = null;
     s.handoff = false;
@@ -2596,6 +2612,7 @@ export class SessionManager extends EventEmitter {
     s.signalAt = null;
     s.approvedAt = null;
     s.turnOver = true;
+    s.turnConfirmed = false;
     s.echoAt = null;
     s.tools.clear();
     s.tokens.reset();
@@ -2864,6 +2881,7 @@ export class SessionManager extends EventEmitter {
         s.limit = null;
         s.compacting = false;
         s.turnOver = true;
+        s.turnConfirmed = false;
         s.tools.clear();
         s.tokens.reset();
         if (s.pending.size > 0) s.status = 'attention';
@@ -3163,6 +3181,10 @@ export class SessionManager extends EventEmitter {
 
   /** `frame`: a frame of the process says so, and the turn it opens starts on that signal, whichever clock read came first. */
   private markBusy(s: Session, frame = false): void {
+    if (frame) {
+      s.turnConfirmed = true;
+      s.turnFailed = false;
+    }
     s.turnOver = false;
     if (s.status === 'attention') return;
     if (s.status !== 'busy') {
@@ -3231,6 +3253,7 @@ export class SessionManager extends EventEmitter {
     if (s.query !== q) return;
     this.readyProcs.add(q);
     s.error = '';
+    s.stoppedOn = undefined;
     if (s.status === 'starting') {
       s.status = 'idle';
       s.idleAt = Date.now();
@@ -3688,7 +3711,7 @@ export class SessionManager extends EventEmitter {
     if (s.inbox) return this.pushUser(s, this.withNews(s, this.withPlugins(s, prompt)));
     // A worker closed before its CLI took the mission gets it back, ahead of the new message (a post's missions come one by one).
     // The user's own conversation has no mission: its first message was the user's, delivered like this one.
-    const lostMission = s.role === 'worker' && !s.roleId && !s.userOpened && !s.started && s.mission && !s.deliveries.some(e => e.state === 'queued' || e.state === 'unknown');
+    const lostMission = s.role === 'worker' && !s.roleId && !s.userOpened && !s.started && s.mission && !s.deliveries.some(e => e.state === 'queued' || e.state === 'unknown' || e.state === 'failed');
     void this.launch(s, s.started, lostMission ? { ...prompt, command: false, text:`${this.missionPrompt(s).text}\n\n${prompt.text}` } : prompt);
   }
 
@@ -6271,6 +6294,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       owesReport: false,
       nudged: false,
       turnFailed: false,
+      turnConfirmed: false,
       userWroteAt: 0,
       closeWhenDone: false,
       activeAt: Date.now(),
@@ -6357,7 +6381,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       const previous = new Map<string, CliProc[]>();
       const saved = JSON.parse(readFileSync(this.stateFile, 'utf8')) as { sessions?: Persisted[]; topics?: unknown; memoryTopic?: string | null; cooldowns?: unknown };
       this.cooldowns.restore(saved.cooldowns, Date.now());
-      for (const { resume, ...p } of (saved.sessions ?? []).map(withoutRemote)) {
+      for (const { restart, resume, ...p } of (saved.sessions ?? []).map(withoutRemote)) {
         // State saved before fixed* existed only holds display values: those sessions inherit from settings.json.
         const s = this.create(p.id, p.role, p.name, p.mission, p.cwd, p.fixedModel ?? '', p.fixedEffort ?? null);
         Object.assign(s, p, { status: 'exited' });
@@ -6376,7 +6400,12 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
         if (s.noteFresh) this.freshStart(s);
         // Saved before its first reading was kept: all of its context counts as work.
         if (s.started && !s.contextBase) s.contextBase = { id: s.sessionId, tokens: 0 };
-        if ((resume || s.deliveries.some(e => e.state === 'queued')) && s.role === 'worker') this.resumeOnStart.set(s.id, resume ?? 'work');
+        if (s.role === 'worker') {
+          // A legacy queue alone may be a failed launch from days ago.
+          const legacy = resume === 'work' && !s.queued ? 'turn' : s.queued ? 'pending' : 'closed';
+          const saved = restart ?? legacy;
+          this.resumeOnStart.set(s.id, p.noteFresh ? 'closed' : !Number.isFinite(p.activeAt) ? 'stale' : saved);
+        }
       }
       // Nothing talks to them any more: what they left running ends now, with no wait for them. On Linux a program of
       // that run still running ends too: nobody reads it, and it would work beside its resumed session.
@@ -6413,6 +6442,26 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
   /** On disk when it returns: for the moments a crash or a quit must not lose (the timer's saves are asynchronous). */
   private save(): void {
     this.stateWriter.writeSync(this.stateText());
+  }
+
+  /** A queue, warm process, install or handoff alone is never permission to run a mission. */
+  private restartState(s: Session): Restart {
+    if (s.stoppedOn) return s.stoppedOn;
+    if (s.error || s.turnFailed || s.fault || s.limit) return 'failed';
+    if (!s.inbox || s.status === 'exited' || s.closeWhenDone || s.handoff || s.handoffDone || s.noteFresh) return 'closed';
+    if (!s.query || !s.started || s.status === 'starting') return 'pending';
+    if (s.status === 'attention' || s.pending.size) return 'approval';
+    if (!s.turnOver && s.status === 'busy' && s.turnConfirmed) return 'turn';
+    if (s.background.length || s.agentTasks.size || s.subagents.running || s.agents) return 'background';
+    return s.queued ? 'pending' : 'idle';
+  }
+
+  private restartDecision(s: Session, saved: Restart): Restart {
+    if (saved !== 'turn' && saved !== 'background') return saved;
+    if (!s.started || this.sessionTrees(s).some(tree => tree.state === 'removed')) return 'closed';
+    const age = Date.now() - s.activeAt;
+    if (!Number.isFinite(s.activeAt) || age < 0 || age >= this.opts.cfg.lifecycle.staleHours * 3_600_000) return 'stale';
+    return saved;
   }
 
   private stateText(): string {
@@ -6463,10 +6512,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       isolatedDirs: s.isolatedDirs,
       extraTrees: s.extraTrees,
       ...(s.userOpened ? { userOpened: true } : {}),
-      // Read at close time: a worker cut mid-work (or before its CLI took the mission) is picked up at the next start.
-      // A post woken without a mission has none to get back, nor the user's own conversation (its first message is a
-      // delivery like the others).
-      ...(s.inbox && !s.started && !s.userOpened && (!s.roleId || s.owesReport) ? { resume: 'mission' as const } : s.inbox && this.isWorking(s) ? { resume: 'work' as const } : {}),
+      ...(s.role === 'worker' ? { restart: this.restartState(s) } : {}),
     }));
     const master = this.sessions.get(MASTER_ID);
     const topics = master ? this.topics.state(master.sessionId) : undefined;

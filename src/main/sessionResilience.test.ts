@@ -268,3 +268,121 @@ test('/clear refused while the session itself works says why; forced, it says wh
     assert.equal(launched, 1);
   } finally { done(); }
 });
+
+// Reopen the real journal but intercept provider launches, including the master's.
+function reopen(options: ReturnType<typeof fixture>['options']) {
+  const next: Internal = new SessionManager(options);
+  const launches: string[] = [];
+  const reports: string[] = [];
+  const prompts: string[] = [];
+  next.launch = async (s: Internal, _resume: boolean, first?: { text: string }) => {
+    if (first) prompts.push(first.text);
+    if (s.role === 'worker') launches.push(s.name);
+    Object.assign(s, { inbox: next.deliveryInbox(s), query: processStub(), status: 'idle' });
+  };
+  next.notifyMaster = (shown: string) => reports.push(shown);
+  next.startMaster();
+  return { next, launches, reports, prompts };
+}
+
+test('recreating a missing working folder never restarts its undelivered mission', async () => {
+  const { manager, inner, s, options, done } = fixture();
+  let next: Internal;
+  try {
+    manager.stop(s.id);
+    s.started = false;
+    rmSync(s.cwd, { recursive: true });
+    await inner.launch(s, false, prompt('OLD_CLEANUP_MISSION'));
+    assert.match(s.error, /folder not found/i);
+    assert.equal(s.deliveries[0].state, 'queued');
+    s.activeAt -= 2 * 86400_000;
+    manager.killAll();
+    mkdirSync(s.cwd);
+    const boot = reopen(options);
+    next = boot.next;
+    assert.deepEqual(boot.launches, []);
+    const back = next.sessions.get(s.id);
+    assert.equal(back.status, 'exited');
+    assert.match(back.error, /folder/i);
+    assert.equal(back.queued, 0);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(boot.reports.join('\n'), /WORKER_001.*folder/i);
+    next.deliver(back, prompt('NEW_MESSAGE'));
+    assert.deepEqual(boot.launches, [s.name]);
+    assert.doesNotMatch(boot.prompts.join(' '), /OLD_CLEANUP_MISSION|TASK_001/);
+  } finally { next?.killAll(); done(); }
+});
+
+for (const [label, patch, reason] of [
+  ['closed worker with a pending message', { closed: true }, /closed/],
+  ['finished worker', { status: 'idle', turnOver: true }, /finished/],
+  ['failed turn with a leftover background task', { turnFailed: true, background: ['job'] }, /error/],
+  ['worker being closed by the master', { closeWhenDone: true }, /closed/],
+  ['worker with old activity', { activeAt: Date.now() - 4 * 3_600_000 }, /old/],
+  ['worker waiting for permission', { status: 'attention' }, /approval/],
+  ['worker with only a queued mission', { started: false }, /confirmed/],
+] as const) {
+  test(`restart leaves a ${label} stopped`, () => {
+    const { manager, inner, s, options, done } = fixture();
+    let next: Internal;
+    try {
+      if ('closed' in patch || 'started' in patch) inner.pushUser(s, prompt('pending'));
+      else inner.markBusy(s, true);
+      Object.assign(s, patch);
+      if ('closed' in patch) manager.stop(s.id);
+      manager.killAll();
+      const boot = reopen(options);
+      next = boot.next;
+      assert.deepEqual(boot.launches, []);
+      assert.match(boot.reports.join('\n'), reason);
+    } finally { next?.killAll(); done(); }
+  });
+}
+
+test('restart picks up all 14 interrupted workers, with one line each for turns and background tasks', () => {
+  const { manager, inner, s, options, done } = fixture();
+  let next: Internal;
+  try {
+    const names: string[] = [];
+    for (let i = 0; i < 14; i++) {
+      const current = i ? inner.create(`id-${i}`, 'worker', `hub-${i}`, 'mission', s.cwd, '', null) : s;
+      Object.assign(current, { query: processStub(), inbox: inner.deliveryInbox(current), started: true, status: 'idle' });
+      if (i % 2) current.background = ['build'];
+      else inner.markBusy(current, true);
+      names.push(current.name);
+    }
+    manager.killAll();
+    const boot = reopen(options);
+    next = boot.next;
+    assert.deepEqual(boot.launches, names);
+    assert.equal(boot.reports.length, 1);
+    const lines = boot.reports[0].split('\n');
+    assert.equal(lines.length, 14);
+    lines.forEach((line, i) => assert.match(line, i % 2 ? /background/ : /interrupted turn/));
+  } finally { next?.killAll(); done(); }
+});
+
+test('legacy restart accepts recent interrupted work but never a queue or a mission marker alone', () => {
+  const { dir, manager, s, options, done } = fixture();
+  let next: Internal;
+  try {
+    manager.killAll();
+    const path = join(dir, 'state.json');
+    const data = JSON.parse(readFileSync(path, 'utf8'));
+    const worker = data.sessions.find((entry: Internal) => entry.id === s.id);
+    delete worker.restart;
+    const queued = { id: 'old', value: { content: 'old' }, state: 'queued', createdAt: 0, updatedAt: 0 };
+    data.sessions = [
+      { ...worker, deliveries: [queued] },
+      { ...worker, id: 'mission', name: 'hub-mission', resume: 'mission', started: false },
+      { ...worker, id: 'work', name: 'hub-work', resume: 'work' },
+      { ...worker, id: 'expired', name: 'hub-expired', resume: 'work', activeAt: 1 },
+    ];
+    writeFileSync(path, JSON.stringify(data));
+    const boot = reopen(options);
+    next = boot.next;
+    assert.deepEqual(boot.launches, ['hub-work']);
+    assert.equal(next.sessions.get(s.id).queued, 0);
+    assert.equal(boot.reports[0].split('\n').length, 4);
+  } finally { next?.killAll(); done(); }
+});
