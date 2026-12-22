@@ -178,11 +178,12 @@ export class TopicMemory {
   }
 }
 
-/** The topic a call works on: a worker's own (it may leave it out, never name another one), the one the master names. */
-export function memoryTopicOf(role: string, linked: string | undefined, asked: string | undefined): string {
+/** Workers default to their mission and may explicitly select another topic listing them. */
+export function memoryTopicOf(role: string, linked: string | undefined, asked: string | undefined, listed?: (id: string) => boolean): string {
   if (role === 'worker') {
+    if (asked && listed?.(asked)) return asked;
     if (!linked) throw new Error('No topic is linked to this worker');
-    if (asked && asked !== linked) throw new Error(`Your topic is ${linked}: leave topic out or pass that id`);
+    if (asked && asked !== linked) throw new Error(`Your topic is ${linked}: leave topic out or name a topic that lists you`);
     return linked;
   }
   if (!asked) throw new Error('Name the topic: its id, as the topic tool gives it');

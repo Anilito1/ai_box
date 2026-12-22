@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { TopicTracker } from '../shared/topics';
 import { SessionManager } from './sessions';
 import { memoryTopicOf, TopicMemory } from './topicMemory';
 import { visibleText } from './transcript';
@@ -157,5 +158,53 @@ test('the memory packet goes once per conversation; later messages carry only th
     assert.match(fifth.text, /"estimatedTokens"/, 'the full packet, not a delta');
     assert.match(fifth.text, /NEXT_STEP_X/);
     assert.doesNotMatch(fifth.text, /"delta":true/);
+  } finally { memory.close(); }
+});
+
+test('an unrelated incoming topic cannot select a worker’s memory or advance the other topic', () => {
+  const { manager, memory } = fixture();
+  try {
+    const worker = { id: 'worker-id', role: 'worker', name: 'hub-job', sessionId: 'conv' };
+    const result = manager.withTopicMemory(worker, { text: 'Follow up', topic: 'b' });
+    assert.match(result.text, /ANONYMIZED_A/);
+    assert.doesNotMatch(result.text, /ANONYMIZED_B/);
+    const before = memory.lastEvent('b');
+    manager.trackTopicEvent(worker, 'b');
+    assert.equal(memory.lastEvent('b'), before);
+  } finally { memory.close(); }
+});
+
+test('naming an active worker on another topic grants explicit access without moving the mission', () => {
+  const { manager, memory } = fixture();
+  try {
+    const name = 'hub-reports';
+    const worker = { name, role: 'worker', inbox: {}, status: 'busy', background: [], pending: new Map(), turnOver: false };
+    manager.sessions = new Map([['worker', worker]]);
+    manager.topics = new TopicTracker(() => undefined);
+    manager.changed = () => undefined;
+    const nameWorker = (id: string) => {
+      manager.fileFrame([{ type: 'tool_use', name: 'mcp__hub__topic', input: { id, title: id, workers: [name] } }], []);
+      manager.topics.end();
+    };
+    nameWorker('a');
+    nameWorker('b');
+    assert.equal(manager.topics.linkOf(name), 'a');
+    const again = new TopicTracker(() => undefined);
+    again.restore(JSON.parse(JSON.stringify(manager.topics.state('conv'))), 'conv');
+    assert.equal(again.linkOf(name), 'a');
+    assert.ok(again.get('b')?.workers.includes(name));
+    again.replay([{ kind: 'topic', call: { id: 'b', title: 'B', workers: [name], awaiting: false, question: '' } }]);
+    manager.topics = again;
+    assert.equal(manager.memoryTopicFor(worker), 'a');
+    assert.equal(manager.memoryTopicFor(worker, 'b'), 'b');
+    memory.compact(manager.memoryTopicFor(worker, 'b'), 'EXPLICIT', provenance, 1);
+    assert.equal(memory.get('b')?.summary, 'EXPLICIT');
+    assert.equal(memory.get(manager.memoryTopicFor(worker))?.summary, 'ANONYMIZED_A');
+    nameWorker('a');
+    again.declare({ id: 'other', title: 'Other', workers: [], awaiting: false, question: '' });
+    assert.throws(() => manager.memoryTopicFor(worker, 'other'), /Your topic is a/);
+    Object.assign(worker, { status: 'idle', turnOver: true });
+    nameWorker('b');
+    assert.equal(manager.topics.linkOf(name), 'b');
   } finally { memory.close(); }
 });

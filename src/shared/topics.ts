@@ -182,15 +182,15 @@ const newTurn = (): Turn => ({
  */
 export class TopicTracker {
   private topics = new Map<string, Topic>();
-  /** The topic of each worker: the last one the master wrote to it under. */
+  /** A worker's mission, changed by naming it in another topic's workers list. */
   private links = new Map<string, string>();
   /** Workers about to start under a name already taken: the topic the new one gets (null: the reply's, later). */
   private expected = new Map<string, string | null>();
   private ctx: Context;
   /** Topics the user deleted: the items filed under them then, which no longer belong to them. */
   private removed = new Map<string, Set<string>>();
-  /** Off while a transcript is replayed: its topics have no real time yet. */
-  private pruning = true;
+  /** Live assignments are authoritative while replaying a possibly partial transcript. */
+  private liveLinks?: Map<string, string>;
 
   constructor(assign: (ids: string[], topic: string, also?: boolean) => void, now: () => number = Date.now) {
     this.ctx = { turn: newTurn(), queue: [], now, assign };
@@ -205,7 +205,11 @@ export class TopicTracker {
   }
 
   linkOf(worker: string): string | undefined {
-    return this.links.get(worker);
+    const linked = this.links.get(worker) ?? this.liveLinks?.get(worker);
+    if (linked) return linked;
+    // A worker can outlive its entry in the bounded index.
+    for (const topic of this.topics.values()) if (topic.workers.includes(worker)) return topic.id;
+    return undefined;
   }
 
   /** Named for the first time by the reply in progress. */
@@ -335,7 +339,7 @@ export class TopicTracker {
    * The master named the topic of its reply (a later call of the same reply switches to another). A new topic needs a
    * title: without one the call is refused (null), as the tool refuses it.
    */
-  declare(call: TopicCall): Topic | null {
+  declare(call: TopicCall, working?: (name: string) => boolean): Topic | null {
     const { turn } = this.ctx;
     const at = this.ctx.now();
     let topic = this.topics.get(call.id);
@@ -356,12 +360,12 @@ export class TopicTracker {
         if (input.topic && !input.soft) continue;
         if (input.topic !== call.id) ids.push(input.id);
         Object.assign(input, { topic: call.id, soft: false, byReply: true });
-        const link = input.worker ? this.links.get(input.worker) : undefined;
+        const link = input.worker ? this.linkOf(input.worker) : undefined;
         if (input.worker && (!link || isImplicit(link))) this.link(input.worker, call.id);
       }
       ids.push(...turn.items);
       turn.items.clear();
-      for (const w of turn.workers) this.link(w, call.id);
+      for (const w of turn.workers) if (!this.linkOf(w)) this.link(w, call.id);
       turn.workers = [];
       if (ids.length > 0) this.ctx.assign(ids, call.id);
     } else if (fresh) {
@@ -372,7 +376,11 @@ export class TopicTracker {
       if (ids.length > 0) this.ctx.assign(ids, call.id, true);
     }
     for (const w of call.workers) {
-      this.link(w, call.id);
+      // Naming a busy worker grants access to the second topic, without switching
+      // the default for memory writes in the middle of its current mission.
+      const current = this.linkOf(w);
+      if (current && !isImplicit(current) && current !== call.id && working?.(w)) this.addMember(topic, w);
+      else this.link(w, call.id);
       turn.workerTopics.set(w, call.id);
     }
     topic.awaiting = call.awaiting;
@@ -382,12 +390,13 @@ export class TopicTracker {
     return topic;
   }
 
-  /** The master's reply wrote to a worker (spawn_worker, message_worker): the worker follows the reply's topic. */
+  /** The first assignment can follow the reply. A later message is not a reassignment. */
   wrote(worker: string): void {
     const { turn } = this.ctx;
     const topic = turn.workerTopics.get(worker) ?? turn.topic;
-    if (topic) this.link(worker, topic);
-    else if (!turn.workers.includes(worker)) turn.workers.push(worker);
+    if (topic) {
+      if (!this.linkOf(worker)) this.link(worker, topic);
+    } else if (!turn.workers.includes(worker)) turn.workers.push(worker);
   }
 
   /** The reply starts a worker under a name another worker has: the new one, whatever its name, takes the topic. */
@@ -425,12 +434,12 @@ export class TopicTracker {
     const topics = new Set<string>();
     const loose = new Set<string>();
     for (const input of turn.inputs) {
-      const topic = input.topic ?? (input.worker ? this.links.get(input.worker) : undefined);
+      const topic = input.topic ?? (input.worker ? this.linkOf(input.worker) : undefined);
       if (topic) topics.add(topic);
       else if (input.worker) loose.add(input.worker);
     }
     for (const w of turn.workers) {
-      const topic = this.links.get(w);
+      const topic = this.linkOf(w);
       if (topic) topics.add(topic);
       else loose.add(w);
     }
@@ -444,7 +453,7 @@ export class TopicTracker {
       ids.push(input.id);
       if (input.user) this.answered(topic);
     }
-    for (const w of turn.workers) if (!this.links.has(w)) this.link(w, topic);
+    for (const w of turn.workers) if (!this.linkOf(w)) this.link(w, topic);
     ids.push(...turn.items);
     if (ids.length > 0) {
       this.touch(topic);
@@ -466,7 +475,7 @@ export class TopicTracker {
     const kept = this.links;
     let tick = 0;
     this.links = new Map();
-    this.pruning = false;
+    this.liveLinks = kept;
     this.ctx = { turn: newTurn(), queue: [], now: () => ++tick, assign: (ids, topic, also) => ids.forEach((id) => file(id, [topic], also)) };
     try {
       for (const step of steps) {
@@ -483,10 +492,11 @@ export class TopicTracker {
       }
       this.end();
     } finally {
-      // Workers the window does not reach keep the link they had.
-      for (const [w, topic] of kept) if (!this.links.has(w) && this.topics.has(topic)) this.link(w, topic);
+      // A partial transcript can predate the current mission. Filing old messages
+      // must not replace the live assignments already restored from the journal.
+      for (const [w, topic] of kept) if (this.topics.has(topic)) this.links.set(w, topic);
       this.ctx = live;
-      this.pruning = true;
+      this.liveLinks = undefined;
     }
     this.prune();
     // What the user deleted stays deleted: [] for an item that was only theirs. A deleted topic named again since
@@ -533,6 +543,15 @@ export class TopicTracker {
         if (Array.isArray(pair) && isWorker(pair[0]) && typeof pair[1] === 'string' && this.topics.has(pair[1])) this.links.set(pair[0], pair[1]);
       }
     }
+    // A worker may be listed on several topics. Keep a valid saved default.
+    // If the index is missing or stale, prefer the most recent membership.
+    for (const topic of this.list()) {
+      for (const worker of topic.workers) {
+        const current = this.links.get(worker);
+        if (!current || !this.topics.get(current)?.workers.includes(worker)) this.links.set(worker, topic.id);
+      }
+    }
+    while (this.links.size > TOPIC_LIMITS.links) this.links.delete(this.links.keys().next().value as string);
     if (!Array.isArray(s.removed)) return;
     for (const pair of s.removed.slice(-TOPIC_LIMITS.removed)) {
       if (!Array.isArray(pair) || !isTopicId(pair[0]) || !Array.isArray(pair[1])) continue;
@@ -544,7 +563,7 @@ export class TopicTracker {
   private input(id: string, meta: TopicInput, key: string): Input {
     const worker = meta.worker || null;
     const given = meta.topic && this.topics.has(meta.topic) ? meta.topic : null;
-    const topic = given ?? (worker ? (this.links.get(worker) ?? null) : null);
+    const topic = given ?? (worker ? (this.linkOf(worker) ?? null) : null);
     const input: Input = { id, topic, worker, user: !!meta.user, soft: !!topic && isImplicit(topic), byReply: false, also: [], key };
     if (topic) {
       this.touch(topic);
@@ -571,7 +590,12 @@ export class TopicTracker {
   }
 
   private link(worker: string, id: string): void {
-    const before = this.links.get(worker);
+    if (this.liveLinks?.has(worker)) {
+      // Historical filing may follow an old assignment, never edit live membership.
+      this.links.set(worker, id);
+      return;
+    }
+    const before = this.linkOf(worker);
     if (before && before !== id) {
       const old = this.topics.get(before);
       if (old) old.workers = old.workers.filter((w) => w !== worker);
@@ -581,7 +605,11 @@ export class TopicTracker {
     this.links.set(worker, id);
     if (this.links.size > TOPIC_LIMITS.links) this.links.delete(this.links.keys().next().value as string);
     const topic = this.topics.get(id);
-    if (topic && !topic.workers.includes(worker)) topic.workers = [...topic.workers, worker].slice(-TOPIC_LIMITS.workers);
+    if (topic) this.addMember(topic, worker);
+  }
+
+  private addMember(topic: Topic, worker: string): void {
+    if (!topic.workers.includes(worker)) topic.workers = [...topic.workers, worker].slice(-TOPIC_LIMITS.workers);
   }
 
   /** The topic of a worker no topic was named for: its own, under its name. */
@@ -595,7 +623,7 @@ export class TopicTracker {
 
   /** Oldest topics go first, never one that waits for the user. */
   private prune(): void {
-    if (!this.pruning || this.topics.size <= TOPIC_LIMITS.topics) return;
+    if (this.liveLinks || this.topics.size <= TOPIC_LIMITS.topics) return;
     const old = [...this.topics.values()].filter((t) => !t.awaiting).sort((a, b) => a.at - b.at);
     for (const t of old.slice(0, this.topics.size - TOPIC_LIMITS.topics)) this.drop(t.id);
   }

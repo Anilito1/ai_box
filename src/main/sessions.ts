@@ -3718,7 +3718,7 @@ export class SessionManager extends EventEmitter {
   /** The master starts afresh only at 90% of its window, with a saved handoff, never while it works or has messages queued. */
   private withTopicMemory(s: Session, prompt: Prompt): Prompt {
     if (prompt.command || prompt.handoff || this.contextMemory.status.mode !== 'sqlite') return prompt;
-    const topic = prompt.topic ?? (s.role === 'worker' ? this.topics.linkOf(s.name) : null);
+    const topic = s.role === 'worker' ? this.topics.linkOf(s.name) : prompt.topic;
     if (!topic) return prompt;
     try {
       const state = this.contextMemory.get(topic);
@@ -3812,8 +3812,12 @@ export class SessionManager extends EventEmitter {
     return news.text ? { ...prompt, text: `${prompt.text}\n\n${news.text}` } : prompt;
   }
 
+  private memoryTopicFor(s: Session, asked?: string): string {
+    return memoryTopicOf(s.role, this.topics.linkOf(s.name), asked, id => this.topics.get(id)?.workers.includes(s.name) === true);
+  }
+
   private trackTopicEvent(s: Session, declared?: string): void {
-    const topic = declared ?? (s.role === 'worker' ? this.topics.linkOf(s.name) : this.memoryTopic);
+    const topic = s.role === 'worker' ? this.topics.linkOf(s.name) : declared ?? this.memoryTopic;
     if (s.role === 'master' && declared) this.memoryTopic = declared;
     if (topic && this.contextMemory.status.mode === 'sqlite') {
       try { this.contextMemory.trackEvent(topic); } catch { /* ordinary sessions continue */ }
@@ -3869,7 +3873,7 @@ export class SessionManager extends EventEmitter {
     const inbox = s.inbox ?? this.deliveryInbox(s);
     if (s.transitioning || !s.inbox) inbox.pause();
     inbox.push({ content }, id);
-    const memoryTopic = topic ?? filed ?? (s.role === 'worker' ? this.topics.linkOf(s.name) : this.memoryTopic);
+    const memoryTopic = s.role === 'worker' ? this.topics.linkOf(s.name) : topic ?? filed ?? this.memoryTopic;
     if (memoryTopic && this.contextMemory.status.mode === 'sqlite') {
       try { this.contextMemory.trackEvent(memoryTopic); } catch { /* preserve the ordinary session */ }
     }
@@ -4421,7 +4425,7 @@ export class SessionManager extends EventEmitter {
           blockers: z.array(z.string().max(500)).max(20).optional(), artifacts: z.array(z.string().max(500)).max(30).optional(),
           nextStep: z.string().max(1000).optional() }).optional(),
       }, (args) => run(() => {
-        const topic = memoryTopicOf(role, this.topics.linkOf(s.name), args.topic);
+        const topic = this.memoryTopicFor(s, args.topic);
         if (this.contextMemory.status.mode !== 'sqlite') return JSON.stringify(this.contextMemory.status);
         if (args.action === 'read') {
           this.sawMemory(s, topic);
@@ -4758,7 +4762,11 @@ export class SessionManager extends EventEmitter {
     for (const step of frameSteps(blocks, items.filter((i) => i.kind !== 'tool'))) {
       if (step.kind === 'topic') {
         this.memoryTopic = step.call.id;
-        if (this.topics.declare(step.call)) this.changed();
+        const declared = this.topics.declare(step.call, name => {
+          const worker = [...this.sessions.values()].find(s => s.role === 'worker' && s.name === name);
+          return !!worker?.inbox && (worker.owesReport || this.isWorking(worker));
+        });
+        if (declared) this.changed();
       } else if (step.kind === 'wrote') {
         // A name another worker already has: the new worker starts as "<name>-2", the other one keeps its topic.
         if (step.spawn && [...this.sessions.values()].some((x) => x.name === step.worker)) this.topics.expect(step.worker);

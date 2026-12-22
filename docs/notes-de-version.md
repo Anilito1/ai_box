@@ -18,6 +18,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Modifié
 
+- Un worker garde le sujet de sa mission en cours. Il peut aussi écrire une note dans un autre sujet qui le nomme en le précisant.
 - Au démarrage, seuls les workers interrompus en plein travail récemment repartent. Le maître reçoit le bilan des reprises et des arrêts.
 - La barre Linux garde les quotas à jour même quand ils ne changent pas, et DeepSeek réessaie plus vite après une coupure.
 - En « Tout autoriser », plus aucune carte de permission à valider : ni pour une commande que Claude Code juge douteuse, ni pour un hook, ni pour un dossier hors de l'espace de travail. La conversation dit ce qui a été autorisé et pourquoi.

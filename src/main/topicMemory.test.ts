@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { TopicMemory, estimateTokens, type Provenance } from './topicMemory';
+import { TopicTracker, parseTopicCall } from '../shared/topics';
+import { frameSteps } from './topics';
+import { TopicMemory, memoryTopicOf, estimateTokens, type Provenance } from './topicMemory';
 const p: Provenance = { actor: 'WORKER_001', source: 'MESSAGE_001', anonymized: true };
 const fixture = (fn: (path: string) => void) => { const dir = mkdtempSync(join(tmpdir(), 'context-memory-')); try { fn(join(dir, 'memory.sqlite')); } finally { rmSync(dir, { recursive: true, force: true }); } };
 
@@ -86,3 +88,27 @@ test('a handoff carries its covered event watermark and rejects compaction from 
   assert.equal(memory.hasFreshSummary('a'), false);
   memory.close();
 }));
+
+test('a message about another job cannot redirect a worker’s implicit memory write', () => {
+  const memory = new TopicMemory(':memory:');
+  try {
+    const tracker = new TopicTracker(() => undefined);
+    const worker = 'hub-reports';
+    tracker.declare(parseTopicCall({ id: 'reports', title: 'Reports', workers: [worker] })!);
+    tracker.end();
+    memory.update('reports', { summary: 'FIRST' }, p, 0);
+    memory.update('billing', { summary: 'UNRELATED' }, p, 0);
+    for (const step of frameSteps([
+      { type: 'tool_use', name: 'mcp__hub__topic', input: { id: 'billing', title: 'Billing' } },
+      { type: 'tool_use', name: 'mcp__hub__message_worker', input: { name: worker } },
+    ], [])) {
+      if (step.kind === 'topic') tracker.declare(step.call);
+      if (step.kind === 'wrote') tracker.wrote(step.worker);
+    }
+    const topic = memoryTopicOf('worker', tracker.linkOf(worker), undefined);
+    memory.compact(topic, 'REPORTS_NOTE', p, 1);
+    assert.equal(memory.get('billing')?.summary, 'UNRELATED');
+    assert.equal(memory.get('reports')?.summary, 'REPORTS_NOTE');
+    assert.throws(() => memoryTopicOf('worker', tracker.linkOf(worker), 'billing'), /Your topic is reports/);
+  } finally { memory.close(); }
+});

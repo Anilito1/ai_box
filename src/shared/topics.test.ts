@@ -486,3 +486,60 @@ test('a deleted topic stays deleted at the next start; named again since, it com
   other.tracker.restore(JSON.parse(JSON.stringify(live.tracker.state('c'))), 'other');
   assert.equal(other.tracker.wasRemoved('a1'), false);
 });
+
+test('only an explicit worker list can move a mission, including writes before the next topic call', () => {
+  const { tracker } = setup();
+  tracker.declare(call('alpha', { title: 'Alpha' }));
+  tracker.wrote('hub-job');
+  tracker.end();
+  tracker.wrote('hub-job');
+  tracker.declare(call('beta', { title: 'Beta' }));
+  tracker.end();
+  assert.equal(tracker.linkOf('hub-job'), 'alpha');
+  tracker.declare(call('beta'));
+  tracker.wrote('hub-job');
+  tracker.end();
+  assert.deepEqual(tracker.get('alpha')?.workers, ['hub-job']);
+  assert.deepEqual(tracker.get('beta')?.workers, []);
+  tracker.declare(call('beta', { workers: ['hub-job'] }));
+  tracker.end();
+  assert.equal(tracker.linkOf('hub-job'), 'beta');
+  assert.deepEqual(tracker.get('alpha')?.workers, []);
+  assert.deepEqual(tracker.get('beta')?.workers, ['hub-job']);
+});
+
+test('restore recovers the mission from the worker list and a partial replay cannot move it', () => {
+  const { tracker } = setup();
+  tracker.declare(call('alpha', { title: 'Alpha', workers: ['hub-job'] }));
+  tracker.declare(call('beta', { title: 'Beta' }));
+  tracker.end();
+  const state = tracker.state('conv');
+  for (const links of [state.links, [], [['hub-job', 'beta']]]) {
+    const again = setup().tracker;
+    again.restore({ ...state, links }, 'conv');
+    assert.equal(again.linkOf('hub-job'), 'alpha');
+    again.replay([
+      { kind: 'topic', call: call('beta') },
+      { kind: 'wrote', worker: 'hub-job' },
+      { kind: 'item', id: 'tool', tool: true, worker: 'hub-job' },
+    ]);
+    assert.equal(again.linkOf('hub-job'), 'alpha');
+    assert.deepEqual(again.get('beta')?.workers, []);
+    assert.equal(again.shown('reply', { worker: 'hub-job' }, false), 'alpha');
+  }
+});
+
+test('older transcript declarations cannot undo the latest assignment restored from disk', () => {
+  const { tracker } = setup();
+  tracker.declare(call('first', { title: 'First', workers: ['hub-job'] }));
+  tracker.declare(call('second', { title: 'Second', workers: ['hub-job'] }));
+  tracker.end();
+  const state = tracker.state('conv');
+  const again = setup().tracker;
+  again.restore(state, 'conv');
+  assert.equal(again.linkOf('hub-job'), 'second');
+  again.replay([{ kind: 'topic', call: call('first', { workers: ['hub-job'] }) }]);
+  assert.equal(again.linkOf('hub-job'), 'second');
+  assert.deepEqual(again.get('first')?.workers, []);
+  assert.deepEqual(again.get('second')?.workers, ['hub-job']);
+});
