@@ -1,4 +1,5 @@
 import type { AttachedFile } from '../shared/attachments';
+import type { Order } from '../shared/passation';
 import { IMAGE_TYPES, type ChatItem } from '../shared/types';
 import { lang, t } from './i18n';
 import { blocksOf, type Block } from './providers/blocks';
@@ -188,12 +189,27 @@ export const attachedFiles = (text: string): AttachedFile[] => [...text.matchAll
  * behind a short message the user reads (<hub-note>).
  */
 const HUB_BLOCK = /\s*<hub-(roster|post|note|handoff|topic)\b[^>\n]*>[\s\S]*?<\/hub-\1>/g;
+/** The ones put ahead of a message that was waiting (a summary of the conversation left behind). */
+const LEADING_BLOCKS = /^(?:<hub-(handoff|note)\b[^>\n]*>[\s\S]*?<\/hub-\1>\s*)+/;
+/** Those blocks alone, else empty. */
+export const leadingBlocks = (prompt: string) => LEADING_BLOCKS.exec(prompt)?.[0].trim() ?? '';
 const HUB_NOTE = /<hub-note>([\s\S]*?)<\/hub-note>/;
 /**
  * A worker's own words inside a hub note, between random tags nothing in them can close; the opening tag starts a line
  * (the note's prose may name the tag before).
  */
 const WORKER_OUTPUT = /(?:^|\n)<(worker-output-[\w-]+)>\n?([\s\S]*?)\n?<\/\1>/;
+
+const ORDER = /^\[(Mission|Message) (?:du maître|du chef|from the master|from the lead)\b[^\]\n]*\]\s*/;
+
+/** A prompt as an order for the handover (shared/passation.ts): the user's, the master's or a lead's, else null. */
+export function orderOf(prompt: string, from: string | undefined): Omit<Order, 'ids'> | null {
+  const text = prompt.replace(HUB_BLOCK, '').trim();
+  if (!from) return text ? { mission: false, from: '', text } : null;
+  const tag = ORDER.exec(text);
+  const body = tag ? text.slice(tag[0].length).trim() : '';
+  return tag && body ? { mission: tag[1] === 'Mission', from, text: body } : null;
+}
 
 /** Text as the user sees it: without the saved-image lines and the hub's blocks, which the model alone needs. */
 export const visibleText = (text: string) => text.replace(CAPTURED, '').replace(HUB_BLOCK, '').trim();
@@ -208,7 +224,8 @@ const preview = (text: string) => {
  * what the model alone needs. A worker's words come from its note; a hub message keeps its short line, with a preview
  * of the worker's words it carries.
  */
-export function taggedSender(text: string): { from: string; text: string } | null {
+export function taggedSender(prompt: string): { from: string; text: string } | null {
+  const text = prompt.replace(LEADING_BLOCKS, '');
   const m = TAGGED.exec(text);
   if (!m) return null;
   const body = text.slice(m[0].length);
@@ -242,6 +259,6 @@ export function userTextItem(blocks: Block[], id: string): Extract<ChatItem, { k
   if (peer) return { kind: 'peer', id, from: attr(peer[1], 'from-name') || attr(peer[1], 'from'), text: peer[2].trim() };
   const tagged = taggedSender(text);
   if (tagged) return { kind: 'peer', id, ...tagged };
-  const files = attachedFiles(text);
+  const files = attachedFiles(text.replace(LEADING_BLOCKS, '')); // Not the ones a summary quotes.
   return { kind: 'user', id, text: visibleText(text), images, ...(files.length > 0 ? { files } : {}) };
 }

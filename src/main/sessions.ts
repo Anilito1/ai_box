@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -27,7 +26,7 @@ import { Cooldowns, isPaid, pickTarget, returnDue, type FallbackStep } from '../
 import { keepAlive, MAX_PINGS, pingRead, programStamp, sameProgram } from '../shared/keepAlive';
 import { pingCap, sleepMinOf } from '../shared/lifecycle';
 import { ServeError, Servers } from './serve';
-import { buildHandoff } from '../shared/passation';
+import { addOrder, buildHandoff, hasHandoff, type HandoffReason, type Order } from '../shared/passation';
 import { USAGE_MIN_GAP_MS, USAGE_POLL_MS, usageAccount, usageFailed, usageRead, usageState, type UsageRecord } from '../shared/usage';
 import { faultKind, faultWait, waitsOf, type FaultKind } from '../shared/providerFault';
 import { NetworkWatch, type NetworkWatchDeps } from './networkWatch';
@@ -42,6 +41,7 @@ import { Subagents } from './subagents';
 import { StateWriter } from './stateWriter';
 import { memoryTopicOf, TopicMemory, type Provenance } from './topicMemory';
 import { contentOnRemote, git } from './git';
+import { repoStates } from './handoverGit';
 import { DecisionQueue, DecisionStore } from './decisions';
 import { DecisionDesk, type DeskHost } from './decisionDesk';
 import { speedrunNote } from './decisionPrompt';
@@ -140,8 +140,10 @@ import {
   toolDetail,
   toolLabel,
   toolSummary,
+  leadingBlocks,
   userTextItem,
   visibleText,
+  orderOf,
 } from './transcript';
 import { frameSteps, replayInput, spawnedName, TOPIC_TOOL, topicAnswer, topicBlock, topicErrors, topicToolSpec } from './topics';
 import { teamStatus, type WorkerState } from './teamStatus';
@@ -204,8 +206,12 @@ interface Session extends Omit<SessionView, 'idleSince' | 'post' | 'instance' | 
   convs: Record<string, string>;
   /** A limit was hit during a turn: it goes on with this step once the turn is over. */
   fallbackPending: { step: FallbackStep; signal: LimitSignal } | null;
-  /** What happened on the account it was away on, told with its next message once it is back. */
+  /** What it is told with its next message: what happened while it was away, or the summary of a conversation left behind. */
   backNote: string;
+  /** The account and the program that hold its conversation (`sessionId`), as they were: the account may be gone since. */
+  convOn: { account: string; name: string; harness: HarnessId } | null;
+  /** What it was asked in its conversation, and in the ones that one took over: all of it is lost with the conversation. */
+  orders: Order[];
   /** The provider's error of the reply in progress, if any: what its turn ends on. */
   fault: string;
   /** That error's wording, for a program that ends such a turn without one (Codex, Gemini). */
@@ -421,6 +427,10 @@ type Persisted = {
   | 'fallbackMark'
   | 'fallbackModel'
   | 'convs'
+  | 'convOn'
+  | 'backNote'
+  | 'noteDue'
+  | 'orders'
   | 'procs'
   | 'deliveries'
   | 'isolatedDirs'
@@ -804,8 +814,7 @@ export class SessionManager extends EventEmitter {
       if (why !== 'turn' && why !== 'background') {
         // Preserve the journal for diagnosis, but never feed an old instruction to
         // a new conversation, even when the next message wakes this worker.
-        for (const entry of s.deliveries) if (entry.state === 'queued') entry.state = 'failed';
-        s.queued = this.inFlight(s);
+        this.dropWaiting(s);
         if (why === 'folder' || why === 'failed') {
           s.stoppedOn = why;
           s.error = t(`restart.${why}`);
@@ -865,7 +874,7 @@ export class SessionManager extends EventEmitter {
     if (resolve(cwd).toLowerCase() === resolve(s.cwd).toLowerCase()) return this.changed();
     const running = !!s.inbox;
     if (running) this.stop(s.id);
-    Object.assign(s, { cwd, sessionId: randomUUID(), started: false, historyLoad: null, metrics: null, lastMessage: '' });
+    Object.assign(s, { cwd, ...this.blank(), metrics: null, lastMessage: '' });
     s.items.clear();
     this.topics.reset();
     this.emit('items', s.id, [], true);
@@ -986,22 +995,57 @@ export class SessionManager extends EventEmitter {
     return !s.inbox && s.tree?.state === 'removed';
   }
 
+  /** Its account changed for one whose program cannot read its conversation (each provider's program has its own). */
+  private leavesConversation(s: Session): boolean {
+    return s.started && !!s.convOn && s.convOn.harness !== harnessOf(this.kindOf(this.accountOf(s)));
+  }
+
+  private holder(account: string): NonNullable<Session['convOn']> {
+    return { account, name: this.accountName(account), harness: harnessOf(this.kindOf(account)) };
+  }
+
+  /** Its waiting messages will not go out. The notes the hub had put ahead of them (a summary, reminders) still do, with the next one. */
+  private dropWaiting(s: Session): void {
+    const waiting = s.deliveries.filter((e) => e.state === 'queued');
+    for (const entry of waiting) entry.state = 'failed';
+    const dropped = new Set(waiting.map((e) => e.id));
+    s.orders = s.orders.map((o) => ({ ...o, ids: o.ids.filter((id) => !dropped.has(id)) })).filter((o) => o.ids.length > 0);
+    const notes = waiting.map((e) => leadingBlocks(this.inputText(e.value)));
+    const memo = handoffBlock(s.note); // Has its own way back (withNote).
+    if (notes.some((note) => note.includes(memo))) s.noteDue = true;
+    s.backNote = [...notes.map((note) => note.replace(memo, '').trim()), s.backNote].filter(Boolean).join('\n\n');
+    s.queued = this.inFlight(s);
+  }
+
   /**
-   * The conversation to resume is gone from the program's store (Codex: "no rollout found"): it goes on in a new one,
-   * seeded like after a renewal. The launch renders its post's prompt; the note joins the first message waiting.
+   * The program cannot resume its conversation, kept by another one (`moved`) or gone from its own store (Codex: "no
+   * rollout found"): it goes on in a new one. The hub's summary of the old one joins the first message waiting, else the
+   * next one; so does its handoff note, as after a renewal. To be called before any prompt goes to the program.
    */
-  private conversationLost(s: Session): void {
+  private async handOver(s: Session, to: string, moved: boolean, current: () => boolean): Promise<void> {
+    const summary = await this.handoffNote(s, 'away', s.convOn?.account ?? to, to, moved ? 'moved' : 'lost');
+    if (!current()) return;
     if (s.id === MASTER_ID) this.topics.reset(); // Its conversation is gone, and its topics with it.
     if (s.metrics) s.metrics = { ...s.metrics, contextTokens: 0, contextPct: 0 };
-    if (s.note && !s.noteSending && this.prefixQueued(s, handoffBlock(s.note))) Object.assign(s, { noteSending: true, noteDue: false });
-    else if (s.note && !s.noteSending) s.noteDue = true;
-    this.notice(s, t('notice.conversationLost'), 'info');
-    if (s.role === 'worker') this.notifyMaster(t('hub.conversationLost', { name: displayName(s) }), t('hub.conversationLost.note'), s);
+    const work = s.tree || s.readOnly ? this.workNote(s) : '';
+    s.backNote = s.backNote.replace(work, '').trim();
+    const note = this.withUntold(s, work ? `${summary}\n\n${work}` : summary);
+    const memo = s.note && !s.noteSending ? handoffBlock(s.note) : '';
+    const joined = this.prefixQueued(s, memo ? `${note}\n\n${memo}` : note);
+    s.backNote = joined ? '' : note;
+    if (memo) Object.assign(s, joined ? { noteSending: true, noteDue: false } : { noteDue: true });
+    this.notice(s, moved ? t('notice.accountSummary', { account: this.accountName(to) }) : t('notice.conversationLost'), 'info');
+    if (!moved && s.role === 'worker') this.notifyMaster(t('hub.conversationLost', { name: displayName(s) }), t('hub.conversationLost.note'), s);
+  }
+
+  /** A new conversation that takes nothing over from the last one. */
+  private blank(): Pick<Session, 'sessionId' | 'started' | 'historyLoad' | 'convOn' | 'orders' | 'backNote'> {
+    return { sessionId: randomUUID(), started: false, historyLoad: null, convOn: null, orders: [], backNote: '' };
   }
 
   /** A worker that wrote its handoff note: its next launch is a new conversation, seeded with the note. */
   private freshStart(s: Session): void {
-    Object.assign(s, { sessionId: randomUUID(), started: false, historyLoad: null, noteFresh: false });
+    Object.assign(s, { ...this.blank(), noteFresh: false });
     if (s.metrics) s.metrics = { ...s.metrics, contextTokens: 0, contextPct: 0 };
     this.notice(s, t('notice.freshStart'), 'info');
   }
@@ -1513,8 +1557,8 @@ export class SessionManager extends EventEmitter {
 
   /**
    * Moves a session to an account ("default", an account id; empty: back to its post's or the usual one). Picked by
-   * the user, the master's later choices leave it alone. It restarts on the new account with its conversation, now if
-   * it is idle, else once its turn is over. Returns what the master is told.
+   * the user, the master's later choices leave it alone. It restarts on the new account with its conversation (or a
+   * summary of it, see handOver), now if it is idle, else once its turn is over. Returns what the master is told.
    */
   setAccount(id: string, account: string, byUser = true): string {
     const s = this.sessions.get(id);
@@ -1523,7 +1567,7 @@ export class SessionManager extends EventEmitter {
     s.accountId = account;
     if (byUser) s.userAccount = account !== '';
     // Moved by hand (or by the master): it is no longer "away" from anywhere.
-    Object.assign(s, { home: null, fallbackPending: null, fallbackModel: '', backNote: '' });
+    Object.assign(s, { home: null, fallbackPending: null, fallbackModel: '' });
     // A model the new account does not have (Claude's on Codex) is dropped; the account's own default applies.
     if (s.fixedModel && !this.modelFits(this.accountOf(s), s.fixedModel)) Object.assign(s, { fixedModel: '', model: '', modelLabel: '', userModel: false });
     return this.applyAccount(s);
@@ -1753,22 +1797,23 @@ export class SessionManager extends EventEmitter {
 
   private applyAccount(s: Session): string {
     const want = this.accountOf(s);
-    const name = this.accountName(want);
+    const told = { name: s.name, account: this.accountName(want) };
+    const then = (key: Parameters<typeof t>[0]) => [t(key, told), ...(s.started ? [t(this.leavesConversation(s) ? 'account.summary' : 'account.same')] : [])].join(' ');
     if (!s.query || s.runAccount === want) {
       s.switchPending = false;
       this.changed();
-      return t(s.query ? 'account.already' : 'account.next', { name: s.name, account: name });
+      return s.query ? t('account.already', told) : then('account.next');
     }
     if (!this.settled(s)) {
       // Said once per switch: the settings call this again at each save.
-      if (!s.switchPending || s.pendingTo !== want) this.notice(s, t('notice.accountAfterTurn', { account: name }), 'info');
+      if (!s.switchPending || s.pendingTo !== want) this.notice(s, t('notice.accountAfterTurn', told), 'info');
       s.switchPending = true;
       s.pendingTo = want;
       this.changed();
-      return t('account.afterTurn', { name: s.name, account: name });
+      return then('account.afterTurn');
     }
     this.relaunch(s);
-    return t('account.now', { name: s.name, account: name });
+    return then('account.now');
   }
 
   /** A new process on the same conversation. Unlike stop(), its worktree stays as it is: the work goes on. */
@@ -1777,7 +1822,8 @@ export class SessionManager extends EventEmitter {
     s.inbox?.close();
     this.teardown(s);
     q?.close();
-    this.notice(s, note ? t(note) : t('notice.accountSwitched', { account: this.accountName(this.accountOf(s)) }), 'info');
+    if (note) this.notice(s, t(note), 'info');
+    else if (!this.leavesConversation(s)) this.notice(s, t('notice.accountSwitched', { account: this.accountName(this.accountOf(s)) }), 'info');
     void this.launch(s, s.started);
     this.changed();
   }
@@ -1847,26 +1893,19 @@ export class SessionManager extends EventEmitter {
     void this.runFallback(s, q);
   }
 
-  /** `git status` and the size of the changes in its folder, for the summary; empty when it is no repository. */
-  private gitState(cwd: string): Promise<string> {
-    const run = (args: string[]) => new Promise<string>((resolve) => execFile('git', args, { cwd, timeout: 5000, windowsHide: true, maxBuffer: 1 << 20 }, (err, out) => resolve(err ? '' : out)));
-    return Promise.all([run(['status', '--short']), run(['diff', '--stat'])]).then(([status, stat]) => [status.trim(), stat.trim()].filter(Boolean).join('\n'));
-  }
-
-  private async handoffNote(s: Session, kind: 'away' | 'back', from: string, to: string, reason: 'rate' | 'quota' | 'auth' | 'ready'): Promise<string> {
-    const items = [...s.items.values()];
-    const opens = this.cooldowns.limitedUntil(this.canon(from), Date.now());
+  private async handoffNote(s: Session, kind: 'away' | 'back', from: string, to: string, reason: HandoffReason): Promise<string> {
+    const waiting = new Set(s.deliveries.filter((e) => e.state === 'queued').map((e) => e.id)); // It gets these themselves.
+    const items = [...s.items.values()].slice(kind === 'back' ? s.fallbackMark : 0).filter((i) => !waiting.has(i.id));
     return buildHandoff({
       lang: lang(),
       kind,
-      fromName: this.accountName(from),
+      fromName: s.convOn?.account === from ? s.convOn.name : this.accountName(from),
       toName: this.accountName(to),
       reason,
-      opensAt: kind === 'away' ? opens : null,
-      mission: s.mission,
-      items: kind === 'back' ? items.slice(s.fallbackMark) : items,
-      git: await this.gitState(s.cwd),
-      now: Date.now(),
+      opensAt: kind === 'away' ? this.cooldowns.limitedUntil(this.canon(from), Date.now()) : null,
+      orders: s.orders.filter((o) => !o.ids.some((id) => waiting.has(id))),
+      items,
+      git: await repoStates(s.cwd, items),
     });
   }
 
@@ -1883,8 +1922,9 @@ export class SessionManager extends EventEmitter {
       const note = await this.handoffNote(s, 'away', from, step.account, reason);
       if (!current()) return;
       s.fallbackPending = null;
-      const queued = this.prefixQueued(s, note);
-      this.moveAway(s, step, reason, queued ? undefined : { text: note, images: [], from: 'hub', shown: t('fallback.shown', { from: this.accountName(from), to: this.accountName(step.account) }) });
+      const told = this.withUntold(s, note);
+      const queued = this.prefixQueued(s, told);
+      this.moveAway(s, step, reason, queued ? undefined : { text: told, images: [], from: 'hub', shown: t('fallback.shown', { from: this.accountName(from), to: this.accountName(step.account) }) });
     });
   }
 
@@ -1911,7 +1951,8 @@ export class SessionManager extends EventEmitter {
   }
 
   private prefixQueued(s: Session, note: string): boolean {
-    const entry = s.deliveries.find(e => e.state === 'queued');
+    // Not ahead of a slash command, which would become plain text: the program runs it first.
+    const entry = s.deliveries.find(e => e.state === 'queued' && !parseSlash(this.inputText(e.value)));
     if (!entry) return false;
     const content = entry.value.content;
     entry.value = { ...entry.value, content: typeof content === 'string' ? `${note}\n\n${content}` : [{ type: 'text', text: note }, ...content] };
@@ -1920,6 +1961,13 @@ export class SessionManager extends EventEmitter {
   }
 
   /** A new process on another account, in a new conversation (away) or the old one (back). */
+  /** A new summary, then what it had yet to be told: an older one still holds what the app no longer has after a restart. */
+  private withUntold(s: Session, note: string): string {
+    const all = s.backNote ? `${note}\n\n${s.backNote}` : note;
+    s.backNote = '';
+    return all;
+  }
+
   private switchProcess(s: Session, to: string, conversation: string | null, prompt?: Prompt): void {
     const q = s.query;
     const from = s.runAccount || this.accountOf(s);
@@ -1930,6 +1978,7 @@ export class SessionManager extends EventEmitter {
     s.accountId = to;
     s.sessionId = conversation ?? randomUUID();
     s.started = conversation !== null;
+    s.convOn = s.started ? this.holder(this.accountOf(s)) : null;
     this.changed();
     void this.launch(s, conversation !== null, prompt);
   }
@@ -1960,7 +2009,8 @@ export class SessionManager extends EventEmitter {
       Object.assign(s, { home: null, fallbackAt: 0, fallbackModel: '', fallbackPending: null });
       this.notice(s, t('notice.fallbackBack', { to: this.accountName(target) }), 'info');
       if (s.role === 'worker') this.notifyMaster(t('hub.fallbackBack', { name: displayName(s), to: this.accountName(target) }), t('hub.fallbackBack.note'), s);
-      if (!this.prefixQueued(s, note)) s.backNote = note;
+      const told = this.withUntold(s, note);
+      if (!this.prefixQueued(s, told)) s.backNote = told;
       this.switchProcess(s, home, conversation);
     });
   }
@@ -1989,7 +2039,8 @@ export class SessionManager extends EventEmitter {
           void this.accountTransition(s, prompt, async current => {
             const note = await this.handoffNote(s, 'away', account, step.account, this.cooldowns.kindOf(this.canon(account)) === 'quota' ? 'quota' : 'rate');
             if (!current()) return;
-            this.prefixQueued(s, note);
+            const told = this.withUntold(s, note);
+            if (!this.prefixQueued(s, told)) s.backNote = told;
             this.moveAway(s, step, 'rate');
           });
           return true;
@@ -2113,7 +2164,8 @@ export class SessionManager extends EventEmitter {
       q?.close();
       if (stopped.length > 0) this.reap(s, s.procs.splice(0));
     }
-    Object.assign(s, { sessionId: randomUUID(), started: false, historyLoad: null, lastMessage: '', noteFresh: false, handoffDone: false, error: '' });
+    const carried = s.orders.filter((o) => s.deliveries.some((e) => e.state === 'queued' && o.ids.includes(e.id)));
+    Object.assign(s, { ...this.blank(), orders: carried, lastMessage: '', noteFresh: false, handoffDone: false, error: '' });
     if (s.metrics) s.metrics = { ...s.metrics, contextTokens: 0, contextPct: 0 };
     s.items.clear();
     if (s.id === MASTER_ID) this.topics.reset();
@@ -2340,17 +2392,19 @@ export class SessionManager extends EventEmitter {
     const adapter = adapterFor(harness);
     const executable = this.executableOf(harness);
     // Resume only a conversation still on disk; an unreadable check keeps the id rather than dropping the link to it.
-    const hasConversation = !resume || await adapter.hasConversation(s.sessionId, s.cwd, { executable, env: this.environment(account) });
+    const hasConversation = !resume || (!this.leavesConversation(s) && await adapter.hasConversation(s.sessionId, s.cwd, { executable, env: this.environment(account) }));
     if (this.quitting || s.inbox !== inbox) return;
+    if (resume) await this.loadHistory(s);
     if (resume && !hasConversation) {
+      const here = () => !this.quitting && s.inbox === inbox;
+      if (here()) await this.handOver(s, account, this.leavesConversation(s), here);
+      if (!here()) return;
       resume = false;
-      s.sessionId = randomUUID();
-      this.conversationLost(s);
+      Object.assign(s, { sessionId: randomUUID(), started: false });
     }
     if (!resume) s.geminiUsage = undefined;
-    if (resume) await this.loadHistory(s);
     // Everything of a conversation started now is already in `items`: reading its transcript later would duplicate it.
-    else s.historyLoad ??= Promise.resolve();
+    if (!resume) s.historyLoad ??= Promise.resolve();
     if (this.quitting || s.inbox !== inbox) return; // Hub closing, or the session was closed while launching.
     // Its background subagents of before (the app restarted) come back from their transcripts, if they still work.
     if (resume) s.subagentTails.adopt();
@@ -2365,6 +2419,7 @@ export class SessionManager extends EventEmitter {
     s.mode = defaultMode;
     // The account is fixed for the life of the process: a switch starts another one on the same conversation.
     s.runAccount = account;
+    s.convOn = this.holder(account);
     s.usageAccount = this.canon(account);
     s.switchPending = false;
     s.ultracodePending = false;
@@ -3231,7 +3286,10 @@ export class SessionManager extends EventEmitter {
       if (s.query !== q) return;
       requireAppliedPolicy(q.policy);
       // The check before the launch missed it: the program started a new conversation itself. Said before any prompt goes.
-      if (init.conversationLost) this.conversationLost(s);
+      if (init.conversationLost) {
+        await this.handOver(s, s.runAccount, false, () => s.query === q);
+        if (s.query !== q) return;
+      }
       s.inbox?.resume();
       // A bridged session lists Claude's models mapped onto its account's: only a Claude access names them truly.
       if (init.models.length > 0 && runsClaude(this.kindOf(s.runAccount)) && !this.pinned(s.runAccount)) this.modelInfos = init.models;
@@ -3702,16 +3760,16 @@ export class SessionManager extends EventEmitter {
     // limited at this very moment: it goes on elsewhere, with a summary.
     if (s.transitioning) { this.pushUser(s, prompt); return; }
     if (!prompt.command && !prompt.handoff && this.fallbackRoute(s, prompt)) return;
-    if (s.backNote && s.inbox) {
+    // A worker closed before its CLI took the mission gets it back, ahead of the new message (a post's missions come one by one).
+    // The user's own conversation has no mission: its first message was the user's, delivered like this one.
+    const lostMission = !s.inbox && s.role === 'worker' && !s.roleId && !s.userOpened && !s.started && !hasHandoff(s.backNote) && s.mission && !s.deliveries.some(e => e.state === 'queued' || e.state === 'unknown' || e.state === 'failed');
+    if (s.backNote && !prompt.command && !prompt.handoff) {
       prompt = { ...prompt, text: `${s.backNote}\n\n${prompt.text}` };
       s.backNote = '';
     }
     prompt = this.withTopicMemory(s, prompt);
     prompt = this.withNote(s, prompt);
     if (s.inbox) return this.pushUser(s, this.withNews(s, this.withPlugins(s, prompt)));
-    // A worker closed before its CLI took the mission gets it back, ahead of the new message (a post's missions come one by one).
-    // The user's own conversation has no mission: its first message was the user's, delivered like this one.
-    const lostMission = s.role === 'worker' && !s.roleId && !s.userOpened && !s.started && s.mission && !s.deliveries.some(e => e.state === 'queued' || e.state === 'unknown' || e.state === 'failed');
     void this.launch(s, s.started, lostMission ? { ...prompt, command: false, text:`${this.missionPrompt(s).text}\n\n${prompt.text}` } : prompt);
   }
 
@@ -3870,6 +3928,8 @@ export class SessionManager extends EventEmitter {
       const urls = images.map((img) => `data:${img.mediaType};base64,${img.data}`);
       this.upsert(s, { kind: 'user', id, text: shown ?? text, images: urls, ...(files ? { files } : {}), ...tag });
     }
+    const order = orderOf(text, from);
+    if (order) s.orders = addOrder(s.orders, { ...order, ids: [id] });
     const inbox = s.inbox ?? this.deliveryInbox(s);
     if (s.transitioning || !s.inbox) inbox.pause();
     inbox.push({ content }, id);
@@ -3945,10 +4005,10 @@ export class SessionManager extends EventEmitter {
     // The master's conversation is filed by topic again, from its own calls (shared/topics.ts).
     const steps: ReplayStep[] = [];
     try {
-      const account = s.runAccount || this.accountOf(s);
-      const harness = harnessOf(this.kindOf(account));
+      // The program that holds it, not the one it moves to.
+      const { account, harness } = s.convOn ?? this.holder(this.accountOf(s));
       const ctx = { executable: this.executableOf(harness), env: this.environment(account) };
-      const messages = (await this.adapterOf(s).history(s.sessionId, s.cwd, ctx)).slice(-HISTORY_MAX);
+      const messages = (await adapterFor(harness).history(s.sessionId, s.cwd, ctx)).slice(-HISTORY_MAX);
       if (s.sessionId !== conversation || s.generation !== generation) return;
       for (const m of messages) {
         const { blocks } = m;
@@ -5067,7 +5127,7 @@ export class SessionManager extends EventEmitter {
       if (!s.inbox) {
         s.name = sessionNameOf(role);
         // A conversation belongs to its folder: a new main folder starts a new one (the handoff note goes along).
-        if (!samePath(s.cwd, role.folders[0])) Object.assign(s, { cwd: role.folders[0], sessionId: randomUUID(), started: false, historyLoad: null });
+        if (!samePath(s.cwd, role.folders[0])) Object.assign(s, { cwd: role.folders[0], ...this.blank() });
       }
     }
     for (const role of cfg.team) {
@@ -6361,6 +6421,8 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       convs: {},
       fallbackPending: null,
       backNote: '',
+      convOn: null,
+      orders: [],
       userAccount: false,
     };
     this.sessions.set(id, s);
@@ -6399,6 +6461,9 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
         // Said once, for the inputs the last quit or crash left without receipt; a stop before said it then.
         if (deliveries.some(e => e.state === 'sent')) this.notice(s, t('notice.unconfirmed'), 'info');
         s.extraTrees = s.extraTrees.filter(validTree);
+        // Saved before they were kept: its conversation is on the account it runs on, and its mission is what is known.
+        if (!p.convOn && s.started) s.convOn = this.holder(this.accountOf(s));
+        if (!p.orders && s.role === 'worker' && !s.userOpened && s.mission) s.orders = [{ ids: [''], mission: true, from: masterName(), text: s.mission }];
         // Programs of the hub's last run: last known to run when the state was saved (at its close, or before a crash).
         if (s.procs?.length) previous.set(s.id, s.procs.map((p) => ({ ...p, endedAt: p.endedAt ?? savedAt })));
         s.procs = [];
@@ -6498,6 +6563,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       noteFresh: s.noteFresh,
       contextBase: s.contextBase,
       activeAt: s.activeAt,
+      noteDue: s.noteDue,
       noteSentTo: s.noteSentTo,
       userModel: s.userModel,
       userEffort: s.userEffort,
@@ -6514,6 +6580,9 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       fallbackMark: s.fallbackMark,
       fallbackModel: s.fallbackModel,
       convs: s.convs,
+      convOn: s.convOn,
+      backNote: s.backNote,
+      orders: s.orders,
       procs: s.procs,
       reportTo: s.reportTo,
       deliveries: s.deliveries,
