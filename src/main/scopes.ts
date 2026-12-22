@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { totalmem } from 'node:os';
 import type { MemoryCaps } from '../shared/types';
 
 // Linux: each session's program, and all it starts (builds, dev servers, test browsers), runs in a systemd scope of its
 // own, capped, in one slice for all sessions, capped too. A build that takes all the memory has its largest process
-// ended, or its scope by systemd-oomd, never the hub's scope with every session in it. The program is moved there just
+// ended (the rest of its scope goes on), or its scope by systemd-oomd, never the hub's scope with every session in it. The program is moved there just
 // after it started, by systemd's user manager (as Windows puts it in a job): where that cannot be reached (no systemd,
 // no session bus, a hub started outside the user's own services), it runs as before.
 
@@ -35,19 +36,36 @@ export const sliceArgs = (caps: MemoryCaps, total: number) => [
   ...['MemoryMax', 't', bytes(caps.allMax, total)],
 ];
 
-/** busctl's arguments: a running process moved into a new scope of the sessions' slice, capped, forgotten once it ends. */
-export const scopeArgs = (unit: string, pid: number, caps: MemoryCaps, total: number) => [
+/** Above the window's page (Chromium gives its pages 300) and the master (the app's own, 200 under a desktop). */
+export const WORKER_OOM_SCORE = 500;
+
+/** Short of memory, the kernel ends a worker's processes before the page: what it starts from now on follows it. */
+export function yieldMemory(pid: number, file = `/proc/${pid}/oom_score_adj`): void {
+  try {
+    writeFileSync(file, String(WORKER_OOM_SCORE));
+  } catch {
+    // Ended already, or not allowed: it keeps the priority it has.
+  }
+}
+
+/**
+ * busctl's arguments: a running process moved into a new scope of the sessions' slice, capped, forgotten once it ends.
+ * `survive`: one of its processes ended for lack of memory leaves the others running (systemd 253 and later; by default
+ * it stops them all).
+ */
+export const scopeArgs = (unit: string, pid: number, caps: MemoryCaps, total: number, survive = true) => [
   ...CALL,
   'StartTransientUnit',
   'ssa(sv)a(sa(sv))',
   unit,
   'fail',
-  '5',
+  survive ? '6' : '5',
   ...['PIDs', 'au', '1', String(pid)],
   ...['Slice', 's', SESSIONS_SLICE],
   ...['CollectMode', 's', 'inactive-or-failed'],
   ...['MemoryHigh', 't', bytes(caps.sessionHigh, total)],
   ...['MemoryMax', 't', bytes(caps.sessionMax, total)],
+  ...(survive ? ['OOMPolicy', 's', 'continue'] : []),
   '0',
 ];
 
@@ -73,7 +91,8 @@ export async function contain(unit: string, pid: number, caps: MemoryCaps): Prom
   if (slice?.caps !== key) slice = { caps: key, done: busctl(sliceArgs(caps, total)) };
   const capped = await slice.done;
   if (capped === false) slice = null;
-  const done = capped === null ? null : await busctl(scopeArgs(unit, pid, caps, total));
+  let done = capped === null ? null : await busctl(scopeArgs(unit, pid, caps, total));
+  if (done === false) done = await busctl(scopeArgs(unit, pid, caps, total, false));
   if (done === null) usable = false;
   return done === true;
 }

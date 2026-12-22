@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { inScope, isMemoryCaps, MEMORY_CAPS_DEFAULTS, scopeArgs, scopeName, SESSIONS_SLICE, sliceArgs } from './scopes';
+import { inScope, isMemoryCaps, MEMORY_CAPS_DEFAULTS, scopeArgs, scopeName, SESSIONS_SLICE, sliceArgs, WORKER_OOM_SCORE, yieldMemory } from './scopes';
 
 const GB = 1024 ** 3;
 
@@ -19,11 +22,15 @@ test('scope: the running program moved by its PID into the sessions\' slice, wit
   const args = scopeArgs('aibox-42-x.scope', 42, MEMORY_CAPS_DEFAULTS, 10 * GB);
   assert.deepEqual(args.slice(0, 2), ['--user', 'call']);
   const props = args.slice(args.indexOf('StartTransientUnit') + 1);
-  assert.deepEqual(props.slice(0, 4), ['ssa(sv)a(sa(sv))', 'aibox-42-x.scope', 'fail', '5']);
+  assert.deepEqual(props.slice(0, 4), ['ssa(sv)a(sa(sv))', 'aibox-42-x.scope', 'fail', '6']);
   // busctl's count of properties matches the properties given, and no auxiliary unit follows.
   assert.equal(props.at(-1), '0');
   const body = props.slice(4, -1).join(' ');
-  assert.equal(body, `PIDs au 1 42 Slice s ${SESSIONS_SLICE} CollectMode s inactive-or-failed MemoryHigh t ${4 * GB} MemoryMax t ${5 * GB}`);
+  assert.equal(body, `PIDs au 1 42 Slice s ${SESSIONS_SLICE} CollectMode s inactive-or-failed MemoryHigh t ${4 * GB} MemoryMax t ${5 * GB} OOMPolicy s continue`);
+  // A systemd too old for OOMPolicy on scopes: the same without it.
+  const old = scopeArgs('aibox-42-x.scope', 42, MEMORY_CAPS_DEFAULTS, 10 * GB, false);
+  assert.equal(old[old.indexOf('fail') + 1], '5');
+  assert.doesNotMatch(old.join(' '), /OOMPolicy/);
   // No cap: systemd's infinity, not 0 bytes (which would leave nothing).
   const open = scopeArgs('u.scope', 1, { ...MEMORY_CAPS_DEFAULTS, sessionHigh: 0 }, 10 * GB).join(' ');
   assert.match(open, /MemoryHigh t 18446744073709551615 /);
@@ -44,4 +51,17 @@ test('scope names are unique per program and found at the end of its control gro
   assert.equal(inScope(`0::/user.slice/app.slice/x-${name}\n`, name), false, 'only the whole last part');
   assert.equal(inScope('0::/user.slice/app-claude-hub-1.scope\n', name), false);
   assert.equal(inScope('', name), false);
+});
+
+test('a worker goes before the page when memory runs out; a process that is gone is no error', { skip: process.platform !== 'linux' }, async () => {
+  const child = spawn('sleep', ['30'], { stdio: 'ignore' });
+  try {
+    await once(child, 'spawn');
+    yieldMemory(child.pid as number);
+    assert.equal(Number(readFileSync(`/proc/${child.pid}/oom_score_adj`, 'utf8')), WORKER_OOM_SCORE);
+    assert.ok(WORKER_OOM_SCORE > 300, "above what Chromium gives the window's page");
+  } finally {
+    child.kill();
+  }
+  assert.doesNotThrow(() => yieldMemory(1, '/proc/0/oom_score_adj'));
 });
