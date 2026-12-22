@@ -26,10 +26,10 @@ export function parseViewState(raw: string | null): ViewState {
   return { opened: id(saved?.opened), topic: id(saved?.topic), drafts: Object.fromEntries(drafts.filter((d): d is [string, string] => typeof d[1] === 'string' && d[1] !== '')) };
 }
 
-/** Kept with the window, not the app: a restart starts with nothing to bring back. */
+/** Kept with the window; after a restart of the app (an update), only the text being written comes back. */
 export function readViewState(): ViewState {
   try {
-    return parseViewState(sessionStorage.getItem(KEY));
+    return parseViewState(sessionStorage.getItem(KEY) ?? localStorage.getItem(KEY));
   } catch {
     return parseViewState(null);
   }
@@ -42,11 +42,13 @@ export function viewStateKeeper(read: () => ViewState): () => void {
   return () => {
     timer ||= window.setTimeout(() => {
       timer = 0;
-      const now = JSON.stringify(read());
+      const view = read();
+      const now = JSON.stringify(view);
       if (now === last) return;
       last = now;
       try {
         sessionStorage.setItem(KEY, now);
+        localStorage.setItem(KEY, JSON.stringify({ drafts: view.drafts }));
       } catch {
         // Storage full or unavailable: the page would start over.
       }
