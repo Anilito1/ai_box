@@ -96,17 +96,18 @@ export interface ProviderState {
 }
 
 /**
- * The account a provider's sessions run on, or why there is none: `unknown` provider, `disconnected`. A provider that
- * has not been checked yet is not connected, except Anthropic, whose usual access is there from the start.
+ * The account a provider's sessions run on, or why there is none: `unknown` provider, `disconnected`, `unchecked` (the
+ * app has just started). Anthropic's usual access is there from the start.
  */
-export function resolveProvider(states: Record<string, ProviderState>, id: unknown): { account: string } | { error: 'unknown' | 'disconnected' } {
+export function resolveProvider(states: Record<string, ProviderState>, id: unknown): { account: string } | { error: 'unknown' | 'disconnected' | 'unchecked' } {
   const key = typeof id === 'string' ? id.trim().toLowerCase() : '';
   const alias: Record<string, ProviderId> = { claude: 'anthropic', codex: 'openai', chatgpt: 'openai', google: 'gemini' };
   // A provider the user added is known by the state the main process gave it.
   const provider = isProviderId(key) ? key : Object.hasOwn(alias, key) ? alias[key] : Object.hasOwn(states, key) ? key : undefined;
   if (!provider) return { error: 'unknown' };
   const state = states[provider] ?? (provider === 'anthropic' ? { connected: true, accountId: DEFAULT_ACCOUNT, method: 'cli' as const } : null);
-  return state?.connected && state.accountId ? { account: state.accountId } : { error: 'disconnected' };
+  if (!state) return { error: 'unchecked' };
+  return state.connected && state.accountId ? { account: state.accountId } : { error: 'disconnected' };
 }
 
 /** The model OpenAI's API gets by default: a recent general model, else the first chat model there is. */

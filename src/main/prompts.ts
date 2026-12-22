@@ -1,6 +1,6 @@
 import { firstAccount } from '../shared/accounts';
 import { providerOfAccount } from '../shared/providers';
-import { starred, type ProviderLine } from '../shared/favorites';
+import { connectionText, starred, type ProviderLine } from '../shared/favorites';
 import { APP_NAME } from '../shared/brand';
 import { clientDataRule, type ClientDataVariant } from '../shared/clientData';
 import type { Lang } from '../shared/i18n';
@@ -102,7 +102,7 @@ function providersText(l: Lang): string {
   if (providerLines.length === 0) return '';
   const ids = providerLines.map((p) => p.id).join(', ');
   const list = providerLines
-    .map((p) => (p.connected ? `${p.id} (${p.label} · ${l === 'fr' ? 'connecté' : 'connected'} · ${l === 'fr' ? 'modèles' : 'models'}: ${starred(p) || (l === 'fr' ? 'celui par défaut' : 'its default')})` : `${p.id} (${p.label} · ${l === 'fr' ? 'non connecté' : 'not connected'})`))
+    .map((p) => `${p.id} (${p.label} · ${connectionText(p, l === 'fr')}${p.connected ? ` · ${l === 'fr' ? 'modèles' : 'models'}: ${starred(p) || (l === 'fr' ? 'celui par défaut' : 'its default')}` : ''})`)
     .join(' ; ');
   const stars = providerLines.some((p) => p.connected && p.favorites.length > 0);
   return l === 'fr'

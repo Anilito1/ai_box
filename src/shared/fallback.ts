@@ -1,4 +1,5 @@
 import { isAccountRef } from './accounts';
+import type { Lang } from './i18n';
 import type { AccountKind } from './types';
 
 // Automatic fallback: when an account reaches a limit, its sessions go on with the next account of a chain the user
@@ -109,6 +110,12 @@ export function pickTarget(i: { chain: FallbackStep[]; from: string; limited(acc
   const k = i.chain.findIndex((s) => s.account === i.from);
   const order = k < 0 ? i.chain : [...i.chain.slice(k + 1), ...i.chain.slice(0, k)];
   return order.find((s) => s.account !== i.from && i.usable(s.account) && !i.limited(s.account)) ?? null;
+}
+
+/** When a limit lifts: the time, with its date when that is another day (a weekly limit). */
+export function openingText(at: number, now: number, lang: Lang): string {
+  const today = new Date(at).toDateString() === new Date(now).toDateString();
+  return new Date(at).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-GB', { ...(today ? {} : { day: '2-digit', month: '2-digit' }), hour: '2-digit', minute: '2-digit' }).replace(',', '');
 }
 
 export type ReturnWhen = 'now' | 'wait';

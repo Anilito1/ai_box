@@ -62,9 +62,14 @@ export interface ProviderLine {
   id: string;
   label: string;
   connected: boolean;
+  /** Its connection was not looked at yet (the first seconds of the app): neither connected nor not. */
+  unchecked?: boolean;
   models: string[];
   favorites: string[];
 }
+
+export const connectionText = (p: Pick<ProviderLine, 'connected' | 'unchecked'>, fr = false) =>
+  p.connected ? (fr ? 'connecté' : 'connected') : p.unchecked ? (fr ? 'connexion pas encore vérifiée' : 'connection not checked yet') : fr ? 'non connecté' : 'not connected';
 
 /** A provider's models for the master, the user's favourites starred: "opus★, sonnet". */
 export const starred = (p: ProviderLine) => p.models.map((m) => (p.favorites.includes(m) ? `${m}★` : m)).join(', ');
@@ -73,6 +78,6 @@ export const starred = (p: ProviderLine) => p.models.map((m) => (p.favorites.inc
 export function modelsText(lines: ProviderLine[]): string {
   if (lines.length === 0) return '';
   const out = ['Models by provider (★ = a favourite of the user). To run a worker on one: provider and model of spawn_worker or message_worker.'];
-  for (const p of lines) out.push(`- ${p.id} (${p.label}): ${p.connected ? starred(p) || 'its default model' : 'not connected'}`);
+  for (const p of lines) out.push(`- ${p.id} (${p.label}): ${p.connected ? starred(p) || 'its default model' : connectionText(p)}`);
   return out.join('\n');
 }

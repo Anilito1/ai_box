@@ -20,9 +20,9 @@ import { tokenPlanAccount, tokenPlanConsole } from '../shared/tokenPlan';
 import { canonAccount, DEFAULT_ACCOUNT, findAccount, firstAccount, harnessOf, isBuiltinAccount, isClaudeModel, modelStreams, OWN_ACCOUNT, pinsModel, runsClaude } from '../shared/accounts';
 import { effortsFor, versionedName } from '../shared/models';
 import { NO_NEWS, type ProviderNews } from '../shared/news';
-import { modelsText, type ProviderLine } from '../shared/favorites';
+import { connectionText, modelsText, type ProviderLine } from '../shared/favorites';
 import { costProviderOf, DEEPSEEK_MODELS, deepseekAlias, isCustomAccount, isProviderId, PROVIDER_DEFS, providerOfAccount, resolveProvider, type ProviderId, type ProviderState } from '../shared/providers';
-import { Cooldowns, isPaid, pickTarget, returnDue, type FallbackStep } from '../shared/fallback';
+import { Cooldowns, isPaid, openingText, pickTarget, returnDue, type FallbackStep } from '../shared/fallback';
 import { keepAlive, MAX_PINGS, pingRead, programStamp, sameProgram } from '../shared/keepAlive';
 import { pingCap, sleepMinOf } from '../shared/lifecycle';
 import { ServeError, Servers } from './serve';
@@ -1604,10 +1604,27 @@ export class SessionManager extends EventEmitter {
       id: p.id,
       label: p.label,
       connected: p.connected,
+      ...(!p.connected && !Object.hasOwn(this.providerStates, p.id) ? { unchecked: true } : {}),
       models: p.id === 'anthropic' ? this.claudeModels() : p.models.map((m) => m.value).filter((m) => m !== 'default'),
       // A provider the user added offers only the models they chose, all favourites: no star tells them apart.
       favorites: isProviderId(p.id) ? p.favorites : [],
     }));
+  }
+
+  /** For the tools' descriptions, which stay as they were when the master started: names, and no connection. */
+  private providerNames(): string {
+    return this.providerLines().map((p) => (isProviderId(p.id) ? p.id : `${p.id} (${oneLine(p.label, 40)})`)).join(', ');
+  }
+
+  /** Each provider as it is now: connected or not, and closed until when its limit lifts. */
+  private providersNow(): string {
+    const fr = lang() === 'fr';
+    return this.providerBadges().map((p, i) => {
+      const until = p.connected ? this.cooldowns.limitedUntil(this.canon(p.accountId), Date.now()) : null;
+      const limit = until ? `, ${t('provider.limited', { time: openingText(until, Date.now(), lang()) })}` : '';
+      const name = isProviderId(p.id) ? '' : `${oneLine(p.label, 40)}, `;
+      return `${p.id} (${name}${connectionText(this.providerLines()[i], fr)}${limit})`;
+    }).join(', ');
   }
 
   private claudeModels(): string[] {
@@ -1650,7 +1667,7 @@ export class SessionManager extends EventEmitter {
     if (!s) return;
     const r = resolveProvider(this.providerStates, provider);
     if ('error' in r) {
-      const a = this.intactCustom(provider, r.error);
+      const a = this.intactCustom(provider);
       if (!a) return this.providerOff(s, provider);
       Object.assign(s, { fixedModel: model, model, userModel: true });
       this.setAccount(id, a.id);
@@ -1678,7 +1695,7 @@ export class SessionManager extends EventEmitter {
     if (!s) return;
     const r = resolveProvider(this.providerStates, provider);
     if ('error' in r) {
-      const a = this.intactCustom(provider, r.error);
+      const a = this.intactCustom(provider);
       if (!a) return this.providerOff(s, provider);
       this.setAccount(id, a.id);
       return;
@@ -1689,20 +1706,20 @@ export class SessionManager extends EventEmitter {
   /**
    * "Not connected" is the last check's word, and a check can fail on a network blip while the account sits intact
    * in the config: sessions run on it regardless. Such an account of the user's own is returned — its first real
-   * call decides — so a stale check never refuses a spawn, a message or a pick.
+   * call decides — so a stale check, or none yet, never refuses a spawn, a message or a pick.
    */
-  private intactCustom(provider: string, error: string): Account | undefined {
-    return error === 'disconnected' ? this.opts.cfg.accounts.find((x) => isCustomAccount(x) && x.slug === provider.trim().toLowerCase()) : undefined;
+  private intactCustom(provider: string): Account | undefined {
+    return this.opts.cfg.accounts.find((x) => isCustomAccount(x) && x.slug === provider.trim().toLowerCase());
   }
 
   /** A provider as the master writes it ("deepseek"): the account it runs on, else an error that says what to do. */
   private providerRef(ref: string): string {
     const r = resolveProvider(this.providerStates, ref);
     if ('account' in r) return r.account;
-    const intact = this.intactCustom(ref, r.error);
+    const intact = this.intactCustom(ref);
     if (intact) return intact.id;
-    const list = this.providerBadges().map((p) => `${p.id}${p.connected ? '' : ` (${t('provider.off')})`}`).join(', ');
-    throw new Error(t(r.error === 'unknown' ? 'provider.unknown' : 'provider.notConnected', { name: ref, list }));
+    const why = r.error === 'unknown' ? 'provider.unknown' : r.error === 'unchecked' ? 'provider.unchecked' : 'provider.notConnected';
+    throw new Error(t(why, { name: ref, list: this.providersNow() }));
   }
 
   /** The plan of each Claude account ("own", an account id) as its program told it: Ultracode is offered by it. */
@@ -1988,7 +2005,7 @@ export class SessionManager extends EventEmitter {
     if (s.home === null) Object.assign(s, { home: s.accountId, fallbackAt: Date.now(), fallbackMark: s.items.size });
     s.fallbackModel = step.model;
     const opens = this.cooldowns.limitedUntil(this.canon(from), Date.now());
-    const when = opens ? ` ${t('fallback.until', { time: new Date(opens).toLocaleTimeString(lang(), { hour: '2-digit', minute: '2-digit' }) })}` : '';
+    const when = opens ? ` ${t('fallback.until', { time: openingText(opens, Date.now(), lang()) })}` : '';
     this.notice(s, t('notice.fallbackAway', { from: this.accountName(from), to: this.accountName(step.account), when }), 'info');
     if (s.role === 'worker') this.notifyMaster(t('hub.fallback', { name: displayName(s), from: this.accountName(from), to: this.accountName(step.account) }), t('hub.fallback.note', { reason }), s);
     // The account it was asked for is kept in `home`; while away, the step's account is the pick.
@@ -4562,14 +4579,14 @@ export class SessionManager extends EventEmitter {
       .describe(t('tool.effort'));
     const ultracode = z.boolean().nullish().describe(t('tool.ultracode'));
     const account = z.string().nullish().describe(t('tool.account', { list: this.accountBadges().map((a) => a.name).join(', ') }));
-    const provider = z.string().nullish().describe(t('tool.provider', { list: this.providerBadges().map((p) => `${p.id}${p.connected ? '' : ` (${t('provider.off')})`}`).join(', ') }));
+    const provider = z.string().nullish().describe(t('tool.provider', { list: this.providerNames() }));
     const byPost = z.string().describe(t('tool.role.byName'));
     const topicSpec = topicToolSpec();
     const postFields = {
       description: z.string().nullish().describe(t('tool.role.description')),
       instructions: z.string().nullish().describe(t('tool.role.instructions')),
       folders: z.array(z.string()).nullish().describe(t('tool.role.folders')),
-      provider: z.string().nullish().describe(t('tool.role.provider', { list: this.providerBadges().map((p) => `${p.id}${p.connected ? '' : ` (${t('provider.off')})`}`).join(', ') })),
+      provider: z.string().nullish().describe(t('tool.role.provider', { list: this.providerNames() })),
       account: z.string().nullish().describe(t('tool.role.account', { list: this.accountBadges().map((a) => a.name).join(', ') })),
       model: z.string().nullish().describe(t('tool.role.model')),
       effort: z
@@ -5781,8 +5798,9 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     if (wanted && workers.length === 0) return t('workers.unknown', { name: opts.name ?? '' });
     const detail = !!opts.detail || !!wanted;
     const outside = lead ? all.length - mine.length : 0;
+    const providers = lead ? '' : t('workers.providers', { list: this.providersNow() });
     const accounts = lead ? '' : cfg.accounts.length > 0 ? t('workers.accounts', { list: this.accountBadges().map((a) => a.name).join(', '), usual: this.accountName(firstAccount(cfg.accounts, cfg.workerAccount)) }) : '';
-    if (workers.length === 0) return [t('workers.none'), accounts].filter(Boolean).join('\n');
+    if (workers.length === 0) return [t('workers.none'), providers, accounts].filter(Boolean).join('\n');
     const block = (s: Session) => {
       if (!detail) return this.workerBrief(s);
       const post = this.roleOf(s);
@@ -5811,7 +5829,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     const under = (p: Session) => workers.filter((w) => w.instanceOf === p.roleId);
     const adhoc = workers.filter((s) => !s.roleId && !(s.instanceOf && posts.some((p) => p.roleId === s.instanceOf)));
     return [
-      accounts,
+      [providers, accounts].filter(Boolean).join('\n'),
       lead ? '' : groupsText(cfg),
       posts.length > 0 ? `${t('workers.team')}\n${posts.flatMap((p) => [p, ...under(p)]).map(block).join('\n')}` : '',
       adhoc.length > 0 ? `${t('workers.adhoc')}\n${adhoc.map(block).join('\n')}` : '',

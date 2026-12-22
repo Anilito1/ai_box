@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { COOLDOWN_MS, Cooldowns, isFallback, isPaid, pickTarget, returnDue } from './fallback';
+import { COOLDOWN_MS, Cooldowns, isFallback, isPaid, openingText, pickTarget, returnDue } from './fallback';
 import { addOrder, buildHandoff, digest, type Order } from './passation';
 import type { ChatItem } from './types';
 
@@ -59,6 +59,13 @@ test('the target is the next step of the chain, then the earlier ones; limited, 
   assert.equal(pickTarget({ chain, from: 'default', limited: () => true, usable: all }), null);
   assert.deepEqual(pickTarget({ chain, from: 'a-zzzzzzzz', limited: open, usable: all }), chain[0], 'an account outside the chain takes the first step');
   assert.equal(pickTarget({ chain: [], from: 'default', limited: open, usable: all }), null);
+});
+
+test('a limit that lifts another day is said with its date', () => {
+  const at = (d: number, h: number) => new Date(2026, 11, d, h, 0).getTime();
+  assert.equal(openingText(at(22, 21), at(22, 8), 'fr'), '21:00');
+  assert.equal(openingText(at(25, 9), at(22, 8), 'fr'), '25/12 09:00');
+  assert.equal(openingText(at(25, 9), at(22, 8), 'en'), '25/12 09:00');
 });
 
 test('going back: only once home is open, as the policy says', () => {

@@ -86,6 +86,8 @@ function hub(custom = false, listed = custom) {
     );
   m.setProviderStates({
     openai: { connected: true, accountId: CODEX, method: "chatgpt" },
+    deepseek: { connected: false, accountId: "", method: "apikey" },
+    gemini: { connected: false, accountId: "", method: "google" },
     ...(custom
       ? {
           venice: { connected: true, accountId: VENICE, method: "apikey" as const },
@@ -281,6 +283,7 @@ test("a custom provider whose last check failed still takes a post: its intact a
     const m = tools as unknown as { setProviderStates(s: Record<string, unknown>): void };
     m.setProviderStates({
       openai: { connected: true, accountId: CODEX, method: "chatgpt" },
+      deepseek: { connected: false, accountId: "", method: "apikey" },
       venice: { connected: false, accountId: "", method: "" },
     });
     await tools.createRole({ name: "v", description: "V", folders: [work], provider: "venice", model: "venice-uncensored" }, signal);
@@ -308,6 +311,45 @@ test("a custom provider never checked since the start offers the models the user
       tools.createRole({ name: "w", description: "W", folders: [work], provider: "venice", model: "qwen4-max" }, signal),
       /Allowed models: venice-uncensored, llama-3\.3-70b\./,
     );
+  } finally {
+    done();
+  }
+});
+
+test("the master's tools name the providers without a connection, which list_workers gives as it is at each call", async () => {
+  const { tools, done } = hub(true);
+  try {
+    const m = tools as unknown as {
+      sessions: Map<string, unknown>;
+      create(...args: unknown[]): { role: string };
+      hubTools(s: unknown, harness: string): { name: string; shape: Record<string, { description?: string }> }[];
+      setProviderStates(s: Record<string, unknown>): void;
+      cooldowns: { set(id: string, signal: unknown, now: number): void };
+      listWorkers(): string;
+      providerRef(ref: string): string;
+    };
+    // As at the master's start on 22/12: no provider checked yet, so its tools said "openai (not connected)" all day.
+    m.setProviderStates({});
+    const master = m.create("master", "master", "Master", "", "/", "", null);
+    const said = m.hubTools(master, "claude").flatMap((t) => (t.shape?.provider ? [t.shape.provider.description ?? ""] : []));
+    assert.equal(said.length, 4);
+    for (const text of said) {
+      assert.match(text, /one of anthropic, openai, deepseek, gemini, venice \(Venice\)\./);
+      assert.doesNotMatch(text, /\((not connected|connection)/);
+    }
+    assert.match(m.listWorkers(), /Providers: anthropic \(connected\), openai \(connection not checked yet\)/);
+    assert.throws(() => m.providerRef("openai"), /still being checked[\s\S]*try again/);
+    assert.equal(m.providerRef("venice"), VENICE, "an account of the user's own is taken before its first check");
+
+    m.setProviderStates({
+      openai: { connected: true, accountId: CODEX, method: "chatgpt" },
+      deepseek: { connected: false, accountId: "", method: "" },
+      gemini: { connected: false, accountId: "", method: "" },
+      venice: { connected: true, accountId: VENICE, method: "apikey" },
+    });
+    m.cooldowns.set(CODEX, { kind: "quota", resetsAt: Date.now() / 1000 + 3600 }, Date.now());
+    assert.match(m.listWorkers(), /openai \(connected, limit reached until \d\d:\d\d( [AP]M)?\), deepseek \(not connected\), gemini \(not connected\), venice \(Venice, connected\)\./);
+    assert.throws(() => m.providerRef("deepseek"), /deepseek is not connected[\s\S]*openai \(connected, limit reached/);
   } finally {
     done();
   }

@@ -1,3 +1,4 @@
+import { openingText } from './fallback';
 import type { Lang } from './i18n';
 import type { ChatItem } from './types';
 
@@ -91,7 +92,7 @@ const WHY = {
 
 function headOf(h: Handoff): string {
   const fr = h.lang === 'fr';
-  const when = h.opensAt ? new Date(h.opensAt).toLocaleTimeString(fr ? 'fr-FR' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
+  const when = h.opensAt ? openingText(h.opensAt, Date.now(), h.lang) : '';
   const check = fr
     ? 'tu n’as pas la conversation d’avant, seulement ce résumé fait par le hub. Un autre résumé ou une note de passation joints plus bas sont plus anciens que lui. Avant d’agir, vérifie l’état du dépôt : un outil a pu être coupé en plein travail. Puis continue la demande en cours sans refaire ce qui est fait.'
     : 'you do not have the conversation of before, only this summary made by the hub. Another summary or a handoff note attached below is older than it. Before acting, check the state of the repository: a tool may have been cut mid-way. Then carry on with the request in progress without redoing what is done.';

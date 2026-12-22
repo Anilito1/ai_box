@@ -31,7 +31,7 @@ test('a provider is asked for by its id or the name of its program; only a conne
   assert.deepEqual(resolveProvider(states, 'mistral'), { error: 'unknown' });
   assert.deepEqual(resolveProvider(states, undefined), { error: 'unknown' });
   assert.deepEqual(resolveProvider({}, 'anthropic'), { account: 'default' }, 'the usual Claude access is there before any check');
-  assert.deepEqual(resolveProvider({}, 'openai'), { error: 'disconnected' });
+  assert.deepEqual(resolveProvider({}, 'openai'), { error: 'unchecked' });
   assert.equal(isProviderId('anthropic') && !isProviderId('claude'), true);
 });
 
