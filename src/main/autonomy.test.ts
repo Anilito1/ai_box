@@ -203,6 +203,45 @@ test('mid-turn, the round waits: one pending at most, delivered at turn end', (t
   assert.equal(m.snapshot().autonomy.nextAt, Date.now() + 20 * MIN);
 });
 
+test('the round is skipped when a scheduled task of the master just did one, and only then', async (t) => {
+  const { m, cfg, start } = hub(t);
+  cfg.autonomy = { enabled: true, minutes: 20, prompt: 'Ronde.' };
+  const { master, q, texts, clear } = start();
+  const inner = m as Internal;
+  const turn = async (scheduled: boolean, look: boolean) => {
+    Object.assign(master, { status: 'busy', turnOver: false });
+    if (scheduled) inner.rang(master, 'Look after everyone');
+    if (look) await inner.hubTools(master).find((x: { name: string }) => x.name === 'team_status').handler({});
+    inner.onEvent(master, q, { type: 'turn', subtype: 'success', isError: false, result: 'ok', queued: 0, contextWindows: {}, usage: { cost: 0, models: {} } });
+  };
+  t.mock.timers.tick(12 * MIN);
+  await turn(true, true);
+  t.mock.timers.tick(8 * MIN);
+  assert.equal(texts().length, 0, 'done 8 minutes ago');
+  assert.equal(m.snapshot().autonomy.nextAt, Date.now() + 20 * MIN, 'its turn is skipped, not put off');
+  t.mock.timers.tick(20 * MIN);
+  assert.equal(texts().length, 1, 'done 28 minutes ago');
+
+  for (const [scheduled, look, why] of [[true, false, 'a task about something else is no round'], [false, true, 'the user asking how the team does is no round']] as const) {
+    clear();
+    Object.assign(master, { status: 'idle', turnOver: true });
+    t.mock.timers.tick(15 * MIN);
+    await turn(scheduled, look);
+    t.mock.timers.tick(5 * MIN);
+    assert.equal(texts().length, 1, why);
+  }
+
+  // Due while the master's own round is under way: it waits for the end of that turn, then has nothing to add.
+  clear();
+  Object.assign(master, { status: 'busy', turnOver: false });
+  inner.rang(master, 'Look after everyone');
+  t.mock.timers.tick(20 * MIN);
+  assert.equal(m.snapshot().autonomy.pending, true);
+  await turn(false, true);
+  assert.equal(texts().length, 0);
+  assert.equal(m.snapshot().autonomy.pending, false);
+});
+
 test('turned off, nothing more arrives; the snapshot says so', (t) => {
   const { m, cfg, start } = hub(t);
   cfg.autonomy = { enabled: true, minutes: 20, prompt: 'Ronde.' };

@@ -3,7 +3,7 @@ import type { AutonomySettings, AutonomyState } from '../shared/autonomy';
 /** What the controller needs from the master, so it can be tested without a hub. */
 export interface AutonomyHost {
   settings(): AutonomySettings;
-  /** Delivers a round to the master now; false when the master is mid-turn (the round then waits for the end of its turn). */
+  /** Delivers a round to the master now, or skips it (one was just done); false when the master is mid-turn (the round then waits for the end of its turn). */
   round(): boolean;
   /** Something the window shows of the rounds changed (whether they run, the next round's time). */
   onChanged?(): void;

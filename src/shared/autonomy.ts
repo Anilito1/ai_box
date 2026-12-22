@@ -24,6 +24,8 @@ export interface AutonomyState {
 export const AUTONOMY_DEFAULT_MINUTES = 20;
 export const AUTONOMY_MINUTES_LIMITS = { min: 5, max: 1440 } as const;
 export const AUTONOMY_PROMPT_MAX = 4000;
+/** A round the master did from a scheduled task of its own stands for the hub's this long. */
+export const OWN_ROUND_MS = 15 * 60_000;
 
 export const AUTONOMY_PROMPTS: Record<Lang, string> = {
   fr: "Ronde de contrôle en autonomie : team_status ; débloque chaque worker bloqué, en erreur ou en attente d'une réponse ou d'un quota ; contrôle la santé prod (incidents ouverts, crons en échec récents) ; avance les chantiers ouverts ; ne relaie à l'utilisateur que les vrais problèmes ou décisions irréversibles. Rien d'irréversible sans lui.",

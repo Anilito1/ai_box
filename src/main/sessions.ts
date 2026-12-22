@@ -149,7 +149,7 @@ import {
 import { frameSteps, replayInput, spawnedName, TOPIC_TOOL, topicAnswer, topicBlock, topicErrors, topicToolSpec } from './topics';
 import { teamStatus, type WorkerState } from './teamStatus';
 import { AutonomyRounds } from './autonomy';
-import { autonomyText } from '../shared/autonomy';
+import { autonomyText, OWN_ROUND_MS } from '../shared/autonomy';
 import { installPlan, makeTrees, NAMED_FILES, planText, retireTree, runInstall, type InstallPlan, type NewTree, type Retired, type WorkTree } from './worktrees';
 import { adapterFor } from './providers';
 import { claudeLimit } from './providers/claude/events';
@@ -716,6 +716,10 @@ export class SessionManager extends EventEmitter {
   private sweepTimer: NodeJS.Timeout | null = null;
   /** Autonomy check rounds: one round to the master every N minutes while the setting is on (autonomy.ts). */
   private readonly autonomy: AutonomyRounds;
+  /** The master's turn under way was started by one of its own scheduled tasks. */
+  private masterRang = false;
+  /** When such a turn last looked at the whole team (team_status): that was a round, whatever the task is called. */
+  private ownRoundAt = 0;
   /** Keep-alives whose process is running: ended with the hub. */
   private readonly pingsInFlight = new Set<AbortController>();
   private quitting = false;
@@ -1475,7 +1479,7 @@ export class SessionManager extends EventEmitter {
   /** A check round for the master: delivered now when it is between turns, else left pending for the end of its turn. */
   private autonomyRound(): boolean {
     const master = this.sessions.get(MASTER_ID);
-    if (!master || this.quitting) return true;
+    if (!master || this.quitting || Date.now() - this.ownRoundAt < OWN_ROUND_MS) return true;
     // Mid-turn (or holding background work): the round waits for the master to be free. A closed master is woken.
     if (master.status !== 'exited' && (this.turnUnderWay(master) || !this.settled(master) || master.transitioning)) return false;
     const { cfg } = this.opts;
@@ -1924,6 +1928,13 @@ export class SessionManager extends EventEmitter {
     if (s.userOpened || told.length === 0) return { lines: [], full: '' };
     const name = s.role === 'worker' ? displayName(s) : '';
     return { lines: lines.map((line) => (name ? `${oneLine(name, 100)} — ${line}` : line)), full: `${name ? `${name}\n` : ''}${remindersText(told, lang())}` };
+  }
+
+  /** One of its reminders or scheduled tasks starts a turn. */
+  private rang(s: Session, prompt: string): void {
+    if (s.id === MASTER_ID) this.masterRang = true;
+    s.reminders = rung(s.reminders, prompt);
+    this.save();
   }
 
   private takeMissed(s: Session, now: number): Reminder[] {
@@ -2635,9 +2646,7 @@ export class SessionManager extends EventEmitter {
         if (s.inbox === inbox) this.setReminders(s, listed, whole);
       },
       onRing: (prompt) => {
-        if (s.inbox !== inbox) return;
-        s.reminders = rung(s.reminders, prompt);
-        this.save();
+        if (s.inbox === inbox) this.rang(s, prompt);
       },
       onElicitation: (req, signal) => this.answerElicitation(s, req, signal, inbox),
     };
@@ -2652,6 +2661,7 @@ export class SessionManager extends EventEmitter {
     s.explorer = harness === 'claude' ? { cwd: spec.cwd, dirs: [...spec.extraDirs, ...spec.readDirs], executable: spec.executable, env: spec.env } : null;
     s.query = q;
     s.launchedAt = Date.now();
+    if (isMaster) this.masterRang = false;
     s.usageSeen = null;
     // A resumed conversation's results carry the totals it saved: its turns count from there. A new one starts at zero.
     s.usageBase = resume ? this.usageTotals(q) : Promise.resolve(null);
@@ -3106,7 +3116,10 @@ export class SessionManager extends EventEmitter {
         this.afterFault(s, q, ok, ev.subtype === 'success' ? ev.result : ev.failed ? s.faultText : '', handoff, ev.subtype !== 'success');
         this.lookAgainSoon(s, q);
         // A round that waited for this turn of the master goes out now that it is over (when the master is free).
-        if (s.role === 'master') this.autonomy.release();
+        if (s.role === 'master') {
+          this.masterRang = false;
+          this.autonomy.release();
+        }
         if (s.switchPending || s.ultracodePending) setTimeout(() => this.switchIfDone(s, q), SILENCE_MS);
         if (s.fallbackPending) setTimeout(() => this.fallbackIfDone(s, q), SILENCE_MS);
         void this.refreshContext(s, q);
@@ -5883,6 +5896,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
 
   /** The master's team_status: every worker by what it waits on, and the topics waiting for the user. */
   private teamStatus(): string {
+    if (this.masterRang) this.ownRoundAt = Date.now();
     const workers = this.visible()
       .filter((s) => s.role === 'worker' && !this.ended(s))
       .map((s) => ({ name: s.name, state: this.briefState(s), minutes: s.busySince ? minutesSince(s.busySince) : null, error: s.error }));
