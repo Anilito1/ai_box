@@ -123,6 +123,44 @@ test('a stale summary never reaches the prompt; structured state and recent mess
   } finally { memory.close(); }
 });
 
+test('a handoff a note came after is signalled stale, not counted as sent, and the next one that covers everything is told', () => {
+  const { memory, manager, session } = fixture();
+  try {
+    const prompt = { text: 'Work', images: [], topic: 'a' };
+    const say = () => manager.withTopicMemory(session, { ...prompt, text: 'Next' }).text as string;
+    assert.match(say(), /ANONYMIZED_A/, 'the first message carries the full packet');
+    memory.compact('a', 'NEW_HANDOFF', provenance, 1, memory.lastEvent('a'));
+    memory.remember('a', 'NOTE_AFTER_HANDOFF', provenance);
+    const told = say();
+    assert.match(told, /"summary_stale":true/, 'the newer handoff is signalled, not passed off as current');
+    assert.doesNotMatch(told, /NEW_HANDOFF/, 'a handoff a note came after is not presented as current');
+    assert.match(told, /NOTE_AFTER_HANDOFF/);
+    assert.doesNotMatch(told, /"estimatedTokens"|ANONYMIZED_A|objective|decisions/, 'a delta only, never the state again');
+    assert.equal(say(), 'Next', 'the signal is not repeated while nothing changes');
+    memory.compact('a', 'COVERS_ALL', provenance, memory.get('a')!.version, memory.lastEvent('a'));
+    const fresh = say();
+    assert.match(fresh, /"delta":true/);
+    assert.match(fresh, /COVERS_ALL/, 'once it covers everything, the handoff is told');
+    assert.doesNotMatch(fresh, /"estimatedTokens"|"summary_stale"|ANONYMIZED_A|NEW_HANDOFF/, 'a delta only, never the state again');
+  } finally { memory.close(); }
+});
+
+test('a handoff already stale in the first packet is not signalled a second time, and the next that covers everything is told', () => {
+  const { memory, manager, session } = fixture();
+  try {
+    const prompt = { text: 'Work', images: [], topic: 'a' };
+    const say = () => manager.withTopicMemory(session, { ...prompt, text: 'Next' }).text as string;
+    memory.remember('a', 'NOTE_BEFORE', provenance);
+    assert.match(say(), /"summary_stale":true/);
+    memory.remember('a', 'NOTE_LATER', provenance);
+    const next = say();
+    assert.match(next, /NOTE_LATER/);
+    assert.doesNotMatch(next, /"summary_stale"/, 'already signalled with the packet');
+    memory.compact('a', 'COVERS_EVERYTHING', provenance, memory.get('a')!.version, memory.lastEvent('a'));
+    assert.match(say(), /"summary":"COVERS_EVERYTHING"/, 'the handoff that covers everything is told, as a delta');
+  } finally { memory.close(); }
+});
+
 test('a worker is told its own topic and may leave it out; without a topic it gets no memory section', () => {
   const { manager } = fixture();
   const linked = Object.assign(Object.create(SessionManager.prototype), { contextMemory: new TopicMemory(':memory:'), topics: { linkOf: (name: string) => (name === 'hub-w' ? 'topic-7' : undefined) } });
