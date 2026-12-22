@@ -60,6 +60,15 @@ export class TopicsView {
     this.render();
   }
 
+  get shown(): string | null {
+    return this.selected;
+  }
+
+  /** The topic a page that was loaded again showed; dropped by the first update() that does not know it. */
+  restore(id: string): void {
+    this.selected = id;
+  }
+
   private select(id: string | null): void {
     this.selected = id;
     const topic = this.topics.find((x) => x.id === id);

@@ -55,7 +55,7 @@ const SECTIONS: Section[] = ['general', 'accounts', 'github', 'workspace', 'repo
 const HUB_MODES: (Mode | '')[] = ['', 'default', 'acceptEdits', 'auto', 'bypassPermissions'];
 const MODEL_ALIASES = ['opus', 'sonnet', 'haiku'];
 const MAIN_REPOS_MAX = 12;
-/** Survives the reload a language change triggers, so the setup reopens where it was. */
+/** Survives a reload of the page (a language change, a page that died), so the setup reopens where it was. */
 const RESUME_KEY = 'setupResume';
 /** Step of an unfinished first run, kept across restarts. */
 const STEP_KEY = 'setupStep';
@@ -197,7 +197,16 @@ export class SetupView {
     return !this.root.hidden;
   }
 
-  /** Reopens the setup a language change reloaded the page in the middle of; false when there was none. */
+  /** Kept while the setup is open: a page that dies has no time to say where it was. */
+  private keepPlace(): void {
+    try {
+      sessionStorage.setItem(RESUME_KEY, JSON.stringify({ mode: this.mode, section: this.section }));
+    } catch {
+      // The setup starts over after a reload.
+    }
+  }
+
+  /** Reopens the setup the page was reloaded in the middle of; false when there was none. */
   resume(): boolean {
     let saved: Resume | null = null;
     try {
@@ -220,6 +229,7 @@ export class SetupView {
     if (this.root.hidden) this.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     window.clearTimeout(this.clearTimer);
     this.root.hidden = false;
+    this.keepPlace();
     this.render();
   }
 
@@ -229,6 +239,7 @@ export class SetupView {
     if (this.device) this.hub.githubCancel();
     this.device = null;
     this.root.hidden = true;
+    sessionStorage.removeItem(RESUME_KEY);
     // Emptied once its closing transition is over.
     this.clearTimer = window.setTimeout(() => this.root.hidden && this.root.replaceChildren(), 240);
     this.returnFocus?.focus();
@@ -315,6 +326,7 @@ export class SetupView {
     this.section = section;
     this.note = null;
     if (this.mode === 'onboarding') remember(STEP_KEY, section);
+    this.keepPlace();
     this.render();
     if (this.mode === 'onboarding' && leaving === 'accounts') void this.alignDefaults().then((moved) => moved && !this.root.hidden && this.render());
   }
@@ -549,11 +561,6 @@ export class SetupView {
       const b = h('button', lang === v.settings.language ? 'seg active' : 'seg', LANG_NAMES[lang]);
       b.addEventListener('click', () => {
         if (lang === v.settings.language) return;
-        try {
-          sessionStorage.setItem(RESUME_KEY, JSON.stringify({ mode: this.mode, section: this.section }));
-        } catch {
-          // The setup starts over after the reload.
-        }
         void this.save({ language: lang });
       });
       seg.append(b);

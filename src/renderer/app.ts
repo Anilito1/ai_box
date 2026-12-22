@@ -36,6 +36,7 @@ import { openSubagent, refreshSubagent, renderSubagentRows, setSubagentSource } 
 import { onPresence, presence, sinceActed } from './presence';
 import { Unshown } from './unshown';
 import { splitBackground } from '../shared/subagentList';
+import { readViewState, viewStateKeeper } from './viewState';
 
 declare global {
   interface Window {
@@ -177,6 +178,16 @@ function openPending(): void {
   pendingOpen = null;
   openWorker(id);
 }
+
+const shown = readViewState();
+pendingOpen = shown.opened;
+/** The topic shown before: known from the first snapshot only, and anything may draw the window before it. */
+let pendingTopic = shown.topic;
+const { master: masterDraft = '', ...workerDrafts } = shown.drafts;
+if (masterDraft) masterView.restoreDrafts({ master: masterDraft });
+workerView.restoreDrafts(workerDrafts);
+const keepView = viewStateKeeper(() => ({ opened: opened ?? pendingOpen, topic: pendingTopic ?? topicsView.shown, drafts: { ...workerView.draftTexts(), ...masterView.draftTexts() } }));
+document.addEventListener('input', keepView);
 
 setSubagentSource((id) => snapshot.sessions.find((s) => s.id === id));
 
@@ -676,6 +687,7 @@ function render(): void {
   renderServers();
   renderRepos();
   refreshSubagent();
+  keepView();
 }
 
 // ---------- splitter (master | open worker) ----------
@@ -808,6 +820,8 @@ function renderNow(): void {
 // Sessions at work send a snapshot up to 12 times a second: they show on the beat the mascots move on (beat.ts).
 hub.onSnapshot((next) => {
   snapshot = next;
+  if (pendingTopic) topicsView.restore(pendingTopic);
+  pendingTopic = null;
   const now = performance.now();
   if (now - renderedAt >= AWAY_MS || (presence.focused && sinceActed() < ACTING_MS)) return renderNow();
   renderDue = true;

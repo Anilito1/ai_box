@@ -90,7 +90,7 @@ import { PriceBook } from './providers/pricing';
 import { errorCode } from './errors';
 import { Forum } from './forum';
 import { clientIdOf, cloneRepo, DEFAULT_CLIENT_ID, DeviceFlow, ghLogin, ghPath, githubGitEnv, githubLogin, githubRepos, githubSignIn, SLUG } from './github';
-import { setLang, t, tn } from './i18n';
+import { lang as currentLang, setLang, t, tn } from './i18n';
 import { setGitSignIn } from './git';
 import { ProviderChecks } from './providerChecks';
 import { RepoWatcher } from './repoStatus';
@@ -100,6 +100,7 @@ import { parseAction, readBranches, readDetails, readGraph } from './scm';
 import { Secrets } from './secrets';
 import { SessionManager } from './sessions';
 import { captureArea, markTaken, peekClip, screenCapture, takeClip } from './sketchClip';
+import { PageCrashes } from './pageCrashes';
 import { PurgeService } from './purge';
 import { powerBoxSwitch } from './networkWatch';
 import { TranscriptIndex, transcriptRoots } from './purgeIndex';
@@ -178,6 +179,28 @@ function paintWindow(): void {
   if (process.platform === 'win32') win.setTitleBarOverlay(controls());
 }
 
+const pageCrashes = new PageCrashes();
+let offering = false;
+
+/** The page keeps dying: said over the empty window, whose sessions go on without it. */
+async function offerReload(): Promise<void> {
+  if (!win || win.isDestroyed() || offering) return;
+  offering = true;
+  if (!win.isFocused()) win.flashFrame(true);
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'error',
+    title: APP_NAME,
+    buttons: [t('pageCrash.reload'), t('pageCrash.later')],
+    defaultId: 0,
+    cancelId: 1,
+    message: t('pageCrash.title'),
+    detail: t('pageCrash.detail'),
+  }).finally(() => (offering = false));
+  if (response !== 0) return pageCrashes.later();
+  pageCrashes.reset();
+  loadRenderer(currentLang());
+}
+
 function createWindow(mgr: SessionManager, lang: Lang): void {
   win = new BrowserWindow({
     width: 1480,
@@ -207,6 +230,13 @@ function createWindow(mgr: SessionManager, lang: Lang): void {
   win.webContents.on('did-start-loading', () => {
     rendererReady = false;
   });
+  win.webContents.on('render-process-gone', (_e, { reason, exitCode }) => {
+    rendererReady = false;
+    if (quitting || reason === 'clean-exit') return;
+    console.error(`The window's page ended: ${reason} (${exitCode})`);
+    if (pageCrashes.again()) loadRenderer(currentLang());
+    else void offerReload();
+  });
   win.webContents.on('context-menu', (_e, p) => {
     const items: MenuItemConstructorOptions[] = [];
     if (p.isEditable) {
@@ -228,10 +258,12 @@ function createWindow(mgr: SessionManager, lang: Lang): void {
     win?.flashFrame(false);
     send('hub:focus', true);
     for (const repo of repoWatchers) repo.setAway(false);
+    if (pageCrashes.back()) void offerReload();
   });
   win.on('blur', () => {
     send('hub:focus', false);
     for (const repo of repoWatchers) repo.setAway(true);
+    pageCrashes.left();
   });
   win.on('close', (e) => {
     if (quitting) return; // Confirmed by before-quit.
@@ -1769,11 +1801,13 @@ if (!app.requestSingleInstanceLock()) {
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
+    if (pageCrashes.back(true)) void offerReload();
   });
   app.on('window-all-closed', () => app.quit());
   app.on('activate', () => {
     if (win?.isMinimized()) win.restore();
     win?.show();
+    if (pageCrashes.back(true)) void offerReload();
   });
   app.on('before-quit', (e) => {
     if (quitting) return;

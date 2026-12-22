@@ -14,6 +14,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Ajouté
 
+- Si l'affichage de l'app plante, il se recharge tout seul avec la conversation ouverte et le texte en cours d'écriture, sans toucher aux workers. Au troisième plantage en cinq minutes, l'app s'arrête de recharger et te le dit.
 - Réglages › Équipe : « Illimité » au bout des deux listes, pour le nombre d'instances par poste et le nombre de workers actifs.
 
 ### Modifié

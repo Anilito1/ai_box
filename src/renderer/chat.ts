@@ -431,6 +431,18 @@ export class ChatView {
     return this.session?.id ?? null;
   }
 
+  /** The text being written, by session. */
+  draftTexts(): Record<string, string> {
+    const texts = Object.fromEntries([...this.drafts].map(([id, d]) => [id, d.text]));
+    if (this.session) texts[this.session.id] = this.input.value;
+    return Object.fromEntries(Object.entries(texts).filter(([, text]) => text !== ''));
+  }
+
+  /** The drafts of a page that was loaded again: before its first session shows. */
+  restoreDrafts(texts: Record<string, string>): void {
+    for (const [id, text] of Object.entries(texts)) this.drafts.set(id, { text, attachments: [] });
+  }
+
   /** Releases the draft (and its images) of a session that no longer exists. */
   forget(id: string): void {
     this.drafts.delete(id);
