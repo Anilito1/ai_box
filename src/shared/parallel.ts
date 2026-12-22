@@ -98,7 +98,7 @@ export interface TreeFacts {
  * `ignored`: files git ignores, found only here; `scratch`: its workers' scratch files could not be moved out of it;
  * `inUse`: git could not delete it (a file still open); `unknown`: git could not tell, so it stays.
  */
-export const KEEP_REASONS = ['changes', 'unpushed', 'operation', 'locked', 'ignored', 'scratch', 'inUse', 'unknown'] as const;
+export const KEEP_REASONS = ['changes', 'unpushed', 'operation', 'locked', 'ignored', 'scratch', 'inUse', 'shared', 'unknown'] as const;
 export type KeepReason = (typeof KEEP_REASONS)[number];
 
 /** What git ignores and a tool writes again by itself (dependencies, build output, logs, caches): never a reason to keep a worktree. */
@@ -106,6 +106,11 @@ const REGENERATED_DIR =
   /(?:^|\/)(?:node_modules|bower_components|\.pnpm-store|\.yarn\/(?:cache|unplugged)|dist|build|out|target|coverage|__pycache__|\.?venv|\.(?:next|nuxt|output|svelte-kit|astro|angular|vite|turbo|cache|parcel-cache|wrangler|temp|tox|gradle|nyc_output|pytest_cache|mypy_cache|ruff_cache)|test-results|playwright-report)(?:\/|$)/;
 const REGENERATED = /(?:^|\/)(?:[^/]+\.(?:tsbuildinfo|log|pyc)|next-env\.d\.ts|\.DS_Store|Thumbs\.db|\.(?:eslint|stylelint)cache|\.pnp\.[^/]+|install-state\.gz)$/;
 export const isRegenerated = (path: string) => REGENERATED_DIR.test(path) || REGENERATED.test(path);
+
+/** Of those, what never holds anything made by hand: dependencies and tool caches, not a build's output or a log. */
+const REINSTALLED =
+  /(?:^|\/)(?:(?:node_modules|bower_components|\.pnpm-store|\.yarn\/(?:cache|unplugged)|__pycache__|\.?venv|\.(?:next|nuxt|svelte-kit|astro|angular|vite|turbo|parcel-cache|tox|gradle|pytest_cache|mypy_cache|ruff_cache))(?:\/|$)|(?:[^/]+\.(?:tsbuildinfo|pyc)|next-env\.d\.ts|\.DS_Store|Thumbs\.db|\.(?:eslint|stylelint)cache|\.pnp\.[^/]+|install-state\.gz)$)/;
+export const isReinstalled = (path: string) => REINSTALLED.test(path);
 
 /**
  * Removes a worktree only when nothing would be lost: nothing uncommitted, nothing left in progress, no ignored file

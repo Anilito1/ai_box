@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { cleanupVerdict, firstFree, isRegenerated, isSafeBranch, treeNames, type KeepReason } from '../shared/parallel';
+import { cleanupVerdict, firstFree, isRegenerated, isReinstalled, isSafeBranch, treeNames, type KeepReason } from '../shared/parallel';
 import { SCRATCH_DIR, SCRATCH_IGNORE, SCRATCH_PARENT } from '../shared/purge';
 import { contentOnRemote, git } from './git';
 import { realPath, repoOf, samePath } from './repos';
@@ -176,13 +176,13 @@ async function sameInMain(t: WorkTree, file: string, size: number): Promise<bool
  * folder does not hold as they are. What a tool makes again (dependencies, build output) is passed over, and so are
  * links: they hold nothing. Stops once there are enough files to name: the worktree stays for one.
  */
-async function onlyHere(t: WorkTree): Promise<{ files: string[]; scratch: string[] }> {
+async function onlyHere(t: WorkTree, passOver: (path: string) => boolean): Promise<{ files: string[]; scratch: string[] }> {
   const files: string[] = [];
   const scratch: string[] = [];
   const seen = new Set<string>();
   const visit = async (path: string): Promise<void> => {
     // git may name a folder and, apart, what is in it.
-    if (!path || seen.has(path) || files.length > NAMED_FILES || isRegenerated(path)) return;
+    if (!path || seen.has(path) || files.length > NAMED_FILES || passOver(path)) return;
     seen.add(path);
     const here = join(t.path, path);
     const inAibox = basename(dirname(here)) === SCRATCH_PARENT;
@@ -259,17 +259,18 @@ export interface Retired {
  * Removes the worktree of a closed worker when nothing would be lost (shared/parallel.ts decides), after a fetch so
  * a branch merged upstream counts as merged; `canRemove` is asked last (the worker may have started again). Git
  * removes it without --force: a file changed meanwhile still keeps it. Its workers' scratch files move to the main folder.
+ * `unasked`: nobody closed the worker just now (a start of the app): a build's output or a log found only there keeps it too.
  */
-export async function retireTree(t: WorkTree, canRemove: () => boolean): Promise<Retired> {
+export async function retireTree(t: WorkTree, canRemove: () => boolean, unasked = false): Promise<Retired> {
   try {
-    return await retire(t, canRemove);
+    return await retire(t, canRemove, unasked ? isReinstalled : isRegenerated);
   } catch {
     // The repo moved, or git refused to answer: nothing is touched.
     return { removed: false, why: ['unknown'] };
   }
 }
 
-async function retire(t: WorkTree, canRemove: () => boolean): Promise<Retired> {
+async function retire(t: WorkTree, canRemove: () => boolean, passOver: (path: string) => boolean): Promise<Retired> {
   const url = await originUrl(t.repo);
   if (url) await fetchOrigin(t.repo, url, 0);
   const exists = existsSync(t.path);
@@ -287,7 +288,7 @@ async function retire(t: WorkTree, canRemove: () => boolean): Promise<Retired> {
     changes = parseStatus(await git(t.path, [...STATUS_ARGS, '--untracked-files=normal']), 0).total;
     operation = repoState((await git(t.path, ['rev-parse', '--absolute-git-dir'])).trim()) !== '';
     head = (await git(t.path, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(() => '')).trim();
-    ({ files, scratch } = await onlyHere(t));
+    ({ files, scratch } = await onlyHere(t, passOver));
   }
   // Commits of HEAD and of the branch that no remote branch, no other local branch and not the base holds.
   const tips = [head, branchExists ? branchRef : ''].filter(Boolean);
@@ -314,6 +315,17 @@ async function retire(t: WorkTree, canRemove: () => boolean): Promise<Retired> {
   if (!moved.ok) return { removed: false, why: ['scratch'], scratch: moved.to() };
   if (exists) {
     try {
+      // git removes ignored files without a word: looked for again at the last moment, one may have come meanwhile.
+      const late = await onlyHere(t, passOver);
+      if (late.files.length > 0 || late.scratch.length > 0) {
+        await moved.undo();
+        return { removed: false, why: ['ignored'], files: late.files, scratch: moved.to() };
+      }
+      // That took a while: the worker may have been written to since it was asked.
+      if (!canRemove()) {
+        await moved.undo();
+        return { removed: false, why: [], scratch: moved.to() };
+      }
       leftover = await removeTree(t);
     } catch {
       await moved.undo();

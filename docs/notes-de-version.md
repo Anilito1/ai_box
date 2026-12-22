@@ -19,6 +19,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Modifié
 
+- Le dossier isolé d'un worker fermé, gardé parce qu'il y restait du travail, est réexaminé à chaque lancement et supprimé quand plus rien ne peut s'y perdre.
 - La conversation du maître grossit bien moins vite : l'app ne lui répète plus la mémoire d'un sujet ni toute l'équipe quand rien n'a changé.
 - Linux : quand la mémoire manque, l'ordinateur arrête d'abord un programme lancé par un worker, avant l'affichage de l'app, et le reste du worker continue.
 - Un fournisseur qui répond à tes agents n'est plus annoncé « non connecté » quand une simple vérification échoue.

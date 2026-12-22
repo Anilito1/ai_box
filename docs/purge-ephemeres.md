@@ -31,8 +31,10 @@ git -C <dossier principal du repo> worktree list             # les verrouillés 
 git -C <dossier principal du repo> worktree unlock <chemin du worktree>
 ```
 
-Le hub refait ensuite son contrôle habituel à la prochaine fermeture du worker, ou quand on retire de la liste un worker
-déjà fermé : il supprime le worktree si rien ne s'y perd, brouillon déplacé d'abord. Ne pas lancer `git worktree remove` à la main : git y efface sans prévenir les fichiers
+Le hub refait ensuite son contrôle au prochain démarrage de l'app, à la prochaine fermeture du worker, ou quand on retire
+de la liste un worker déjà fermé : il supprime le worktree si rien ne s'y perd, brouillon déplacé d'abord. Au démarrage, un
+fichier ignoré par git qui n'existe que là suffit à le garder, même une sortie de build ou un log (seuls les dépendances et
+les caches ne comptent pas) ; le maître l'apprend une fois. Ne pas lancer `git worktree remove` à la main : git y efface sans prévenir les fichiers
 ignorés, donc le brouillon.
 
 Le chemin est donné de trois façons, pour tous les fournisseurs :

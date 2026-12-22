@@ -1073,6 +1073,7 @@ const en = {
   'tree.why.ignored': 'local files (.env…) missing from the main folder or different there',
   'tree.why.scratch': 'its scratch files could not be moved',
   'tree.why.inUse': 'a file still in use',
+  'tree.why.shared': 'used by another worker or a post',
   'tree.why.unknown': 'could not be checked',
   'team.perPost': 'Instances per post',
   'team.perPost.hint':
@@ -2860,6 +2861,7 @@ const fr: Record<Key, string> = {
   'tree.why.ignored': 'des fichiers locaux (.env…) absents du dossier principal ou différents',
   'tree.why.scratch': "son brouillon n'a pas pu être déplacé",
   'tree.why.inUse': 'un fichier encore utilisé',
+  'tree.why.shared': 'utilisé par un autre worker ou un poste',
   'tree.why.unknown': 'vérification impossible',
   'team.perPost': 'Instances par poste',
   'team.perPost.hint':

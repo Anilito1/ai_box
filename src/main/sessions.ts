@@ -150,7 +150,7 @@ import { frameSteps, replayInput, spawnedName, TOPIC_TOOL, topicAnswer, topicBlo
 import { teamStatus, type WorkerState } from './teamStatus';
 import { AutonomyRounds } from './autonomy';
 import { autonomyText } from '../shared/autonomy';
-import { installPlan, makeTrees, NAMED_FILES, planText, retireTree, runInstall, type InstallPlan, type NewTree, type WorkTree } from './worktrees';
+import { installPlan, makeTrees, NAMED_FILES, planText, retireTree, runInstall, type InstallPlan, type NewTree, type Retired, type WorkTree } from './worktrees';
 import { adapterFor } from './providers';
 import { claudeLimit } from './providers/claude/events';
 import { Inbox, type InboxEntry } from './providers/inbox';
@@ -863,13 +863,21 @@ export class SessionManager extends EventEmitter {
   }
 
   /**
-   * Worktrees of workers the hub closed when it quit, idle: checked one at a time, removed if nothing is lost. The
-   * user's own conversations keep theirs: they are asleep, not done.
+   * Worktrees of workers the hub closed when it quit, idle, and those an earlier close kept (unlocked or merged since):
+   * checked one at a time, removed if nothing is lost. The user's own conversations keep theirs: they are asleep, not
+   * done. The master hears once that one is kept, and why, then only what changes: another reason, or gone.
    */
   private async retireLeftovers(): Promise<void> {
+    const told: string[] = [];
     for (const s of [...this.sessions.values()]) {
-      if (this.sessionTrees(s).some(tree => tree.state === 'active') && !s.inbox && !s.userOpened && !this.quitting) await this.retire(s);
+      const trees = this.sessionTrees(s).filter((tree) => tree.state !== 'removed');
+      if (trees.length === 0 || s.inbox || s.userOpened || this.quitting) continue;
+      const kept = trees.some((tree) => tree.state === 'kept');
+      if (kept && this.deliveryPending(s) > 0) continue;
+      const outcome = await this.retire(s, true);
+      if (outcome && (kept || trees.some((tree) => tree.state === 'kept'))) told.push(outcome);
     }
+    if (told.length > 0 && !this.quitting) this.notifyMaster(t('hub.treesAgain'), told.join('\n'));
   }
 
   /**
@@ -4418,7 +4426,18 @@ export class SessionManager extends EventEmitter {
     return dirs;
   }
 
-  private retire(s: Session): Promise<string> {
+  /**
+   * Someone else's folder too: another worker's (asleep or closed, its conversation belongs there), or a post's. A
+   * diagnosis that is over only read there.
+   */
+  private sharedTree(s: Session, tree: WorkTree): boolean {
+    const root = realPath(tree.path);
+    const inside = (dir: string) => !!dir && (samePath(realPath(dir), root) || realPath(dir).startsWith(`${root}${sep}`));
+    return [...this.sessions.values()].some((o) => o !== s && !(o.diagOf && !o.inbox) && (inside(o.cwd) || (o.isolatedDirs ?? []).some(inside))) || this.opts.cfg.team.some((r) => r.folders.some(inside));
+  }
+
+  /** `again`: a check at the start of the app, which says nothing of a worktree still kept for the same reasons. */
+  private retire(s: Session, again = false): Promise<string> {
     const trees = this.sessionTrees(s).filter(tree => tree.state !== 'removed');
     if (!trees.length) return Promise.resolve('');
     if (this.deliveryPending(s) > 0) {
@@ -4432,8 +4451,10 @@ export class SessionManager extends EventEmitter {
       await s.installing?.done;
       const outcomes: string[] = [];
       for (const tree of trees) {
-        const r = await retireTree(tree, () => !s.inbox && this.deliveryPending(s) === 0);
+        const free = () => !s.inbox && this.deliveryPending(s) === 0 && !this.sharedTree(s, tree);
+        const r: Retired = this.sharedTree(s, tree) ? { removed: false, why: ['shared'] } : await retireTree(tree, free, again);
         if (!r.removed && r.why.length === 0) { skipped = true; continue; }
+        if (again && tree.state === 'kept' && !r.removed && r.why.join() === tree.kept.join()) continue;
         const leftover = r.removed && r.why.includes('inUse');
         Object.assign(tree, { state: r.removed ? 'removed' : 'kept', kept: r.removed ? [] : r.why });
         const reasons = r.why.map((why) => t(`tree.why.${why}`)).join(' · ');
@@ -4453,7 +4474,7 @@ export class SessionManager extends EventEmitter {
       return outcomes.join('\n');
     })().finally(() => {
       s.retiring = null;
-      if (skipped && !s.inbox && this.deliveryPending(s) === 0 && !this.quitting) void this.retire(s);
+      if (skipped && !s.inbox && this.deliveryPending(s) === 0 && !this.quitting) void this.retire(s, again);
     });
     return s.retiring;
   }

@@ -239,3 +239,105 @@ test('once unlocked, a worktree kept for its lock goes with its closed worker, i
       hub.killAll();
     }
   }));
+
+/** A start of the app as a kept worktree sees it: what the master is told, if anything. */
+async function startAgain(hub: Internal): Promise<string[]> {
+  const told: string[] = [];
+  hub.notifyMaster = (_shown: string, note: string) => told.push(note);
+  await hub.retireLeftovers();
+  return told;
+}
+
+test('a kept worktree is looked at again at each start: said once, another reason once, gone once nothing is lost', () =>
+  inRepo(async (repo, tree, dir) => {
+    run(repo, 'worktree', 'lock', tree.path);
+    const { hub, s } = worker(dir, tree);
+    try {
+      const first = await startAgain(hub);
+      assert.equal(first.length, 1);
+      assert.match(first[0] ?? '', /locked/);
+      const lines = s.items.size;
+      assert.deepEqual(await startAgain(hub), [], 'still locked: already said');
+      assert.equal(s.items.size, lines, 'nothing in its conversation either');
+
+      run(repo, 'worktree', 'unlock', tree.path);
+      put(join(tree.path, '.env.local'), 'SYNTHETIC');
+      const second = await startAgain(hub);
+      assert.match(second.join(), /\.env\.local/);
+      assert.deepEqual(tree.kept, ['ignored']);
+      assert.deepEqual(await startAgain(hub), []);
+      assert.equal(existsSync(join(tree.path, '.env.local')), true);
+
+      put(join(repo, '.env.local'), 'SYNTHETIC');
+      assert.equal((await startAgain(hub)).length, 1);
+      assert.equal(tree.state, 'removed');
+      assert.equal(existsSync(tree.path), false);
+      assert.deepEqual(await startAgain(hub), []);
+    } finally {
+      hub.killAll();
+    }
+  }));
+
+test('at a start, a build output or a log found only in the worktree keeps it; dependencies do not', () =>
+  inRepo(async (repo, tree, dir) => {
+    put(join(repo, '.git', 'info', 'exclude'), 'dist/\n*.log\n');
+    put(join(tree.path, 'node_modules', 'pkg', 'index.js'), 'SYNTHETIC');
+    put(join(tree.path, 'dist', 'report.html'), 'SYNTHETIC');
+    const { hub } = worker(dir, tree);
+    try {
+      assert.match((await startAgain(hub)).join(), /dist\/report\.html/);
+      assert.deepEqual([tree.state, tree.kept], ['kept', ['ignored']]);
+      rmSync(join(tree.path, 'dist'), { recursive: true });
+      await startAgain(hub);
+      assert.equal(tree.state, 'removed');
+    } finally {
+      hub.killAll();
+    }
+  }));
+
+test('a worktree another worker or a post works in stays, for as long as they do', () =>
+  inRepo(async (_repo, tree, dir) => {
+    const { hub, s } = worker(dir, tree);
+    const other = hub.create('w-2', 'worker', 'hub-other', 'TASK', join(tree.path, 'app'), '', null);
+    try {
+      assert.match(await hub.retire(s), /another worker/);
+      assert.deepEqual([tree.state, tree.kept], ['kept', ['shared']]);
+      assert.deepEqual(await startAgain(hub), []);
+      assert.equal(existsSync(tree.path), true);
+      other.cwd = dir;
+      await startAgain(hub);
+      assert.equal(tree.state, 'removed');
+    } finally {
+      hub.killAll();
+    }
+  }));
+
+test('a worker written to during the last check keeps its worktree and its scratch', () =>
+  inRepo(async (_repo, tree) => {
+    const note = scratch(tree.path, 'ROOT');
+    let asked = 0;
+    const r = await retireTree(tree, () => ++asked === 1);
+    assert.deepEqual([r.removed, r.why, asked], [false, [], 2]);
+    assert.equal(readFileSync(note, 'utf8'), 'ROOT');
+  }));
+
+test('a diagnosis that is over does not keep the worktree of the worker it read', () =>
+  inRepo(async (_repo, tree, dir) => {
+    const { hub, s } = worker(dir, tree);
+    const diag = hub.create('w-2', 'worker', 'hub-diag', 'TASK', tree.path, '', null);
+    diag.diagOf = { target: s.id, dirs: [], reported: true };
+    try {
+      await hub.retire(s);
+      assert.equal(tree.state, 'removed');
+    } finally {
+      hub.killAll();
+    }
+  }));
+
+test('an ignored file written while the worktree was being checked keeps it', () =>
+  inRepo(async (_repo, tree) => {
+    const note = scratch(tree.path, 'ROOT');
+    const r = await retireTree(tree, () => (put(join(tree.path, 'secrets', 'key.txt'), 'SYNTHETIC'), true));
+    assert.deepEqual([r.removed, r.why, r.files], [false, ['ignored'], ['secrets/key.txt']]);
+    assert.equal(readFileSync(note, 'utf8'), 'ROOT', 'its scratch is back');
+  }));
