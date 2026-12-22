@@ -143,7 +143,7 @@ test('card and poll share progressive retries, report failure without a reading 
   await cli.cardRefresh(PLAN);
   assert.deepEqual(states, ['failed']);
   let calls = 1;
-  for (const delay of [1, 2, 5, 10, 30, 30]) {
+  for (const delay of [1, 2, 5, 10, 10, 10]) {
     t.mock.timers.tick(delay * 60_000 - 1);
     poll();
     await cli.cardRefresh(PLAN);

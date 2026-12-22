@@ -10,7 +10,8 @@ export const TOKEN_PLAN_GAP_MS = 5 * 60_000;
 const CARD_RETRY_MS = 30_000;
 /** Without the CLI, the background poll looks again only every half hour. */
 const IDLE_GAP_MS = 30 * 60_000;
-const RETRY_MINUTES = [1, 2, 5, 10, 30];
+/** Never past the ten minutes the widget's file promises between two updates. */
+const RETRY_MINUTES = [1, 2, 5, 10];
 const READ_TIMEOUT_MS = 30_000;
 /** The browser sign-in: the CLI waits for its local callback; the hub stops waiting after this. */
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
