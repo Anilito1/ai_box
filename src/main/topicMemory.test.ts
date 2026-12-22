@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TopicTracker, parseTopicCall } from '../shared/topics';
 import { frameSteps } from './topics';
-import { TopicMemory, memoryTopicOf, estimateTokens, type Provenance } from './topicMemory';
+import { estimateTokens, memoryTopicOf, stateDelta, TopicMemory, type Provenance } from './topicMemory';
 const p: Provenance = { actor: 'WORKER_001', source: 'MESSAGE_001', anonymized: true };
 const fixture = (fn: (path: string) => void) => { const dir = mkdtempSync(join(tmpdir(), 'context-memory-')); try { fn(join(dir, 'memory.sqlite')); } finally { rmSync(dir, { recursive: true, force: true }); } };
 
@@ -110,5 +110,32 @@ test('a message about another job cannot redirect a worker’s implicit memory w
     assert.equal(memory.get('billing')?.summary, 'UNRELATED');
     assert.equal(memory.get('reports')?.summary, 'REPORTS_NOTE');
     assert.throws(() => memoryTopicOf('worker', tracker.linkOf(worker), 'billing'), /Your topic is reports/);
+  } finally { memory.close(); }
+});
+
+test('a delta holds the fields that changed; a long list tells what came and went', () => {
+  const memory = new TopicMemory(':memory:');
+  try {
+    const by = { actor: 'WORKER_001', source: 'MESSAGE_001', anonymized: true as const };
+    const tasks = Array.from({ length: 12 }, (_, i) => `TASK_${i} with enough words to weigh something`);
+    const before = memory.update('a', { objective: 'GOAL', tasks, blockers: ['ONE'] }, by, 0);
+    assert.deepEqual(stateDelta(before, before), {});
+    const after = memory.update('a', { tasks: [...tasks.slice(1), 'TASK_NEW'], blockers: [] }, by, 1);
+    assert.deepEqual(stateDelta(before, after), { tasks: { added: ['TASK_NEW'], removed: [tasks[0]] }, blockers: [] });
+    const decided = memory.decision('a', 'DECISION_1', by, 2);
+    assert.deepEqual(stateDelta(after, decided), { decisions: { added: [{ id: decided.decisions[0].id, text: 'DECISION_1' }] } });
+    const replaced = memory.decision('a', 'DECISION_2', by, 3, decided.decisions[0].id);
+    assert.deepEqual(stateDelta(decided, replaced), { decisions: { added: [{ id: replaced.decisions[1].id, text: 'DECISION_2', supersedes: decided.decisions[0].id }] } });
+  } finally { memory.close(); }
+});
+
+test('of many notes stored since, the last ones are told', () => {
+  const memory = new TopicMemory(':memory:');
+  try {
+    const by = { actor: 'WORKER_001', source: 'MESSAGE_001', anonymized: true as const };
+    memory.update('a', {}, by, 0);
+    for (let i = 1; i <= 7; i++) memory.remember('a', `NOTE_${i}`, by);
+    assert.deepEqual(memory.notesSince('a', 0).map((n) => n.text), ['NOTE_4', 'NOTE_5', 'NOTE_6', 'NOTE_7']);
+    assert.deepEqual(memory.notesSince('a', 0, 'WORKER_001'), []);
   } finally { memory.close(); }
 });

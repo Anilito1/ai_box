@@ -172,10 +172,33 @@ export class TopicMemory {
     return Number(this.database().prepare('SELECT MAX(seq) AS seq FROM messages WHERE topic=?').get(cleanId(topic))?.seq ?? 0);
   }
 
-  /** Notes stored after `seq`, oldest first, at most `limit`: the delta a conversation that already has the state gets. */
-  notesSince(topic: string, seq: number, limit = this.limits.recentMessages): unknown[] {
-    return this.database().prepare('SELECT body FROM messages WHERE topic=? AND seq>? ORDER BY seq ASC LIMIT ?').all(cleanId(topic), seq, limit).map(r => JSON.parse(String(r.body)));
+  /** The last `limit` notes stored after `seq`, oldest first, but the reader's own: what a conversation that has the rest gets. */
+  notesSince(topic: string, seq: number, reader = '', limit = this.limits.recentMessages): MemoryNote[] {
+    return this.database().prepare('SELECT body FROM messages WHERE topic=? AND seq>? ORDER BY seq ASC').all(cleanId(topic), seq)
+      .map(r => JSON.parse(String(r.body)) as MemoryNote).filter(n => n.provenance?.actor !== reader).slice(-limit);
   }
+}
+
+export interface MemoryNote { text: string; provenance: Provenance; at: number; event: number }
+
+/**
+ * The fields of a topic's state that changed since the one a conversation already has; empty when it has it all. A list
+ * gives what came and what went when that is shorter than the list. A decision comes as its id and text.
+ */
+export function stateDelta(before: TopicState, after: TopicState): Record<string, unknown> {
+  const delta: Record<string, unknown> = {};
+  for (const field of ['objective', 'nextStep'] as const) if (after[field] !== before[field]) delta[field] = after[field];
+  for (const field of ['constraints', 'tasks', 'blockers', 'artifacts'] as const) {
+    if (JSON.stringify(after[field]) === JSON.stringify(before[field])) continue;
+    const added = after[field].filter(x => !before[field].includes(x)), removed = before[field].filter(x => !after[field].includes(x));
+    if (!added.length && !removed.length) continue;
+    const changes = { ...(added.length ? { added } : {}), ...(removed.length ? { removed } : {}) };
+    delta[field] = JSON.stringify(changes).length < JSON.stringify(after[field]).length ? changes : after[field];
+  }
+  const known = new Set(before.decisions.map(d => d.id));
+  const added = after.decisions.filter(d => !known.has(d.id)).map(({ id, text, supersedes }) => ({ id, text, ...(supersedes ? { supersedes } : {}) }));
+  if (added.length) delta.decisions = { added };
+  return delta;
 }
 
 /** Workers default to their mission and may explicitly select another topic listing them. */

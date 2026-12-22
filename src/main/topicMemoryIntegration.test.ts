@@ -115,7 +115,11 @@ test('a stale summary never reaches the prompt; structured state and recent mess
     memory.compact('a', 'CURRENT_SUMMARY', provenance, 2, memory.lastEvent('a'));
     const fresh = manager.withTopicMemory(session, { text: 'Continue', images: [], topic: 'a' });
     assert.match(fresh.text, /CURRENT_SUMMARY/);
-    assert.match(fresh.text, /"summary_stale":false/);
+    memory.compact('a', 'OLDER_SUMMARY', provenance, 3, memory.lastEvent('a'));
+    memory.remember('a', 'LATER_MESSAGE', provenance);
+    const later = manager.withTopicMemory(session, { text: 'Continue', images: [], topic: 'a' });
+    assert.match(later.text, /LATER_MESSAGE/);
+    assert.doesNotMatch(later.text, /OLDER_SUMMARY/, 'a note came after it');
   } finally { memory.close(); }
 });
 
@@ -147,11 +151,13 @@ test('the memory packet goes once per conversation; later messages carry only th
     const third = manager.withTopicMemory(session, { ...prompt, text: 'Even more' });
     assert.match(third.text, /NEW_NOTE_ONLY/);
     assert.match(third.text, /"delta":true/);
-    // A state write: the state comes again (it changed), still a delta.
-    memory.update('a', { nextStep: 'NEXT_STEP_X' }, provenance, memory.get('a')!.version);
+    assert.doesNotMatch(third.text, /ANONYMIZED_A|objective|decisions/, 'nothing of the state, which did not change');
+    // A state write: only the field that changed comes, still a delta.
+    memory.update('a', { nextStep: 'NEXT_STEP_X', tasks: ['TASK_1', 'TASK_2'] }, provenance, memory.get('a')!.version);
     const fourth = manager.withTopicMemory(session, { ...prompt, text: 'Next' });
     assert.match(fourth.text, /NEXT_STEP_X/);
     assert.match(fourth.text, /"delta":true/);
+    assert.doesNotMatch(fourth.text, /NEW_NOTE_ONLY|objective|provenance/);
     // A fresh conversation gets the full packet again (the summary is stale by then: the packet blanks it, as ever).
     session.sessionId = 'another-conversation';
     const fifth = manager.withTopicMemory(session, { ...prompt, text: 'Fresh' });
@@ -206,5 +212,34 @@ test('naming an active worker on another topic grants explicit access without mo
     Object.assign(worker, { status: 'idle', turnOver: true });
     nameWorker('b');
     assert.equal(manager.topics.linkOf(name), 'b');
+  } finally { memory.close(); }
+});
+
+test('what a session read or wrote itself is not sent back to it; a compaction or a resume brings the full packet again', () => {
+  const { memory, manager, session } = fixture();
+  try {
+    const s = Object.assign(session, { name: 'hub-maitre', launchSeen: 'LAUNCH', seen: 'LATER' });
+    const say = () => manager.withTopicMemory(s, { text: 'Go', images: [], topic: 'a' }).text as string;
+    say();
+    memory.update('a', { nextStep: 'READ_ALREADY' }, provenance, 1);
+    manager.sawMemory(s, 'a');
+    assert.equal(say(), 'Go', 'read since: nothing new');
+    memory.remember('a', 'MY_OWN_NOTE', { ...provenance, actor: 'hub-maitre' });
+    assert.equal(say(), 'Go', 'its own note');
+    memory.remember('a', 'THEIR_NOTE', provenance);
+    assert.match(say(), /"notes":\[\{"from":"WORKER_001","text":"THEIR_NOTE"\}\]/);
+    memory.remember('a', 'WHILE_IT_WROTE', provenance);
+    memory.update('a', { nextStep: 'MY_WRITE' }, provenance, 2);
+    manager.sawMemory(s, 'a', true);
+    const after = say();
+    assert.match(after, /WHILE_IT_WROTE/, 'its write did not show it that note');
+    assert.doesNotMatch(after, /MY_WRITE/);
+    manager.forgetTold(s);
+    manager.sawMemory(s, 'a', true);
+    assert.match(say(), /"estimatedTokens"/, 'compacted: the full packet, even after a write');
+    assert.equal(s.seen, 'LAUNCH', 'compacted: the team is compared with the launch prompt again');
+    assert.equal(say(), 'Go');
+    s.inbox = null;
+    assert.match(say(), /"estimatedTokens"/, 'its process starts again: the full packet');
   } finally { memory.close(); }
 });
