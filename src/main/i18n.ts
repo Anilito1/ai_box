@@ -137,7 +137,8 @@ const en = {
   'restart.missed': 'Reminder missed while the app was stopped, set for {at}: “{text}”',
   'restart.asleep': 'Reminder set for {at}, which cannot ring while this session is closed: “{text}”',
   'restart.missed.note': 'Claude Code drops a reminder of the session whose time went by while it was stopped: do now what still matters, or set it again. Full text:',
-  'restart.missed.own': 'Reminders you had set, dropped because their time went by while the app was stopped: do now what still matters, or set them again.',
+  'restart.missed.own': 'Reminders you had set, dropped because their time went by while you were stopped: do now what still matters, or set them again.',
+  'hub.remindersAsleep': 'Its reminders live in its program and ring only while it runs. If one still matters, write to it before that time or set it yourself; otherwise nothing to do. Full text:',
   'restart.note': 'Startup report only. Leave stopped workers alone until a new explicit request.',
   'hub.restarted':
     'The hub restarted while you were working: check where you were (files, commands or background tasks that were cut), finish your mission and send me your report.',
@@ -947,7 +948,8 @@ const fr: Record<Key, string> = {
   'restart.missed': 'Rappel manqué pendant l’arrêt, prévu le {at} : « {text} »',
   'restart.asleep': 'Rappel prévu le {at}, qui ne sonnera pas tant que cette session est fermée : « {text} »',
   'restart.missed.note': "Claude Code supprime un rappel de session dont l'heure est passée pendant l'arrêt : fais maintenant ce qui compte encore, ou reprogramme-le. Texte complet :",
-  'restart.missed.own': "Rappels que tu avais programmés, supprimés parce que leur heure est passée pendant l'arrêt de l'app : fais maintenant ce qui compte encore, ou reprogramme-les.",
+  'restart.missed.own': "Rappels que tu avais programmés, supprimés parce que leur heure est passée pendant ton arrêt : fais maintenant ce qui compte encore, ou reprogramme-les.",
+  'hub.remindersAsleep': "Ses rappels vivent dans son programme et ne sonnent que s'il tourne. Si l'un compte encore, écris-lui avant l'heure ou programme-le toi-même ; sinon, rien à faire. Texte complet :",
   'restart.note': 'Bilan de démarrage uniquement. Laisse les workers arrêtés jusqu’à une nouvelle demande explicite.',
   'hub.restarted':
     'Le hub a redémarré pendant ton travail : vérifie où tu en étais (fichiers, commandes ou tâches de fond coupées), termine ta mission et fais-moi ton rapport.',

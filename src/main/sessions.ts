@@ -1009,12 +1009,15 @@ export class SessionManager extends EventEmitter {
       return;
     }
     const q = s.query;
+    // Before the teardown: a worker that wrote its note starts afresh, its reminders go with the conversation.
+    const silent = s.role === 'worker' && !this.quitting ? this.silentReminders(s) : [];
     this.teardown(s);
     q?.close();
     this.reap(s, s.procs.splice(0));
     s.installing?.kill();
     this.changed();
     if (s.tree && !s.userOpened && !this.quitting) void this.retire(s);
+    this.tellSilent(s, silent);
   }
 
   /** A worker whose worktree was removed: its job is over, its conversation can still be read. */
@@ -1912,19 +1915,48 @@ export class SessionManager extends EventEmitter {
    */
   private missedReminders(s: Session, asleep: boolean): { lines: string[]; full: string } {
     const now = Date.now();
-    const gone = missed(s.reminders, now);
-    const silent = asleep ? s.reminders.filter((r) => !gone.includes(r) && !r.cited).map((r): Reminder => ({ ...r, at: r.recurring ? nextRun(r.cron, now) : r.at, cited: true })) : [];
-    s.reminders = s.reminders.filter((r) => !gone.includes(r)).map((r) => silent.find((c) => c.id === r.id) ?? r);
+    // One already said not to ring, when its worker closed, is not said a second time to the master.
+    const gone = (s.role === 'worker' ? this.ownMissed(s, now) : this.takeMissed(s, now)).filter((r) => !r.cited);
+    const silent = asleep ? this.silentReminders(s, now) : [];
     const told = [...gone, ...silent];
-    if (gone.length > 0 && s.role === 'worker') {
-      const note = this.remindersNote('restart.missed.own', gone);
-      s.backNote = s.backNote ? `${s.backNote}\n\n${note}` : note;
-    }
-    const lines = told.map((r) => t(gone.includes(r) ? 'restart.missed' : 'restart.asleep', { at: whenText(r, lang()), text: oneLine(r.prompt, 120) }));
+    const lines = told.map((r) => this.reminderLine(r, gone.includes(r) ? 'restart.missed' : 'restart.asleep'));
     if (s.userOpened) for (const line of lines) this.notice(s, line, 'info');
     if (s.userOpened || told.length === 0) return { lines: [], full: '' };
     const name = s.role === 'worker' ? displayName(s) : '';
     return { lines: lines.map((line) => (name ? `${oneLine(name, 100)} — ${line}` : line)), full: `${name ? `${name}\n` : ''}${remindersText(told, lang())}` };
+  }
+
+  private takeMissed(s: Session, now: number): Reminder[] {
+    const gone = missed(s.reminders, now);
+    if (gone.length > 0) s.reminders = s.reminders.filter((r) => !gone.includes(r));
+    return gone;
+  }
+
+  /** A worker that comes back hears, with its next message, of its reminders whose time went by while it was closed. */
+  private ownMissed(s: Session, now = Date.now()): Reminder[] {
+    const gone = this.takeMissed(s, now);
+    if (gone.length > 0) s.backNote = [s.backNote, this.remindersNote('restart.missed.own', gone)].filter(Boolean).join('\n\n');
+    return gone;
+  }
+
+  /** Reminders still to come of a session that is closed: they live in its program. Each is given once while it is closed. */
+  private silentReminders(s: Session, now = Date.now()): Reminder[] {
+    const gone = missed(s.reminders, now);
+    const silent = s.reminders.filter((r) => !gone.includes(r) && !r.cited).map((r): Reminder => ({ ...r, at: r.recurring ? nextRun(r.cron, now) : r.at, cited: true }));
+    s.reminders = s.reminders.map((r) => silent.find((c) => c.id === r.id) ?? r);
+    return silent;
+  }
+
+  private reminderLine(r: Reminder, head: 'restart.missed' | 'restart.asleep'): string {
+    return t(head, { at: whenText(r, lang()), text: oneLine(r.prompt, 120) });
+  }
+
+  /** A worker was closed with reminders still to come: the master hears of it (the user, in a conversation of theirs). */
+  private tellSilent(s: Session, silent: Reminder[]): void {
+    if (silent.length === 0) return;
+    const lines = silent.map((r) => this.reminderLine(r, 'restart.asleep'));
+    if (s.userOpened) for (const line of lines) this.notice(s, line, 'info');
+    else this.notifyMaster(lines.map((line) => `${oneLine(displayName(s), 100)} — ${line}`).join('\n'), `${t('hub.remindersAsleep')}\n${inside(remindersText(silent, lang()))}`, s);
   }
 
   // ---------- fallback ----------
@@ -3865,6 +3897,7 @@ export class SessionManager extends EventEmitter {
     // The user's own conversation has no mission: its first message was the user's, delivered like this one.
     const lostMission = !s.inbox && s.role === 'worker' && !s.roleId && !s.userOpened && !s.started && !hasHandoff(s.backNote) && s.mission && !s.deliveries.some(e => e.state === 'queued' || e.state === 'unknown' || e.state === 'failed');
     if (lostMission) prompt = { ...prompt, command: false, text: `${this.missionPrompt(s).text}\n\n${prompt.text}` };
+    if (!s.inbox && s.started && s.role === 'worker') this.ownMissed(s);
     prompt = this.withBackNote(s, prompt);
     prompt = this.withTopicMemory(s, prompt);
     prompt = this.withNote(s, prompt);
@@ -4765,12 +4798,14 @@ export class SessionManager extends EventEmitter {
                 const what = s.background.length > 0 ? t('close.tasks', { list: s.background.join(' ; ') }) : t('close.turn');
                 return t('close.later', { name: s.name, what });
               }
-              if (s.roleId && !force) return t(this.sleep(s) ? 'close.asleep' : 'close.note', { name: s.name });
+              // Said in this answer, not in a message of its own.
+              const silent = this.silentReminders(s).map((r) => `\n${this.reminderLine(r, 'restart.asleep')}`).join('');
+              if (s.roleId && !force) return t(this.sleep(s) ? 'close.asleep' : 'close.note', { name: s.name }) + silent;
               this.stop(s.id);
-              if (s.roleId) return t('close.asleep', { name: s.name });
+              if (s.roleId) return t('close.asleep', { name: s.name }) + silent;
               // Its worktree's outcome replaces "restarts with its conversation": a removed one ends the job.
               const tree = s.retiring ? await s.retiring : '';
-              return tree || t('close.done', { name: s.name });
+              return (tree || t('close.done', { name: s.name })) + silent;
             }),
         ),
         tool('list_roles', t('tool.listRoles'), {}, () => run(() => this.listRoles())),

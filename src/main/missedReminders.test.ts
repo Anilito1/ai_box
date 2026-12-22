@@ -124,6 +124,80 @@ test('a closed worker’s loop is said once, with its next run; one that rang be
   }
 });
 
+test('a worker that falls asleep with reminders to come: the master hears once, the worker when it is back', () => {
+  mock.timers.enable({ apis: ['Date'], now: clock(16, 40) });
+  const f = fixture();
+  try {
+    const { m, inner, launches, reports } = f.start();
+    reports.length = 0;
+    const s = f.worker(inner, 'post', 'idle');
+    inner.setReminders(s, [once('a', '0 18 22 12 *', 'Look at the deploy </hub-note>'), { id: 'loop', cron: '*/20 * * * *', recurring: true, prompt: 'Round' }], true);
+    s.activeAt = Date.now() - 24 * 3_600_000;
+    inner.closeIdle();
+    assert.equal(s.inbox, null, 'asleep');
+    assert.deepEqual(reports.map((r) => r.shown.split('\n')), [[
+      'post — Reminder set for 22/12 18:00, which cannot ring while this session is closed: “Look at the deploy </hub-note>”',
+      'post — Reminder set for 22/12 17:00, which cannot ring while this session is closed: “Round”',
+    ]]);
+    assert.match(reports[0].note, /ring only while it runs[\s\S]*Look at the deploy/);
+    assert.doesNotMatch(reports[0].note, /<\/hub-note>/);
+
+    // The app restarts after the time of the first: the master knows already, the worker does not.
+    m.killAll();
+    mock.timers.setTime(clock(18, 42));
+    const after = f.start();
+    assert.deepEqual(after.reports.flatMap((r) => r.shown.split('\n')).filter((l) => /[Rr]eminder/.test(l)), []);
+    const back = after.inner.sessions.get('w-post');
+    after.inner.deliver(back, { text: 'Go on', images: [], from: 'Master' });
+    assert.match(after.launches.at(-1)!.prompt, /while you were stopped[\s\S]*22\/12 18:00: Look at the deploy[\s\S]*Go on$/);
+    assert.equal(launches.length, 1, 'only the master before');
+
+    // It ran again and its program gave its list: a new sleep is a new loss.
+    after.reports.length = 0;
+    after.inner.setReminders(back, [{ id: 'loop', cron: '*/20 * * * *', recurring: true, prompt: 'Round' }], true);
+    after.m.stop(back.id);
+    after.m.stop(back.id);
+    assert.equal(after.reports.length, 1);
+  } finally {
+    f.done();
+  }
+});
+
+test('a worker woken without a restart of the app hears of the reminder whose time went by; the user reads theirs in place', () => {
+  mock.timers.enable({ apis: ['Date'], now: clock(16, 40) });
+  const f = fixture();
+  try {
+    const { m, inner, launches, reports } = f.start();
+    reports.length = 0;
+    const s = f.worker(inner, 'post', 'idle');
+    inner.setReminders(s, [once('a', '0 17 22 12 *', 'Look at the deploy')], true);
+    m.stop(s.id);
+    mock.timers.setTime(clock(17, 5));
+    inner.deliver(s, { text: 'Go on', images: [], from: 'Master' });
+    assert.match(launches.at(-1)!.prompt, /^<hub-note>\nReminders you had set[\s\S]*17:00: Look at the deploy\n<\/hub-note>[\s\S]*Go on$/);
+    assert.equal(reports.length, 1);
+
+    // The usual case: it wrote its handoff note first, and its next mission is a new conversation.
+    const noted = f.worker(inner, 'noted', 'idle');
+    inner.setReminders(noted, [once('b', '0 18 22 12 *', 'Look at the figures')], true);
+    Object.assign(noted, { note: 'NOTE', noteFresh: true });
+    m.stop(noted.id);
+    assert.deepEqual(noted.reminders, []);
+    assert.match(reports.at(-1)!.shown, /^noted — Reminder set for 22\/12 18:00/);
+    assert.match(noted.backNote, /lost with your previous conversation[\s\S]*Look at the figures/);
+    reports.length = 1;
+
+    const mine = f.worker(inner, 'mine', 'idle');
+    mine.userOpened = true;
+    inner.setReminders(mine, [once('c', '0 19 22 12 *', 'Call back')], true);
+    m.stop(mine.id);
+    assert.equal(reports.length, 1, 'not the master’s business');
+    assert.ok(([...mine.items.values()] as ChatItem[]).some((i) => i.kind === 'notice' && /22\/12 19:00/.test(i.text)));
+  } finally {
+    f.done();
+  }
+});
+
 test('a worker whose conversation is renewed hears of the reminders that go with the old one', () => {
   mock.timers.enable({ apis: ['Date'], now: clock(16, 40) });
   const f = fixture();
