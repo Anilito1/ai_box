@@ -208,14 +208,19 @@ test('the round is skipped when a scheduled task of the master just did one, and
   cfg.autonomy = { enabled: true, minutes: 20, prompt: 'Ronde.' };
   const { master, q, texts, clear } = start();
   const inner = m as Internal;
-  const turn = async (scheduled: boolean, look: boolean) => {
+  // One task kept on disk, one reminder of the session: Claude Code lists only the second.
+  mkdirSync(join(master.cwd, '.claude'), { recursive: true });
+  writeFileSync(join(master.cwd, '.claude', 'scheduled_tasks.json'), JSON.stringify({ tasks: [{ id: 'a', cron: '3 * * * *', prompt: 'Look after everyone', recurring: true }] }));
+  inner.setReminders(master, [{ id: 'b', cron: '7 * * * *', recurring: true, prompt: 'Round of the session' }], true);
+  // Every prompt goes through the hook, with nothing that says a task rang.
+  const turn = async (scheduled: boolean, look: boolean, text = scheduled ? 'Look after everyone' : '[Hub] Ronde.') => {
     Object.assign(master, { status: 'busy', turnOver: false });
-    if (scheduled) inner.rang(master, 'Look after everyone');
+    inner.rang(master, text);
     if (look) await inner.hubTools(master).find((x: { name: string }) => x.name === 'team_status').handler({});
     inner.onEvent(master, q, { type: 'turn', subtype: 'success', isError: false, result: 'ok', queued: 0, contextWindows: {}, usage: { cost: 0, models: {} } });
   };
   t.mock.timers.tick(12 * MIN);
-  await turn(true, true);
+  await turn(true, true, 'Round of the session');
   t.mock.timers.tick(8 * MIN);
   assert.equal(texts().length, 0, 'done 8 minutes ago');
   assert.equal(m.snapshot().autonomy.nextAt, Date.now() + 20 * MIN, 'its turn is skipped, not put off');
@@ -234,10 +239,11 @@ test('the round is skipped when a scheduled task of the master just did one, and
   // Due while the master's own round is under way: it waits for the end of that turn, then has nothing to add.
   clear();
   Object.assign(master, { status: 'busy', turnOver: false });
-  inner.rang(master, 'Look after everyone');
+  inner.rang(master, 'Look after everyone\n');
   t.mock.timers.tick(20 * MIN);
   assert.equal(m.snapshot().autonomy.pending, true);
-  await turn(false, true);
+  await inner.hubTools(master).find((x: { name: string }) => x.name === 'team_status').handler({});
+  inner.onEvent(master, q, { type: 'turn', subtype: 'success', isError: false, result: 'ok', queued: 0, contextWindows: {}, usage: { cost: 0, models: {} } });
   assert.equal(texts().length, 0);
   assert.equal(m.snapshot().autonomy.pending, false);
 });

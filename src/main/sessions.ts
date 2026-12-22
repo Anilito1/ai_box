@@ -149,6 +149,7 @@ import {
 import { frameSteps, replayInput, spawnedName, TOPIC_TOOL, topicAnswer, topicBlock, topicErrors, topicToolSpec } from './topics';
 import { teamStatus, type WorkerState } from './teamStatus';
 import { AutonomyRounds } from './autonomy';
+import { scheduledTexts } from './scheduledTasks';
 import { autonomyText, OWN_ROUND_MS } from '../shared/autonomy';
 import { installPlan, makeTrees, NAMED_FILES, planText, retireTree, runInstall, type InstallPlan, type NewTree, type Retired, type WorkTree } from './worktrees';
 import { adapterFor } from './providers';
@@ -1930,9 +1931,13 @@ export class SessionManager extends EventEmitter {
     return { lines: lines.map((line) => (name ? `${oneLine(name, 100)} — ${line}` : line)), full: `${name ? `${name}\n` : ''}${remindersText(told, lang())}` };
   }
 
-  /** One of its reminders or scheduled tasks starts a turn. */
+  /**
+   * A prompt is taken that may be one of its reminders or scheduled tasks. Claude Code 2.1.355 does not say which prompts
+   * are (every message comes through here): the text decides, the reminder's or that of a task kept on disk.
+   */
   private rang(s: Session, prompt: string): void {
-    if (s.id === MASTER_ID) this.masterRang = true;
+    const text = prompt.trim();
+    if (s.id === MASTER_ID && (s.reminders.some((r) => r.prompt.trim() === text) || scheduledTexts(s.cwd).includes(text))) this.masterRang = true;
     s.reminders = rung(s.reminders, prompt);
     this.save();
   }

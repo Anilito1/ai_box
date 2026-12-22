@@ -212,7 +212,7 @@ export interface LaunchSpec {
   refuseCommand?(tool: string, input: Record<string, unknown>, cwd: string): string | null;
   /** The reminders living in the process: all of them when a turn ends (`whole`), or the one just set. */
   onReminders?(reminders: ProgramReminder[], whole: boolean): void;
-  /** One of them rings: its text. */
+  /** One of them rings: its text. Where the program does not say so (Claude Code 2.1.355), every prompt it takes. */
   onRing?(prompt: string): void;
   onElicitation(req: ElicitationRequest, signal: AbortSignal): Promise<ElicitationAnswer>;
 }
