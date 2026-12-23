@@ -80,6 +80,8 @@ test('error names: a bare name, or an object keyed by it', () => {
   assert.equal(errorName(null), '');
   assert.equal(errorCodeOf('contextWindowExceeded'), 'context_exceeded');
   assert.equal(errorCodeOf('httpConnectionFailed'), 'server_error');
+  assert.equal(errorCodeOf('cyberPolicy'), 'refused');
+  assert.equal(errorCodeOf('projectSpendLimitExceeded'), 'billing_error');
   assert.equal(errorCodeOf('who knows'), 'unknown');
 });
 

@@ -137,6 +137,15 @@ export function errorCodeOf(name: string, status = 0): string {
       return 'context_exceeded';
     case 'badRequest':
       return 'invalid_request';
+    // The safety filter of the provider, on what the turn asked or read: the same request is refused again.
+    case 'cyberPolicy':
+    case 'bioPolicy':
+    case 'misalignmentPolicyViolation':
+      return 'refused';
+    case 'apiKeySpendLimitExceeded':
+    case 'projectSpendLimitExceeded':
+    case 'organizationSpendLimitExceeded':
+      return 'billing_error';
     case 'internalServerError':
     case 'httpConnectionFailed':
     case 'responseStreamConnectionFailed':

@@ -270,6 +270,8 @@ interface Session extends Omit<SessionView, 'idleSince' | 'post' | 'instance' | 
   nudged: boolean;
   /** Its last turn ended on an error or was cut: a reminder would only fail the same way. */
   turnFailed: boolean;
+  /** The provider's error that turn ended on: its code and the program's wording. */
+  turnError: { code: string; text: string } | null;
   /** Provider activity in this turn, beyond a message entering the queue. */
   turnConfirmed: boolean;
   /** A stopped launch, kept across restarts without storing provider error text. */
@@ -3023,7 +3025,7 @@ export class SessionManager extends EventEmitter {
           s.owesReport = false;
         }
         if (blocks.some((b) => b.type === 'tool_use' && OUTGOING.test(String(b.name)))) this.event(s, 'message_out');
-        if (ev.error) this.notice(s, assistantError(ev.error), 'error', ev.error);
+        if (ev.error) this.notice(s, assistantError(ev.error), 'error', s.faultText || ev.error);
         // Claude Code says its limits by the error of a reply; Codex's come as limit events of their own.
         const limit = ev.error && this.adapterOf(s).harness === 'claude' ? claudeLimit(ev.error) : null;
         if (limit) this.onLimit(s, q, limit);
@@ -3116,6 +3118,9 @@ export class SessionManager extends EventEmitter {
         // A turn that ended on an error carries the program's error text, not a note.
         const ok = ev.subtype === 'success' && !ev.isError;
         s.turnFailed = !ok;
+        s.turnError = !ok && s.fault ? { code: s.fault, text: s.faultText } : null;
+        // A program that gave up on the turn (Codex, Gemini) has no answer for it: the one of the turn before would pass for it.
+        if (ev.failed) s.lastMessage = '';
         if (handoff) {
           const note = ok ? ev.result.trim().slice(0, NOTE_MAX) : '';
           if (note) Object.assign(s, { note, noteFresh: true });
@@ -3410,6 +3415,7 @@ export class SessionManager extends EventEmitter {
     if (frame) {
       s.turnConfirmed = true;
       s.turnFailed = false;
+      s.turnError = null;
     }
     s.turnOver = false;
     if (s.status === 'attention') return;
@@ -4357,14 +4363,18 @@ export class SessionManager extends EventEmitter {
     // A random tag the worker's text cannot guess: nothing inside it can pass for the hub's own words.
     const tag = `worker-output-${randomTag()}`;
     const last = s.lastMessage ? inside(s.lastMessage.slice(0, 3000)) : t('hub.noText');
+    // Cut by an error, not done: whoever waits for it reads why instead of an answer that never came.
+    const cut = s.turnError;
+    const shown = (name: string) => (cut ? t('hub.crashed', { name, error: assistantError(cut.code) }) : t('hub.silent', { name }));
+    const cutNote = cut && t('hub.turnFailed.note', { tag, error: inside(oneLine(cut.text || cut.code, 600)) });
     // Set to work by its lead: the lead hears it, as the master would.
     const lead = this.reportLead(s);
     if (lead) {
-      const note = t('hub.silentLead.note', { name: s.name, tag, last });
-      this.deliver(lead, { text: `${tags().hub} ${t('hub.silent', { name: s.name })}\n<hub-note>\n${note}\n</hub-note>`, images: [], from: 'hub' });
+      const note = cutNote ?? t('hub.silentLead.note', { name: s.name, tag, last });
+      this.deliver(lead, { text: `${tags().hub} ${shown(s.name)}\n<hub-note>\n${note}\n</hub-note>`, images: [], from: 'hub' });
       return;
     }
-    this.notifyMaster(t('hub.silent', { name: displayName(s) }), t('hub.silent.note', { name: s.name, tag, last }), s);
+    this.notifyMaster(shown(displayName(s)), cutNote ?? t('hub.silent.note', { name: s.name, tag, last }), s);
   }
 
   /** End of the turn (and of its background tasks) of a worker the master closed while it was finishing. */
@@ -6592,6 +6602,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       owesReport: false,
       nudged: false,
       turnFailed: false,
+      turnError: null,
       turnConfirmed: false,
       userWroteAt: 0,
       closeWhenDone: false,

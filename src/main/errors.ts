@@ -38,6 +38,7 @@ export function assistantError(code: string): string {
     billing_error: 'error.billing',
     rate_limit: 'error.overloaded',
     invalid_request: 'error.request',
+    refused: 'error.refused',
     server_error: 'error.server',
     max_output_tokens: 'error.output',
     context_exceeded: 'error.tooLong',

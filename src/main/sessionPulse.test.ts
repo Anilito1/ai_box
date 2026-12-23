@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { pulseState } from '../shared/pulse';
-import type { SessionView, TeamRole } from '../shared/types';
+import type { ChatItem, SessionView, TeamRole } from '../shared/types';
 import { loadConfig } from './config';
 import type { CostLog } from './costLog';
 import type { McpHub } from './mcpHub';
 import { translate } from './providers/claude/events';
+import { CodexStream } from './providers/codex/events';
 import { Inbox } from './providers/inbox';
 import { SessionManager } from './sessions';
 
@@ -32,6 +33,9 @@ interface Fake {
   agents: number;
   pending: Map<string, (d: { behavior: 'allow'; always: boolean } | null) => void>;
   tools: Map<string, unknown>;
+  items: Map<string, ChatItem>;
+  lastMessage: string;
+  faultTimer: unknown;
 }
 interface Inner {
   sessions: Map<string, Fake>;
@@ -352,6 +356,31 @@ test('a worker whose turn ended on an error is not reminded: the master hears of
     assert.deepEqual(reminders, []);
     assert.equal(alerts.length, 1);
     assert.equal(s.owesReport, false);
+  } finally {
+    done();
+  }
+});
+
+test('a turn Codex refused is told as cut, with the reason, never as done with the answer of the turn before', async (t) => {
+  const { inner, s, feed, reminders, quiet, done } = await silentWorker(t);
+  try {
+    const told: { shown: string; note: string }[] = [];
+    inner.notifyMaster = (shown: string, note: string) => void told.push({ shown, note });
+    s.lastMessage = 'All delivered, 46 tests pass.';
+    // What the app-server sent on 22 December: the error, then the end of the turn.
+    const codex = new CodexStream(() => 'gpt-6.3-astra');
+    const refusal = { message: 'This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request.', codexErrorInfo: 'cyberPolicy' };
+    feed(started, ...codex.handle('error', { error: refusal, willRetry: false, turnId: 't1' }), ...codex.handle('turn/completed', { turn: { id: 't1', status: 'failed', error: refusal } }));
+    const notice = [...s.items.values()].find((i) => i.kind === 'notice' && i.tone === 'error');
+    assert.match(notice?.kind === 'notice' ? notice.text : '', /safety filter refused/);
+    assert.match(notice?.kind === 'notice' ? (notice.detail ?? '') : '', /flagged for possible cybersecurity risk/);
+    assert.equal(s.faultTimer, null, 'the same request would be refused again: never sent back by itself');
+    quiet();
+    assert.deepEqual(reminders, []);
+    assert.equal(told.length, 1);
+    assert.match(told[0].shown, /stopped on an error: .*safety filter refused/);
+    assert.match(told[0].note, /flagged for possible cybersecurity risk/);
+    assert.doesNotMatch(told[0].note, /46 tests pass/);
   } finally {
     done();
   }

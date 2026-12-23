@@ -16,6 +16,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 - Speedrun refait : une seule question à la fois, en grand, avec Oui, Non ou Autre (touches O, N, A). Tu relis tes réponses à la fin et un seul bouton les envoie au maître, en un message.
 - Speedrun : rien ne part avant la fin. Tes réponses sont gardées si tu quittes le mode ou si l'app se ferme.
+- Quand Codex refuse une demande par sécurité, la conversation le dit clairement, et le maître apprend que le worker a été coupé au lieu de le croire fini.
 
 ## 2026-12-22
 
