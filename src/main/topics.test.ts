@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Topic } from '../shared/topics';
-import { frameSteps, replayInput, topicBlock, topicOfText } from './topics';
+import { answeredTopics, answersBlock, frameSteps, replayInput, topicBlock, topicOfText } from './topics';
 import { visibleText } from './transcript';
 
 const topic = (over: Partial<Topic> = {}): Topic => ({ id: 'pay-a', title: 'Paiements · niveau A', awaiting: false, question: '', workers: [], at: 1, ...over });
@@ -28,6 +28,15 @@ test('stored messages: the user, a worker, the hub, and a direct message that ca
   assert.deepEqual(replayInput('peer', 'hub', `[Hub] x\n${topicBlock(topic(), 'hub')}`), { topic: 'pay-a' });
   const direct = `<cross-session-message from="hub-x">${topicBlock(topic(), 'hub')}</cross-session-message>`;
   assert.deepEqual(replayInput('peer', 'hub-x', direct), { worker: 'hub-x', topic: null });
+});
+
+test('answers sent together: their topics come back from the transcript, files none of them, and stay out of sight', () => {
+  const text = `[Décisions] …\n#1 On y va ? → OUI\n${answersBlock([topic(), topic({ id: 'nfc' })], 'fr')}`;
+  assert.equal(visibleText(text), '[Décisions] …\n#1 On y va ? → OUI');
+  assert.deepEqual(replayInput('user', '', text), { user: true, topic: null, answers: ['pay-a', 'nfc'] });
+  // Only the user answers, and a worker's words inside a note never do.
+  assert.deepEqual(replayInput('peer', 'hub', text), { topic: null });
+  assert.deepEqual(answeredTopics('<hub-note>\n<hub-topics ids="pay-a">\n</hub-topics>\n</hub-note>'), []);
 });
 
 test('a frame of the master: text first, then its calls in order, workers named as the hub names them', () => {

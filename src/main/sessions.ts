@@ -46,7 +46,7 @@ import { repoStates } from './handoverGit';
 import { DecisionQueue, DecisionStore } from './decisions';
 import { DecisionDesk, type DeskHost } from './decisionDesk';
 import { speedrunNote } from './decisionPrompt';
-import { ASK_KINDS, RISKS } from '../shared/decisions';
+import { ASK_KINDS } from '../shared/decisions';
 import { HookFailures } from './hookFailures';
 import { fetchRemote } from './scm';
 import { announcedCommits } from '../shared/pushCheck';
@@ -88,8 +88,8 @@ import {
   type PickerGroup,
   type ProviderBadge,
   type PermissionDecision,
-  type DecisionActResult,
   type DecisionDetail,
+  type DecisionSubmitResult,
   type RateLimits,
   type Role,
   type SessionPulse,
@@ -146,7 +146,7 @@ import {
   visibleText,
   orderOf,
 } from './transcript';
-import { frameSteps, replayInput, spawnedName, TOPIC_TOOL, topicAnswer, topicBlock, topicErrors, topicToolSpec } from './topics';
+import { answeredTopics, answersBlock, frameSteps, replayInput, spawnedName, TOPIC_TOOL, topicAnswer, topicBlock, topicErrors, topicToolSpec } from './topics';
 import { teamStatus, type WorkerState } from './teamStatus';
 import { AutonomyRounds } from './autonomy';
 import { scheduledTexts } from './scheduledTasks';
@@ -932,7 +932,7 @@ export class SessionManager extends EventEmitter {
   }
 
   /** A message typed by the user in a session's composer; `topic`: the master's topic it is written in. */
-  send(id: string, text: string, images: ImageInput[] = [], topic: string | null = null, files: FileInput[] = []): void {
+  send(id: string, text: string, images: ImageInput[] = [], topic: string | string[] | null = null, files: FileInput[] = []): void {
     const s = this.sessions.get(id);
     const shown = text.trim();
     if (!s || (!shown && images.length === 0 && files.length === 0)) return;
@@ -946,10 +946,12 @@ export class SessionManager extends EventEmitter {
     const saved = this.saveFiles(s, files);
     if (!shown && images.length === 0 && saved.length === 0) return;
     const command = parseSlash(shown) !== null;
-    // Written in one of the master's topics: the master is told which, the user does not see it.
+    // Written in one of the master's topics, or answering several (a list): the master is told which, the user does not see it.
     // A command goes as typed: it is only filed.
-    const filed = s.id === MASTER_ID && topic ? this.topics.get(topic) : undefined;
-    const textForModel = [shown, ...paths.map(capturedLine), ...saved.map((f) => fileLine(f.path)), filed && !command ? topicBlock(filed, 'user') : '']
+    const topics = s.id === MASTER_ID ? [topic ?? []].flat().flatMap((o) => this.topics.get(o) ?? []) : [];
+    const filed = typeof topic === 'string' ? topics[0] : undefined;
+    const about = command || topics.length === 0 ? '' : filed ? topicBlock(filed, 'user') : answersBlock(topics);
+    const textForModel = [shown, ...paths.map(capturedLine), ...saved.map((f) => fileLine(f.path)), about]
       .filter(Boolean)
       .join('\n');
     // The user took the worker over: its turn no longer answers the master, and it stays open.
@@ -1550,9 +1552,9 @@ export class SessionManager extends EventEmitter {
 
   // ---------- decisions queue ----------
 
-  /** One gesture of the user on cards of the queue. */
-  actOnDecisions(targets: unknown): Promise<DecisionActResult[]> {
-    return this.decisions.act(targets);
+  /** The user's answers to the queue, sent together. */
+  submitDecisions(answers: unknown): DecisionSubmitResult {
+    return this.decisions.submit(answers);
   }
 
   /** The long form of a card and the stat of its git links. */
@@ -1570,12 +1572,19 @@ export class SessionManager extends EventEmitter {
       }
     };
     return {
-      masterDown: () => (this.sessions.has(MASTER_ID) ? '' : t('decision.masterDown')),
-      tellMaster: (text, topic) => this.send(MASTER_ID, text, [], topic || null),
-      tellWorker: (name, text) => this.messageWorker({ name, message: text }),
+      // What `send` would refuse with a line in the conversation, said before anything leaves.
+      masterDown: () => {
+        const master = this.sessions.get(MASTER_ID);
+        return master && !this.ended(master) ? '' : t('decision.masterDown');
+      },
+      tellMaster: (text, topics, only) => {
+        this.send(MASTER_ID, text, [], only ? topics[0] : topics);
+        // Now, not once the message is taken: a master that starts again first would have them asked anew meanwhile.
+        this.topics.answer(topics);
+      },
       worker: (name) => {
         const s = worker(name);
-        return s ? { name: s.name, cwd: s.cwd, alive: !this.ended(s) } : null;
+        return s ? { name: s.name, cwd: s.cwd } : null;
       },
       answerPermission: (request, decision) => {
         const s = [...this.sessions.values()].find((x) => x.pending.has(request));
@@ -2412,7 +2421,7 @@ export class SessionManager extends EventEmitter {
     for (const a of this.opts.cfg.accounts) if (this.ownCatalog(a.id)) catalogs[a.id] = this.optionsOf(this.catalogOf(a.id));
     this.fileTopicsByRepo();
     const spend = this.spend && this.spend.id === shown && this.kindOf(shown) === 'openai' ? this.spend : null;
-    return { sessions, costToday: this.opts.costLog.today(), models: this.modelOptions(), catalogs, usage: this.kindOf(shown) === 'openai' || this.kindOf(shown) === 'anthropic-compatible' ? null : usageState(this.usage.get(shown), this.planOf(shown), this.providerOf(shown)), spend, topics: this.topics.list(), accounts: this.accountBadges(), providers: this.providerBadges(), decisions: this.decisions.list(), autonomy: this.autonomy.state(), servers: this.servers.list() };
+    return { sessions, costToday: this.opts.costLog.today(), models: this.modelOptions(), catalogs, usage: this.kindOf(shown) === 'openai' || this.kindOf(shown) === 'anthropic-compatible' ? null : usageState(this.usage.get(shown), this.planOf(shown), this.providerOf(shown)), spend, topics: this.topics.list(), accounts: this.accountBadges(), providers: this.providerBadges(), decisions: this.decisions.list(), closedDecisions: this.decisions.closed(), autonomy: this.autonomy.state(), servers: this.servers.list() };
   }
 
   /** The file of a tool step's result image: only one main itself put on the step. */
@@ -4083,7 +4092,7 @@ export class SessionManager extends EventEmitter {
     else Object.assign(s, { noteFresh: false, handoffDone: false, handoffStale: s.handoff });
     const id = `${from ? 'peer' : 'user'}-${randomUUID()}`;
     // In the master's conversation: filed now if its topic is known, part of the turn that takes it.
-    const input: TopicInput = { topic: topic ?? null, worker: from && from !== 'hub' ? from : null, user: !from };
+    const input: TopicInput = { topic: topic ?? null, worker: from && from !== 'hub' ? from : null, user: !from, ...(from ? {} : { answers: answeredTopics(text) }) };
     const filed = s.id === MASTER_ID ? this.topics.shown(id, input, true, text) : null;
     const tag = filed ? { topic: filed } : {};
     if (from) {
@@ -4893,14 +4902,14 @@ export class SessionManager extends EventEmitter {
           {
             kind: z.enum(ASK_KINDS).describe(t('tool.askDecision.kind')),
             title: z.string().describe(t('tool.askDecision.title')),
-            context: z.array(z.string()).describe(t('tool.askDecision.context')),
+            context: z.string().nullish().describe(t('tool.askDecision.context')),
+            detail: z.string().nullish().describe(t('tool.askDecision.detail')),
             options: z.array(z.string()).nullish().describe(t('tool.askDecision.options')),
             recommended: z.number().int().describe(t('tool.askDecision.recommended')),
             reason: z.string().describe(t('tool.askDecision.reason')),
-            risk: z.enum(RISKS).describe(t('tool.askDecision.risk')),
+            final: z.boolean().nullish().describe(t('tool.askDecision.final')),
             topic: z.string().nullish().describe(t('tool.askDecision.topic')),
             worker: z.string().nullish().describe(t('tool.askDecision.worker')),
-            answer_to: z.enum(['master', 'worker']).nullish().describe(t('tool.askDecision.answerTo')),
             links: z
               .array(z.object({ kind: z.enum(['report', 'diff', 'commit', 'url']), worker: z.string().nullish(), ref: z.string().nullish(), url: z.string().nullish() }))
               .nullish()

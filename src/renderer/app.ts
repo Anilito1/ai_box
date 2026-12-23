@@ -113,7 +113,7 @@ const speedrun = new SpeedrunView($('pane-master'), hub, {
     [...document.querySelectorAll('[aria-modal="true"]')].some((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })),
 });
 workspace.querySelector(':scope > .pane-head .ph-status')?.after(speedrun.button);
-void hub.getSettings().then((v) => speedrun.restore(v.settings.speedrun, v.settings.speedrunGroup));
+void hub.getSettings().then((v) => speedrun.restore(v.settings.speedrun));
 const season = new SeasonDecor({ brand: document.querySelector<HTMLElement>('.brand')!, head: workspace.querySelector<HTMLElement>(':scope > .pane-head'), master: $('pane-master') });
 const seasonFromSettings = () => void hub.getSettings().then((v) => season.set(v.settings.seasonDecor));
 seasonFromSettings();
@@ -150,7 +150,9 @@ interface Card {
 const cards = new Map<string, Card>();
 const repoPanel = new RepoPanel(hub);
 const store = new Map<string, Map<string, ChatItem>>();
-let snapshot: HubSnapshot = { sessions: [], costToday: { day: 0, cost: 0 }, models: [], catalogs: {}, usage: null, spend: null, topics: [], accounts: [], providers: [], decisions: [], servers: [], autonomy: { enabled: false, minutes: 20, nextAt: null, pending: false } };
+/** The hub sent its state: before it, an empty queue only means that nothing is known yet. */
+let known = false;
+let snapshot: HubSnapshot = { sessions: [], costToday: { day: 0, cost: 0 }, models: [], catalogs: {}, usage: null, spend: null, topics: [], accounts: [], providers: [], decisions: [], closedDecisions: [], servers: [], autonomy: { enabled: false, minutes: 20, nextAt: null, pending: false } };
 // Worker whose conversation is open beside the master; null = the master alone.
 let opened: string | null = null;
 /** A conversation the user just opened: shown beside the master as soon as a snapshot has it. */
@@ -680,7 +682,7 @@ function render(): void {
   masterView.show(master, master && store.get(master.id), models, snapshot.accounts, snapshot.catalogs, snapshot.providers);
   masterView.setAutonomy(snapshot.autonomy);
   topicsView.update(snapshot.topics, master && store.get(master.id));
-  speedrun.update(snapshot.decisions, master && store.get(master.id));
+  if (known) speedrun.update(snapshot.decisions, snapshot.closedDecisions);
   const worker = sessions.find((s) => s.id === opened);
   workerView.show(worker, worker && store.get(worker.id), models, snapshot.accounts, snapshot.catalogs, snapshot.providers);
   renderStatusbar(snapshot.usage);
@@ -820,6 +822,7 @@ function renderNow(): void {
 // Sessions at work send a snapshot up to 12 times a second: they show on the beat the mascots move on (beat.ts).
 hub.onSnapshot((next) => {
   snapshot = next;
+  known = true;
   if (pendingTopic) topicsView.restore(pendingTopic);
   pendingTopic = null;
   const now = performance.now();

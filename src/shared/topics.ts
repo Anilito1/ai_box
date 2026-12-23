@@ -96,6 +96,8 @@ export interface TopicInput {
   worker?: string | null;
   /** Written by the user: an answer on a topic clears its badge. */
   user?: boolean;
+  /** The topics it answers when there are several (decisions sent together): their badges go, the reply files it. */
+  answers?: string[];
 }
 
 interface Input {
@@ -569,6 +571,7 @@ export class TopicTracker {
       this.touch(topic);
       if (input.user) this.answered(topic);
     }
+    if (input.user) this.answer(meta.answers ?? []);
     return input;
   }
 
@@ -576,6 +579,15 @@ export class TopicTracker {
   private take(input: Input): void {
     if (this.ctx.turn.replied) this.end();
     this.ctx.turn.inputs.push(input);
+  }
+
+  /** The user answered on these topics: their badges go. */
+  answer(ids: string[]): void {
+    for (const id of ids) {
+      if (!this.topics.has(id)) continue;
+      this.touch(id);
+      this.answered(id);
+    }
   }
 
   private answered(id: string): void {

@@ -1,17 +1,6 @@
 import { createRequire } from 'node:module';
 import type { DatabaseSync } from 'node:sqlite';
-import {
-  DECISION_LIMITS,
-  dedupeKey,
-  isActive,
-  needsLook,
-  riskOf,
-  sortCards,
-  type DecisionAction,
-  type DecisionCard,
-  type DecisionDraft,
-} from '../shared/decisions';
-import type { DecisionActResult } from '../shared/types';
+import { DECISION_LIMITS, dedupeKey, isActive, riskOf, type ClosedDecision, type DecisionAnswer, type DecisionCard, type DecisionDraft, type DecisionStatus } from '../shared/decisions';
 
 /** A card's row: without a permission's detail (a whole command, a file's content), whose card ends with the run anyway. */
 const body = (card: Omit<StoredCard, 'id'>) => JSON.stringify(card.source === 'permission' ? { ...card, detail: '' } : card);
@@ -21,6 +10,9 @@ export interface StoredCard extends DecisionCard {
   detail: string;
   dedupe: string;
 }
+
+/** "deferred" is an older version's: a card put off still waits. */
+const statusOf = (raw: string): DecisionStatus => (raw === 'deferred' ? 'open' : (raw as DecisionStatus));
 
 /** Closed cards kept at hand (the rest stays in the table until it is pruned). */
 const RECENT = 30;
@@ -60,7 +52,7 @@ export class DecisionStore {
       ];
       for (const row of rows) {
         try {
-          const card = { ...(JSON.parse(String(row.body)) as StoredCard), id: Number(row.id), status: String(row.status) as StoredCard['status'] };
+          const card = { ...(JSON.parse(String(row.body)) as StoredCard), id: Number(row.id), status: statusOf(String(row.status)) };
           // A row cut short (a write that failed half way) is no card to show.
           if (typeof card.title !== 'string' || !Array.isArray(card.context) || !Array.isArray(card.options)) continue;
           this.cards.set(card.id, card);
@@ -140,43 +132,12 @@ export class DecisionStore {
   }
 }
 
-/** What an action became, in the terms of the card's source. */
-export interface HandlerResult {
-  status: 'decided' | 'deferred' | 'open';
-  /** A word on how it went, kept on the card ("sent to hub-search"). */
-  note?: string;
-}
-
-/**
- * A source of cards: it translates the queue's generic actions (choose, reply, later, reopen) into its own state.
- * `apply` may throw: the card then stays as it was and the user is told why.
- */
-export interface DecisionHandler {
-  apply(card: StoredCard, action: DecisionAction): HandlerResult | Promise<HandlerResult>;
-  /** Called once after the cards of one gesture went through `apply`: what it held back goes out as one. */
-  flush?(): void | Promise<void>;
-}
-
-/** What an action is when its source has nothing of its own to do for it. */
-export const plainResult = (action: DecisionAction): HandlerResult => ({ status: action.kind === 'later' ? 'deferred' : action.kind === 'reopen' ? 'open' : 'decided' });
-
-/** Why an action was not taken. `failed`: the handler threw, `detail` says what. */
-export type ActResult = DecisionActResult;
-export type ActError = Extract<ActResult, { ok: false }>['error'];
-
 export class DecisionQueue {
-  private readonly handlers = new Map<string, DecisionHandler>();
-  private readonly busy = new Set<number>();
-
   constructor(
     private readonly store: DecisionStore,
     private readonly changed: () => void = () => {},
     private readonly now: () => number = Date.now,
   ) {}
-
-  register(source: string, handler: DecisionHandler): void {
-    this.handlers.set(source, handler);
-  }
 
   /** Files a card, or gives back the open one that already asks the same thing. */
   add(draft: DecisionDraft): { card: StoredCard; duplicate: boolean } {
@@ -184,16 +145,15 @@ export class DecisionQueue {
     const same = this.store.all().find((c) => isActive(c) && c.dedupe === dedupe);
     if (same) return { card: same, duplicate: true };
     const risk = riskOf(draft);
-    const { declaredRisk: _declared, ...rest } = draft;
+    const { final: _final, ...rest } = draft;
     const card = this.store.insert({
       ...rest,
-      detail: draft.detail.slice(0, DECISION_LIMITS.detail),
+      detail: draft.detail.slice(0, DECISION_LIMITS.stored),
       dedupe,
       status: 'open',
       risk: risk.level,
       riskScore: risk.score,
       riskWhy: risk.why,
-      viewed: false,
       createdAt: this.now(),
       decidedAt: null,
       choice: '',
@@ -213,73 +173,34 @@ export class DecisionQueue {
     return this.store.all().filter((c) => isActive(c) && (!source || c.source === source));
   }
 
-  /** The queue as the window shows it: every active card and the last closed ones, without their long detail. */
-  list(closed = 15): DecisionCard[] {
-    const sorted = sortCards(this.store.all());
-    const live = sorted.filter(isActive);
-    return [...live, ...sorted.filter((c) => !isActive(c)).slice(0, closed)].map(({ detail: _detail, dedupe: _dedupe, ...card }) => card);
+  /** The cards that wait, as the window shows them: without their long detail. */
+  list(): DecisionCard[] {
+    return this.active()
+      .sort((a, b) => a.id - b.id)
+      .map(({ detail: _detail, dedupe: _dedupe, ...card }) => card);
   }
 
-  /** The user opened the card's detail: a high-risk card can now be approved. */
-  viewed(id: number): void {
-    const card = this.store.get(id);
-    if (!card || card.viewed) return;
-    this.store.update({ ...card, viewed: true });
-    this.changed();
+  /** The last cards that closed. */
+  closed(): ClosedDecision[] {
+    return this.store.all().flatMap((c) => (isActive(c) ? [] : [{ id: c.id, status: c.status, note: c.note, choice: c.choice, reply: c.reply }]));
   }
 
-  /** One gesture of the user on one or several cards; each source sends what it has to once they all went through. */
-  async act(targets: { id: number; action: DecisionAction }[]): Promise<ActResult[]> {
-    const results: ActResult[] = [];
-    const used = new Set<DecisionHandler>();
-    for (const { id, action } of targets) {
-      const refused = (error: ActError, detail?: string): ActResult => ({ id, ok: false, error, ...(detail ? { detail } : {}) });
-      const card = this.store.get(id);
-      const why = !card ? 'gone' : this.busy.has(id) ? 'busy' : this.refusal(card, action);
-      if (!card || why) {
-        results.push(refused(why ?? 'gone'));
-        continue;
-      }
-      const handler = this.handlers.get(card.source);
-      if (!handler) {
-        results.push(refused('source'));
-        continue;
-      }
-      this.busy.add(id);
-      try {
-        const done = await handler.apply(card, action);
-        used.add(handler);
-        // The card as it is now: its source may have closed it while it was answering.
-        const current = this.store.get(id) ?? card;
-        this.store.update({
-          ...current,
-          status: done.status,
-          note: done.note ?? '',
-          ...(done.status === 'decided'
-            ? { decidedAt: this.now(), choice: action.kind === 'choose' ? action.option : '', reply: action.kind === 'reply' ? action.text.trim() : action.kind === 'choose' ? (action.reply ?? '').trim() : '' }
-            : {}),
-        });
-        results.push({ id, ok: true });
-      } catch (e) {
-        results.push(refused('failed', e instanceof Error ? e.message : String(e)));
-      } finally {
-        this.busy.delete(id);
-      }
-    }
-    for (const handler of used) {
-      try {
-        await handler.flush?.();
-      } catch {
-        /* the cards are settled; what could not be sent is the handler's to report */
-      }
+  /**
+   * The user's answers to several cards: `send` takes them away, all at once, then the cards are settled. When it
+   * throws, no card has changed and no answer has left. One synchronous step: nothing closes a card in between.
+   */
+  decide(answers: { card: StoredCard; answer: DecisionAnswer }[], send: () => void, note = ''): void {
+    send();
+    for (const { card, answer } of answers) {
+      const given = answer.kind === 'choose' ? { choice: answer.option, reply: (answer.reply ?? '').trim() } : { choice: '', reply: answer.text.trim() };
+      this.store.update({ ...card, ...given, status: 'decided', decidedAt: this.now(), note });
     }
     this.changed();
-    return results;
   }
 
   /** Closes active cards nobody answered: the request went away, the topic moved on, the master withdrew it. */
   expire(which: (card: StoredCard) => boolean, note = ''): number {
-    const gone = this.store.all().filter((c) => isActive(c) && which(c) && !this.busy.has(c.id));
+    const gone = this.store.all().filter((c) => isActive(c) && which(c));
     for (const card of gone) this.store.update({ ...card, status: 'expired', decidedAt: this.now(), note });
     if (gone.length > 0) this.changed();
     return gone.length;
@@ -287,20 +208,8 @@ export class DecisionQueue {
 
   /** A card its source settled by itself (a permission answered in the worker's own conversation). */
   settle(which: (card: StoredCard) => boolean, choice: string, note = ''): void {
-    const done = this.store.all().filter((c) => isActive(c) && which(c) && !this.busy.has(c.id));
+    const done = this.store.all().filter((c) => isActive(c) && which(c));
     for (const card of done) this.store.update({ ...card, status: 'decided', decidedAt: this.now(), choice: card.options.some((o) => o.id === choice) ? choice : '', note });
     if (done.length > 0) this.changed();
-  }
-
-  private refusal(card: StoredCard, action: DecisionAction): ActError | null {
-    if (!isActive(card)) return 'closed';
-    if (action.kind === 'choose') {
-      if (!card.options.some((o) => o.id === action.option)) return 'option';
-      if (needsLook(card, action.option)) return 'look';
-    }
-    if (action.kind === 'reply' && !action.text.trim()) return 'empty';
-    if (action.kind === 'later' && card.status !== 'open') return 'closed';
-    if (action.kind === 'reopen' && card.status !== 'deferred') return 'closed';
-    return null;
   }
 }

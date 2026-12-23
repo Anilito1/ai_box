@@ -4,8 +4,8 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { optionsOf, type DecisionAction, type DecisionDraft } from '../shared/decisions';
-import { DecisionQueue, DecisionStore, plainResult, type DecisionHandler, type StoredCard } from './decisions';
+import { optionsOf, type DecisionAnswer, type DecisionDraft } from '../shared/decisions';
+import { DecisionQueue, DecisionStore } from './decisions';
 import { TopicMemory } from './topicMemory';
 
 const fixture = async (fn: (path: string) => void | Promise<void>) => {
@@ -29,28 +29,16 @@ const draft = (over: Partial<DecisionDraft> = {}): DecisionDraft => ({
   reason: 'Il est déjà connu.',
   links: [],
   items: [],
-  declaredRisk: 'low',
+  final: false,
   topic: '',
   topicTitle: '',
   repo: '',
   worker: '',
-  answerTo: 'master',
   ...over,
 });
 
-/** A source that records what it is asked and answers plainly. */
-const recorder = () => {
-  const seen: [number, DecisionAction][] = [];
-  let flushed = 0;
-  const handler: DecisionHandler = {
-    apply: (card: StoredCard, action: DecisionAction) => {
-      seen.push([card.id, action]);
-      return plainResult(action);
-    },
-    flush: () => void flushed++,
-  };
-  return { handler, seen, flushes: () => flushed };
-};
+const choose = (option: string): DecisionAnswer => ({ kind: 'choose', option });
+const answer = (queue: DecisionQueue, id: number, given: DecisionAnswer) => queue.decide([{ card: queue.get(id)!, answer: given }], () => {});
 
 test('cards survive a restart, beside the topic memory and without touching its version', () =>
   fixture(async (path) => {
@@ -58,17 +46,17 @@ test('cards survive a restart, beside the topic memory and without touching its 
     let store = new DecisionStore(path);
     assert.ok(store.persistent);
     let queue = new DecisionQueue(store);
-    const { handler } = recorder();
-    queue.register('master', handler);
     const first = queue.add(draft()).card;
     const second = queue.add(draft({ title: 'Publier la version ?', kind: 'validation' })).card;
     assert.deepEqual([first.id, second.id], [1, 2]);
-    await queue.act([{ id: first.id, action: { kind: 'choose', option: 'yes' } }]);
+    answer(queue, first.id, choose('yes'));
     store.close();
 
     store = new DecisionStore(path);
     queue = new DecisionQueue(store);
-    assert.deepEqual(queue.list().map((c) => [c.id, c.status, c.choice]), [[2, 'open', ''], [1, 'decided', 'yes']]);
+    assert.deepEqual(queue.list().map((c) => [c.id, c.status]), [[2, 'open']]);
+    assert.deepEqual(queue.closed(), [{ id: 1, status: 'decided', note: '', choice: 'yes', reply: '' }]);
+    assert.equal(queue.get(1)?.choice, 'yes');
     assert.equal(queue.add(draft({ title: 'Une troisième question ?' })).card.id, 3);
     store.close();
 
@@ -122,77 +110,66 @@ test('without SQLite the queue still works for the run', () => {
   assert.equal(new DecisionQueue(store).add(draft()).card.status, 'open');
 });
 
-test('the same decision is filed once while it is open, and again once it is closed', async () => {
+test('the same decision is filed once while it is open, and again once it is closed', () => {
   const queue = new DecisionQueue(new DecisionStore(null));
-  queue.register('master', recorder().handler);
   const first = queue.add(draft());
   const again = queue.add(draft({ title: 'garder le nom ACTUEL' }));
   assert.ok(!first.duplicate && again.duplicate);
   assert.equal(again.card.id, first.card.id);
-  await queue.act([{ id: first.card.id, action: { kind: 'choose', option: 'no' } }]);
+  answer(queue, first.card.id, choose('no'));
   assert.ok(!queue.add(draft()).duplicate);
 });
 
 test('the risk is scored when the card is filed', () => {
   const queue = new DecisionQueue(new DecisionStore(null));
-  const card = queue.add(draft({ kind: 'validation', title: 'Push --force sur main ?', declaredRisk: 'low' })).card;
+  const card = queue.add(draft({ kind: 'validation', title: 'Push --force sur main ?' })).card;
   assert.equal(card.risk, 'high');
   assert.deepEqual(card.riskWhy, ['force', 'main']);
+  assert.ok(!('final' in card));
 });
 
-test('an action goes to the handler of the card source and settles the card', async () => {
+test('the answers leave together, then every card is settled', () => {
   let changes = 0;
   const queue = new DecisionQueue(new DecisionStore(null), () => void changes++, () => 1000);
-  const master = recorder();
-  const other = recorder();
-  queue.register('master', master.handler);
-  queue.register('pot', other.handler);
   const a = queue.add(draft()).card;
-  const b = queue.add(draft({ source: 'pot', kind: 'pot', ref: 'pot-7', items: [{ ref: 'i1', title: 'Idée 1' }, { ref: 'i2', title: 'Idée 2' }] })).card;
-  const results = await queue.act([
-    { id: a.id, action: { kind: 'reply', text: '  Plutôt le second.  ' } },
-    { id: b.id, action: { kind: 'later' } },
-  ]);
-  assert.deepEqual(results, [{ id: a.id, ok: true }, { id: b.id, ok: true }]);
-  assert.deepEqual(master.seen.map(([id, action]) => [id, action.kind]), [[a.id, 'reply']]);
-  assert.deepEqual(other.seen.map(([id, action]) => [id, action.kind]), [[b.id, 'later']]);
-  assert.deepEqual([master.flushes(), other.flushes()], [1, 1]);
-  assert.deepEqual([queue.get(a.id)?.status, queue.get(a.id)?.reply, queue.get(a.id)?.decidedAt], ['decided', 'Plutôt le second.', 1000]);
-  assert.equal(queue.get(b.id)?.status, 'deferred');
-  await queue.act([{ id: b.id, action: { kind: 'reopen' } }]);
-  assert.equal(queue.get(b.id)?.status, 'open');
-  assert.ok(changes >= 4);
-});
-
-test('what cannot be done is refused with its reason and leaves the card as it was', async () => {
-  const queue = new DecisionQueue(new DecisionStore(null));
-  const master = recorder();
-  queue.register('master', master.handler);
-  queue.register('broken', {
-    apply: () => {
-      throw new Error('worker gone');
-    },
+  const b = queue.add(draft({ title: 'Publier la version ?' })).card;
+  changes = 0;
+  let sent = 0;
+  queue.decide([{ card: a, answer: { kind: 'reply', text: '  Plutôt le second.  ' } }, { card: b, answer: { kind: 'choose', option: 'yes', reply: ' ce soir ' } }], () => {
+    sent++;
+    assert.deepEqual([a, b].map((c) => queue.get(c.id)?.status), ['open', 'open']);
   });
-  const plain = queue.add(draft()).card;
-  const risky = queue.add(draft({ title: 'Supprimer la base de production ?', declaredRisk: 'high' })).card;
-  const orphan = queue.add(draft({ source: 'nobody', ref: 'x' })).card;
-  const broken = queue.add(draft({ source: 'broken', ref: 'y' })).card;
-  const act = async (id: number, action: DecisionAction) => (await queue.act([{ id, action }]))[0];
-  assert.deepEqual(await act(99, { kind: 'later' }), { id: 99, ok: false, error: 'gone' });
-  assert.deepEqual(await act(plain.id, { kind: 'choose', option: 'maybe' }), { id: plain.id, ok: false, error: 'option' });
-  assert.deepEqual(await act(plain.id, { kind: 'reply', text: '   ' }), { id: plain.id, ok: false, error: 'empty' });
-  assert.deepEqual(await act(plain.id, { kind: 'reopen' }), { id: plain.id, ok: false, error: 'closed' });
-  assert.deepEqual(await act(risky.id, { kind: 'choose', option: 'yes' }), { id: risky.id, ok: false, error: 'look' });
-  assert.deepEqual(await act(orphan.id, { kind: 'later' }), { id: orphan.id, ok: false, error: 'source' });
-  assert.deepEqual(await act(broken.id, { kind: 'later' }), { id: broken.id, ok: false, error: 'failed', detail: 'worker gone' });
-  assert.equal(master.seen.length, 0);
-  assert.deepEqual([plain, risky, orphan, broken].map((c) => queue.get(c.id)?.status), ['open', 'open', 'open', 'open']);
-
-  // Refusing a high-risk card needs no look; approving it does.
-  queue.viewed(risky.id);
-  assert.deepEqual(await act(risky.id, { kind: 'choose', option: 'yes' }), { id: risky.id, ok: true });
-  assert.deepEqual(await act(risky.id, { kind: 'choose', option: 'no' }), { id: risky.id, ok: false, error: 'closed' });
+  assert.deepEqual([sent, changes], [1, 1]);
+  const shown = (id: number) => [queue.get(id)?.status, queue.get(id)?.choice, queue.get(id)?.reply, queue.get(id)?.decidedAt];
+  assert.deepEqual(shown(a.id), ['decided', '', 'Plutôt le second.', 1000]);
+  assert.deepEqual(shown(b.id), ['decided', 'yes', 'ce soir', 1000]);
 });
+
+test('answers that could not leave change no card', () => {
+  const queue = new DecisionQueue(new DecisionStore(null));
+  const cards = [queue.add(draft()).card, queue.add(draft({ title: 'Publier la version ?' })).card];
+  assert.throws(() => queue.decide(cards.map((card) => ({ card, answer: choose('yes') })), () => { throw new Error('master down'); }), /master down/);
+  assert.deepEqual(queue.list().map((c) => c.status), ['open', 'open']);
+});
+
+test('a card an older version had put off waits again', () =>
+  fixture((path) => {
+    let store = new DecisionStore(path);
+    const asked = new DecisionQueue(store).add(draft()).card;
+    store.close();
+    const db = new (createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite')).DatabaseSync(path);
+    db.prepare("UPDATE decisions SET status='deferred' WHERE id=?").run(asked.id);
+    db.close();
+    store = new DecisionStore(path);
+    const queue = new DecisionQueue(store);
+    assert.deepEqual(queue.list().map((c) => [c.id, c.status]), [[asked.id, 'open']]);
+    assert.ok(queue.add(draft()).duplicate);
+    answer(queue, asked.id, choose('no'));
+    store.close();
+    store = new DecisionStore(path);
+    assert.deepEqual(store.all().map((c) => c.status), ['decided']);
+    store.close();
+  }));
 
 test('a card whose source went away expires, one its source answered is settled', () => {
   const queue = new DecisionQueue(new DecisionStore(null), () => {}, () => 5);
@@ -206,14 +183,13 @@ test('a card whose source went away expires, one its source answered is settled'
   assert.equal(queue.active().length, 0);
 });
 
-test('the window gets the active cards and the last closed ones, without their detail', async () => {
+test('the window gets the cards that wait, without their detail, and what closed lately', () => {
   const queue = new DecisionQueue(new DecisionStore(null));
-  queue.register('master', recorder().handler);
   for (let i = 0; i < 40; i++) queue.add(draft({ title: `Question numéro ${i} ?`, detail: 'long' }));
-  await queue.act(queue.active().slice(0, 35).map((c) => ({ id: c.id, action: { kind: 'choose', option: 'yes' } as DecisionAction })));
+  queue.decide(queue.active().slice(0, 35).map((card) => ({ card, answer: choose('yes') })), () => {});
   const list = queue.list();
-  assert.equal(list.filter((c) => c.status === 'open').length, 5);
-  assert.equal(list.length, 20);
+  assert.deepEqual(list.map((c) => c.id), [36, 37, 38, 39, 40]);
   assert.ok(!('detail' in list[0]) && !('dedupe' in list[0]));
   assert.equal(queue.active('master').length, 5);
+  assert.equal(queue.closed().length, 30);
 });

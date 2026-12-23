@@ -1,6 +1,6 @@
 /**
  * The decisions queue (docs/speedrun.md): what waits for the user's answer, as uniform cards. Pure: the card, what a
- * producer must give, its risk, its place in the queue and what a key does on it. No I/O, no language.
+ * producer must give, how it is answered, and the answers kept until they are sent together. No I/O.
  */
 
 /** The kinds the hub itself makes. A card's `kind` is free text: another source brings its own. */
@@ -9,16 +9,13 @@ export const DECISION_KINDS = ['question', 'validation', 'permission', 'budget',
 export const ASK_KINDS = ['question', 'validation', 'budget', 'conflict'] as const;
 export type AskKind = (typeof ASK_KINDS)[number];
 
-export type DecisionStatus = 'open' | 'deferred' | 'decided' | 'expired';
-export const RISKS = ['low', 'medium', 'high'] as const;
-export type DecisionRisk = (typeof RISKS)[number];
-export const GROUPINGS = ['none', 'repo', 'type'] as const;
-export type DecisionGrouping = (typeof GROUPINGS)[number];
+export type DecisionStatus = 'open' | 'decided' | 'expired';
+export type DecisionRisk = 'low' | 'medium' | 'high';
 
 export interface DecisionOption {
   id: string;
   label: string;
-  /** What the O and N keys pick; an option without a role is picked by its rank (1 to 4). */
+  /** Said yes or no by whoever made the card; named options have none (`answersOf` reads them). */
   role?: 'yes' | 'no';
 }
 
@@ -44,9 +41,9 @@ export interface DecisionDraft {
   /** The object it comes from, in its source's own terms (a permission request, a topic); empty when it has none. */
   ref: string;
   title: string;
-  /** One to three lines. */
+  /** At most one short line (older cards: up to three). */
   context: string[];
-  /** The long form, shown on demand: the command to allow, the edit to make. */
+  /** The long form, shown on demand: what explains the question, the command to allow, the edit to make. */
   detail: string;
   options: DecisionOption[];
   /** Id of the option the master recommends; empty: none. */
@@ -54,19 +51,17 @@ export interface DecisionDraft {
   reason: string;
   links: DecisionLink[];
   items: DecisionItem[];
-  /** The risk its producer states; the hub's own score never goes below it. */
-  declaredRisk: DecisionRisk;
+  /** Its producer says a yes cannot be undone. */
+  final: boolean;
   topic: string;
   topicTitle: string;
-  /** Main folder of the repo it is about ("" : none), for the grouping by repo. */
+  /** Main folder of the repo it is about ("" : none). */
   repo: string;
   worker: string;
-  /** Where the answer goes; a worker that is gone falls back to the master. */
-  answerTo: 'master' | 'worker';
 }
 
 /** A card of the queue, as the renderer gets it (the long `detail` is asked for on demand). */
-export interface DecisionCard extends Omit<DecisionDraft, 'detail' | 'declaredRisk'> {
+export interface DecisionCard extends Omit<DecisionDraft, 'detail' | 'final'> {
   /** The "#12" of the card: never reused. */
   id: number;
   status: DecisionStatus;
@@ -74,8 +69,6 @@ export interface DecisionCard extends Omit<DecisionDraft, 'detail' | 'declaredRi
   riskScore: number;
   /** Why it scores what it does, as short tags ("prod", "delete"). */
   riskWhy: string[];
-  /** Its detail was opened: asked before a high-risk card can be approved. */
-  viewed: boolean;
   createdAt: number;
   decidedAt: number | null;
   /** Id of the option chosen ("" for a free reply or an expired card). */
@@ -85,19 +78,26 @@ export interface DecisionCard extends Omit<DecisionDraft, 'detail' | 'declaredRi
   note: string;
 }
 
-/** What the user does on a card; each source's handler translates it into its own state. */
-export type DecisionAction =
-  | { kind: 'choose'; option: string; reply?: string }
-  | { kind: 'reply'; text: string }
-  | { kind: 'later' }
-  | { kind: 'reopen' };
+/** The user's answer to a card: one of its options (with a word of theirs), or their own words. */
+export type DecisionAnswer = { kind: 'choose'; option: string; reply?: string } | { kind: 'reply'; text: string };
 
-export const DECISION_LIMITS = { title: 120, line: 200, lines: 3, options: 4, label: 60, reason: 200, links: 4, items: 12, reply: 2000, detail: 6000, openFromMaster: 20 };
+/** What the window sends: an answer, and the question it was given to (`askedOf`). */
+export interface GivenAnswer {
+  id: number;
+  asked: string;
+  answer: DecisionAnswer;
+}
 
-export const YES_NO: DecisionOption[] = [
-  { id: 'yes', label: '', role: 'yes' },
-  { id: 'no', label: '', role: 'no' },
-];
+/** A card that waits for nothing any more, as the window needs it: to say what became of an answer not sent yet. */
+export type ClosedDecision = Pick<DecisionCard, 'id' | 'status' | 'note' | 'choice' | 'reply'>;
+
+/**
+ * `title` and `context` are what the user reads before answering: short enough for one glance. `question`: a question
+ * the hub takes from a topic, already cut to that by the topics.
+ */
+export const DECISION_LIMITS = { title: 80, question: 200, context: 100, options: 4, label: 40, reason: 200, detail: 1500, links: 4, reply: 2000, stored: 6000, openFromMaster: 20 };
+
+const YES_NO = 2;
 
 /** A git reference or range the hub may hand to git: no option, no shell character. */
 export const isGitRef = (v: unknown): v is string => typeof v === 'string' && /^\w[\w./@^~{}-]{0,199}$/.test(v);
@@ -106,22 +106,26 @@ export const isGitRef = (v: unknown): v is string => typeof v === 'string' && /^
 export interface AskCall {
   kind: AskKind;
   title: string;
-  context: string[];
+  context: string;
+  detail: string;
   /** Empty: yes or no. */
   options: string[];
   /** Rank (1-based) of the recommended option; with yes/no, 1 is yes. */
   recommended: number;
   reason: string;
-  risk: DecisionRisk;
+  final: boolean;
   topic: string;
   worker: string;
-  answerTo: 'master' | 'worker';
   links: { kind: 'report' | 'diff' | 'commit' | 'url'; worker: string; ref: string; url: string }[];
 }
 
+/** "Who…", "Which…", "Quelle…": no yes answers it. At the start of the question, or after what introduces it. */
+const OPEN_WORD = /(?:^|[:;.?!]\s*)(?:(?:à|a|de|pour|avec|dans|chez|sur|vers|to|for|with|in|on|at)\s+)?(?:quel(?:le)?s?|qui|que|quoi|qu['’]est-ce|quand|où|comment|combien|pourquoi|le(?:s)?quel(?:le)?s?|laquelle|what|which|who|whom|whose|when|where|how|why)(?=[\s'’?]|$)/iu;
+const isOpenQuestion = (title: string) => OPEN_WORD.test(title);
+
 /**
- * The strict part of `ask_decision`: a card is one self-contained decision, short enough to settle at a glance.
- * Too long is refused rather than cut: the master rewrites it.
+ * The strict part of `ask_decision`: a card is one question, short enough to answer at a glance, by yes or no unless it
+ * names its options. What explains it goes to `detail`. Too long is refused rather than cut: the master rewrites it.
  */
 export function parseAsk(raw: unknown): { ok: true; call: AskCall } | { ok: false; error: string } {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -130,25 +134,24 @@ export function parseAsk(raw: unknown): { ok: true; call: AskCall } | { ok: fals
   if (!ASK_KINDS.includes(o.kind as AskKind)) return bad(`kind: one of ${ASK_KINDS.join(', ')}`);
   const text = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
   const title = text(o.title);
-  if (title.length < 8 || title.length > L.title) return bad(`title: the decision in one line, 8 to ${L.title} characters`);
-  if (!Array.isArray(o.context) || o.context.length < 1 || o.context.length > L.lines) return bad(`context: 1 to ${L.lines} lines`);
-  const context = o.context.map(text);
-  if (context.some((line) => !line || line.length > L.line)) return bad(`context: each line 1 to ${L.line} characters`);
+  if (title.length < 8 || title.length > L.title) return bad(`title: one question, 8 to ${L.title} characters (this one has ${title.length}); what explains it goes to detail`);
+  if (!title.endsWith('?') || title.indexOf('?') !== title.length - 1) return bad('title: one question, and only one, ending with "?"');
+  const context = text(o.context);
+  if (context.length > L.context) return bad(`context: one line, at most ${L.context} characters (this one has ${context.length}); the rest goes to detail`);
+  const detail = typeof o.detail === 'string' ? o.detail.trim() : '';
+  if (detail.length > L.detail) return bad(`detail: at most ${L.detail} characters (this one has ${detail.length})`);
   const given = o.options ?? [];
   if (!Array.isArray(given) || (given.length !== 0 && (given.length < 2 || given.length > L.options))) return bad(`options: 2 to ${L.options} labels, or none for yes/no`);
   const options = given.map(text);
   if (options.some((label) => !label || label.length > L.label)) return bad(`options: each label 1 to ${L.label} characters`);
   if (new Set(options.map((label) => label.toLowerCase())).size !== options.length) return bad('options: two options have the same label');
-  const count = options.length || YES_NO.length;
+  if (options.length === 0 && isOpenQuestion(title)) return bad('title: yes or no does not answer it; ask it so that it does, or give options');
+  const count = options.length || YES_NO;
   const recommended = o.recommended;
   if (typeof recommended !== 'number' || !Number.isInteger(recommended) || recommended < 1 || recommended > count) return bad(`recommended: the rank of your recommended option, 1 to ${count}`);
   const reason = text(o.reason);
   if (reason.length < 3 || reason.length > L.reason) return bad(`reason: why you recommend it, 3 to ${L.reason} characters`);
-  if (!RISKS.includes(o.risk as DecisionRisk)) return bad(`risk: one of ${RISKS.join(', ')}`);
-  const answerTo = o.answer_to ?? 'master';
-  if (answerTo !== 'master' && answerTo !== 'worker') return bad('answer_to: master or worker');
   const worker = text(o.worker);
-  if (answerTo === 'worker' && !worker) return bad('answer_to: worker needs the worker');
   const rawLinks = o.links ?? [];
   if (!Array.isArray(rawLinks) || rawLinks.length > L.links) return bad(`links: at most ${L.links}`);
   const links: AskCall['links'] = [];
@@ -165,7 +168,7 @@ export function parseAsk(raw: unknown): { ok: true; call: AskCall } | { ok: fals
     } else return bad('links: kind is report, diff, commit or url');
     links.push(link);
   }
-  return { ok: true, call: { kind: o.kind as AskKind, title, context, options, recommended, reason, risk: o.risk as DecisionRisk, topic: text(o.topic), worker, answerTo, links } };
+  return { ok: true, call: { kind: o.kind as AskKind, title, context, detail, options, recommended, reason, final: o.final === true, topic: text(o.topic), worker, links } };
 }
 
 /** The options of a card made from labels: `o1`..`o4`, or yes/no when none is given (labels filled by the caller). */
@@ -186,7 +189,7 @@ export function dedupeKey(d: Pick<DecisionDraft, 'source' | 'ref' | 'kind' | 'to
 
 /** Words that commit to something hard to take back, in what the card says (French and English). */
 const RISK_WORDS: [tag: string, points: number, re: RegExp][] = [
-  ['irreversible', 30, /irr[ée]versible|d[ée]finiti(f|ve)|cannot be undone|no way back/i],
+  ['irreversible', 30, /(?<!\b(?:pas|rien|non|aucun|aucune|sans|not|nothing|never)\b[^.,;:!?\n]{0,20})(?:irr[ée]versible|d[ée]finiti(?:f|ve))|cannot be undone|no way back/i],
   ['delete', 20, /\brm\s+-[a-z]*r|supprim|\bdelet|\bdrop\s|\btruncate\b|\befface|\bpurge|reset\s+--hard|\bclean\s+-[a-z]*f/i],
   ['force', 25, /--force\b|\bforce[- ]push|push\s+-f\b|--no-verify/i],
   ['prod', 20, /\bprod(uction)?\b|\bd[ée]ploi|\bdeploy|\brelease\b|\bpubli(sh|e)|mise en ligne/i],
@@ -196,122 +199,245 @@ const RISK_WORDS: [tag: string, points: number, re: RegExp][] = [
   ['secrets', 20, /\bsecret|\btoken\b|\bcredential|\bmot de passe|\bpassword|\.env\b|\bapi[ _-]?key|cl[ée] api/i],
 ];
 const KIND_POINTS: Record<string, number> = { question: 10, validation: 25, permission: 30, conflict: 35, budget: 45 };
-const DECLARED: Record<DecisionRisk, number> = { low: 0, medium: 30, high: 60 };
 
-export const riskLevel = (score: number): DecisionRisk => (score >= 60 ? 'high' : score >= 30 ? 'medium' : 'low');
+const riskLevel = (score: number): DecisionRisk => (score >= 60 ? 'high' : score >= 30 ? 'medium' : 'low');
 
 /**
- * How much a reflex "yes" could cost: the card's kind, the words that commit, and what its producer declares (never
- * lowered). A score, a level and the reasons, shown on the card.
+ * How much a reflex "yes" could cost: the card's kind, the words that commit, and its producer's word that a yes is
+ * final. The user only ever sees that last one (`isFinal`); the score orders the requests answered from the phone.
  */
-export function riskOf(d: Pick<DecisionDraft, 'kind' | 'title' | 'context' | 'detail' | 'options' | 'declaredRisk'>): { score: number; level: DecisionRisk; why: string[] } {
+export function riskOf(d: Pick<DecisionDraft, 'kind' | 'title' | 'context' | 'detail' | 'options' | 'final'>): { score: number; level: DecisionRisk; why: string[] } {
   const text = [d.title, ...d.context, d.detail.slice(0, 2000), ...d.options.map((o) => o.label)].join('\n');
-  const hits = RISK_WORDS.filter(([, , re]) => re.test(text));
+  const hits = RISK_WORDS.filter(([tag, , re]) => (tag === 'irreversible' && d.final) || re.test(text));
   const scored = (KIND_POINTS[d.kind] ?? 20) + hits.reduce((n, [, points]) => n + points, 0);
-  const score = Math.min(100, Math.max(scored, DECLARED[d.declaredRisk]));
+  const score = Math.min(100, Math.max(scored, d.final ? 60 : 0));
   return { score, level: riskLevel(score), why: hits.map(([tag]) => tag) };
 }
 
-export const isActive = (c: Pick<DecisionCard, 'status'>) => c.status === 'open' || c.status === 'deferred';
+/** A yes cannot be undone: the one warning the recap gives. */
+export const isFinal = (c: Pick<DecisionCard, 'riskWhy'>): boolean => c.riskWhy.includes('irreversible');
 
-/** The queue's order: open cards (the riskiest first, then the oldest), deferred ones, then the closed, latest first. */
-export function sortCards<T extends DecisionCard>(cards: T[]): T[] {
-  const rank = (c: DecisionCard) => (c.status === 'open' ? 0 : c.status === 'deferred' ? 1 : 2);
-  return [...cards].sort((a, b) => {
-    if (rank(a) !== rank(b)) return rank(a) - rank(b);
-    if (rank(a) === 2) return (b.decidedAt ?? 0) - (a.decidedAt ?? 0) || b.id - a.id;
-    if (rank(a) === 0 && (a.risk === 'high') !== (b.risk === 'high')) return a.risk === 'high' ? -1 : 1;
-    return a.id - b.id;
-  });
-}
-
-export interface DecisionGroup<T> {
-  /** A repo's folder, a kind, or "" (no grouping, or the cards without a repo). */
-  key: string;
-  cards: T[];
-}
-
-/** The cards in groups, each group where its first card stands in the given order. */
-export function groupCards<T extends DecisionCard>(cards: T[], by: DecisionGrouping): DecisionGroup<T>[] {
-  if (by === 'none') return cards.length > 0 ? [{ key: '', cards }] : [];
-  const groups = new Map<string, T[]>();
-  for (const card of cards) {
-    const key = by === 'repo' ? card.repo : card.kind;
-    groups.set(key, [...(groups.get(key) ?? []), card]);
-  }
-  return [...groups].map(([key, list]) => ({ key, cards: list }));
-}
-
-/** The option O picks: the one that says yes, else (a choice between named options) the recommended one. */
-export const yesOption = (c: DecisionCard): DecisionOption | undefined => c.options.find((o) => o.role === 'yes') ?? c.options.find((o) => o.id === c.recommended);
-/** The option N picks. */
-export const noOption = (c: DecisionCard): DecisionOption | undefined => c.options.find((o) => o.role === 'no');
-
-/** A high-risk card is not approved before its detail was opened; refusing it needs no look. */
-export const needsLook = (c: Pick<DecisionCard, 'risk' | 'viewed' | 'options'>, option: string): boolean =>
-  c.risk === 'high' && !c.viewed && c.options.find((o) => o.id === option)?.role !== 'no';
-
-/** What a key asks of a card. `locked`: the option needs the detail opened first. `voice`: a reply, the microphone on. */
-export type KeyIntent =
-  | { do: 'choose'; option: string }
-  | { do: 'locked'; option: string }
-  | { do: 'later' }
-  | { do: 'reopen' }
-  | { do: 'reply' }
-  | { do: 'voice' }
-  | { do: 'detail' };
+export const isActive = (c: Pick<DecisionCard, 'status'>) => c.status === 'open';
 
 /**
- * One key, one card: O yes, N no, 1-4 an option, A always, L later (or back), R reply, V reply by voice, D detail.
- * Null: not for this card.
+ * The questions the user goes through, oldest first: a new one goes last. A permission is not one of them: it is
+ * answered on its own, where its session asks it.
  */
-export function keyIntent(card: DecisionCard, key: string): KeyIntent | null {
-  if (!isActive(card)) return key.toLowerCase() === 'd' ? { do: 'detail' } : null;
-  const pick = (o: DecisionOption | undefined): KeyIntent | null => (o ? { do: needsLook(card, o.id) ? 'locked' : 'choose', option: o.id } : null);
+export const questionsOf = (cards: DecisionCard[]): DecisionCard[] => cards.filter((c) => isActive(c) && c.source !== 'permission').sort((a, b) => a.id - b.id);
+
+// ---------- how a card is answered ----------
+
+/** `todo`: something to do rather than a question. `open`: only words answer it. */
+export type AnswerShape = 'yes-no' | 'choices' | 'todo' | 'open';
+
+/** The answers a card offers. `rest`: what is neither yes nor no, one click away under the third answer. */
+export interface CardAnswers {
+  shape: AnswerShape;
+  yes?: DecisionOption;
+  no?: DecisionOption;
+  rest: DecisionOption[];
+}
+
+/** "Oui, demain", or the whole of it ("Toutes", "Les deux"): "Tout supprimer" or "Les deux premières" is no plain yes. */
+const SAYS_YES = /^(?:(?:oui|yes)(?=[\s,.;:!]|$)|(?:tout|toute|tous|toutes|(?:tous |toutes )?les (?:deux|trois|quatre|cinq|\d+)|all|everything|both)$)/iu;
+/** "Ne garder que la dernière" does something: it is no refusal. */
+const SAYS_NO = /^(?:non|aucun|aucune|rien|ne (?:pas|rien|plus)|pas|annuler|refuser|no|none|nothing|not|do not|don['’]t|cancel)(?=[\s,.;:!]|$)/iu;
+/** Words that open a question and an option alike without being what is asked. */
+const NO_VERB = ['avec', 'cette', 'dans', 'from', 'pour', 'sans', 'that', 'this', 'with'];
+/** The label takes up the verb the question opens with ("Fusionner la branche ?", "Fusionner ce soir"). */
+const echoes = (title: string, label: string) => {
+  const [verb] = normalize(label).split(' ');
+  return verb.length > 3 && !NO_VERB.includes(verb) && normalize(title).split(' ')[0] === verb;
+};
+/** It does what is asked, whole: neither "Garder seulement la dernière" nor "Garder tout sauf…". */
+const goesAhead = (title: string, label: string) => echoes(title, label) && !/\b(?:seulement|uniquement|sauf|que|only|except)\b/iu.test(label);
+/** "Annuler" refuses, unless it is the very thing asked ("Annuler la commande ?"). */
+const refuses = (title: string, label: string) => SAYS_NO.test(label) && !echoes(title, label);
+/** "This one or that one?": yes would not say which. What stands between brackets is not the question. */
+const isAlternative = (title: string) => /\s(?:ou|or)\s/iu.test(title.replace(/\([^)]*\)/g, ''));
+
+/**
+ * What yes, no and the third answer stand for on a card. Named options become yes and no only when one of them plainly
+ * refuses and one plainly accepts (the one recommended, when several do); else they are shown as they are.
+ */
+export function answersOf(card: Pick<DecisionCard, 'source' | 'title' | 'options' | 'recommended'>): CardAnswers {
+  const { options, title } = card;
+  const yes = options.find((o) => o.role === 'yes');
+  const no = options.find((o) => o.role === 'no');
+  if (yes && no) {
+    // The master's topics ask freely: their words say whether yes or no answers them.
+    if (card.source !== 'topic') return { shape: 'yes-no', yes, no, rest: [] };
+    // Cut short by the topics: what it asks for at the end is not known.
+    if (title.endsWith('…')) return { shape: 'open', rest: [] };
+    if (!title.includes('?')) return { shape: 'todo', yes, rest: [] };
+    if (title.split('?').length > 2 || isOpenQuestion(title) || isAlternative(title)) return { shape: 'open', rest: [] };
+    return { shape: 'yes-no', yes, no, rest: [] };
+  }
+  if (options.length === 0) return { shape: 'open', rest: [] };
+  const refusals = options.filter((o) => refuses(title, o.label));
+  const others = options.filter((o) => !refusals.includes(o));
+  const plain = others.filter((o) => SAYS_YES.test(o.label));
+  const accepts = plain.length > 0 ? plain : others.filter((o) => goesAhead(title, o.label));
+  const accept = accepts.length === 1 ? accepts[0] : accepts.find((o) => o.id === card.recommended);
+  if (refusals.length !== 1 || !accept || isOpenQuestion(title) || isAlternative(title)) return { shape: 'choices', rest: options };
+  return { shape: 'yes-no', yes: accept, no: refusals[0], rest: options.filter((o) => o !== accept && o !== refusals[0]) };
+}
+
+/** What an answer says: which of the three it is, the option behind it when the card named it, and the user's words. */
+export interface AnswerSaid {
+  as: 'yes' | 'no' | 'done' | 'other' | 'choice';
+  label: string;
+  text: string;
+}
+
+/** The user's own words in an answer. */
+export const wordsOf = (answer: DecisionAnswer): string => (answer.kind === 'reply' ? answer.text : (answer.reply ?? '')).trim();
+
+export function saidOf(card: Pick<DecisionCard, 'source' | 'title' | 'options' | 'recommended'>, answer: DecisionAnswer): AnswerSaid {
+  const text = wordsOf(answer);
+  if (answer.kind === 'reply') return { as: 'other', label: '', text };
+  const { shape, yes, no } = answersOf(card);
+  const option = card.options.find((o) => o.id === answer.option);
+  // A plain yes or no is said as it was given, even to a question that the window would not ask so (the phone does).
+  if (option?.role) return { as: option.role === 'no' ? 'no' : shape === 'todo' ? 'done' : 'yes', label: '', text };
+  return { as: shape === 'choices' ? 'choice' : option === yes ? 'yes' : option === no ? 'no' : 'other', label: option?.label ?? '', text };
+}
+
+/** The answer goes ahead with something that cannot be undone: said in one word before it is sent, and confirmed by it. */
+export const commits = (card: DecisionCard, answer: DecisionAnswer): boolean => {
+  if (!isFinal(card) || answer.kind === 'reply') return false;
+  const { as, label } = saidOf(card, answer);
+  return as !== 'no' && !refuses(card.title, label);
+};
+
+/** Whether a card can take this answer. */
+export const takes = (card: Pick<DecisionCard, 'options'>, answer: DecisionAnswer): boolean =>
+  answer.kind === 'reply' ? answer.text.trim() !== '' : card.options.some((o) => o.id === answer.option);
+
+/** What a key asks of the question in view; null: not one of its keys. */
+export type QuestionKey = { do: 'answer'; option: string } | { do: 'other' | 'voice' | 'detail' | 'back' | 'next' };
+
+export function questionKey(answers: CardAnswers, key: string): QuestionKey | null {
+  const pick = (o: DecisionOption | undefined): QuestionKey | null => (o ? { do: 'answer', option: o.id } : null);
   const k = key.toLowerCase();
-  if (k === 'o') return pick(yesOption(card));
-  if (k === 'n') return pick(noOption(card));
-  if (k === 'a') return pick(card.options.find((o) => o.id === 'always'));
-  if (/^[1-4]$/.test(k)) return pick(card.options[Number(k) - 1]);
-  if (k === 'l') return { do: card.status === 'deferred' ? 'reopen' : 'later' };
-  if (k === 'r') return { do: 'reply' };
+  if (k === 'o') return pick(answers.yes);
+  if (k === 'n') return pick(answers.no);
+  if (/^[1-4]$/.test(k)) return answers.shape === 'choices' ? pick(answers.rest[Number(k) - 1]) : null;
+  if (k === 'a') return { do: 'other' };
   if (k === 'v') return { do: 'voice' };
   if (k === 'd') return { do: 'detail' };
+  if (k === 'arrowleft') return { do: 'back' };
+  if (k === 'arrowright') return { do: 'next' };
   return null;
 }
 
-/** What a key does in a card's reply field; null: it is the field's (typing). `swallow`: eaten, nothing happens. */
-export type ReplyKey = 'send' | 'end-speech' | 'close' | 'swallow';
+/** What a key does in the third answer's field; null: it is the field's (typing). `swallow`: eaten, nothing happens. */
+export type ReplyKey = 'answer' | 'end-speech' | 'close' | 'swallow';
 
 /**
- * A key in a card's reply field: Enter sends, Escape closes. While a dictation writes there, Enter and V end the speech
- * and send nothing: the words settle in the field, to be read (and changed) before they leave. A held Enter repeats,
- * and must not send what a dictation has just settled.
+ * A key in the third answer's field: Enter answers, Escape closes. While a dictation writes there, Enter and V end the
+ * speech and answer nothing: the words settle in the field, to be read (and changed) first. A held Enter repeats, and
+ * must not answer with what a dictation has just settled.
  */
 export function replyKey(e: { key: string; shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean; repeat: boolean; isComposing: boolean }, dictating: boolean): ReplyKey | null {
   if (e.isComposing) return null;
   if (e.key === 'Escape') return 'close';
-  if (e.key === 'Enter' && !e.shiftKey) return e.repeat ? 'swallow' : dictating ? 'end-speech' : 'send';
+  if (e.key === 'Enter' && !e.shiftKey) return e.repeat ? 'swallow' : dictating ? 'end-speech' : 'answer';
   const plain = !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
   if (dictating && plain && e.key.toLowerCase() === 'v') return e.repeat ? 'swallow' : 'end-speech';
   return null;
 }
 
+// ---------- the answers given, until they are sent together ----------
+
+/** The question as it was asked: an answer only ever goes with the very question it was given to. */
+export const askedOf = (c: Pick<DecisionCard, 'createdAt' | 'title' | 'options'>): string => JSON.stringify([c.createdAt, c.title, ...c.options.map((o) => o.label)]);
+
+/** What the user has for a question so far: their answer, and the words being typed. */
+export interface AnswerDraft {
+  asked: string;
+  title: string;
+  answer: DecisionAnswer | null;
+  text: string;
+}
+export type AnswerDrafts = Record<number, AnswerDraft>;
+
+/** The answer kept for a card, when it was given to this very question. */
+export const draftOf = (drafts: AnswerDrafts, card: DecisionCard): AnswerDraft | undefined => {
+  const draft = drafts[card.id];
+  return draft?.asked === askedOf(card) ? draft : undefined;
+};
+export const answerTo = (drafts: AnswerDrafts, card: DecisionCard): DecisionAnswer | null => {
+  const answer = draftOf(drafts, card)?.answer;
+  return answer && takes(card, answer) ? answer : null;
+};
+
 /**
- * What becomes of a dictation into the reply of a card as the queue moves: it goes on while that card is the current
- * one of a queue in view; it ends, its words kept in the field, when another card becomes current or the queue leaves
- * the pane (off, or the master's conversation looked at); it goes with a reply that closed.
+ * What the user had for a question that no longer stands: `text`, their words, for them to take back. `answered`: it
+ * went with another answer than theirs (given from the phone).
  */
-export function micFate(v: { replying: number | null; selected: number | null; covering: boolean }): 'keep' | 'stop' | 'drop' {
-  if (v.replying === null) return 'drop';
-  return v.covering && v.selected === v.replying ? 'keep' : 'stop';
+export interface GoneAnswer {
+  id: number;
+  title: string;
+  answered: boolean;
+  note: string;
+  text: string;
 }
 
-/** The cards of a group a batch "yes" (or "no") settles: the open ones that have the option, high-risk ones left out. */
-export function batchTargets<T extends DecisionCard>(cards: T[], answer: 'yes' | 'no'): { card: T; option: string }[] {
-  return cards.flatMap((card) => {
-    if (card.status !== 'open' || card.risk === 'high') return [];
-    const option = answer === 'yes' ? yesOption(card) : noOption(card);
-    return option ? [{ card, option: option.id }] : [];
+/** Answers, given or being typed, whose question went (withdrawn, asked otherwise, answered elsewhere): never sent. */
+export function goneOf(drafts: AnswerDrafts, cards: DecisionCard[], closed: ClosedDecision[]): GoneAnswer[] {
+  const live = new Map(cards.map((c) => [c.id, c]));
+  return Object.entries(drafts).flatMap(([key, draft]) => {
+    const id = Number(key);
+    const card = live.get(id);
+    const text = draft.text.trim() || (draft.answer ? wordsOf(draft.answer) : '');
+    if ((!draft.answer && !text) || (card && draftOf(drafts, card))) return [];
+    const was = closed.find((c) => c.id === id);
+    const answered = was?.status === 'decided';
+    // This very answer went: the window closed before it could forget it.
+    if (answered && draft.answer && was.choice === (draft.answer.kind === 'choose' ? draft.answer.option : '') && was.reply === wordsOf(draft.answer)) return [];
+    return [{ id, title: draft.title, answered, note: was?.note ?? '', text }];
   });
+}
+
+/** The drafts worth keeping: those of the questions that wait, and those whose question went, until they were seen. */
+export function keptDrafts(drafts: AnswerDrafts, cards: DecisionCard[], closed: ClosedDecision[]): AnswerDrafts {
+  const kept = new Set([...cards.filter((c) => draftOf(drafts, c)).map((c) => c.id), ...goneOf(drafts, cards, closed).map((g) => g.id)]);
+  return Object.fromEntries(Object.entries(drafts).filter(([id]) => kept.has(Number(id))));
+}
+
+const parsedAnswer = (raw: unknown): DecisionAnswer | null => {
+  const a = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const text = (v: unknown) => (typeof v === 'string' ? v.slice(0, DECISION_LIMITS.reply) : '');
+  if (a.kind === 'choose' && typeof a.option === 'string') return { kind: 'choose', option: a.option, ...(text(a.reply).trim() ? { reply: text(a.reply) } : {}) };
+  return a.kind === 'reply' && text(a.text).trim() ? { kind: 'reply', text: text(a.text) } : null;
+};
+
+/** The drafts as they were stored; what is malformed is dropped. */
+export function parseDrafts(raw: string | null): AnswerDrafts {
+  let saved: unknown;
+  try {
+    saved = JSON.parse(raw ?? 'null');
+  } catch {
+    return {};
+  }
+  if (!saved || typeof saved !== 'object') return {};
+  return Object.fromEntries(
+    Object.entries(saved as Record<string, Partial<Record<keyof AnswerDraft, unknown>> | null>).flatMap(([id, d]) =>
+      Number.isInteger(Number(id)) && typeof d?.asked === 'string' && typeof d.title === 'string'
+        ? [[id, { asked: d.asked, title: d.title, answer: parsedAnswer(d.answer), text: typeof d.text === 'string' ? d.text : '' }]]
+        : [],
+    ),
+  );
+}
+
+/** The answers the window sends, checked; null when one of them is not an answer. One answer a question. */
+export function parseGiven(raw: unknown): GivenAnswer[] | null {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 200) return null;
+  const given = raw.flatMap((entry): GivenAnswer[] => {
+    const g = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+    const answer = parsedAnswer(g.answer);
+    return typeof g.id === 'number' && Number.isInteger(g.id) && typeof g.asked === 'string' && answer ? [{ id: g.id, asked: g.asked, answer }] : [];
+  });
+  return given.length === raw.length && new Set(given.map((g) => g.id)).size === given.length ? given : null;
 }

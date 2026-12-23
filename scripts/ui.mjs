@@ -40,6 +40,9 @@ Steps (separated by "+"; the app starts once, whatever the number of steps):
   reload                                               reload the page (after "mock")
 Steps file: [["click",".model-btn"],["shot","/tmp/a.png","--width","360"]]`;
 
+/** The app is up: the composer is there, or what stands for it in speedrun mode. */
+const READY = '.composer-input:visible, .sr-body > :visible';
+
 const t0 = Date.now();
 const secs = () => ((Date.now() - t0) / 1000).toFixed(1);
 const say = (s) => console.log(s);
@@ -121,7 +124,7 @@ const cleanup = async () => {
 try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(5000);
-  await page.waitForSelector('.composer-input', { timeout: 20_000 }).catch(() => say('warn: composer not shown after 20s'));
+  await page.waitForSelector(READY, { timeout: 20_000 }).catch(() => say('warn: neither the composer nor the questions after 20s'));
   // Without min size the window can go as narrow as a test asks. Off screen without a private display (macOS, Windows).
   await app.evaluate(({ BrowserWindow, app: a }, offScreen) => {
     const w = BrowserWindow.getAllWindows()[0];
@@ -298,7 +301,7 @@ try {
     },
     async reload() {
       await page.reload();
-      await page.waitForSelector('.composer-input', { timeout: 20_000 }).catch(() => {});
+      await page.waitForSelector(READY, { timeout: 20_000 }).catch(() => {});
       await page.evaluate(() => {
         window.__uiSnap = null;
         window.hub.onSnapshot((s) => (window.__uiSnap = s));

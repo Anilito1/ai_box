@@ -1,28 +1,36 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  batchTargets,
+  answerTo,
+  answersOf,
+  askedOf,
+  commits,
   dedupeKey,
-  groupCards,
+  goneOf,
+  isFinal,
   isGitRef,
-  keyIntent,
-  micFate,
-  needsLook,
+  keptDrafts,
   optionsOf,
   parseAsk,
+  parseDrafts,
+  parseGiven,
+  questionKey,
+  questionsOf,
   replyKey,
   riskOf,
-  sortCards,
+  saidOf,
+  type AnswerDrafts,
+  type ClosedDecision,
+  type DecisionAnswer,
   type DecisionCard,
 } from './decisions';
 
 const ask = (over: Record<string, unknown> = {}) => ({
   kind: 'validation',
   title: 'Fusionner la branche de la recherche ?',
-  context: ['Les tests passent.', 'Trois fichiers changent.'],
+  context: 'Les tests passent.',
   recommended: 1,
   reason: 'Le changement est petit et vérifié.',
-  risk: 'low',
   ...over,
 });
 
@@ -32,7 +40,7 @@ const card = (over: Partial<DecisionCard> = {}): DecisionCard => ({
   source: 'master',
   ref: '',
   status: 'open',
-  title: 'Une question',
+  title: 'Garder le nom actuel ?',
   context: ['Une ligne.'],
   options: optionsOf([], 'Oui', 'Non'),
   recommended: 'yes',
@@ -46,8 +54,6 @@ const card = (over: Partial<DecisionCard> = {}): DecisionCard => ({
   topicTitle: '',
   repo: '',
   worker: '',
-  answerTo: 'master',
-  viewed: false,
   createdAt: 1,
   decidedAt: null,
   choice: '',
@@ -55,38 +61,42 @@ const card = (over: Partial<DecisionCard> = {}): DecisionCard => ({
   note: '',
   ...over,
 });
+const named = (title: string, labels: string[], recommended = 'o1') => card({ title, options: optionsOf(labels, '', ''), recommended });
+const topicCard = (title: string) => card({ title, source: 'topic', recommended: '' });
+const choose = (option: string, reply?: string): DecisionAnswer => ({ kind: 'choose', option, ...(reply ? { reply } : {}) });
 
-test('ask_decision takes a well-formed card and defaults to yes or no', () => {
+test('ask_decision takes a short question and defaults to yes or no', () => {
   const r = parseAsk(ask());
   assert.ok(r.ok);
-  assert.deepEqual(r.call.options, []);
-  assert.equal(r.call.answerTo, 'master');
-  assert.equal(r.call.title, 'Fusionner la branche de la recherche ?');
+  assert.deepEqual([r.call.options, r.call.title, r.call.context, r.call.detail, r.call.final], [[], 'Fusionner la branche de la recherche ?', 'Les tests passent.', '', false]);
+  assert.ok(parseAsk(ask({ context: undefined, detail: 'x'.repeat(1500), final: true })).ok);
 });
 
-test('ask_decision refuses what is not one short decision', () => {
+test('ask_decision refuses what is not one short question', () => {
   const refused = (over: Record<string, unknown>, field: string) => {
     const r = parseAsk(ask(over));
-    assert.ok(!r.ok, `${field} should be refused`);
+    assert.ok(!r.ok, `${field} should be refused: ${JSON.stringify(over).slice(0, 80)}`);
     assert.ok(r.error.startsWith(field), `${r.error} should name ${field}`);
   };
   refused({ kind: 'permission' }, 'kind');
-  refused({ title: 'Court' }, 'title');
-  refused({ title: 'x'.repeat(121) }, 'title');
-  refused({ context: [] }, 'context');
-  refused({ context: ['a', 'b', 'c', 'd'] }, 'context');
-  refused({ context: ['x'.repeat(201)] }, 'context');
+  refused({ title: 'Ok ?' }, 'title');
+  refused({ title: `${'x'.repeat(79)} ?` }, 'title');
+  refused({ title: 'Fusionner la branche de la recherche' }, 'title');
+  refused({ title: 'Fusionner la branche ? Et déployer ensuite ?' }, 'title');
+  refused({ title: 'Quel format pour l’export ?' }, 'title');
+  refused({ context: 'x'.repeat(101) }, 'context');
+  refused({ detail: 'x'.repeat(1501) }, 'detail');
   refused({ options: ['Une seule'] }, 'options');
   refused({ options: ['Même', 'même'] }, 'options');
   refused({ recommended: 3 }, 'recommended');
   refused({ recommended: undefined }, 'recommended');
   refused({ options: ['A', 'B', 'C'], recommended: 4 }, 'recommended');
   refused({ reason: '' }, 'reason');
-  refused({ risk: 'none' }, 'risk');
-  refused({ answer_to: 'worker' }, 'answer_to');
   refused({ links: [{ kind: 'diff', worker: 'w', ref: '--output=/tmp/x' }] }, 'links');
   refused({ links: [{ kind: 'url', url: 'file:///etc/passwd' }] }, 'links');
   refused({ links: [{ kind: 'report' }] }, 'links');
+  // An open question is fine as long as it names its answers.
+  assert.ok(parseAsk(ask({ title: 'Quel format pour l’export ?', options: ['CSV', 'PDF'] })).ok);
 });
 
 test('a link takes the worker of the card when it names none', () => {
@@ -107,103 +117,120 @@ test('the same decision asked twice has one key', () => {
   assert.equal(dedupeKey({ ...base, source: 'permission', ref: 'perm-1', title: 'a' }), dedupeKey({ ...base, source: 'permission', ref: 'perm-1', title: 'b' }));
 });
 
-test('the risk is never below what is declared and rises with what the card commits to', () => {
-  const draft = { kind: 'question', title: 'Quel nom pour le bouton ?', context: ['Deux propositions.'], detail: '', options: [], declaredRisk: 'low' as const };
+test('the risk rises with what the card commits to; "final" is what its producer said, or its own words', () => {
+  const draft = { kind: 'question', title: 'Renommer le bouton ?', context: ['Deux propositions.'], detail: '', options: [], final: false };
   assert.equal(riskOf(draft).level, 'low');
-  assert.equal(riskOf({ ...draft, declaredRisk: 'high' }).level, 'high');
+  assert.equal(riskOf({ ...draft, final: true }).level, 'high');
   const push = riskOf({ ...draft, kind: 'validation', title: 'Push --force sur main et déploiement en production ?' });
   assert.equal(push.level, 'high');
   assert.ok(push.why.includes('force') && push.why.includes('prod') && push.why.includes('main'));
-  const perm = riskOf({ ...draft, kind: 'permission', title: 'Bash', detail: 'rm -rf build' });
-  assert.equal(perm.level, 'medium');
-  assert.deepEqual(perm.why, ['delete']);
-  assert.ok(riskOf({ ...draft, kind: 'budget', title: 'Passer au forfait à 200 € par mois ?' }).score >= 60);
+  assert.deepEqual(riskOf({ ...draft, kind: 'permission', title: 'Bash', detail: 'rm -rf build' }).why, ['delete']);
+  const final = (context: string, said = false) => isFinal({ riskWhy: riskOf({ ...draft, context: [context], final: said }).why });
+  assert.ok(final('', true));
+  assert.ok(final('C’est irréversible.'));
+  assert.ok(!final('Rien d’irréversible : la version d’avant reste.'));
+  assert.ok(!final('Un déploiement en production, avec retour arrière.'));
 });
 
-test('the queue shows open cards first, the riskiest on top, then deferred, then closed', () => {
-  const sorted = sortCards([
-    card({ id: 1, status: 'decided', decidedAt: 10 }),
-    card({ id: 2 }),
-    card({ id: 3, status: 'deferred' }),
-    card({ id: 4, risk: 'high' }),
-    card({ id: 5, status: 'expired', decidedAt: 20 }),
-    card({ id: 6 }),
-  ]);
-  assert.deepEqual(sorted.map((c) => c.id), [4, 2, 6, 3, 5, 1]);
+test('the questions go oldest first, and a permission is not one of them', () => {
+  const cards = [card({ id: 5 }), card({ id: 2, risk: 'high' }), card({ id: 3, source: 'permission' }), card({ id: 4, status: 'decided' }), card({ id: 9 })];
+  assert.deepEqual(questionsOf(cards).map((c) => c.id), [2, 5, 9]);
 });
 
-test('cards group by repo or by type, in the order of the queue', () => {
-  const cards = [card({ id: 1, repo: 'A:/a', kind: 'question' }), card({ id: 2, repo: '', kind: 'budget' }), card({ id: 3, repo: 'A:/a', kind: 'budget' })];
-  assert.deepEqual(groupCards(cards, 'none').map((g) => g.cards.length), [3]);
-  assert.deepEqual(groupCards(cards, 'repo').map((g) => [g.key, g.cards.map((c) => c.id)]), [['A:/a', [1, 3]], ['', [2]]]);
-  assert.deepEqual(groupCards(cards, 'type').map((g) => [g.key, g.cards.map((c) => c.id)]), [['question', [1]], ['budget', [2, 3]]]);
-  assert.deepEqual(groupCards([], 'none'), []);
+test('yes, no and the third answer stand for what the card says, never for something else', () => {
+  const read = (c: DecisionCard) => {
+    const a = answersOf(c);
+    return [a.shape, a.yes?.label ?? '', a.no?.label ?? '', a.rest.map((o) => o.label)];
+  };
+  assert.deepEqual(read(card()), ['yes-no', 'Oui', 'Non', []]);
+  assert.deepEqual(read(named('Mettre en ligne les corrections ?', ['Toutes', 'Les deux visibles', 'Aucune'])), ['yes-no', 'Toutes', 'Aucune', ['Les deux visibles']]);
+  // Nothing says yes in so many words: what takes up the question's own verb does, the recommended one of several.
+  assert.deepEqual(read(named('Fusionner la branche ?', ['Attendre demain', 'Fusionner', 'Annuler'], 'o1')), ['yes-no', 'Fusionner', 'Annuler', ['Attendre demain']]);
+  assert.deepEqual(read(named('Relancer l’analyse ?', ['Relancer ce soir', 'Relancer demain', 'Ne pas relancer'], 'o2')), ['yes-no', 'Relancer demain', 'Ne pas relancer', ['Relancer ce soir']]);
+  // Labels that only look like a yes or a no: the choices as they are.
+  const looks: [string, string[]][] = [
+    ['Supprimer les anciens journaux ?', ['Les garder', 'Ne rien faire']],
+    ['Les anciens journaux, je les supprime ?', ['Les garder', 'Aucun']],
+    ['Garder les anciennes branches ?', ['Tout supprimer', 'Ne rien toucher']],
+    ['Garder les anciennes branches ?', ['Garder seulement main', 'Aucune']],
+    ['Fusionner les trois branches ?', ['Les deux premières seulement', 'Aucune']],
+    ['Nettoyer les sauvegardes ?', ['Oui', 'Ne garder que la dernière']],
+    ['Attendre avant de fusionner ?', ['Fusionner', 'Annuler']],
+  ];
+  for (const [title, labels] of looks) assert.equal(answersOf(named(title, labels)).shape, 'choices', title);
+  assert.deepEqual(read(named('Annuler la commande ?', ['Annuler', 'Non, la garder'])), ['yes-no', 'Annuler', 'Non, la garder', []]);
+  // The recommended one alone does not make a yes: "Oui" would hide a "wait".
+  assert.deepEqual(read(named('Passer à la suite ?', ['Attendre demain', 'Y aller', 'Annuler'], 'o1'))[0], 'choices');
+  // No refusal, an open question, an alternative: the choices as they are.
+  assert.deepEqual(read(named('Garder ce nom ?', ['Attendre', 'Relancer'])), ['choices', '', '', ['Attendre', 'Relancer']]);
+  assert.deepEqual(read(named('Quel format pour l’export ?', ['Tout', 'CSV', 'Aucun']))[0], 'choices');
+  assert.deepEqual(read(named('Passer par le CSV ou le PDF ?', ['Oui, le CSV', 'Non, le PDF']))[0], 'choices');
+});
+
+test('a topic that waits is a question only when yes or no answers it', () => {
+  const shape = (title: string) => answersOf(topicCard(title)).shape;
+  assert.equal(shape('Je déploie la préprod ?'), 'yes-no');
+  assert.equal(shape('Envoyer le message au transporteur'), 'todo');
+  assert.equal(shape('Quel nom pour la page ?'), 'open');
+  assert.equal(shape('On garde le bleu ou le vert ?'), 'open');
+  assert.equal(shape('Je déploie ? Et je préviens l’équipe ?'), 'open');
+  // Cut short: whether it asks or tells is not known.
+  assert.equal(shape('Je déploie la préprod ce soir après la sauvegarde et je préviens…'), 'open');
+  assert.equal(answersOf(topicCard('Envoyer le message')).no, undefined);
+});
+
+test('what an answer says keeps the option behind it and the words', () => {
+  const corrections = named('Mettre en ligne les corrections ?', ['Toutes', 'Les deux visibles', 'Aucune']);
+  assert.deepEqual(saidOf(card(), choose('no', ' pas ce soir ')), { as: 'no', label: '', text: 'pas ce soir' });
+  assert.deepEqual(saidOf(corrections, choose('o1')), { as: 'yes', label: 'Toutes', text: '' });
+  assert.deepEqual(saidOf(corrections, choose('o2')), { as: 'other', label: 'Les deux visibles', text: '' });
+  assert.deepEqual(saidOf(corrections, { kind: 'reply', text: 'lundi' }), { as: 'other', label: '', text: 'lundi' });
+  assert.equal(saidOf(topicCard('Envoyer le message'), choose('yes')).as, 'done');
+  // The phone offers yes and no whatever the question: what was given is what is said.
+  assert.equal(saidOf(topicCard('Envoyer le message'), choose('no')).as, 'no');
+  assert.deepEqual(['yes', 'no'].map((o) => saidOf(topicCard('Quel nom pour la page ?'), choose(o)).as), ['yes', 'no']);
+  assert.equal(saidOf(named('Quel format ?', ['CSV', 'PDF']), choose('o2')).as, 'choice');
+});
+
+test('only an answer that goes ahead is said to be final', () => {
+  const final = card({ riskWhy: ['irreversible'] });
+  assert.ok(commits(final, choose('yes')));
+  assert.ok(!commits(final, choose('no')));
+  assert.ok(!commits(final, { kind: 'reply', text: 'attends' }));
+  assert.ok(!commits(card({ riskWhy: ['delete'] }), choose('yes')));
+  // "Ne garder que…" erases the rest.
+  const clean = { ...named('Nettoyer les sauvegardes ?', ['Oui', 'Ne garder que la dernière', 'Ne rien faire']), riskWhy: ['irreversible'] };
+  assert.deepEqual(['o1', 'o2', 'o3'].map((o) => commits(clean, choose(o))), [true, true, false]);
 });
 
 test('one key, one answer', () => {
-  const c = card();
-  assert.deepEqual(keyIntent(c, 'o'), { do: 'choose', option: 'yes' });
-  assert.deepEqual(keyIntent(c, 'N'), { do: 'choose', option: 'no' });
-  assert.deepEqual(keyIntent(c, 'l'), { do: 'later' });
-  assert.deepEqual(keyIntent(card({ status: 'deferred' }), 'l'), { do: 'reopen' });
-  assert.deepEqual(keyIntent(c, 'r'), { do: 'reply' });
-  assert.deepEqual(keyIntent(c, '2'), { do: 'choose', option: 'no' });
-  assert.equal(keyIntent(c, '3'), null);
-  assert.equal(keyIntent(c, 'a'), null);
-  assert.equal(keyIntent(card({ status: 'decided' }), 'o'), null);
-  assert.deepEqual(keyIntent(card({ status: 'decided' }), 'd'), { do: 'detail' });
-});
-
-test('O follows the recommendation when the options are not yes or no', () => {
-  const c = card({ options: optionsOf(['Attendre', 'Relancer', 'Abandonner'], '', ''), recommended: 'o2' });
-  assert.deepEqual(keyIntent(c, 'o'), { do: 'choose', option: 'o2' });
-  assert.equal(keyIntent(c, 'n'), null);
-  assert.deepEqual(keyIntent(c, '3'), { do: 'choose', option: 'o3' });
-});
-
-test('O says yes even when the master recommends no', () => {
-  const c = card({ recommended: 'no' });
-  assert.deepEqual(keyIntent(c, 'o'), { do: 'choose', option: 'yes' });
-  assert.deepEqual(keyIntent(c, 'n'), { do: 'choose', option: 'no' });
-  assert.deepEqual(batchTargets([c], 'yes'), [{ card: c, option: 'yes' }]);
-});
-
-test('V answers by voice, on any card still to decide, options or not', () => {
-  assert.deepEqual(keyIntent(card(), 'v'), { do: 'voice' });
-  assert.deepEqual(keyIntent(card(), 'V'), { do: 'voice' });
-  assert.deepEqual(keyIntent(card({ options: optionsOf(['Attendre', 'Relancer', 'Abandonner'], '', ''), recommended: 'o2' }), 'v'), { do: 'voice' });
-  assert.deepEqual(keyIntent(card({ status: 'deferred' }), 'v'), { do: 'voice' });
-  // An answer in words is never locked: only approving a high-risk card waits for its detail.
-  assert.deepEqual(keyIntent(card({ risk: 'high' }), 'v'), { do: 'voice' });
-  assert.equal(keyIntent(card({ status: 'decided' }), 'v'), null);
-  assert.equal(keyIntent(card({ status: 'expired' }), 'v'), null);
-});
-
-test('V takes no key from the queue', () => {
-  const c = card({ kind: 'permission', options: [...optionsOf([], 'Autoriser', 'Refuser'), { id: 'always', label: 'Toujours' }] });
-  for (const k of ['o', 'n', 'a', '1', '2', '3', 'l', 'r', 'd']) {
-    const intent = keyIntent(c, k);
-    assert.ok(intent && intent.do !== 'voice', k);
-  }
-  // The queue's own keys (move, group, look at the master) are not the card's.
-  for (const k of ['j', 'k', 'g', 'm', 'arrowdown', ' ']) assert.equal(keyIntent(c, k), null, k);
+  const plain = answersOf(card());
+  assert.deepEqual(questionKey(plain, 'o'), { do: 'answer', option: 'yes' });
+  assert.deepEqual(questionKey(plain, 'N'), { do: 'answer', option: 'no' });
+  assert.deepEqual(['a', 'v', 'd', 'arrowleft', 'arrowright'].map((k) => questionKey(plain, k)?.do), ['other', 'voice', 'detail', 'back', 'next']);
+  for (const k of ['1', 'enter', 'm', ' ', 'j', 'l', 'escape']) assert.equal(questionKey(plain, k), null, k);
+  const choices = answersOf(named('Quel format ?', ['CSV', 'PDF']));
+  assert.deepEqual(questionKey(choices, '2'), { do: 'answer', option: 'o2' });
+  for (const k of ['o', 'n', '3']) assert.equal(questionKey(choices, k), null, k);
+  const todo = answersOf(topicCard('Envoyer le message'));
+  assert.deepEqual(questionKey(todo, 'o'), { do: 'answer', option: 'yes' });
+  assert.equal(questionKey(todo, 'n'), null);
 });
 
 const press = (key: string, over: Partial<Parameters<typeof replyKey>[0]> = {}) => ({ key, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false, isComposing: false, ...over });
 
-test('in the reply field: Enter sends, Shift+Enter breaks the line, Escape closes, letters are typed', () => {
-  assert.equal(replyKey(press('Enter'), false), 'send');
+test('in the words field: Enter answers, Shift+Enter breaks the line, Escape closes, letters are typed', () => {
+  assert.equal(replyKey(press('Enter'), false), 'answer');
   assert.equal(replyKey(press('Enter', { shiftKey: true }), false), null);
   assert.equal(replyKey(press('Escape'), false), 'close');
   assert.equal(replyKey(press('v'), false), null);
   assert.equal(replyKey(press('o'), false), null);
-  // A held Enter repeats: one answer leaves, not one per repeat.
   assert.equal(replyKey(press('Enter', { repeat: true }), false), 'swallow');
   // A word being composed (accents, IME) keeps its Enter.
   assert.equal(replyKey(press('Enter', { isComposing: true }), false), null);
 });
 
-test('while a dictation writes in the reply, Enter and V end the speech and send nothing', () => {
+test('while a dictation writes in the field, Enter and V end the speech and answer nothing', () => {
   assert.equal(replyKey(press('Enter'), true), 'end-speech');
   assert.equal(replyKey(press('v'), true), 'end-speech');
   assert.equal(replyKey(press('V'), true), 'end-speech');
@@ -215,29 +242,44 @@ test('while a dictation writes in the reply, Enter and V end the speech and send
   assert.equal(replyKey(press('Escape'), true), 'close');
 });
 
-test('the microphone follows the card being answered', () => {
-  assert.equal(micFate({ replying: 3, selected: 3, covering: true }), 'keep');
-  // Another card is current: the speech ends, its words stay in the reply.
-  assert.equal(micFate({ replying: 3, selected: 4, covering: true }), 'stop');
-  assert.equal(micFate({ replying: 3, selected: null, covering: true }), 'stop');
-  // The queue left the pane: mode off, or the master's conversation looked at (M).
-  assert.equal(micFate({ replying: 3, selected: 3, covering: false }), 'stop');
-  // The reply closed (Escape, sent, card gone): the dictation goes with it.
-  assert.equal(micFate({ replying: null, selected: 3, covering: true }), 'drop');
-  assert.equal(micFate({ replying: null, selected: null, covering: false }), 'drop');
+const drafted = (c: DecisionCard, answer: DecisionAnswer | null, text = ''): AnswerDrafts => ({ [c.id]: { asked: askedOf(c), title: c.title, answer, text } });
+
+test('an answer only goes with the very question it was given to', () => {
+  const c = card();
+  const drafts = drafted(c, choose('yes'));
+  assert.deepEqual(answerTo(drafts, c), choose('yes'));
+  assert.equal(answerTo(drafts, { ...c, title: 'Changer de nom ?' }), null);
+  assert.equal(answerTo(drafts, { ...c, options: optionsOf(['Garder', 'Changer'], '', '') }), null);
+  assert.equal(answerTo(drafted(c, choose('maybe')), c), null);
+  assert.equal(answerTo(drafted(c, { kind: 'reply', text: '  ' }), c), null);
 });
 
-test('a high-risk card is not approved before its detail was opened', () => {
-  const c = card({ risk: 'high' });
-  assert.deepEqual(keyIntent(c, 'o'), { do: 'locked', option: 'yes' });
-  assert.deepEqual(keyIntent(c, 'n'), { do: 'choose', option: 'no' });
-  assert.ok(needsLook(c, 'yes'));
-  assert.ok(!needsLook(c, 'no'));
-  assert.deepEqual(keyIntent(card({ risk: 'high', viewed: true }), 'o'), { do: 'choose', option: 'yes' });
+test('an answer whose question went is told, once, and never when it was its own sending that closed it', () => {
+  const a = card({ id: 1 });
+  const b = card({ id: 2, title: 'Publier ?' });
+  const c = card({ id: 3, title: 'Relire ?' });
+  const drafts = { ...drafted(a, choose('yes')), ...drafted(b, choose('no')), ...drafted(c, null, 'à moitié') };
+  const closed: ClosedDecision[] = [{ id: 1, status: 'expired', note: 'La question a changé.', choice: '', reply: '' }, { id: 2, status: 'decided', note: '', choice: 'no', reply: '' }];
+  // Words being typed are the user's too: they are given back.
+  assert.deepEqual(goneOf(drafts, [], closed), [{ id: 1, title: a.title, answered: false, note: 'La question a changé.', text: '' }, { id: 3, title: c.title, answered: false, note: '', text: 'à moitié' }]);
+  // Another answer than theirs went first, from the phone: theirs did not count, and it says so.
+  assert.deepEqual(goneOf(drafted(b, choose('no', 'pas ce soir')), [], [{ id: 2, status: 'decided', note: 'Répondu depuis le téléphone.', choice: 'yes', reply: '' }]), [{ id: 2, title: b.title, answered: true, note: 'Répondu depuis le téléphone.', text: 'pas ce soir' }]);
+  assert.deepEqual(Object.keys(keptDrafts(drafts, [], closed)), ['1', '3']);
+  assert.deepEqual(keptDrafts(drafted(c, null, ' '), [], []), {});
+  assert.deepEqual(goneOf(drafts, [a, b, c], []), []);
+  assert.deepEqual(Object.keys(keptDrafts(drafts, [a, b, c], [])), ['1', '2', '3']);
+  assert.deepEqual(goneOf(drafts, [{ ...a, title: 'Autre question ?' }, b, c], []).map((g) => g.id), [1]);
 });
 
-test('a batch answer leaves out high-risk, deferred and closed cards', () => {
-  const cards = [card({ id: 1 }), card({ id: 2, risk: 'high', viewed: true }), card({ id: 3, status: 'deferred' }), card({ id: 4, options: optionsOf(['A', 'B'], '', ''), recommended: 'o1' })];
-  assert.deepEqual(batchTargets(cards, 'yes').map((t) => [t.card.id, t.option]), [[1, 'yes'], [4, 'o1']]);
-  assert.deepEqual(batchTargets(cards, 'no').map((t) => t.card.id), [1]);
+test('the stored answers come back as they were, whatever else the storage holds', () => {
+  const drafts = { ...drafted(card(), choose('yes', 'ce soir')), ...drafted(card({ id: 2 }), null, 'à moitié') };
+  assert.deepEqual(parseDrafts(JSON.stringify(drafts)), drafts);
+  for (const raw of [null, '', '{', '[]', '"x"', '{"a":1}', '{"1":null}', '{"1":{"asked":3}}']) assert.deepEqual(parseDrafts(raw), {}, String(raw));
+  assert.equal(parseDrafts(JSON.stringify({ 1: { asked: 'q', title: 't', answer: { kind: 'later' }, text: '' } }))[1].answer, null);
+});
+
+test('what the window sends is checked: one well-formed answer a question', () => {
+  const given = { id: 1, asked: 'q', answer: choose('yes') };
+  assert.deepEqual(parseGiven([given]), [given]);
+  for (const raw of [null, {}, [], [given, given], [{ ...given, id: '1' }], [{ ...given, answer: { kind: 'reply', text: ' ' } }], [given, 'x'], [{ id: 1, answer: choose('yes') }]]) assert.equal(parseGiven(raw), null, JSON.stringify(raw));
 });

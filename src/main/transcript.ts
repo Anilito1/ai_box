@@ -188,7 +188,7 @@ export const attachedFiles = (text: string): AttachedFile[] => [...text.matchAll
  * What the hub adds to a message for the model alone: a changed team or post, a handoff note, or the instructions
  * behind a short message the user reads (<hub-note>).
  */
-const HUB_BLOCK = /\s*<hub-(roster|post|note|handoff|topic)\b[^>\n]*>[\s\S]*?<\/hub-\1>/g;
+const HUB_BLOCK = /\s*<hub-(roster|post|note|handoff|topics?)\b[^>\n]*>[\s\S]*?<\/hub-\1>/g;
 /** The ones put ahead of a message that was waiting (a summary of the conversation left behind). */
 const LEADING_BLOCKS = /^(?:<hub-(handoff|note)\b[^>\n]*>[\s\S]*?<\/hub-\1>\s*)+/;
 /** Those blocks alone, else empty. */

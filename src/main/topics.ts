@@ -31,8 +31,16 @@ export function topicBlock(topic: Topic, from: 'user' | 'hub', l: Lang = lang())
   return `<hub-topic id="${topic.id}">\n${line}\n</hub-topic>`;
 }
 
+/** Added to the user's answers to questions of several topics (or of one and of none), sent together: the topics they answer. */
+export function answersBlock(topics: Topic[], l: Lang = lang()): string {
+  const ids = topics.map((o) => o.id).join(' ');
+  const line = l === 'fr' ? '[Hub] Ces réponses portent sur plusieurs sujets : traite chacune dans le sien.' : '[Hub] These answers are about several topics: deal with each one in its own.';
+  return `<hub-topics ids="${ids}">\n${line}\n</hub-topics>`;
+}
+
 const NOTE_BLOCK = /<hub-note>[\s\S]*?<\/hub-note>/g;
 const TOPIC_BLOCK = /<hub-topic id="([^"\n]{1,80})">/g;
+const ANSWERS_BLOCK = /<hub-topics ids="([^"\n]{1,4000})">/;
 
 /**
  * The topic a stored message carries: the hub's own block, read outside the notes (a worker's words only ever travel
@@ -43,6 +51,9 @@ export function topicOfText(text: string): string | null {
   const id = ids.at(-1);
   return isTopicId(id) ? id : null;
 }
+
+/** The topics a message of the user answers at once, from the hub's own block. */
+export const answeredTopics = (text: string): string[] => (ANSWERS_BLOCK.exec(text.replace(NOTE_BLOCK, ''))?.[1] ?? '').split(' ').filter(isTopicId);
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 
@@ -82,7 +93,10 @@ export function frameSteps(blocks: Record<string, unknown>[], items: { id: strin
  */
 export function replayInput(kind: 'user' | 'peer', from: string, raw: string): TopicInput {
   const topic = /<cross-session-message\b/.test(raw) ? null : topicOfText(raw);
-  if (kind === 'user') return { user: true, topic };
+  if (kind === 'user') {
+    const answers = answeredTopics(raw);
+    return { user: true, topic, ...(answers.length > 0 ? { answers } : {}) };
+  }
   return from === 'hub' ? { topic } : { worker: workerName(from) || null, topic };
 }
 
@@ -103,7 +117,9 @@ export function topicToolSpec(l: Lang = lang()) {
       awaiting_user: fr
         ? "true quand ta réponse pose une question à l'utilisateur ou attend son go, son avis ou une validation ; sinon false."
         : 'true when your reply asks the user a question or waits for their go-ahead, opinion or approval; otherwise false.',
-      question: fr ? 'Ce que tu attends de lui, en une phrase courte.' : 'What you wait for from them, in one short sentence.',
+      question: fr
+        ? "Une seule question, 80 caractères au plus, à laquelle on répond par oui ou non, finie par « ? ». Une action que tu attends de lui : à l'infinitif, sans « ? » (« Envoyer le fichier à Julie. »)."
+        : 'One question, 80 characters at most, answered by yes or no, ending with "?". Something you wait for them to do: as an instruction, without "?" ("Send Julie the file.").',
       workers: fr ? 'Les workers qui travaillent sur ce sujet.' : 'The workers working on this topic.',
     },
   };

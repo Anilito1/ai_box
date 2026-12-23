@@ -15,7 +15,7 @@ node scripts/test-instance.mjs --dictation # en plus : la dictée de la vraie AI
   `scripts/` pour le dossier de l'app). Les réglages passent en options (`--aibox-label`, `--aibox-screen`), sans
   shell ni console intermédiaire. Le lanceur construit l'app si ses sources ont changé.
 - **Données** : `~/aibox-test-data` (jamais le dossier de la vraie instance, refusé). Au premier lancement, ou avec
-  `--reset` : les neuf cartes de `scripts/ui-fixtures/speedrun-seed.mjs`, le mode Speedrun allumé, les règles de
+  `--reset` : les questions d'essai de `scripts/ui-fixtures/speedrun-seed.mjs`, le mode Speedrun allumé, les règles de
   `scripts/ui-fixtures/plugin-governance.json` et leurs deux postes (`front`, `back`), les mises à jour sur
   « demander ». Ensuite, le dossier est rouvert tel quel.
 - **Bac à sable** : `~/aibox-test-sandbox`, seul dossier de travail du maître et des postes. Le `config.json` est au

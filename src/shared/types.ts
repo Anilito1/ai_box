@@ -19,7 +19,7 @@ import type { AgentDrop } from './team';
 import type { TeamFolderPrefs } from './teamFolders';
 import type { TopicGroupPrefs } from './topicGroups';
 import type { Topic } from './topics';
-import type { DecisionAction, DecisionCard, DecisionGrouping } from './decisions';
+import type { ClosedDecision, DecisionCard, GivenAnswer } from './decisions';
 import type { LifecycleSettings } from './lifecycle';
 import type { UltracodeAccess } from './ultracode';
 import type { UpdateChoice, UpdateMode, UpdateState } from './update';
@@ -638,8 +638,10 @@ export interface HubSnapshot {
   accounts: AccountBadge[];
   /** The providers, connected or not, with the models of each. */
   providers: ProviderBadge[];
-  /** The decisions queue: every card that waits for an answer, then the last closed ones (shared/decisions). */
+  /** The decisions queue: every card that waits for an answer, oldest first (shared/decisions). */
   decisions: DecisionCard[];
+  /** The last cards that stopped waiting: what became of an answer kept for one of them. */
+  closedDecisions: ClosedDecision[];
   /** Autonomy check rounds: whether they run, their interval, and when the next one is due. */
   autonomy: AutonomyState;
   /** Demo servers the hub holds for the sessions (main/serve.ts), oldest first. */
@@ -898,8 +900,6 @@ export interface HubSettings {
   speedrun: boolean;
   /** Autonomy check rounds: the master receives a round every `minutes` minutes while enabled (shared/autonomy.ts). */
   autonomy: AutonomySettings;
-  /** How the queue groups its cards. */
-  speedrunGroup: DecisionGrouping;
   /** The master starts workers and gives posts folders anywhere without asking the user first; off by default. */
   allowAllFolders: boolean;
   /** December's snow and snowman over the window (renderer/season.ts); on by default, nothing the other months. */
@@ -1082,9 +1082,9 @@ export interface HubApi {
   /** One choice: a provider and a model of it, applied together. */
   setProviderModel(id: string, provider: string, model: string): void;
   decide(id: string, requestId: string, decision: PermissionDecision): void;
-  /** One gesture on cards of the decisions queue; each result says whether its card took it, or why not. */
-  decisionsAct(targets: { id: number; action: DecisionAction }[]): Promise<DecisionActResult[]>;
-  /** The long form of a card and what its links show (a diff's stat); opening it counts as having looked. */
+  /** The user's answers to the decisions queue, confirmed together: one message to the master, all or nothing. */
+  decisionsSubmit(answers: GivenAnswer[]): Promise<DecisionSubmitResult>;
+  /** The long form of a card and what its links show (a diff's stat). */
   decisionDetail(id: number): Promise<DecisionDetail | null>;
   stop(id: string): void;
   resume(id: string): void;
@@ -1271,8 +1271,8 @@ export interface HubApi {
   onDictation(cb: (event: DictationEvent) => void): void;
 }
 
-/** What the queue answers to an action on a card. `failed`: its source could not carry it out, `detail` says why. */
-export type DecisionActResult = { id: number; ok: true } | { id: number; ok: false; error: 'gone' | 'closed' | 'busy' | 'option' | 'look' | 'empty' | 'source' | 'failed'; detail?: string };
+/** What became of the answers sent. `changed`: a question went or changed meanwhile, nothing left; `failed`: `detail` says why. */
+export type DecisionSubmitResult = { ok: true } | { ok: false; error: 'invalid' | 'changed' | 'failed'; detail?: string };
 
 /** What a card shows on demand. */
 export interface DecisionDetail {

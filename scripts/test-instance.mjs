@@ -59,7 +59,6 @@ if (args.includes('--reset') || !existsSync(join(data, 'config.json'))) {
     // Never on its own: a checkout off main is refused anyway (updateLogic.ts).
     updates: 'ask',
     speedrun: true,
-    speedrunGroup: 'none',
     workspaces: [sandbox],
     mainRepos: [],
     allowAllFolders: false,

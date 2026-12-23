@@ -1,29 +1,32 @@
 import {
-  DECISION_LIMITS,
+  askedOf,
+  commits,
   DECISION_KINDS,
+  DECISION_LIMITS,
   isActive,
   optionsOf,
   parseAsk,
-  sortCards,
-  type DecisionAction,
+  parseGiven,
+  saidOf,
+  takes,
+  type ClosedDecision,
+  type DecisionAnswer,
   type DecisionCard,
   type DecisionLink,
 } from '../shared/decisions';
 import type { Topic } from '../shared/topics';
-import type { DecisionActResult, DecisionDetail, PermissionDecision } from '../shared/types';
-import { plainResult, DecisionQueue, type DecisionHandler, type StoredCard } from './decisions';
+import type { DecisionDetail, DecisionSubmitResult, PermissionDecision } from '../shared/types';
+import { DecisionQueue, type StoredCard } from './decisions';
 import { t } from './i18n';
 
 /** What the desk needs of the hub: its sessions, its topics and its memory, and nothing of how they work. */
 export interface DeskHost {
   /** Why the master cannot take a message now ("" when it can). */
   masterDown(): string;
-  /** A message of the user to the master, filed in one of its topics ("" : none). */
-  tellMaster(text: string, topic: string): void;
-  /** A message to a worker, as the master would send it. Rejects when the worker cannot take it. */
-  tellWorker(name: string, text: string): Promise<unknown>;
-  /** A worker by its name: where it works and whether it still takes messages. */
-  worker(name: string): { name: string; cwd: string; alive: boolean } | null;
+  /** A message of the user to the master, which answers these topics of its. `only`: it is about nothing else. */
+  tellMaster(text: string, topics: string[], only: boolean): void;
+  /** A worker by its name, and where it works. */
+  worker(name: string): { name: string; cwd: string } | null;
   /** Answers a pending permission request; false when it no longer waits. */
   answerPermission(request: string, decision: PermissionDecision): boolean;
   topics(): Topic[];
@@ -73,43 +76,32 @@ export interface RemoteCard {
 }
 export type RemoteCheck = { ok: true; card: RemoteCard; choice: string } | { ok: false; error: string };
 
-const same = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+const same = (v: unknown) => (typeof v === 'string' ? oneLine(v) : '');
 
 const clip = (text: string, max: number): string => {
-  const flat = text.replace(/\s+/g, ' ').trim();
+  const flat = oneLine(text);
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 };
 
-/** A long text as the lines of a card: at most three, cut at a space. */
-function lines(text: string): string[] {
-  const out: string[] = [];
-  let rest = text.replace(/\s+/g, ' ').trim();
-  while (rest && out.length < DECISION_LIMITS.lines) {
-    if (rest.length <= DECISION_LIMITS.line) {
-      out.push(rest);
-      break;
-    }
-    if (out.length === DECISION_LIMITS.lines - 1) {
-      out.push(clip(rest, DECISION_LIMITS.line));
-      break;
-    }
-    const cut = rest.lastIndexOf(' ', DECISION_LIMITS.line);
-    const at = cut > DECISION_LIMITS.line / 2 ? cut : DECISION_LIMITS.line;
-    out.push(rest.slice(0, at).trim());
-    rest = rest.slice(at).trim();
-  }
-  return out;
-}
-
 const kindLabel = (kind: string): string => ((DECISION_KINDS as readonly string[]).includes(kind) ? t(`decision.kind.${kind}` as 'decision.kind.question') : kind);
 
-/** What the user chose, as the master or the worker reads it. */
-function answerLine(card: StoredCard, action: Extract<DecisionAction, { kind: 'choose' | 'reply' }>): string {
-  if (action.kind === 'reply') return t('decision.msg.reply', { text: action.text.trim() });
-  const label = card.options.find((o) => o.id === action.option)?.label ?? action.option;
-  const recommended = card.options.find((o) => o.id === card.recommended)?.label;
-  const said = !recommended ? t('decision.msg.choice', { choice: label }) : card.recommended === action.option ? t('decision.msg.followed', { choice: label }) : t('decision.msg.against', { choice: label, recommended });
-  return action.reply?.trim() ? `${said}\n${action.reply.trim()}` : said;
+/** The user's answers as the master reads them, in one message: a line each. */
+function answersMessage(answers: { card: StoredCard; answer: DecisionAnswer }[]): string {
+  const lines = answers.map(({ card, answer }) => {
+    const { as, label, text } = saidOf(card, answer);
+    const words = oneLine(text) ? t('decision.msg.words', { text: oneLine(text) }) : '';
+    const said = as === 'choice' ? [label, words] : [[t(`decision.msg.${as}`), label || words].filter(Boolean).join(t('decision.msg.colon')), label ? words : ''];
+    return [
+      `#${card.id} ${card.title} → ${said.filter(Boolean).join(', ')}`,
+      commits(card, answer) ? t('decision.msg.final') : '',
+      card.topic ? t('decision.msg.topic', { title: card.topicTitle || card.topic, id: card.topic }) : '',
+      card.worker ? t('decision.msg.worker', { worker: card.worker }) : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  });
+  return [t('decision.msg.head', { n: String(answers.length) }), ...lines].join('\n');
 }
 
 /**
@@ -117,8 +109,6 @@ function answerLine(card: StoredCard, action: Extract<DecisionAction, { kind: 'c
  * and where the user's answers go. The queue only knows generic actions; this is their translation.
  */
 export class DecisionDesk {
-  /** Answers held until the cards of one gesture all went through: one message per topic. */
-  private outbox: { card: StoredCard; block: string; to: string; memory: string }[] = [];
   /** The permission requests that wait, as their sessions asked them: what the phone is shown of them. */
   private readonly asks = new Map<string, PermissionAsk>();
 
@@ -126,16 +116,16 @@ export class DecisionDesk {
     private readonly queue: DecisionQueue,
     private readonly host: DeskHost,
   ) {
-    const toMaster: DecisionHandler = { apply: (card, action) => this.answerMaster(card, action), flush: () => this.send() };
-    queue.register('master', toMaster);
-    queue.register('topic', toMaster);
-    queue.register('permission', { apply: (card, action) => this.answerPermission(card, action) });
     // A permission request does not outlive the process that made it.
     queue.expire((c) => c.source === 'permission', t('decision.note.restart'));
   }
 
   list(): DecisionCard[] {
     return this.queue.list();
+  }
+
+  closed(): ClosedDecision[] {
+    return this.queue.closed();
   }
 
   /** `ask_decision`: files one card and answers at once; the master goes on working. */
@@ -164,19 +154,18 @@ export class DecisionDesk {
       source: 'master',
       ref: '',
       title: call.title,
-      context: call.context,
-      detail: '',
+      context: call.context ? [call.context] : [],
+      detail: call.detail,
       options: optionsOf(call.options, t('decision.yes'), t('decision.no')),
       recommended: call.options.length === 0 ? (call.recommended === 1 ? 'yes' : 'no') : `o${call.recommended}`,
       reason: call.reason,
       links,
       items: [],
-      declaredRisk: call.risk,
+      final: call.final,
       topic: topic?.id ?? '',
       topicTitle: topic?.title ?? '',
       repo: (worker ? this.host.repoOf(worker.cwd) : '') || (topic?.repo ?? ''),
       worker: worker?.name ?? '',
-      answerTo: worker ? call.answerTo : 'master',
     });
     if (duplicate) return t('decision.duplicate', { id: String(card.id) });
     // Out of speedrun mode nothing shows the queue: the conversation says a card waits.
@@ -186,7 +175,7 @@ export class DecisionDesk {
 
   /** `withdraw_decision`: the master takes back a card nobody answered yet. */
   withdraw(id: number, reason: string): string {
-    const note = reason.trim() ? t('decision.note.byMaster', { reason: clip(reason, DECISION_LIMITS.line) }) : t('decision.note.byMasterPlain');
+    const note = reason.trim() ? t('decision.note.byMaster', { reason: clip(reason, DECISION_LIMITS.reason) }) : t('decision.note.byMasterPlain');
     if (this.queue.expire((c) => c.id === id && c.source === 'master', note) === 0) throw new Error(t('decision.notYours', { id: String(id) }));
     return t('decision.withdrawn', { id: String(id) });
   }
@@ -199,18 +188,17 @@ export class DecisionDesk {
       kind: 'permission',
       source: 'permission',
       ref: ask.id,
-      title: clip(t('decision.perm.title', { session: ask.session, tool: ask.tool }), DECISION_LIMITS.title),
-      context: lines([ask.summary, ask.reason].filter(Boolean).join(' — ')).slice(0, DECISION_LIMITS.lines),
+      title: clip(t('decision.perm.title', { session: ask.session, tool: ask.tool }), DECISION_LIMITS.question),
+      context: [clip([ask.summary, ask.reason].filter(Boolean).join(' — '), 600)].filter(Boolean),
       detail: ask.detail,
       options: ask.canAlways ? [...yesNo, { id: 'always', label: t('decision.always') }] : yesNo,
       recommended: '',
       reason: '',
       links: ask.worker ? [{ kind: 'report', worker: ask.session }] : [],
       items: [],
-      declaredRisk: 'low',
+      final: false,
       repo: this.host.repoOf(ask.cwd),
       worker: ask.worker ? ask.session : '',
-      answerTo: 'worker',
       ...this.topicFields(ask.worker ? this.host.topicOf(ask.session) : this.host.currentTopic()),
     });
   }
@@ -227,30 +215,30 @@ export class DecisionDesk {
   syncTopics(): void {
     const topics = this.host.topics();
     const waiting = new Map(topics.filter((o) => o.awaiting).map((o) => [o.id, o]));
-    const title = (o: Topic) => clip(o.question || o.title, DECISION_LIMITS.title);
-    this.queue.expire((c) => c.source === 'topic' && (!waiting.has(c.ref) || title(waiting.get(c.ref)!) !== c.title), t('decision.note.answered'));
+    const title = (o: Topic) => clip(o.question || o.title, DECISION_LIMITS.question);
+    const mine = (c: StoredCard) => c.source === 'topic';
+    this.queue.expire((c) => mine(c) && !waiting.has(c.ref), t('decision.note.answered'));
+    this.queue.expire((c) => mine(c) && title(waiting.get(c.ref)!) !== c.title, t('decision.note.changed'));
     const active = this.queue.active();
     for (const topic of waiting.values()) {
       if (active.some((c) => c.topic === topic.id && (c.source === 'master' || c.source === 'topic'))) continue;
-      const question = topic.question.replace(/\s+/g, ' ').trim();
       this.queue.add({
         kind: 'question',
         source: 'topic',
         ref: topic.id,
         title: title(topic),
-        context: [...(question.length > DECISION_LIMITS.title ? lines(question).slice(0, 2) : []), t('decision.topic.context', { title: clip(topic.title, 80) })],
+        context: [],
         detail: '',
         options: optionsOf([], t('decision.yes'), t('decision.no')),
         recommended: '',
         reason: '',
         links: topic.workers.flatMap((name): DecisionLink[] => (this.host.worker(name) ? [{ kind: 'report', worker: name }] : [])).slice(-DECISION_LIMITS.links), // the latest: a topic keeps them all
         items: [],
-        declaredRisk: 'low',
+        final: false,
         topic: topic.id,
         topicTitle: topic.title,
         repo: topic.repo ?? '',
         worker: '',
-        answerTo: 'master',
       });
     }
   }
@@ -259,7 +247,9 @@ export class DecisionDesk {
 
   /** The requests that wait for the user, the riskiest first. */
   remoteCards(): RemoteCard[] {
-    return sortCards(this.queue.active()).flatMap((c) => {
+    const risky = (c: StoredCard) => (c.risk === 'high' ? 0 : 1);
+    const cards = this.queue.active().sort((a, b) => risky(a) - risky(b) || a.id - b.id);
+    return cards.flatMap((c) => {
       const card = this.remoteCard(c);
       return card ? [card] : [];
     });
@@ -273,8 +263,10 @@ export class DecisionDesk {
       from: ask ? ask.session : c.worker || 'master',
       kind: c.kind,
       request: clip(ask ? `${ask.tool}: ${ask.summary}` : c.title, 300),
-      context: c.context,
-      choices: c.options.filter((o) => o.id !== 'always').map((o) => ({ id: o.id, label: o.label })),
+      context: ask || !c.detail ? c.context : [...c.context, c.detail],
+      choices: c.options
+        .filter((o) => o.id !== 'always')
+        .map((o) => ({ id: o.id, label: saidOf(c, { kind: 'choose', option: o.id }).as === 'done' ? t('decision.msg.done') : o.label })),
     };
   }
 
@@ -302,29 +294,35 @@ export class DecisionDesk {
     const checked = this.remoteCheck(raw);
     if (!checked.ok) throw new Error(checked.error);
     const { card, choice } = checked;
-    // The user saw the request in the confirmation, as a high-risk card asks.
-    this.queue.viewed(card.id);
-    const [result] = await this.queue.act([{ id: card.id, action: { kind: 'choose', option: choice } }]);
-    if (!result?.ok) throw new Error(result && result.error === 'failed' ? t('remote.answer.failed', { id: String(card.id), why: result.detail ?? '' }) : t('remote.answer.gone', { id: String(card.id) }));
+    const stored = this.queue.get(card.id)!;
+    if (stored.source === 'permission') this.answerPermission(stored, choice);
+    else this.deliver([{ card: stored, answer: { kind: 'choose', option: choice } }], t('decision.note.phone'));
     const label = card.choices.find((o) => o.id === choice)?.label || choice;
     return t('remote.answer.done', { id: String(card.id), from: card.from, request: card.request, choice: label });
   }
 
-  /** One gesture of the user, checked: what is not an action of the queue is dropped. */
-  act(raw: unknown): Promise<DecisionActResult[]> {
-    const targets: { id: number; action: DecisionAction }[] = [];
-    for (const entry of Array.isArray(raw) ? raw.slice(0, 100) : []) {
-      const { id, action } = (entry && typeof entry === 'object' ? entry : {}) as { id?: unknown; action?: Record<string, unknown> | null };
-      if (typeof id !== 'number' || !Number.isInteger(id) || !action || typeof action !== 'object') continue;
-      const text = (v: unknown) => (typeof v === 'string' ? v.slice(0, DECISION_LIMITS.reply) : '');
-      if (action.kind === 'choose' && typeof action.option === 'string') targets.push({ id, action: { kind: 'choose', option: action.option, ...(text(action.reply) ? { reply: text(action.reply) } : {}) } });
-      else if (action.kind === 'reply') targets.push({ id, action: { kind: 'reply', text: text(action.text) } });
-      else if (action.kind === 'later' || action.kind === 'reopen') targets.push({ id, action: { kind: action.kind } });
+  /**
+   * The answers the user went through, confirmed at once: one message to the master, then the cards are settled. All or
+   * nothing. An answer to a question that has gone or changed since stops the whole of it (`changed`), so that what the
+   * user confirms is what leaves; a permission is never answered this way. A second call finds the cards settled.
+   */
+  submit(raw: unknown): DecisionSubmitResult {
+    const given = parseGiven(raw);
+    if (!given) return { ok: false, error: 'invalid' };
+    const answers = given.flatMap(({ id, asked, answer }) => {
+      const card = this.queue.get(id);
+      return card && isActive(card) && card.source !== 'permission' && askedOf(card) === asked && takes(card, answer) ? [{ card, answer }] : [];
+    });
+    if (answers.length < given.length) return { ok: false, error: 'changed' };
+    try {
+      this.deliver(answers);
+    } catch (e) {
+      return { ok: false, error: 'failed', detail: e instanceof Error ? e.message : String(e) };
     }
-    return this.queue.act(targets);
+    return { ok: true };
   }
 
-  /** The long form of a card and the stat of its git links. Asking for it is having looked at it. */
+  /** The long form of a card and the stat of its git links. */
   async detail(id: unknown): Promise<DecisionDetail | null> {
     const card = typeof id === 'number' ? this.queue.get(id) : undefined;
     if (!card) return null;
@@ -334,13 +332,12 @@ export class DecisionDesk {
         const args = link.kind === 'diff' ? ['diff', '--stat', '--stat-width=100', link.ref, '--'] : ['show', '--stat', '--stat-width=100', '--date=short', '--format=%h %s%n%an, %ad', link.ref, '--'];
         return [
           this.host.git(link.cwd, args).then(
-            (out) => ({ ref: link.ref, ok: true, text: out.trim().slice(0, 4000) || t('decision.diff.empty') }),
+            (out) => ({ ref: link.ref, ok: true, text: out.trimEnd().slice(0, 4000) || t('decision.diff.empty') }),
             (e: unknown) => ({ ref: link.ref, ok: false, text: e instanceof Error ? e.message : String(e) }),
           ),
         ];
       }),
     );
-    this.queue.viewed(card.id);
     return { text: card.detail, links };
   }
 
@@ -349,59 +346,32 @@ export class DecisionDesk {
     return { topic: topic?.id ?? '', topicTitle: topic?.title ?? '' };
   }
 
-  /** An answer to a card of the master, or to a topic that waits: a message to the master, and to the worker it unblocks. */
-  private answerMaster(card: StoredCard, action: DecisionAction) {
-    if (action.kind === 'later' || action.kind === 'reopen') return plainResult(action);
+  /** Answers to cards of the master, or to topics that wait: one message, then each decision in its topic's memory. */
+  private deliver(answers: { card: StoredCard; answer: DecisionAnswer }[], note = ''): void {
     const down = this.host.masterDown();
     if (down) throw new Error(down);
-    const to = card.answerTo === 'worker' && this.host.worker(card.worker)?.alive ? card.worker : '';
-    const answer = answerLine(card, action);
-    const head = t('decision.msg.head', { id: String(card.id), kind: kindLabel(card.kind), title: card.title });
-    // The memory keeps the choice, never what the user typed.
-    const choice = action.kind === 'reply' ? t('decision.memory.reply') : (card.options.find((o) => o.id === action.option)?.label ?? action.option);
-    this.outbox.push({ card, block: `${head}\n${answer}`, to, memory: t('decision.memory', { id: String(card.id), kind: kindLabel(card.kind), title: card.title, choice }) });
-    return { status: 'decided' as const, note: to ? t('decision.note.sent', { to }) : '' };
-  }
-
-  private async send(): Promise<void> {
-    const outbox = this.outbox;
-    this.outbox = [];
-    const topics = new Set(this.host.topics().map((o) => o.id));
-    const byTopic = new Map<string, typeof outbox>();
-    for (const entry of outbox) {
-      const topic = topics.has(entry.card.topic) ? entry.card.topic : '';
-      byTopic.set(topic, [...(byTopic.get(topic) ?? []), entry]);
-    }
-    for (const [topic, entries] of byTopic) {
-      const forwarded = new Map<string, boolean>();
-      for (const worker of new Set(entries.map((e) => e.to).filter(Boolean))) {
-        const text = entries.filter((e) => e.to === worker).map((e) => e.block).join('\n\n');
-        forwarded.set(worker, await this.host.tellWorker(worker, text).then(() => true, () => false));
-      }
-      const blocks = entries.map((e) => (!e.to ? e.block : `${e.block}\n${t(forwarded.get(e.to) ? 'decision.msg.forwarded' : 'decision.msg.notForwarded', { worker: e.to })}`));
+    const answered = new Set(answers.map(({ card }) => card.id));
+    // A topic whose own question was passed over still waits.
+    const asking = new Set(this.queue.active('topic').flatMap((c) => (answered.has(c.id) ? [] : [c.ref])));
+    const known = new Set(this.host.topics().map((o) => o.id));
+    const topics = [...new Set(answers.map(({ card }) => card.topic))].filter((id) => known.has(id) && !asking.has(id));
+    const only = topics.length === 1 && answers.every(({ card }) => card.topic === topics[0]);
+    this.queue.decide(answers, () => this.host.tellMaster(answersMessage(answers), topics, only), note);
+    for (const { card, answer } of answers) {
+      if (!known.has(card.topic)) continue;
+      // The memory keeps the choice, never what the user typed.
+      const { as, label } = saidOf(card, answer);
+      const choice = answer.kind === 'reply' ? t('decision.memory.reply') : label || t(`decision.msg.${as}` as 'decision.msg.yes');
       try {
-        this.host.tellMaster(blocks.join('\n\n'), topic);
+        this.host.remember(card.topic, t('decision.memory', { id: String(card.id), kind: kindLabel(card.kind), title: card.title, choice }), `decision#${card.id}`);
       } catch {
-        /* the master went away between the check and the send: the cards keep the answers */
-      }
-      for (const entry of entries) {
-        if (!topic) continue;
-        try {
-          this.host.remember(topic, entry.memory, `decision#${entry.card.id}`);
-        } catch {
-          /* a memory that refuses the text (a secret, a conflict) does not undo the decision */
-        }
+        /* a memory that refuses the text (a secret, a conflict) does not undo the decision */
       }
     }
   }
 
-  private answerPermission(card: StoredCard, action: DecisionAction) {
-    if (action.kind === 'later' || action.kind === 'reopen') return plainResult(action);
-    const decision: PermissionDecision =
-      action.kind === 'reply'
-        ? { behavior: 'deny', message: action.text.trim() }
-        : { behavior: action.option === 'yes' ? 'allow' : action.option === 'always' ? 'always' : 'deny', ...(action.reply?.trim() ? { message: action.reply.trim() } : {}) };
-    if (!this.host.answerPermission(card.ref, decision)) throw new Error(t('decision.gone'));
-    return { status: 'decided' as const };
+  /** The request's own session gets the answer, and tells the queue (`permissionSettled`). */
+  private answerPermission(card: StoredCard, option: string): void {
+    if (!this.host.answerPermission(card.ref, { behavior: option === 'yes' ? 'allow' : 'deny' })) throw new Error(t('decision.gone'));
   }
 }

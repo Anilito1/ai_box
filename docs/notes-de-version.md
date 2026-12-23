@@ -10,6 +10,13 @@ réécrire une ligne déjà publiée : modifiée, elle serait montrée à nouvea
 n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis la dernière modification de ce fichier ;
 `npm test` vérifie sa forme.
 
+## 2026-12-23
+
+### Modifié
+
+- Speedrun refait : une seule question à la fois, en grand, avec Oui, Non ou Autre (touches O, N, A). Tu relis tes réponses à la fin et un seul bouton les envoie au maître, en un message.
+- Speedrun : rien ne part avant la fin. Tes réponses sont gardées si tu quittes le mode ou si l'app se ferme.
+
 ## 2026-12-22
 
 ### Ajouté

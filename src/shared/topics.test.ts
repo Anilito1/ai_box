@@ -86,6 +86,16 @@ test('the badge stays until the user answers on that topic', () => {
   assert.equal(tracker.get('pay')?.question, '');
 });
 
+test('answers sent together clear the badge of each topic they answer, and of no other', () => {
+  const { tracker } = setup();
+  tracker.shown('u1', { user: true }, false);
+  for (const id of ['pay', 'nfc', 'docs']) tracker.declare(call(id, { title: id, awaiting: true, question: 'Go ?' }));
+  tracker.end();
+  tracker.shown('u2', { user: true, answers: ['pay', 'nfc', 'gone'] }, false);
+  assert.deepEqual(['pay', 'nfc', 'docs'].map((id) => tracker.get(id)?.awaiting), [false, false, true]);
+  assert.equal(tracker.get('gone'), undefined);
+});
+
 test('an answer written in "All" clears the badge of the topic the reply files it under', () => {
   const { tracker, filed } = setup();
   tracker.shown('u1', { user: true }, false);

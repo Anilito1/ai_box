@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Topic } from '../shared/topics';
+import { askedOf, type DecisionAnswer } from '../shared/decisions';
 import type { PermissionDecision } from '../shared/types';
 import { DecisionDesk, type DeskHost } from './decisionDesk';
 import { DecisionQueue, DecisionStore } from './decisions';
@@ -14,8 +15,8 @@ const topic = (over: Partial<Topic> = {}): Topic => ({ id: 't1', title: 'Recherc
 /** A hub reduced to what the desk asks of it, recording what it is told. */
 function hub(over: Partial<DeskHost> = {}) {
   const log = {
-    master: [] as [string, string][],
-    workers: [] as [string, string][],
+    master: [] as [string, string[]][],
+    only: [] as boolean[],
     notes: [] as string[],
     memory: [] as [string, string, string][],
     permissions: [] as [string, PermissionDecision][],
@@ -24,12 +25,16 @@ function hub(over: Partial<DeskHost> = {}) {
   const state = { topics: [topic()], speedrun: true, pending: new Set(['perm-1']), current: 't1' };
   const host: DeskHost = {
     masterDown: () => '',
-    tellMaster: (text, id) => void log.master.push([text, id]),
-    tellWorker: async (name, text) => void log.workers.push([name, text]),
-    worker: (name) => (name === 'hub-search' || name === 'search' ? { name: 'hub-search', cwd: 'A:/repo-wt', alive: true } : null),
+    tellMaster: (text, topics, only) => {
+      log.master.push([text, topics]);
+      log.only.push(only);
+    },
+    worker: (name) => (name === 'hub-search' || name === 'search' ? { name: 'hub-search', cwd: 'A:/repo-wt' } : null),
     answerPermission: (request, decision) => {
       if (!state.pending.delete(request)) return false;
       log.permissions.push([request, decision]);
+      // Its session tells the queue, as sessions.ts does.
+      desk.permissionSettled(request, decision);
       return true;
     },
     topics: () => state.topics,
@@ -46,16 +51,19 @@ function hub(over: Partial<DeskHost> = {}) {
     ...over,
   };
   const queue = new DecisionQueue(new DecisionStore(null));
-  return { desk: new DecisionDesk(queue, host), queue, log, state };
+  const desk: DecisionDesk = new DecisionDesk(queue, host);
+  /** What the window sends: each answer with the question it was given to. */
+  const submit = (answers: Record<number, DecisionAnswer>) => desk.submit(Object.entries(answers).map(([id, answer]) => ({ id: Number(id), asked: askedOf(queue.get(Number(id))!), answer })));
+  return { desk, queue, log, state, submit };
 }
+const choose = (option: string): DecisionAnswer => ({ kind: 'choose', option });
 
 const ask = (over: Record<string, unknown> = {}) => ({
   kind: 'validation',
   title: 'Fusionner la branche de la recherche ?',
-  context: ['Les tests passent.'],
+  context: 'Les tests passent.',
   recommended: 1,
   reason: 'Petit changement vérifié.',
-  risk: 'low',
   ...over,
 });
 
@@ -81,7 +89,7 @@ test('the master is told what is wrong with a card, and the same card is not fil
   assert.throws(() => desk.ask(ask({ topic: 'nope' })), /Sujet inconnu/);
   state.speedrun = false;
   desk.ask(ask());
-  assert.match(desk.ask(ask({ title: 'fusionner la branche de la RECHERCHE' })), /^Déjà dans la file : carte #1/);
+  assert.match(desk.ask(ask({ title: 'fusionner la branche de la RECHERCHE ?' })), /^Déjà dans la file : carte #1/);
   assert.equal(desk.list().length, 1);
   // Out of speedrun mode, the conversation says a card waits.
   assert.deepEqual(log.notes, ['Carte #1 ajoutée à la file de décisions : Fusionner la branche de la recherche ?']);
@@ -93,110 +101,113 @@ test('the master cannot flood the queue', () => {
   assert.throws(() => desk.ask(ask({ title: 'Une question de trop ?' })), /déjà 20 cartes ouvertes/);
   assert.equal(desk.withdraw(3, 'réglé autrement'), 'Carte #3 retirée.');
   assert.throws(() => desk.withdraw(3, ''), /Carte #3 : introuvable/);
-  assert.equal(desk.list().find((c) => c.id === 3)?.note, 'Retirée par le maître : réglé autrement');
+  assert.deepEqual(desk.closed(), [{ id: 3, status: 'expired', note: 'Retirée par le maître : réglé autrement', choice: '', reply: '' }]);
   desk.ask(ask({ title: 'Une question de plus ?' }));
 });
 
-test('an answer goes to the master as one structured message per topic and into the topic memory', async () => {
-  const { desk, log } = hub();
-  desk.ask(ask());
-  desk.ask(ask({ kind: 'question', title: 'Quel nom pour la commande ?', options: ['chercher', 'trouver', 'fouiller'], recommended: 2 }));
-  desk.ask(ask({ kind: 'conflict', title: 'Garder la version de quel worker ?', options: ['La première', 'La seconde'], recommended: 1 }));
-  const results = await desk.act([
-    { id: 1, action: { kind: 'choose', option: 'yes' } },
-    { id: 2, action: { kind: 'choose', option: 'o1' } },
-    { id: 3, action: { kind: 'reply', text: 'Aucune : repars de main.' } },
-    { id: 9, action: { kind: 'bogus' } },
-    'nonsense',
+test('the answers reach the master in one message, a line a decision, and each goes to its topic memory', () => {
+  const { desk, log, state, submit } = hub();
+  state.topics = [topic(), topic({ id: 't2', title: 'Accueil' })];
+  desk.ask(ask({ worker: 'hub-search' }));
+  desk.ask(ask({ kind: 'question', title: 'Mettre en ligne les corrections ?', options: ['Toutes', 'Les deux visibles', 'Aucune'] }));
+  desk.ask(ask({ title: 'Effacer les anciens journaux ?', final: true, topic: 't2' }));
+  desk.ask(ask({ kind: 'question', title: 'Quel nom pour la commande ?', options: ['chercher', 'trouver'], recommended: 2 }));
+  desk.ask(ask({ kind: 'conflict', title: 'Garder la version de la recherche ?' }));
+  desk.ask(ask({ title: 'Prévenir toute l’équipe ?' }));
+  const result = submit({ 1: choose('yes'), 2: choose('o2'), 3: choose('yes'), 4: choose('o1'), 5: { kind: 'reply', text: 'Aucune :\n repars de main.' }, 6: { kind: 'choose', option: 'no', reply: 'pas ce soir' } });
+  assert.deepEqual(result, { ok: true });
+  assert.equal(log.master.length, 1);
+  assert.deepEqual(log.master[0][0].split('\n'), [
+    "[Décisions] Réponses de l'utilisateur (6), relues et envoyées ensemble. Applique chaque ligne sans redemander.",
+    '#1 Fusionner la branche de la recherche ? → OUI · sujet « Recherche » (t1) · worker hub-search',
+    '#2 Mettre en ligne les corrections ? → AUTRE : Les deux visibles · sujet « Recherche » (t1)',
+    '#3 Effacer les anciens journaux ? → OUI · définitif, confirmé · sujet « Accueil » (t2)',
+    '#4 Quel nom pour la commande ? → chercher · sujet « Recherche » (t1)',
+    '#5 Garder la version de la recherche ? → AUTRE : « Aucune : repars de main. » · sujet « Recherche » (t1)',
+    '#6 Prévenir toute l’équipe ? → NON : « pas ce soir » · sujet « Recherche » (t1)',
   ]);
-  assert.deepEqual(results.map((r) => r.ok), [true, true, true]);
-  assert.deepEqual(log.master, [
-    [
-      [
-        '[Décision #1 · validation] Fusionner la branche de la recherche ?\n→ Oui (ta recommandation)',
-        '[Décision #2 · question] Quel nom pour la commande ?\n→ chercher (tu recommandais : trouver)',
-        '[Décision #3 · conflit] Garder la version de quel worker ?\n→ Réponse : Aucune : repars de main.',
-      ].join('\n\n'),
-      't1',
-    ],
-  ]);
+  assert.deepEqual(log.master[0][1], ['t1', 't2']);
   // The memory keeps the choice, never the words the user typed.
-  assert.deepEqual(log.memory, [
-    ['t1', 'Décision #1 (validation) : Fusionner la branche de la recherche ? → Oui', 'decision#1'],
-    ['t1', 'Décision #2 (question) : Quel nom pour la commande ? → chercher', 'decision#2'],
-    ['t1', "Décision #3 (conflit) : Garder la version de quel worker ? → réponse libre de l'utilisateur (dans la conversation)", 'decision#3'],
+  assert.deepEqual(log.memory.map(([id, text, source]) => [id, text.split(' → ')[1], source]), [
+    ['t1', 'OUI', 'decision#1'],
+    ['t1', 'Les deux visibles', 'decision#2'],
+    ['t2', 'OUI', 'decision#3'],
+    ['t1', 'chercher', 'decision#4'],
+    ['t1', "réponse libre de l'utilisateur (dans la conversation)", 'decision#5'],
+    ['t1', 'NON', 'decision#6'],
   ]);
-  assert.deepEqual(desk.list().map((c) => [c.id, c.status, c.choice]), [[3, 'decided', ''], [2, 'decided', 'o1'], [1, 'decided', 'yes']]);
+  assert.deepEqual(desk.list(), []);
 });
 
-test('an answer meant for a worker reaches it directly, and the master knows', async () => {
+test('sent twice, the answers leave once', () => {
   const { desk, log } = hub();
-  desk.ask(ask({ worker: 'hub-search', answer_to: 'worker' }));
-  await desk.act([{ id: 1, action: { kind: 'choose', option: 'no' } }]);
-  assert.deepEqual(log.workers, [['hub-search', '[Décision #1 · validation] Fusionner la branche de la recherche ?\n→ Non (tu recommandais : Oui)']]);
-  assert.equal(log.master[0][0], '[Décision #1 · validation] Fusionner la branche de la recherche ?\n→ Non (tu recommandais : Oui)\n(Déjà transmis à hub-search : ne le relaie pas.)');
-  assert.equal(desk.list()[0].note, 'Envoyé à hub-search et au maître.');
-});
-
-test('a worker that cannot be reached leaves the answer to the master', async () => {
-  const { desk, log } = hub({ tellWorker: () => Promise.reject(new Error('ended')) });
-  desk.ask(ask({ worker: 'hub-search', answer_to: 'worker' }));
-  await desk.act([{ id: 1, action: { kind: 'choose', option: 'yes' } }]);
-  assert.match(log.master[0][0], /\(hub-search n'a pas pu être joint : transmets-lui\.\)$/);
-});
-
-test('later sends nothing, and a master that is down keeps the card open', async () => {
-  let down = '';
-  const { desk, log } = hub({ masterDown: () => down });
   desk.ask(ask());
-  assert.deepEqual(await desk.act([{ id: 1, action: { kind: 'later' } }]), [{ id: 1, ok: true }]);
-  assert.equal(desk.list()[0].status, 'deferred');
-  down = 'Le maître ne tourne pas.';
-  assert.deepEqual(await desk.act([{ id: 1, action: { kind: 'choose', option: 'yes' } }]), [{ id: 1, ok: false, error: 'failed', detail: 'Le maître ne tourne pas.' }]);
-  assert.equal(desk.list()[0].status, 'deferred');
-  assert.deepEqual([log.master, log.memory], [[], []]);
+  const [card] = desk.list();
+  const given = [{ id: card.id, asked: askedOf(card), answer: choose('yes') }];
+  assert.deepEqual([desk.submit(given), desk.submit(given)], [{ ok: true }, { ok: false, error: 'changed' }]);
+  assert.equal(log.master.length, 1);
 });
 
-test('a memory that refuses the text does not undo the decision', async () => {
-  const { desk, log } = hub({
+test('a question withdrawn or asked otherwise stops the sending: nothing leaves, nothing is settled', () => {
+  const { desk, log } = hub();
+  desk.ask(ask());
+  desk.ask(ask({ title: 'Publier la version ce soir ?' }));
+  const given = desk.list().map((card) => ({ id: card.id, asked: askedOf(card), answer: choose('yes') }));
+  assert.deepEqual(desk.submit([given[0], { ...given[1], asked: 'another question' }]), { ok: false, error: 'changed' });
+  desk.withdraw(1, 'réglé');
+  assert.deepEqual(desk.submit(given), { ok: false, error: 'changed' });
+  assert.deepEqual(desk.submit([{ ...given[1], answer: choose('maybe') }]), { ok: false, error: 'changed' });
+  for (const raw of [null, [], 'nonsense', [{ id: 2, answer: { kind: 'bogus' } }]]) assert.deepEqual(desk.submit(raw), { ok: false, error: 'invalid' });
+  assert.deepEqual([log.master, log.memory], [[], []]);
+  assert.deepEqual(desk.submit([given[1]]), { ok: true });
+  assert.equal(log.master.length, 1);
+});
+
+test('a master that cannot take the message leaves every question open', () => {
+  let down = 'Le maître ne tourne pas.';
+  const { desk, log, submit } = hub({ masterDown: () => down });
+  desk.ask(ask());
+  desk.ask(ask({ title: 'Publier la version ce soir ?' }));
+  const answers = { 1: choose('yes'), 2: choose('no') };
+  assert.deepEqual(submit(answers), { ok: false, error: 'failed', detail: 'Le maître ne tourne pas.' });
+  assert.deepEqual(desk.list().map((c) => c.status), ['open', 'open']);
+  assert.deepEqual([log.master, log.memory], [[], []]);
+  down = '';
+  assert.deepEqual(submit(answers), { ok: true });
+  assert.equal(log.master.length, 1);
+});
+
+test('a memory that refuses the text does not undo the decision', () => {
+  const { desk, log, submit } = hub({
     remember: () => {
       throw new Error('secret');
     },
   });
   desk.ask(ask());
-  assert.deepEqual(await desk.act([{ id: 1, action: { kind: 'choose', option: 'yes' } }]), [{ id: 1, ok: true }]);
+  assert.deepEqual(submit({ 1: choose('yes') }), { ok: true });
   assert.equal(log.master.length, 1);
 });
 
-test('a permission request is mirrored, scored and answered from the queue', async () => {
-  const { desk, log, queue } = hub();
+test('a permission request is mirrored and scored, and never answered with the questions', async () => {
+  const { desk, log, queue, submit } = hub();
   desk.permissionAsked({ id: 'perm-1', session: 'hub-search', worker: true, cwd: 'A:/repo-wt', tool: 'Bash', summary: 'git push --force origin main', detail: 'git push --force origin main', reason: '', canAlways: true });
   const [card] = desk.list();
   assert.deepEqual([card.kind, card.title, card.worker, card.repo, card.topic, card.risk], ['permission', 'hub-search demande : Bash', 'hub-search', 'A:/repo', 't1', 'high']);
   assert.deepEqual(card.options.map((o) => o.id), ['yes', 'no', 'always']);
-  // High risk: the detail first.
-  assert.deepEqual(await desk.act([{ id: card.id, action: { kind: 'choose', option: 'yes' } }]), [{ id: card.id, ok: false, error: 'look' }]);
   assert.deepEqual(await desk.detail(card.id), { text: 'git push --force origin main', links: [] });
-  assert.deepEqual(await desk.act([{ id: card.id, action: { kind: 'choose', option: 'always' } }]), [{ id: card.id, ok: true }]);
-  assert.deepEqual(log.permissions, [['perm-1', { behavior: 'always' }]]);
-  assert.equal(queue.get(card.id)?.choice, 'always');
+  for (const option of ['yes', 'no', 'always']) assert.deepEqual(submit({ [card.id]: choose(option) }), { ok: false, error: 'changed' });
+  assert.deepEqual([log.permissions, log.master], [[], []]);
+  assert.equal(queue.get(card.id)?.status, 'open');
 });
 
-test('a reply to a permission card refuses it with the words, and a request that went away says so', async () => {
-  const { desk, log, state } = hub();
+test('a permission answered in its own conversation, or withdrawn, leaves the queue', () => {
+  const { desk, queue } = hub();
   const perm = (id: string) => ({ id, session: 'hub-maitre', worker: false, cwd: 'C:/x', tool: 'Edit', summary: 'notes.md', detail: '', reason: '', canAlways: false });
   desk.permissionAsked(perm('perm-1'));
-  await desk.act([{ id: 1, action: { kind: 'reply', text: 'Pas ce fichier.' } }]);
-  assert.deepEqual(log.permissions, [['perm-1', { behavior: 'deny', message: 'Pas ce fichier.' }]]);
   desk.permissionAsked(perm('perm-2'));
-  const [result] = await desk.act([{ id: 2, action: { kind: 'choose', option: 'yes' } }]);
-  assert.deepEqual(result, { id: 2, ok: false, error: 'failed', detail: "Cette demande n'attend plus de réponse." });
-  // Answered in its own conversation, or withdrawn by the CLI.
-  state.pending.add('perm-3');
-  desk.permissionAsked(perm('perm-3'));
-  desk.permissionSettled('perm-3', { behavior: 'deny' });
+  desk.permissionSettled('perm-1', { behavior: 'deny' });
   desk.permissionSettled('perm-2', null);
-  assert.deepEqual(desk.list().map((c) => [c.id, c.status, c.choice]).sort(), [[1, 'decided', ''], [2, 'expired', ''], [3, 'decided', 'no']]);
+  assert.deepEqual([1, 2].map((id) => [queue.get(id)?.status, queue.get(id)?.choice]), [['decided', 'no'], ['expired', '']]);
 });
 
 test('from the phone: the waiting requests as data, without "always", the riskiest first', () => {
@@ -238,54 +249,88 @@ test('from the phone: a request answered on the computer meanwhile is no longer 
   desk.permissionAsked({ id: 'perm-1', session: 'hub-search', worker: true, cwd: 'A:/repo-wt', tool: 'Bash', summary: 'npm publish', detail: '', reason: '', canAlways: false });
   const call = { id: 1, choice: 'yes', from: 'hub-search', request: 'Bash: npm publish' };
   assert.equal(desk.remoteCheck(call).ok, true);
-  assert.deepEqual(await desk.act([{ id: 1, action: { kind: 'choose', option: 'no' } }]), [{ id: 1, ok: true }]);
+  desk.permissionSettled('perm-1', { behavior: 'deny' });
   await assert.rejects(desk.answerRemote(call), /n'attend plus de réponse/);
-  assert.deepEqual(log.permissions, [['perm-1', { behavior: 'deny' }]]);
+  assert.deepEqual(log.permissions, []);
 });
 
-test('a topic that waits for the user has one card, gone once it is answered elsewhere', async () => {
+test('answers are filed under a topic only when they are about nothing else', () => {
+  const { log, desk, state, submit } = hub();
+  state.topics = [topic(), topic({ id: 't2', title: 'Autre', awaiting: true, question: 'Je préviens l’équipe ?' })];
+  desk.syncTopics(); // #1, on t2
+  desk.ask(ask()); // #2, on t1
+  state.current = '';
+  desk.ask(ask({ title: 'Ranger le dossier des exports ?' })); // #3, on none
+  desk.ask(ask({ title: 'Fermer la préprod ce soir ?', topic: 't2' })); // #4, on t2, whose own question is passed over
+  desk.ask(ask({ title: 'Garder les anciens index ?', topic: 't1' })); // #5
+  submit({ 2: choose('yes'), 3: choose('yes'), 4: choose('no') });
+  submit({ 5: choose('yes') });
+  assert.deepEqual(log.master.map(([, topics]) => topics), [['t1'], ['t1']]);
+  assert.deepEqual(log.only, [false, true]);
+});
+
+test('from the phone: a no to a waiting topic is a no', async () => {
   const { desk, log, state } = hub();
+  state.topics = [topic({ awaiting: true, question: 'Envoyer le fichier au transporteur.' })];
+  desk.syncTopics();
+  const [card] = desk.remoteCards();
+  assert.deepEqual(card.choices, [{ id: 'yes', label: 'FAIT' }, { id: 'no', label: 'Non' }]);
+  await desk.answerRemote({ ...card, choice: 'no' });
+  assert.match(log.master[0][0], /#1 Envoyer le fichier au transporteur\. → NON/);
+});
+
+test('a topic that waits for the user has one card, gone once it is answered elsewhere', () => {
+  const { desk, log, state, submit } = hub();
   state.topics = [topic({ awaiting: true, question: 'Je déploie la préprod ?', workers: ['hub-search', 'ghost'] }), topic({ id: 't2', title: 'Autre' })];
   desk.syncTopics();
   desk.syncTopics();
   let cards = desk.list();
   assert.equal(cards.length, 1);
-  assert.deepEqual([cards[0].source, cards[0].ref, cards[0].title, cards[0].context], ['topic', 't1', 'Je déploie la préprod ?', ['Le maître attend ta réponse sur le sujet « Recherche ».']]);
+  assert.deepEqual([cards[0].source, cards[0].ref, cards[0].title, cards[0].context], ['topic', 't1', 'Je déploie la préprod ?', []]);
   assert.deepEqual(cards[0].links, [{ kind: 'report', worker: 'hub-search' }]);
-  // The question changed: the card follows.
+  // The question changed: another card asks the new one, and the old one says why it went.
   state.topics = [topic({ awaiting: true, question: 'Je déploie la prod ?' })];
   desk.syncTopics();
   cards = desk.list();
-  assert.deepEqual(cards.map((c) => [c.status, c.title]), [['open', 'Je déploie la prod ?'], ['expired', 'Je déploie la préprod ?']]);
-  await desk.act([{ id: cards[0].id, action: { kind: 'choose', option: 'no' } }]);
-  assert.deepEqual(log.master, [['[Décision #2 · question] Je déploie la prod ?\n→ Non', 't1']]);
+  assert.deepEqual(cards.map((c) => [c.id, c.title]), [[2, 'Je déploie la prod ?']]);
+  assert.deepEqual(desk.closed(), [{ id: 1, status: 'expired', note: 'La question a changé.', choice: '', reply: '' }]);
+  submit({ 2: choose('no') });
+  assert.deepEqual(log.master.map(([text, topics]) => [text.split('\n')[1], topics]), [['#2 Je déploie la prod ? → NON · sujet « Recherche » (t1)', ['t1']]]);
   // A card the master filed on a topic stands for it: no second card.
   state.topics = [topic({ id: 't2', title: 'Autre', awaiting: true, question: 'Et celle-ci ?' })];
   state.current = 't2';
   desk.ask(ask({ title: 'Une carte du maître sur ce sujet ?' }));
   desk.syncTopics();
-  assert.deepEqual(desk.list().filter((c) => c.status === 'open').map((c) => c.source), ['master']);
-  state.topics = [topic({ id: 't2', title: 'Autre' })];
+  assert.deepEqual(desk.list().map((c) => c.source), ['master']);
+});
+
+test('something to do is answered by "done", and a topic whose own question was passed over still waits', () => {
+  const { desk, log, state, submit } = hub();
+  state.topics = [topic({ awaiting: true, question: 'Envoyer le message au transporteur' })];
   desk.syncTopics();
-  assert.equal(desk.list().filter((c) => c.source === 'topic' && c.status === 'open').length, 0);
+  desk.ask(ask({ title: 'Garder l’ancien nom ?', topic: 't1' }));
+  submit({ 2: choose('yes') });
+  assert.deepEqual(log.master[0][1], [], 'the topic keeps its badge');
+  submit({ 1: choose('yes') });
+  assert.equal(log.master[1][0].split('\n')[1], '#1 Envoyer le message au transporteur → FAIT · sujet « Recherche » (t1)');
+  assert.deepEqual(log.master[1][1], ['t1']);
 });
 
 test('a topic with many workers links the reports of its latest ones', () => {
   const names = Array.from({ length: 40 }, (_, i) => `hub-job-${i + 1}`);
-  const { desk, state } = hub({ worker: (name) => ({ name, cwd: 'A:/repo-wt', alive: true }) });
+  const { desk, state } = hub({ worker: (name) => ({ name, cwd: 'A:/repo-wt' }) });
   state.topics = [topic({ awaiting: true, question: 'On garde ?', workers: names })];
   desk.syncTopics();
   assert.deepEqual(desk.list()[0].links, names.slice(-4).map((worker) => ({ kind: 'report', worker })));
 });
 
-test('the detail of a card reads the stat of its git links and counts as a look', async () => {
+test('the detail of a card reads the stat of its git links', async () => {
   const { desk, log } = hub();
-  desk.ask(ask({ title: 'Déployer en production maintenant ?', risk: 'high', worker: 'search', links: [{ kind: 'diff', ref: 'main..hub/search' }, { kind: 'commit', ref: 'abc1234' }, { kind: 'url', url: 'https://example.org/pr/1' }] }));
-  assert.equal(desk.list()[0].viewed, false);
+  desk.ask(ask({ title: 'Déployer en production maintenant ?', detail: 'Tout est vert.', worker: 'search', links: [{ kind: 'diff', ref: 'main..hub/search' }, { kind: 'commit', ref: 'abc1234' }, { kind: 'url', url: 'https://example.org/pr/1' }] }));
   const detail = await desk.detail(1);
   assert.deepEqual(detail?.links.map((l) => [l.ref, l.ok]), [['main..hub/search', true], ['abc1234', true]]);
+  assert.equal(detail?.text, 'Tout est vert.');
   assert.deepEqual(log.git.map(([cwd, args]) => [cwd, args[0], args.at(-2), args.at(-1)]), [['A:/repo-wt', 'diff', 'main..hub/search', '--'], ['A:/repo-wt', 'show', 'abc1234', '--']]);
-  assert.equal(desk.list()[0].viewed, true);
   assert.equal(await desk.detail(99), null);
   const failing = hub({ git: () => Promise.reject(new Error('fatal: bad revision')) });
   failing.desk.ask(ask({ worker: 'search', links: [{ kind: 'diff', ref: 'nope' }] }));
