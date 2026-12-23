@@ -107,7 +107,10 @@ test('the user\'s Claude Code runs the sessions when newer than the SDK\'s, else
       assert.equal(await claudeExecutable({ ...cfg, claudePath: fakeClaude(dir, '0.0.1') }, fakeClaude(dir, '99.0.0')), fakeClaude(dir, '0.0.1'));
     }
     assert.equal(await claudeExecutable(cfg, ''), bundled, 'absent: the SDK\'s own, or none');
+    process.env.AI_BOX_STAND_IN = '/checkout/scripts/stand-in-claude.mjs';
+    assert.equal(await claudeExecutable({ ...cfg, claudePath: fakeClaude(dir, '0.0.1') }, fakeClaude(dir, '99.0.0')), '/checkout/scripts/stand-in-claude.mjs', 'a test instance never runs the user\'s own, even configured');
   } finally {
+    delete process.env.AI_BOX_STAND_IN;
     rmSync(dir, { recursive: true, force: true });
   }
 });

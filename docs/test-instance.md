@@ -9,6 +9,7 @@ npm ci
 node scripts/test-instance.mjs --dry-run   # prépare les données et affiche la commande, n'ouvre rien
 node scripts/test-instance.mjs             # --data <dossier> --sandbox <dossier> --label TEST --screen secondary|main --reset
 node scripts/test-instance.mjs --dictation # en plus : la dictée de la vraie AI Box (réglages et clé), voir plus bas
+node scripts/test-instance.mjs --real-agents # avec les vrais agents, sur le compte de l'utilisateur
 ```
 
 - **Lancement** : comme la vraie instance, `electron <checkout>` (jamais `scripts/ui-entry.cjs` : Electron prendrait
@@ -40,8 +41,9 @@ node scripts/test-instance.mjs --dictation # en plus : la dictée de la vraie AI
   secrets propres au dossier de test (sous son ancienne clé) sont retirés, sans quoi l'app les perdrait tous. Refusé si
   la fenêtre de test est ouverte (elle réécrirait sa clé en se fermant), sans dictée ou sans clé dans la vraie instance.
   À relancer après un changement de clé dans la vraie. Code : `scripts/testInstanceDictation.mjs`.
-- **Partagé avec la vraie instance** : `~/.claude` (compte, plugins installés) ; le maître de test consomme le vrai
-  abonnement.
+- **Agents** : un faux programme par défaut (`scripts/stand-in-claude.mjs`), qui répond une phrase fixe : ni compte, ni
+  abonnement, ni conversation écrite ; Codex et Gemini n'y démarrent pas. `--real-agents` lance les vrais, avec
+  `~/.claude` (compte, plugins installés) partagé avec la vraie instance : le maître de test consomme alors l'abonnement.
 
 Fermer : la croix de la fenêtre (elle demande confirmation si une session travaille). Supprimer : les dossiers de
 données, de bac à sable et de l'app de test une fois la fenêtre fermée.

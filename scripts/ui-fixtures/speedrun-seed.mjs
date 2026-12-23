@@ -2,8 +2,8 @@
 //   node scripts/ui-fixtures/speedrun-seed.mjs [dir] [n]  writes <tmp>/hub-ui-speedrun (or dir), with the first n
 //   questions (all of them by default), and prints the command that opens it
 // The cards are real rows of the `decisions` table (same statements as src/main/decisions.ts): the app loads them at
-// start and the diff link is read in this repo. The isolated app runs a real master on the user's account: before
-// pressing Send, `mock decisions:submit '{"ok":true}'`, or it gets these answers for good.
+// start and the diff link is read in this repo. Pressing Send is safe: the isolated app's master is a stand-in (never
+// open these cards with --real-agents, a real master would act on the answers).
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

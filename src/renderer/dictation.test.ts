@@ -126,6 +126,10 @@ after(async () => {
   rmSync(dataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 });
 
+test('an isolated instance runs the stand-in, never the user\'s own agents', async () => {
+  assert.match(await app.evaluate(() => process.env.AI_BOX_STAND_IN ?? ''), /stand-in-claude\.mjs$/);
+});
+
 test('a machine without dictation shows no microphone, and the buttons around it stay', async () => {
   await reload(false);
   const shown = await page.evaluate(() => {

@@ -159,8 +159,9 @@ Une permission ne survit pas au programme qui l'attend : au démarrage, ses cart
 
 ```
 node scripts/ui-fixtures/speedrun-seed.mjs
-npm run ui -- --data "<le dossier affiché>" press Escape + mock decisions:submit '{"ok":true}' + shot /tmp/question.png
+npm run ui -- --data "<le dossier affiché>" press Escape + shot /tmp/question.png
 ```
 
-L'instance isolée lance un **vrai maître** sur le compte de l'utilisateur : sans ce `mock`, « Envoyer au maître » lui
-envoie les réponses d'essai pour de bon.
+« Envoyer au maître » s'y essaie sans risque : le maître de l'instance isolée est un faux programme
+(`scripts/stand-in-claude.mjs`) qui répond une phrase fixe. Avec `--real-agents`, c'est le vrai, sur le compte de
+l'utilisateur : les réponses d'essai partiraient pour de bon.

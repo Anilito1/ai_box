@@ -23,6 +23,7 @@ Options: --config <json|@file>  settings merged over {"onboarded":true,"language
                                 it opens in a private X server on Linux (off screen elsewhere) and never takes the focus
          --dark                 dark theme, whatever the system's (light otherwise follows the system)
          --light                light theme, whatever the system's
+         --real-agents          run the real Claude Code, on the user's account; by default a stand-in answers one line
 Steps (separated by "+"; the app starts once, whatever the number of steps):
   shot <file> [--width W --height H] [--selector S] [--scale device]   capture at CSS size (a resize stays)
   size <W> <H>                                         resize the window content (the sidebar takes ~380px of it)
@@ -55,8 +56,8 @@ const jsonArg = (v) => JSON.parse(v.startsWith('@') ? readFileSync(v.slice(1), '
 
 // ---------- arguments ----------
 const argv = process.argv.slice(2);
-const opts = { config: {}, keep: false, show: false, dark: false, light: false, data: '' };
-while (argv[0]?.startsWith('--') && ['--config', '--keep', '--show', '--dark', '--light', '--data'].includes(argv[0])) {
+const opts = { config: {}, keep: false, show: false, dark: false, light: false, data: '', 'real-agents': false };
+while (argv[0]?.startsWith('--') && ['--config', '--keep', '--show', '--dark', '--light', '--data', '--real-agents'].includes(argv[0])) {
   const o = argv.shift();
   if (o === '--config') Object.assign(opts.config, jsonArg(argv.shift() ?? '{}'));
   else if (o === '--data') opts.data = argv.shift() ?? '';
@@ -99,7 +100,7 @@ const dataDir = opts.data ? resolve(opts.data) : mkdtempSync(join(tmpdir(), 'hub
 if (!opts.data) writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ onboarded: true, language: 'fr', masterRemote: false, ...opts.config }));
 const electronPath = require('electron');
 const display = opts.show ? null : await privateDisplay();
-const env = { ...process.env, AI_BOX_REBUILT: '1' };
+const env = { ...process.env, AI_BOX_REBUILT: '1', AI_BOX_REAL_AGENTS: opts['real-agents'] ? '1' : '' };
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await _electron.launch({ executablePath: electronPath, args: ['scripts/ui-entry.cjs', `--user-data-dir=${dataDir}`, ...(display?.args ?? [])], cwd: root, env: display ? display.env(env) : env, timeout: 60_000 });
 const child = app.process();

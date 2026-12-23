@@ -46,11 +46,16 @@ function installedExecutable(): Promise<string> {
   });
 }
 
+/** How a one-off question is asked: a script (the stand-in) needs Node.js in front of it, Windows ignores its first line. */
+const asked = (executable: string, args: string[], env: Record<string, string>) =>
+  executable.endsWith('.mjs') ? { file: process.execPath, args: [executable, ...args], env: { ...env, ELECTRON_RUN_AS_NODE: '1' } } : { file: executable, args, env };
+
 /** The version Claude Code reports ("2.1.287"), empty when it cannot be asked. */
 export function claudeVersion(executable: string, env: Record<string, string>): Promise<string> {
   return new Promise((resolve) => {
     if (!executable) return resolve('');
-    execFile(executable, ['--version'], { env, timeout: 10_000, windowsHide: true }, (err, stdout) => resolve(err ? '' : (/\d+\.\d+\.\d+/.exec(stdout)?.[0] ?? '')));
+    const run = asked(executable, ['--version'], env);
+    execFile(run.file, run.args, { env: run.env, timeout: 10_000, windowsHide: true }, (err, stdout) => resolve(err ? '' : (/\d+\.\d+\.\d+/.exec(stdout)?.[0] ?? '')));
   });
 }
 
@@ -79,10 +84,17 @@ export function newestExecutable(candidates: { path: string; version: string }[]
 }
 
 /**
+ * The program a test instance runs in place of the agents (scripts/stand-in-claude.mjs), empty in a real one: a trial
+ * never reaches the user's account, whatever its settings say.
+ */
+export const standIn = (): string => process.env.AI_BOX_STAND_IN ?? '';
+
+/**
  * Executable the sessions run: the configured one, else the newest of the SDK's own binary, the app's own copy and the
  * user's install (which updates itself): a model newer than the SDK's binary would get a window and a behaviour it does not know.
  */
 export async function claudeExecutable(cfg: HubConfig, installed?: string): Promise<string> {
+  if (standIn()) return standIn();
   if (cfg.claudePath && existsSync(cfg.claudePath)) return cfg.claudePath;
   const paths = [...new Set([bundledExecutable(), localTool('claude'), installed ?? (await installedExecutable())].filter(Boolean))];
   if (paths.length < 2) return paths[0] ?? '';
@@ -132,8 +144,9 @@ export async function claudeStatus(cfg: HubConfig, env: Record<string, string>):
   // User/project settings can inject env credentials or an apiKeyHelper after the environment was cleaned.
   // This probe is about the saved CLI sign-in; loading those settings would reconnect it after logout.
   const args = [...(cfg.provider === 'claude-code' ? ['--setting-sources', ''] : []), 'auth', 'status', '--json'];
+  const run = asked(executable, args, probeEnv);
   await new Promise<void>((resolve) => {
-    execFile(executable, args, { cwd: homedir(), env: probeEnv, timeout: 30_000, windowsHide: true }, (err, stdout) => {
+    execFile(run.file, run.args, { cwd: homedir(), env: run.env, timeout: 30_000, windowsHide: true }, (err, stdout) => {
       try {
         // Claude Code exits with 1 when signed out, and still returns a valid status.
         if (err && (err.killed || err.code !== 1)) throw err;

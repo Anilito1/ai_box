@@ -1,6 +1,7 @@
 // A second instance run beside the user's own, to try a branch (docs/test-instance.md): named in its title, its taskbar
 // button and inside the window, so it is never taken for the real AI Box; opened without taking the focus, on a second
 // screen when asked.
+import { join } from 'node:path';
 import { app, screen, type BrowserWindow, type BrowserWindowConstructorOptions } from 'electron';
 import { APP_ID, APP_NAME } from '../shared/brand';
 
@@ -9,6 +10,9 @@ const setting = (name: string) => app.commandLine.getSwitchValue(`aibox-${name}`
 
 /** The instance's name ("TEST"), shown everywhere; empty for the user's own instance. */
 export const instanceLabel = setting('label').replace(/[^\w .-]/g, '').trim().slice(0, 24);
+
+// Its agents are stand-ins, unless it was opened to try the real ones (--aibox-real-agents).
+if (instanceLabel && !app.commandLine.hasSwitch('aibox-real-agents')) process.env.AI_BOX_STAND_IN = join(app.getAppPath(), 'scripts', 'stand-in-claude.mjs');
 
 export const windowTitle = () => (instanceLabel ? `${APP_NAME} · ${instanceLabel}` : APP_NAME);
 

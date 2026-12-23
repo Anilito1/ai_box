@@ -1,9 +1,10 @@
 // A test AI Box the user drives by hand, beside the real one (docs/test-instance.md): its own data folder, its master
 // in an empty sandbox, the speedrun cards and the plugin rules of the fixtures, "TEST" in its title and window, open on
 // screen (the second screen when there is one) without taking the focus, and detached from whoever launched it.
-//   node scripts/test-instance.mjs [--data <dir>] [--sandbox <dir>] [--label TEST] [--screen secondary|main] [--reset] [--dictation] [--dry-run]
+//   node scripts/test-instance.mjs [--data <dir>] [--sandbox <dir>] [--label TEST] [--screen secondary|main] [--reset] [--dictation] [--real-agents] [--dry-run]
 // Without --reset an existing data folder is reopened as it is (cards answered, rules changed). --dictation carries the
-// real AI Box's dictation over: its settings and its key, still encrypted (scripts/testInstanceDictation.mjs). Run from
+// real AI Box's dictation over: its settings and its key, still encrypted (scripts/testInstanceDictation.mjs). Its agents
+// are stand-ins that answer one fixed line; --real-agents starts the real ones, on the user's account. Run from
 // the checkout to test: the instance runs its dist/, built here first when the sources changed. --dry-run prepares the
 // folder and prints the command, without opening anything.
 import { spawn, spawnSync } from 'node:child_process';
@@ -80,7 +81,7 @@ if (args.includes('--dictation')) {
 // Started like the real instance (`electron <checkout>`), the settings as switches: nothing to pass through the
 // environment, so no shell and no console window in between.
 const electron = createRequire(join(root, 'package.json'))('electron');
-const argv = [root, `--user-data-dir=${data}`, `--aibox-label=${label}`, `--aibox-screen=${screen}`];
+const argv = [root, `--user-data-dir=${data}`, `--aibox-label=${label}`, `--aibox-screen=${screen}`, ...(args.includes('--real-agents') ? ['--aibox-real-agents'] : [])];
 const quote = (a) => (/[\s"]/.test(a) ? `"${a}"` : a);
 const line = [electron, ...argv].map(quote).join(' ');
 

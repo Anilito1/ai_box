@@ -81,7 +81,7 @@ import { Bridge, type BridgeAccount } from './bridge';
 import { McpHub } from './mcpHub';
 import { checkGeminiKey, GEMINI_MIN_VERSION, geminiCatalog, geminiExecutable, geminiVersion, googleAccess, googleAccountStatus, googleSignIn, startGoogleLogin } from './providers/gemini/cli';
 import { checkCodex, CODEX_MIN_VERSION, codexExecutable, codexLogout, codexVersion, versionAtLeast } from './providers/codex/cli';
-import { checkApiKey, claudeEnv, claudeExecutable, claudeStatus, claudeVersion } from './providers/claude/cli';
+import { checkApiKey, claudeEnv, claudeExecutable, claudeStatus, claudeVersion, standIn } from './providers/claude/cli';
 import { applyPatch, isDir, knownAccounts, loadConfig, mainRepoPath, saveConfig, type HubConfig } from './config';
 import { CostLog } from './costLog';
 import { QuotaFile } from './quotaFile';
@@ -460,8 +460,10 @@ class Hub {
       cfg: this.cfg,
       dataDir: this.dataDir,
       executable: () => this.executable,
-      codexExecutable: () => this.codex,
-      geminiExecutable: () => this.gemini,
+      // The stand-in only speaks Claude Code's protocol: here it ends at once, and the session with it. Never an empty
+      // path, which the adapters read as the program of the PATH.
+      codexExecutable: () => standIn() || this.codex,
+      geminiExecutable: () => standIn() || this.gemini,
       mcpHub: this.mcpHub,
       sessionEnv: (account, model) => this.sessionEnv(account, model),
       persist: () => this.save(),
