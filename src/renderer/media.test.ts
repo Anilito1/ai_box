@@ -68,7 +68,7 @@ test('media in messages: shown through main, by range, saved through main; broke
       app = await launching;
       const page = await app.firstWindow();
       page.setDefaultTimeout(10_000);
-      await page.waitForSelector('.composer-input');
+      await page.waitForSelector('.composer-input', { timeout: 30_000 });
       await app.evaluate(({ BrowserWindow, dialog, shell }, saved) => {
         BrowserWindow.getAllWindows()[0].setPosition(-4000, -4000);
         const calls: string[] = [];

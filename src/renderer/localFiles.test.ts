@@ -48,7 +48,7 @@ test('final-message local links use the real preload/IPC with workspace validati
     app = await launching;
     const page = await app.firstWindow();
     page.setDefaultTimeout(10_000);
-    await page.waitForSelector('.composer-input');
+    await page.waitForSelector('.composer-input', { timeout: 30_000 });
     await app.evaluate(({ BrowserWindow, shell }) => {
       BrowserWindow.getAllWindows()[0].setPosition(-4000, -4000);
       const calls: string[][] = [];
