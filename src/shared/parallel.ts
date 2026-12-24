@@ -98,7 +98,7 @@ export interface TreeFacts {
  * `ignored`: files git ignores, found only here; `scratch`: its workers' scratch files could not be moved out of it;
  * `inUse`: git could not delete it (a file still open); `unknown`: git could not tell, so it stays.
  */
-export const KEEP_REASONS = ['changes', 'unpushed', 'operation', 'locked', 'ignored', 'scratch', 'inUse', 'shared', 'unknown'] as const;
+export const KEEP_REASONS = ['changes', 'unpushed', 'operation', 'locked', 'ignored', 'scratch', 'inUse', 'shared', 'service', 'unknown'] as const;
 export type KeepReason = (typeof KEEP_REASONS)[number];
 
 /** What git ignores and a tool writes again by itself (dependencies, build output, logs, caches): never a reason to keep a worktree. */

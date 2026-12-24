@@ -272,12 +272,18 @@ export class Services {
     return [...active, ...ended].map(shown);
   }
 
+  /** The services of the last run are taken up. */
+  get ready(): Promise<void> {
+    return this.attached;
+  }
+
   active(): ServiceView[] {
     return this.list().filter((v) => v.state !== 'ended');
   }
 
   /** The services left running by the hub's last run: still running ones are taken up again, the others are told ended. */
   attach(): Promise<void> {
+    // Before it is done, active() misses them: whoever decides on it waits for `ready`.
     return (this.attached = this.takeUp());
   }
 

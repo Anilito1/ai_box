@@ -4682,6 +4682,18 @@ export class SessionManager extends EventEmitter {
     return [...this.sessions.values()].some((o) => o !== s && !(o.diagOf && !o.inbox) && (inside(o.cwd) || (o.isolatedDirs ?? []).some(inside))) || this.opts.cfg.team.some((r) => r.folders.some(inside));
   }
 
+  /** A service runs from this worktree, whoever started it: removing the folder would pull it from under it. */
+  private servedTree(tree: WorkTree): boolean {
+    const root = realPath(tree.path);
+    return this.services.active().some((v) => samePath(realPath(v.cwd), root) || realPath(v.cwd).startsWith(`${root}${sep}`));
+  }
+
+  /** A service ended: a closed worker's worktree kept for it is looked at again. */
+  private retireServed(): void {
+    for (const s of this.sessions.values())
+      if (!s.inbox && !this.quitting && this.sessionTrees(s).some((tree) => tree.state === 'kept' && tree.kept.includes('service') && !this.servedTree(tree))) void this.retire(s);
+  }
+
   /** `again`: a check at the start of the app, which says nothing of a worktree still kept for the same reasons. */
   private retire(s: Session, again = false): Promise<string> {
     const trees = this.sessionTrees(s).filter(tree => tree.state !== 'removed');
@@ -4695,10 +4707,11 @@ export class SessionManager extends EventEmitter {
     s.retiring ??= (async () => {
       await Promise.race([s.exit, new Promise((r) => setTimeout(r, 10_000))]);
       await s.installing?.done;
+      await this.services.ready;
       const outcomes: string[] = [];
       for (const tree of trees) {
-        const free = () => !s.inbox && this.deliveryPending(s) === 0 && !this.sharedTree(s, tree);
-        const r: Retired = this.sharedTree(s, tree) ? { removed: false, why: ['shared'] } : await retireTree(tree, free, again);
+        const free = () => !s.inbox && this.deliveryPending(s) === 0 && !this.sharedTree(s, tree) && !this.servedTree(tree);
+        const r: Retired = this.sharedTree(s, tree) ? { removed: false, why: ['shared'] } : this.servedTree(tree) ? { removed: false, why: ['service'] } : await retireTree(tree, free, again);
         if (!r.removed && r.why.length === 0) { skipped = true; continue; }
         if (again && tree.state === 'kept' && !r.removed && r.why.join() === tree.kept.join()) continue;
         const leftover = r.removed && r.why.includes('inUse');
@@ -6263,6 +6276,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
 
   /** A service ended: a job that ended on its own wakes its owner with its code; a server, a notice in its conversation. */
   private serviceEnded(v: ServiceView, output: string): void {
+    this.retireServed();
     const why = v.end?.why ?? 'exited';
     // Stopped on request: whoever asked knows.
     if (why === 'stopped' || why === 'cancelled' || this.quitting) return;
