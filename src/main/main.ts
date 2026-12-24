@@ -79,6 +79,7 @@ import { CapabilityStore } from './capabilities';
 import { forgetInstalled, govView, takeRules } from './pluginGovernance';
 import { Dictation } from './dictation';
 import { baseUrlOf, isSttPreset, STT_PRESET_IDS } from '../shared/dictation';
+import { StayAwake } from './awake';
 import { Bridge, type BridgeAccount } from './bridge';
 import { McpHub } from './mcpHub';
 import { checkGeminiKey, GEMINI_MIN_VERSION, geminiCatalog, geminiExecutable, geminiVersion, googleAccess, googleAccountStatus, googleSignIn, startGoogleLogin } from './providers/gemini/cli';
@@ -160,15 +161,8 @@ const send = (channel: string, ...args: unknown[]) => {
 /** What the page has of the sessions: it asks for all of them when it loads (hub:ready). */
 const snapshots = new SnapshotSender();
 
-let awakeBlocker: number | null = null;
-/** A service marked long runs: the computer does not go to sleep (the screen may). Let go when the last one ends. */
-function keepAwake(on: boolean): void {
-  if (on && awakeBlocker === null) awakeBlocker = powerSaveBlocker.start('prevent-app-suspension');
-  else if (!on && awakeBlocker !== null) {
-    powerSaveBlocker.stop(awakeBlocker);
-    awakeBlocker = null;
-  }
-}
+/** The computer stays awake for the user's setting or for a long service (awake.ts). */
+const stayAwake = new StayAwake(powerSaveBlocker);
 
 /** The background colour of the settings ("#rrggbb"), empty for the system's appearance. */
 let background = '';
@@ -445,6 +439,7 @@ class Hub {
     this.cfg = loadConfig(this.dataDir, systemLang());
     setToolsDir(join(this.dataDir, 'tools'));
     setLang(this.cfg.language);
+    stayAwake.set({ setting: this.cfg.keepAwake });
     this.releaseNotes = new ReleaseNotes(this.dataDir, !this.cfg.onboarded);
     this.news = new ProviderNewsWatch({
       dataDir: this.dataDir,
@@ -485,7 +480,7 @@ class Hub {
       mcpHub: this.mcpHub,
       sessionEnv: (account, model) => this.sessionEnv(account, model),
       persist: () => this.save(),
-      keepAwake: (on) => keepAwake(on),
+      keepAwake: (longJob) => stayAwake.set({ longJob }),
       temporary,
       costLog: this.costLog,
       // The desktop widget's file is the installed app's alone: an instance on a data folder of its own (a test) leaves it.
@@ -1389,6 +1384,7 @@ class Hub {
       if (bad) return { ...this.view(), ok: false, error: bad };
       this.save();
       setLang(this.cfg.language);
+      stayAwake.set({ setting: this.cfg.keepAwake });
       mgr.forgetRepos();
       if (before.repos !== this.cfg.mainRepos.join('\n')) this.setWatchers();
       if (this.masterStarted && before.master !== JSON.stringify([this.cfg.master, this.cfg.workspaces[0]])) mgr.updateMaster();
@@ -1850,6 +1846,7 @@ if (!app.requestSingleInstanceLock()) {
     for (const repo of repoWatchers) repo.stop();
     gitReader.stop();
     manager?.killAll(reopening);
+    stayAwake.release();
     dictation?.cancel();
     bridge?.stop();
     mcpHubRef?.stop();

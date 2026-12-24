@@ -906,6 +906,8 @@ export interface HubSettings {
   allowAllFolders: boolean;
   /** December's snow and snowman over the window (renderer/season.ts); on by default, nothing the other months. */
   seasonDecor: boolean;
+  /** Neither the screens nor the computer go to sleep while the app is open (main/awake.ts); off by default. */
+  keepAwake: boolean;
   /** Claude sessions signed in to claude.ai start with Claude in Chrome (the user's browser, through its extension); on by default. */
   claudeInChrome: boolean;
   github: {

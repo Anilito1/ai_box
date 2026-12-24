@@ -567,7 +567,7 @@ export class SetupView {
     }
     f.append(seg);
     el.append(f);
-    if (this.mode !== 'onboarding') el.append(this.backgroundField(v.settings.background), this.seasonField(v.settings.seasonDecor));
+    if (this.mode !== 'onboarding') el.append(this.backgroundField(v.settings.background), this.seasonField(v.settings.seasonDecor), this.awakeField(v.settings.keepAwake));
     if (this.mode !== 'onboarding') this.alertsBlock(el, v.settings.alerts);
     if (this.mode === 'onboarding') {
       const list = h('ul', 'setup-list');
@@ -578,14 +578,23 @@ export class SetupView {
 
   /** December's snow and snowman: on by default, nothing the other months whatever the switch says. */
   private seasonField(on: boolean): HTMLElement {
+    return this.switchField(on, t('setup.season'), t('setup.season.hint'), (seasonDecor) => this.save({ seasonDecor }));
+  }
+
+  /** The screens and the computer stay on while the app is open: off by default, applied at once. */
+  private awakeField(on: boolean): HTMLElement {
+    return this.switchField(on, t('setup.keepAwake'), t('setup.keepAwake.hint'), (keepAwake) => this.save({ keepAwake }));
+  }
+
+  private switchField(on: boolean, title: string, hint: string, save: (on: boolean) => Promise<unknown>): HTMLElement {
     const f = h('div', 'setup-field');
     const label = h('label', 'setup-toggle');
     const box = h('input');
     box.type = 'checkbox';
     box.checked = on;
-    box.addEventListener('change', () => void this.save({ seasonDecor: box.checked }));
+    box.addEventListener('change', () => void save(box.checked));
     const text = h('span', 'setup-choice-text');
-    text.append(h('span', 'setup-choice-title', t('setup.season')), h('span', 'setup-choice-hint', t('setup.season.hint')));
+    text.append(h('span', 'setup-choice-title', title), h('span', 'setup-choice-hint', hint));
     label.append(box, text);
     f.append(label);
     return f;
