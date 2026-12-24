@@ -131,9 +131,10 @@ export const heavyThreads = (cores: number) => Math.max(1, Math.floor(cores / 2)
 
 /** A short name for a command: its first words, without the path of the program. */
 export function nameOf(command: string): string {
-  const words = command.trim().split(/\s+/).slice(0, 3);
-  if (words.length > 0) words[0] = words[0].replace(/^["']|["']$/g, '').split(/[\\/]/).pop() ?? words[0];
-  return words.join(' ').slice(0, 40) || 'service';
+  const m = /^\s*(?:"([^"]*)"|'([^']*)'|(\S+))(.*)$/s.exec(command);
+  if (!m) return 'service';
+  const program = (m[1] ?? m[2] ?? m[3] ?? '').split(/[\\/]/).pop() ?? '';
+  return [program, ...m[4].trim().split(/\s+/).slice(0, 2)].filter(Boolean).join(' ').slice(0, 40) || 'service';
 }
 
 /** The port of a localhost URL (its default one when it names none), or null. */

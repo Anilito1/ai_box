@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { join } from 'node:path';
-import { admit, heavyThreads, nameOf, portOfUrl, threadEnv, type HeavyKind, type MachineView, type Room, type ServiceEnd, type ServiceLife, type ServiceView } from '../shared/services';
+import { admit, heavyThreads, nameOf, portOfUrl, threadEnv, type HeavyKind, type MachineView, type Room, type ServiceLife, type ServiceView } from '../shared/services';
 import { leftBehind, listProcs } from './procTree';
 import { alive } from './updateExec';
 

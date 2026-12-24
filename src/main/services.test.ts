@@ -54,7 +54,7 @@ test('a job runs to its end: its output in its log, its exit code kept, its owne
   const dir = folder();
   try {
     const { s, ended } = services(dir);
-    const r = await s.start({ command: `${node} -e "console.log('one');console.error('two');setTimeout(()=>process.exit(3),300)"`, cwd: dir, owner: 'hub-a' });
+    const r = await s.start({ command: `${node} -e "console.log('one');console.error('two');setTimeout(()=>process.exit(3),1800)"`, cwd: dir, owner: 'hub-a' });
     assert.equal(r.service.kind, 'job');
     assert.equal(r.outcome, 'running');
     await until(() => ended.length === 1);
@@ -64,7 +64,7 @@ test('a job runs to its end: its output in its log, its exit code kept, its owne
     assert.deepEqual(s.logs(v.id).lines, ['one', 'two']);
     assert.deepEqual(s.logs(v.id, 10, 'TW').lines, ['two']);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
 
@@ -76,7 +76,7 @@ test('a job that ends at once ends in its start: its output says why', async () 
     assert.equal(r.outcome, 'ended');
     assert.equal(r.output, 'nope');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
 
@@ -97,7 +97,7 @@ test('a server listens on its port; a stop ends its whole tree and frees the por
     assert.equal(v.end?.why, 'stopped');
     await until(async () => !(await portAnswers(port)));
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
 
@@ -105,7 +105,7 @@ test('one heavy GPU job at a time: the next one waits its turn and starts when t
   const dir = folder();
   try {
     const { s, started } = services(dir);
-    const first = await s.start({ command: `${node} -e "setTimeout(()=>{},700)"`, cwd: dir, owner: 'hub-a', heavy: 'gpu', name: 'test-gpu' });
+    const first = await s.start({ command: `${node} -e "setTimeout(()=>{},2500)"`, cwd: dir, owner: 'hub-a', heavy: 'gpu', name: 'test-gpu' });
     assert.equal(first.outcome, 'running');
     assert.equal(first.service.low, true, 'a heavy job runs below normal priority unless asked otherwise');
     assert.equal(first.service.threads, 4, 'and with half the cores');
@@ -118,8 +118,9 @@ test('one heavy GPU job at a time: the next one waits its turn and starts when t
     assert.equal((await s.start({ command: `${node} -e "0"`, cwd: dir, owner: 'hub-c', heavy: 'cpu' })).outcome !== 'queued', true);
     await until(() => started.length === 1);
     assert.equal(started[0].id, second.service.id);
+    await until(() => s.active().length === 0);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
 
@@ -134,7 +135,7 @@ test('a heavy job waits for the RAM it needs; a queued one leaves the queue on a
     assert.equal(v.end?.why, 'cancelled');
     assert.equal(s.active().length, 0);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
 
@@ -142,12 +143,12 @@ test('a long job keeps the computer awake while it runs, and only then', async (
   const dir = folder();
   try {
     const { s, awake, ended } = services(dir);
-    await s.start({ command: `${node} -e "setTimeout(()=>{},400)"`, cwd: dir, owner: 'hub-a', long: true });
+    await s.start({ command: `${node} -e "setTimeout(()=>{},2000)"`, cwd: dir, owner: 'hub-a', long: true });
     assert.deepEqual(awake, [true]);
     await until(() => ended.length === 1);
     assert.deepEqual(awake, [true, false]);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
 
@@ -175,7 +176,7 @@ test('a hub started again takes up the services still running, and learns how th
     await until(() => !alive(pid));
     assert.equal(after.s.list().find((v) => v.id === kept.service.id)?.end?.why, 'stopped');
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
 
