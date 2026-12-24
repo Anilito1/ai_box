@@ -33,7 +33,7 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import glb from '../../../assets/clawd.glb';
 import { atBeat, CALM_BEATS, nextBeat, SLACK_MS, untilBeat } from '../beat';
 import type { MascotId } from '../mascot';
-import { columnsOf, frameAt, momentOf, reelOf, SHELF_PX, type Reel } from './reel';
+import { columnsOf, frameAt, leaving, momentOf, reelOf, type Reel } from './reel';
 import { CLIPS, frameRate, MAX_STEP_S, REST, SLOWEST_FPS, type Clip, type Hat, type Mind, type Pose } from './state';
 
 declare global {
@@ -229,18 +229,17 @@ class Stage {
     this.ready.clear();
   };
 
-  /** A sheet is used: the ones unused for longest make room for it. */
+  /** A sheet is used: it will be the last to go. */
   keep(sheet: Sheet, view: StageView): void {
     this.shelf.delete(sheet);
     this.shelf.set(sheet, view);
-    let room = SHELF_PX;
-    for (const { canvas } of this.shelf.keys()) room -= canvas.width * canvas.height;
-    for (const [old, owner] of this.shelf) {
-      if (room >= 0) return;
-      if (old === sheet || owner.shows(old)) continue;
-      room += old.canvas.width * old.canvas.height;
-      owner.drop(old);
-    }
+  }
+
+  /** Whether a sheet of `pixels` has its place, made if need be. */
+  makeRoom(pixels: number): boolean {
+    const gone = leaving([...this.shelf].map(([sheet, owner]) => ({ sheet, owner, pixels: sheet.canvas.width * sheet.canvas.height, used: owner.uses(sheet) })), pixels);
+    for (const { sheet, owner } of gone ?? []) owner.drop(sheet);
+    return gone !== null;
   }
 
   forget(sheet: Sheet): void {
@@ -344,6 +343,8 @@ export class StageView {
   /** Latest frame sent: a bitmap that resolves after a newer one is dropped. */
   private sent = 0;
   private readonly sheets = new Map<string, Sheet>();
+  /** The key of the loop playing, in `sheets` once it has one; empty when there is none. */
+  private loop = '';
   /** The reel playing: the frame it was on at a beat (beatOf). */
   private rolling: { sheet: Sheet; clip: Clip; frame: number; beat: number } | null = null;
   /** The sheet in the box, and whether it shows rather than the live canvas. */
@@ -450,6 +451,7 @@ export class StageView {
     // A Clawd at rest holds a still pose; one-shots, blinks and work loops move.
     const resting = REST.has(pose.clip);
     this.idle = resting;
+    if (resting) this.loop = '';
     if (pose.serial !== this.serial) {
       this.serial = pose.serial;
       this.start(pose, resting, t);
@@ -479,7 +481,8 @@ export class StageView {
     if (t < this.nextAt - SLACK_MS) return this.nextAt;
     const loop = !resting && pose.reps === Infinity && t >= this.settleUntil;
     const key = `${pose.clip}|${pose.hat}|${pose.blueprint}|${pose.sweat}`;
-    const sheet = loop ? this.sheets.get(key) : undefined;
+    this.loop = loop ? key : '';
+    const sheet = this.sheets.get(this.loop);
     this.nextAt = dueBefore(t, frameRate(pose.clip, this.large, pose.reps !== Infinity, this.stage.onBattery));
     if (sheet && sheet.done === sheet.reel.frames) {
       this.roll(sheet, pose.clip, t);
@@ -505,10 +508,12 @@ export class StageView {
     const reel = this.model.clips.has(pose.clip) ? reelOf(pose.clip, this.mind.speed, pose.sweat) : null;
     const columns = reel && columnsOf(reel.frames, width, height);
     if (!reel || !columns) return null;
+    const rows = Math.ceil(reel.frames / columns);
+    if (!this.stage.makeRoom(columns * width * rows * height)) return null;
     const canvas = document.createElement('canvas');
     canvas.className = 'clawd-reel';
     canvas.width = columns * width;
-    canvas.height = Math.ceil(reel.frames / columns) * height;
+    canvas.height = rows * height;
     canvas.style.width = `${canvas.width / devicePixelRatio}px`;
     canvas.style.height = `${canvas.height / devicePixelRatio}px`;
     const ctx = canvas.getContext('2d');
@@ -571,8 +576,9 @@ export class StageView {
     this.rolling = null;
   }
 
-  shows(sheet: Sheet): boolean {
-    return this.slid === sheet || this.rolling?.sheet === sheet;
+  /** Off screen, none is: what shows there then is the last live frame, until the view comes back. */
+  uses(sheet: Sheet): boolean {
+    return this.visible && (this.slid === sheet || this.rolling?.sheet === sheet || this.sheets.get(this.loop) === sheet);
   }
 
   drop(sheet: Sheet): void {
@@ -675,6 +681,7 @@ export class StageView {
   private pin(clip: Clip): void {
     this.mixer.stopAllAction();
     this.rolling = null;
+    this.loop = '';
     this.sweat = 'off';
     const action = this.action(clip);
     action.reset();

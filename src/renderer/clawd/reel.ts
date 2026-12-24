@@ -4,8 +4,25 @@ import { CLIPS, type Clip } from './state';
 // A loop at work drawn once, all its frames side by side on one canvas that is then only slid under the mascot's box:
 // sliding costs next to nothing, where a frame drawn anew costs a render, a copy to the page and a texture.
 
-/** Room for every reel of the page: the sheets of a dozen workers going from one tool to another (about 24 MB). */
+/** All the sheets together: those of a dozen workers going from one tool to another (about 24 MB). */
 export const SHELF_PX = 6_000_000;
+
+/**
+ * The sheets that leave for one of `pixels`: the first of the shelf (unused for longest), never one in use. Null when
+ * those in use leave no room: that loop is drawn live, or two mascots would take the last place from each other forever.
+ */
+export function leaving<S extends { pixels: number; used: boolean }>(shelf: S[], pixels: number): S[] | null {
+  let room = SHELF_PX - pixels - shelf.reduce((sum, s) => sum + s.pixels, 0);
+  const gone: S[] = [];
+  for (const sheet of shelf) {
+    if (room >= 0) break;
+    if (sheet.used) continue;
+    room += sheet.pixels;
+    gone.push(sheet);
+  }
+  return room >= 0 ? gone : null;
+}
+
 /** Longer or larger than this, a loop is drawn frame by frame. */
 const MAX_FRAMES = 60;
 const MAX_PX = 2_000_000;

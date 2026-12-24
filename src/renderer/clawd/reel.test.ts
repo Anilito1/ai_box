@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
 import { CALM_BEATS } from '../beat';
-import { columnsOf, frameAt, momentOf, reelOf } from './reel';
+import { columnsOf, frameAt, leaving, momentOf, reelOf, SHELF_PX } from './reel';
 import { CLIPS, REST, type Clip } from './state';
 
 const loops = (Object.keys(CLIPS) as Clip[]).filter((clip) => CLIPS[clip].loop && !REST.has(clip) && clip !== 'sweat_overlay');
@@ -54,5 +54,14 @@ describe('mascot reels', () => {
     assert.equal(columnsOf(24, 48, 48), 5);
     assert.equal(columnsOf(3, 400, 20), 1);
     assert.equal(columnsOf(60, 400, 400), null);
+  });
+
+  it('makes room with the sheets unused for longest, never with one in use', () => {
+    const third = SHELF_PX / 3;
+    const [a, b, c] = [{ pixels: third, used: false }, { pixels: third, used: true }, { pixels: third, used: false }];
+    assert.deepEqual(leaving([a, b], third), []);
+    assert.deepEqual(leaving([a, b, c], third), [a]);
+    assert.deepEqual(leaving([b, a, c], 2 * third), [a, c]);
+    assert.equal(leaving([a, b, c], SHELF_PX), null);
   });
 });
