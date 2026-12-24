@@ -97,13 +97,14 @@ export class TopicMemory {
     }
     return this.transaction(() => this.writeState(topic, patch, provenance, expectedVersion));
   }
-  private writeState(topic: string, patch: Partial<TopicState>, provenance: Provenance, expectedVersion: number): TopicState {
-    const old = this.get(topic), now = Date.now();
-    if ((old?.version ?? 0) !== expectedVersion) throw new Error('Memory version conflict; retrieve latest state');
+  /** `append`: a write that only adds to the latest state (decision, handoff) goes on it from any version read before. */
+  private writeState(topic: string, patch: Partial<TopicState>, provenance: Provenance, expectedVersion: number, append = false): TopicState {
+    const old = this.get(topic), now = Date.now(), current = old?.version ?? 0;
+    if (append ? expectedVersion > current : expectedVersion !== current) throw new Error('Memory version conflict; retrieve latest state');
     // Writing a handoff covers the existing events; it is not itself new work to summarize.
     const substantive = Object.keys(patch).some(key => key !== 'summary' && key !== 'summaryVersion');
     const lastEvent = !old || substantive ? this.trackEvent(topic) : this.lastEvent(topic);
-    const state: TopicState = { summaryEvent: -1, objective: '', summary: '', decisions: [], constraints: [], tasks: [], blockers: [], artifacts: [], nextStep: '', summaryVersion: 0, createdAt: now, ...old, ...patch, topic, lastEvent, ...(patch.summary !== undefined ? { summaryEvent: lastEvent } : {}), version: expectedVersion + 1, updatedAt: now, provenance };
+    const state: TopicState = { summaryEvent: -1, objective: '', summary: '', decisions: [], constraints: [], tasks: [], blockers: [], artifacts: [], nextStep: '', summaryVersion: 0, createdAt: now, ...old, ...patch, topic, lastEvent, ...(patch.summary !== undefined ? { summaryEvent: lastEvent } : {}), version: current + 1, updatedAt: now, provenance };
     if (estimateTokens(state.summary) > this.limits.summaryTokens) throw new Error('Summary exceeds budget; shorten explicitly');
     if (estimateTokens(state) > Math.min(this.limits.packetTokens, this.limits.compact) - 256) throw new Error('Structured state exceeds packet budget; resolve tasks or compact constraints (decisions retained)');
     this.database().prepare('INSERT INTO states VALUES(?,?,?)').run(topic, state.version, JSON.stringify(state));
@@ -112,13 +113,17 @@ export class TopicMemory {
   decision(topic: string, text: string, provenance: Provenance, expectedVersion: number, supersedes?: string): TopicState {
     check(text, provenance);
     return this.transaction(() => {
-      const state = this.get(topic);
-      if (!state) throw new Error('Unknown topic');
-      if (supersedes && !state.decisions.some(d => d.id === supersedes)) throw new Error('Unknown superseded decision');
+      // A topic nothing was stored for yet (declared by the topic tool) starts with this decision.
+      const decisions = this.get(topic)?.decisions ?? [];
+      if (supersedes && !decisions.some(d => d.id === supersedes)) throw new Error('Unknown superseded decision');
       const decision: Decision = { id: randomUUID(), text, provenance, at: Date.now(), ...(supersedes ? { supersedes } : {}) };
-      const next = this.writeState(topic, { decisions: [...state.decisions, decision] }, provenance, expectedVersion);
-      return next;
+      return this.writeState(topic, { decisions: [...decisions, decision] }, provenance, expectedVersion, true);
     });
+  }
+  /** The topic's state, an empty one stored first when nothing was yet: a topic the topic tool declared is known here. */
+  ensure(topic: string, provenance: Provenance): TopicState {
+    check({}, provenance);
+    return this.get(topic) ?? this.transaction(() => this.get(topic) ?? this.writeState(topic, {}, provenance, 0));
   }
   pressure(topic: string): { tokens: number; level: 'normal' | 'warning' | 'compact' | 'hard' } {
     let tokens = estimateTokens(this.get(topic) ?? {});
@@ -128,7 +133,7 @@ export class TopicMemory {
   remember(topic: string, text: string, provenance: Provenance): ReturnType<TopicMemory['pressure']> {
     check(text, provenance);
     return this.transaction(() => {
-      if (!this.get(topic)) throw new Error('Unknown topic');
+      if (!this.get(topic)) this.writeState(topic, {}, provenance, 0);
       // The note keeps its event: a handoff that covers an older one would miss it (noteAfter).
       const body = JSON.stringify({ text, provenance, at: Date.now(), event: this.lastEvent(topic) + 1 });
       if (this.pressure(topic).tokens + estimateTokens(body) >= this.limits.hard) throw new Error('Context hard limit: compact before adding more memory');
@@ -137,20 +142,35 @@ export class TopicMemory {
       return this.pressure(topic);
     });
   }
-  compact(topic: string, summary: string, provenance: Provenance, expectedVersion: number, coveredEvent = this.lastEvent(topic)): { state: TopicState; beforeTokens: number; afterTokens: number } {
+  /**
+   * A handoff written from what the writer saw up to event `coveredEvent`, on top of the latest state. Notes other
+   * sessions stored since are no reason to refuse it: this handoff never deletes them, and they are told back
+   * (`notes_since_read`) so that the writer may add them. Its own notes are its own.
+   */
+  compact(topic: string, summary: string, provenance: Provenance, expectedVersion?: number, coveredEvent = this.lastEvent(topic)): { state: TopicState; beforeTokens: number; afterTokens: number; notes_since_read?: { from: string; text: string }[] } {
     check(summary, provenance); if (!summary.trim()) throw new Error('A useful handoff summary is required');
     return this.transaction(() => {
       const beforeTokens = this.pressure(topic).tokens, old = this.get(topic);
-      if (!old) throw new Error('Unknown topic');
-      if (this.noteAfter(topic, coveredEvent)) throw new Error('Memory event conflict; retrieve latest packet before summarizing');
-      const state = this.writeState(topic, { summary, summaryVersion: old.summaryVersion + 1 }, provenance, expectedVersion);
+      const unseen = this.notesAfter(topic, coveredEvent, provenance.actor);
+      const state = this.writeState(topic, { summary, summaryVersion: (old?.summaryVersion ?? 0) + 1 }, provenance, expectedVersion ?? old?.version ?? 0, true);
       const db = this.database();
       db.prepare('INSERT INTO handoffs VALUES(?,?,?)').run(topic, state.summaryVersion, JSON.stringify({ state, beforeTokens, at: Date.now() }));
-      db.prepare('DELETE FROM messages WHERE topic=? AND seq NOT IN (SELECT seq FROM messages WHERE topic=? ORDER BY seq DESC LIMIT ?)').run(topic, topic, this.limits.recentMessages);
+      // Only what the handoff covers may go: the notes from the first one it did not see on stay.
+      const keepFrom = unseen[0]?.seq ?? Number.MAX_SAFE_INTEGER;
+      db.prepare('DELETE FROM messages WHERE topic=? AND seq<? AND seq NOT IN (SELECT seq FROM messages WHERE topic=? ORDER BY seq DESC LIMIT ?)').run(topic, keepFrom, topic, this.limits.recentMessages);
       // Large recent messages may still exceed the target. Their state is now in the explicit handoff.
-      while (this.pressure(topic).tokens >= this.limits.compact) db.prepare('DELETE FROM messages WHERE seq=(SELECT seq FROM messages WHERE topic=? ORDER BY seq LIMIT 1)').run(topic);
-      return { state, beforeTokens, afterTokens: this.pressure(topic).tokens };
+      while (this.pressure(topic).tokens >= this.limits.compact) {
+        if (!db.prepare('DELETE FROM messages WHERE seq=(SELECT seq FROM messages WHERE topic=? AND seq<? ORDER BY seq LIMIT 1)').run(topic, keepFrom).changes) break;
+      }
+      const told = unseen.map(({ note }) => ({ from: note.provenance.actor, text: note.text }));
+      return { state, beforeTokens, afterTokens: this.pressure(topic).tokens, ...(told.length ? { notes_since_read: told } : {}) };
     });
+  }
+  /** The notes other sessions than `reader` stored after event `covered`, oldest first, with their seq. */
+  notesAfter(topic: string, covered: number, reader = ''): { seq: number; note: MemoryNote }[] {
+    return this.database().prepare('SELECT seq, body FROM messages WHERE topic=? ORDER BY seq ASC').all(cleanId(topic))
+      .map(r => ({ seq: Number(r.seq), note: JSON.parse(String(r.body)) as MemoryNote }))
+      .filter(({ note }) => Number(note.event ?? 0) > covered && note.provenance?.actor !== reader);
   }
   /**
    * Whether a note was stored after event `covered`: the only part of the packet a summary written from an older read
@@ -165,7 +185,9 @@ export class TopicMemory {
   packet(topic: string): { state: TopicState; lastEvent: number; summary_stale: boolean; compaction_required: boolean; recent: unknown[]; estimatedTokens: number; truncated: boolean } {
     const stored = this.get(topic); if (!stored) throw new Error('Unknown topic');
     const lastEvent = this.lastEvent(topic);
-    const summaryStale = stored.summaryEvent === undefined || stored.summaryEvent !== lastEvent;
+    // Stale when a note came after it, as in a delta: messages to the topic's sessions move lastEvent, but no packet
+    // holds them, so they never hide a handoff.
+    const summaryStale = stored.summaryEvent === undefined || stored.summaryEvent < 0 || this.noteAfter(topic, stored.summaryEvent);
     // Keep historical summaries on disk, but never present an outdated one as retrieved context.
     const state = summaryStale ? { ...stored, summary: '' } : stored;
     const recent = this.database().prepare('SELECT body FROM messages WHERE topic=? ORDER BY seq DESC LIMIT ?').all(topic, this.limits.recentMessages).reverse().map(r => JSON.parse(String(r.body)));

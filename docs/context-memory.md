@@ -6,11 +6,11 @@ AI Box conserve un état compact de chaque sujet dans `context-memory.sqlite`, d
 
 Le maître reçoit l'outil `topic_memory` et des instructions à chaque lancement. Un worker associé à un sujet reçoit aussi cet outil, limité à son sujet. Le maître peut récupérer tout sujet par identifiant explicite ; aucun chargement global n'est proposé.
 
-1. `read` renvoie le dernier état, quelques messages utiles et la pression mémoire. Un sujet inconnu renvoie un paquet nul. La version initiale pour créer un état est `0`.
+1. `read` renvoie le dernier état, quelques messages utiles et la pression mémoire. Un sujet que l'outil `topic` a déclaré a déjà un état vide ; un sujet inconnu renvoie un paquet nul. La version initiale pour créer un état est `0`. `decision`, `remember` et `compact` créent l'état d'un sujet qui n'en a pas encore ; pour le maître, seulement d'un sujet déclaré (une faute de frappe reste refusée).
 2. `update` enregistre objectif, résumé court, contraintes, tâches actives, blocages, chemins d'artefacts et prochain pas. `version` doit correspondre à la dernière lecture : une écriture concurrente échoue explicitement.
-3. `decision` ajoute une décision attribuée à un message utilisateur par `source`. Une correction utilise `supersedes` : le texte précédent reste conservé. `update` ne peut jamais modifier la liste des décisions.
+3. `decision` ajoute une décision attribuée à un message utilisateur par `source`, sur le dernier état, quelle que soit la version lue avant. Une correction utilise `supersedes` : le texte précédent reste conservé. `update` ne peut jamais modifier la liste des décisions.
 4. `remember` retient un message utile déjà anonymisé ; ce n'est pas une copie automatique de la conversation.
-5. `compact` reçoit un résumé rédigé par le modèle, produit un handoff versionné et garde au plus les quatre derniers messages utiles, moins si nécessaire pour passer sous le seuil de compaction. Une transaction conserve ensemble l'état, le handoff et la suppression des messages courts.
+5. `compact` reçoit un résumé rédigé par le modèle, produit un handoff versionné et garde au plus les quatre derniers messages utiles, moins si nécessaire pour passer sous le seuil de compaction. Une transaction conserve ensemble l'état, le handoff et la suppression des messages courts. Il s'écrit sur le dernier état, depuis n'importe quelle version lue avant. Les notes que d'autres sessions ont écrites depuis la lecture (`covered_event`, ou ce que la session a vu en dernier) ne le font jamais refuser : il ne les supprime pas et les renvoie dans `notes_since_read`. Les notes de la session elle-même sont couvertes. Un résumé n'est périmé qu'après une note plus récente : les messages livrés aux sessions du sujet ne le cachent pas.
 
 Toutes les écritures demandent `anonymized: true` et une provenance `source` non vide. Exemple synthétique :
 

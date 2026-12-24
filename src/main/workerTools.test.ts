@@ -51,13 +51,51 @@ test('read then compact passes while other workers of the topic write and get me
     // The read's own covered_event, passed explicitly, still passes.
     ok(await a({ action: 'compact', anonymized: true, text: 'HANDOFF_A2', covered_event: read.lastEvent }));
 
-    // A note the summary could not have seen is a conflict, until read again.
+    // A note another worker stored since the read: the handoff goes in all the same, keeps it and tells it back once.
     ok(await a({ action: 'read' }));
     ok(await b({ action: 'remember', anonymized: true, text: 'NOTE_B' }));
-    const stale = await a({ action: 'compact', anonymized: true, text: 'HANDOFF_STALE' });
-    assert.match(stale.content[0].text, /event conflict/);
-    ok(await a({ action: 'read' }));
-    ok(await a({ action: 'compact', anonymized: true, text: 'HANDOFF_WITH_NOTE_B' }));
+    const late = ok(await a({ action: 'compact', anonymized: true, text: 'HANDOFF_LATE' }));
+    assert.deepEqual(late.notes_since_read, [{ from: 'hub-b', text: 'NOTE_B' }]);
+    assert.ok(m.contextMemory.packet('topic-a').recent.some((n: { text: string }) => n.text === 'NOTE_B'), 'kept for the next reader');
+    assert.equal(ok(await a({ action: 'compact', anonymized: true, text: 'HANDOFF_WITH_NOTE_B' })).notes_since_read, undefined);
+  } finally {
+    done();
+  }
+});
+
+// The refusals the master and its workers met (Dec 2026): a handoff after the session's own note, after a read with
+// the version and covered_event it gave, with an older covered_event; a decision on a topic only the topic tool declared.
+test('topic_memory writes go through in the cases where the master was refused', async () => {
+  const { m, work, tool, done } = hub();
+  try {
+    const master = m.create('master', 'master', 'hub-master', '', work, '', null);
+    const memory = tool(master, 'topic_memory');
+    const ok = (r: Reply) => (assert.ok(!r.isError, r.content[0].text), r.content[0].text.startsWith('{') ? JSON.parse(r.content[0].text) : r.content[0].text);
+    ok(await tool(master, 'topic')({ id: 'audit', title: 'Audit' }));
+    assert.equal(ok(await memory({ topic: 'audit', action: 'read' })).packet.state.version, 1, 'declared: known to the memory');
+    ok(await memory({ topic: 'audit', action: 'decision', anonymized: true, source: 'MESSAGE_001', text: 'DECISION_1' }));
+    const typo = await memory({ topic: 'audti', action: 'decision', anonymized: true, source: 'MESSAGE_001', text: 'DECISION_1' });
+    assert.match(typo.content[0].text, /Unknown topic "audti"/, 'a topic nobody declared never becomes a memory');
+    ok(await memory({ topic: 'audit', action: 'remember', anonymized: true, text: 'NOTE_OWN' }));
+    assert.equal(ok(await memory({ topic: 'audit', action: 'compact', anonymized: true, text: 'HANDOFF_1' })).notes_since_read, undefined, 'its own note is covered');
+
+    m.topics.linkOf = (name: string) => (name === 'hub-w' ? 'audit' : undefined);
+    const worker = tool(m.create('id-w', 'worker', 'hub-w', '', work, '', null), 'topic_memory');
+    const read = ok(await memory({ topic: 'audit', action: 'read' }));
+    // Meanwhile a worker of the topic stores a note and a task, and the hub delivers messages.
+    ok(await worker({ action: 'remember', anonymized: true, text: 'NOTE_W' }));
+    ok(await worker({ action: 'update', anonymized: true, state: { tasks: ['TASK_W'] } }));
+    for (let i = 0; i < 3; i++) m.contextMemory.trackEvent('audit');
+    const late = ok(await memory({ topic: 'audit', action: 'compact', anonymized: true, text: 'HANDOFF_2', version: read.packet.state.version, covered_event: read.lastEvent }));
+    assert.deepEqual(late.notes_since_read, [{ from: 'hub-w', text: 'NOTE_W' }]);
+    assert.deepEqual(late.state.tasks, ['TASK_W']);
+    ok(await memory({ topic: 'audit', action: 'compact', anonymized: true, text: 'HANDOFF_3', covered_event: Math.max(0, read.lastEvent - 5) }));
+    // The handoff is what the next reader gets, messages delivered since or not.
+    m.contextMemory.trackEvent('audit');
+    assert.equal(ok(await worker({ action: 'read' })).packet.state.summary, 'HANDOFF_3');
+    // A worker on a topic nothing was stored for yet: a note goes in.
+    m.topics.linkOf = () => 'fresh-topic';
+    ok(await worker({ action: 'remember', anonymized: true, text: 'FIRST_NOTE' }));
   } finally {
     done();
   }

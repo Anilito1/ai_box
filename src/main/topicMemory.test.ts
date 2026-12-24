@@ -70,16 +70,17 @@ test('missing database initialized, corrupt file preserved, missing SQLite expli
   assert.equal(missing.status.mode, 'unavailable'); assert.throws(() => missing.update('a', {}, p, 0), /unavailable/);
 }));
 
-test('a handoff carries its covered event watermark and rejects compaction from a stale packet', () => fixture(path => {
+test('a handoff carries its covered event watermark; one from a stale packet tells the notes it missed', () => fixture(path => {
   let memory = new TopicMemory(path);
   memory.update('a', { summary: 'Saved initial state' }, p, 0);
   assert.equal(memory.hasFreshSummary('a'), true);
   const packet = memory.packet('a');
-  memory.remember('a', 'NEW_EVENT_001', p);
+  memory.remember('a', 'NEW_EVENT_001', { ...p, actor: 'WORKER_002' });
   assert.equal(memory.hasFreshSummary('a'), false);
-  assert.throws(() => memory.compact('a', 'Stale summary', p, 1, packet.lastEvent), /event conflict/);
+  assert.deepEqual(memory.compact('a', 'Stale summary', p, 1, packet.lastEvent).notes_since_read, [{ from: 'WORKER_002', text: 'NEW_EVENT_001' }]);
   const latest = memory.packet('a');
   const result = memory.compact('a', 'Covers NEW_EVENT_001', p, 1, latest.lastEvent);
+  assert.equal(result.notes_since_read, undefined);
   assert.equal(result.state.summaryEvent, latest.lastEvent);
   assert.equal(result.state.summaryEvent, memory.lastEvent('a'));
   assert.equal(memory.hasFreshSummary('a'), true);
@@ -173,3 +174,48 @@ test('a memory whose journal cannot change stays usable', () => fixture(path => 
   assert.equal(m.get('topic-a')?.objective, 'Anonymized goal');
   m.close();
 }));
+
+test('a topic nothing was stored for yet takes a decision, a note or a handoff; ensure stores it once', () => {
+  const memory = new TopicMemory(':memory:');
+  try {
+    assert.equal(memory.decision('d', 'DECISION_1', p, 0).decisions.length, 1);
+    memory.remember('n', 'NOTE_1', p);
+    assert.equal(memory.packet('n').recent.length, 1);
+    assert.equal(memory.compact('c', 'HANDOFF_1', p).state.summary, 'HANDOFF_1');
+    assert.equal(memory.ensure('e', p).version, 1);
+    assert.equal(memory.ensure('e', p).version, 1, 'already known: nothing stored again');
+    assert.throws(() => memory.ensure('e', { ...p, source: '' }), /provenance/);
+  } finally { memory.close(); }
+});
+
+test('a handoff from an older read passes: notes others stored since stay and are told back, its own are covered', () => {
+  const memory = new TopicMemory(':memory:', { recentMessages: 1 });
+  const other = { ...p, actor: 'WORKER_002' };
+  try {
+    memory.update('a', { objective: 'GOAL' }, p, 0);
+    const read = memory.packet('a');
+    memory.remember('a', 'OWN_NOTE', p);
+    memory.remember('a', 'OTHER_1', other);
+    memory.remember('a', 'OTHER_2', other);
+    memory.update('a', { tasks: ['TASK_OTHER'] }, other, 1);
+    const done = memory.compact('a', 'HANDOFF', p, read.state.version, read.lastEvent);
+    assert.deepEqual(done.notes_since_read, [{ from: 'WORKER_002', text: 'OTHER_1' }, { from: 'WORKER_002', text: 'OTHER_2' }]);
+    assert.deepEqual(done.state.tasks, ['TASK_OTHER'], 'on top of the latest state');
+    assert.deepEqual(memory.notesSince('a', 0, '', 10).map((n) => n.text), ['OTHER_1', 'OTHER_2'], 'only what it covered went');
+    assert.throws(() => memory.compact('a', 'TOO_NEW', p, done.state.version + 1), /version conflict/);
+    assert.throws(() => memory.update('a', { nextStep: 'STALE' }, p, read.state.version), /version conflict/, 'an update still needs the latest version');
+  } finally { memory.close(); }
+});
+
+test('messages to the sessions of a topic never hide its handoff; a note after it does', () => {
+  const memory = new TopicMemory(':memory:');
+  try {
+    memory.compact('a', 'HANDOFF', p);
+    for (let i = 0; i < 3; i++) memory.trackEvent('a');
+    assert.equal(memory.packet('a').state.summary, 'HANDOFF');
+    assert.equal(memory.packet('a').summary_stale, false);
+    memory.remember('a', 'LATER', p);
+    assert.equal(memory.packet('a').state.summary, '');
+    assert.equal(memory.packet('a').summary_stale, true);
+  } finally { memory.close(); }
+});

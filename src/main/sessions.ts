@@ -4741,23 +4741,25 @@ export class SessionManager extends EventEmitter {
         // A user decision names the message it comes from; the session's own notes are its own.
         if (args.action === 'decision' && !args.source) throw new Error('A decision needs its source: the user message it comes from');
         const provenance: Provenance = { actor: s.name, source: args.source ?? s.name, anonymized: true };
+        // A worker's topic is its own (memoryTopicFor); the master's is one the topic tool declared, or one with a memory.
+        if (s.role !== 'worker' && !this.contextMemory.get(topic) && !this.topics.get(topic)) throw new Error(`Unknown topic "${topic}": name one the topic tool declared`);
         if (args.action === 'remember') return JSON.stringify(this.contextMemory.remember(topic, args.text ?? '', provenance));
         // Left out, covered_event is what this session last saw of the topic (its read, the packet the hub gave it, its
-        // own last write): a note stored since by another session is a conflict. The version is the current one for a
-        // decision or a handoff, which add to the latest state; for an update, the one last seen, so that a field
-        // another session changed since is never overwritten.
+        // own last write): the notes other sessions stored since are told back with the handoff, never a refusal. A
+        // decision or a handoff only adds to the latest state, from any version read before; an update replaces fields,
+        // so it needs the version last seen: a field another session changed since is never overwritten.
         const seen = this.memorySeen.get(`${s.id}:${topic}`);
         const current = this.contextMemory.get(topic)?.version ?? 0;
-        const version = args.version ?? (args.action === 'update' ? (seen?.version ?? current) : current);
         const covered = args.covered_event ?? seen?.event ?? this.contextMemory.lastEvent(topic);
         const written = (result: unknown) => {
           this.sawMemory(s, topic, true);
           return JSON.stringify(result);
         };
-        if (args.action === 'decision') return written(this.contextMemory.decision(topic, args.text ?? '', provenance, version, args.supersedes));
-        if (args.action === 'compact') return written(this.contextMemory.compact(topic, args.text ?? args.state?.summary ?? '', provenance, version, covered));
-        if (args.state?.summary !== undefined && this.contextMemory.noteAfter(topic, covered)) throw new Error('New activity since that read: read the packet again before summarizing');
-        return written(this.contextMemory.update(topic, args.state ?? {}, provenance, version));
+        if (args.action === 'decision') return written(this.contextMemory.decision(topic, args.text ?? '', provenance, args.version ?? current, args.supersedes));
+        if (args.action === 'compact') return written(this.contextMemory.compact(topic, args.text ?? args.state?.summary ?? '', provenance, args.version, covered));
+        const unseen = args.state?.summary !== undefined ? this.contextMemory.notesAfter(topic, covered, s.name).map(({ note }) => ({ from: note.provenance.actor, text: note.text })) : [];
+        const state = this.contextMemory.update(topic, args.state ?? {}, provenance, args.version ?? seen?.version ?? current);
+        return written(unseen.length ? { ...state, notes_since_read: unseen } : state);
       }));
     if (role === 'worker') {
       const toMaster = tool('message_master', t('tool.messageMaster'), { message: z.string().describe(t('tool.messageMaster.message')) }, ({ message }) =>
@@ -5060,7 +5062,11 @@ export class SessionManager extends EventEmitter {
     if (!call) throw new Error(errors.id);
     const topic = this.topics.get(call.id);
     if (!topic && !call.title) throw new Error(errors.title);
-    const shown = { ...(topic ?? { id: call.id, workers: call.workers, at: 0 }), title: call.title || (topic?.title ?? ''), awaiting: call.awaiting, question: call.question };
+    // Known to the memory from now on: a decision or a note on it needs no update first.
+    if (this.contextMemory.status.mode === 'sqlite') {
+      try { this.contextMemory.ensure(call.id, { actor: masterName(), source: 'topic', anonymized: true }); } catch { /* an id the memory refuses keeps its topic */ }
+    }
+    const shown ={ ...(topic ?? { id: call.id, workers: call.workers, at: 0 }), title: call.title || (topic?.title ?? ''), awaiting: call.awaiting, question: call.question };
     return topicAnswer(shown, !topic || this.topics.createdNow(call.id), this.topics.list().filter((o) => o.id !== call.id));
   }
 
