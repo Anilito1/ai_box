@@ -4,6 +4,7 @@ import type { DictationEvent } from '../shared/dictation';
 import type { ChatItem, HubApi, HubEventKind, RepoStatus, SessionPulse, SnapshotWire, TeamRole } from '../shared/types';
 import type { NewsToast } from '../shared/news';
 import type { CliRun } from '../shared/cliUpdate';
+import type { MachineView } from '../shared/services';
 import type { UpdateState } from '../shared/update';
 
 const api: HubApi = {
@@ -36,7 +37,12 @@ const api: HubApi = {
   repoDetails: (path, id) => ipcRenderer.invoke('repo:details', path, id),
   repoBranches: (path) => ipcRenderer.invoke('repo:branches', path),
   repoAction: (path, action) => ipcRenderer.invoke('repo:action', path, action),
-  stopServer: (id) => ipcRenderer.invoke('serve:stop', id),
+  stopService: (id) => ipcRenderer.invoke('services:stop', id),
+  serviceDetail: (id) => ipcRenderer.invoke('services:detail', id),
+  watchMachine: (on) => ipcRenderer.send('machine:watch', on),
+  onMachine: (cb) => {
+    ipcRenderer.on('hub:machine', (_e, m: MachineView) => cb(m));
+  },
   open: (id) => ipcRenderer.send('session:open', id),
   send: (id, text, images, topic, files) => ipcRenderer.send('session:send', id, text, images, topic, files),
   pathOf: (file) => webUtils.getPathForFile(file),

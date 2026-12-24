@@ -33,9 +33,9 @@
             </section>
           </div>
         </div>
-        <section class="side-group side-servers" id="servers-group" hidden>
-          <div class="side-label"><span data-i18n="side.servers"></span> <span id="servers-count"></span></div>
-          <div class="card-list" id="servers-list"></div>
+        <section class="side-group side-servers" id="services-group" hidden>
+          <div class="side-label"><button type="button" class="side-label-btn" id="services-open" data-i18n-title="side.servicesOpen"><span data-i18n="side.services"></span> <span id="services-count"></span></button></div>
+          <div class="card-list" id="services-list"></div>
         </section>
         <div class="side-repos" id="repos"></div>
         <p class="side-empty side-repos-empty" id="repos-empty" data-i18n="side.noRepo" hidden></p>
@@ -59,6 +59,7 @@
     <div class="setup" id="caps" hidden></div>
     <div class="setup" id="forum" hidden></div>
     <div class="setup" id="purge" hidden></div>
+    <div class="setup" id="services" hidden></div>
     <script src="app.js"></script>
   </body>
 </html>

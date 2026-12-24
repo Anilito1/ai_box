@@ -22,6 +22,7 @@ import {
   net,
   Notification,
   powerMonitor,
+  powerSaveBlocker,
   protocol,
   session,
   shell,
@@ -155,6 +156,18 @@ const send = (channel: string, ...args: unknown[]) => {
 
 /** What the page has of the sessions: it asks for all of them when it loads (hub:ready). */
 const snapshots = new SnapshotSender();
+
+/** The Services panel's gauges: a reading this often while it is open. */
+const MACHINE_EVERY_MS = 3_000;
+let awakeBlocker: number | null = null;
+/** A service marked long runs: the computer does not go to sleep (the screen may). Let go when the last one ends. */
+function keepAwake(on: boolean): void {
+  if (on && awakeBlocker === null) awakeBlocker = powerSaveBlocker.start('prevent-app-suspension');
+  else if (!on && awakeBlocker !== null) {
+    powerSaveBlocker.stop(awakeBlocker);
+    awakeBlocker = null;
+  }
+}
 
 /** The background colour of the settings ("#rrggbb"), empty for the system's appearance. */
 let background = '';
@@ -471,6 +484,7 @@ class Hub {
       mcpHub: this.mcpHub,
       sessionEnv: (account, model) => this.sessionEnv(account, model),
       persist: () => this.save(),
+      keepAwake: (on) => keepAwake(on),
       costLog: this.costLog,
       // The desktop widget's file is the installed app's alone: an instance on a data folder of its own (a test) leaves it.
       quotaFile: process.platform === 'linux' && !app.commandLine.hasSwitch('user-data-dir') ? new QuotaFile() : undefined,
@@ -1316,8 +1330,19 @@ class Hub {
       if (!parsed) throw new Error(t('repo.badAction'));
       return c.repo.act(c.path, parsed);
     });
-    handle('serve:stop', (id) => {
-      if (isStr(id)) mgr.stopServer(id);
+    handle('services:stop', async (id) => {
+      if (isStr(id)) await mgr.stopService(id).catch(() => undefined);
+    });
+    handle('services:detail', (id) => (isStr(id) ? mgr.serviceDetail(id) : null));
+    // The machine's figures, every few seconds, only while the Services panel is open.
+    let machineTimer: NodeJS.Timeout | null = null;
+    on('machine:watch', (watch) => {
+      if (machineTimer) clearInterval(machineTimer);
+      machineTimer = null;
+      if (watch !== true) return;
+      const tick = () => void mgr.machine.sample(1_000).then((m) => send('hub:machine', m), () => undefined);
+      tick();
+      machineTimer = setInterval(tick, MACHINE_EVERY_MS);
     });
     // Looked up at each call: a test replaces shell's methods once the app is up.
     const fileShell: LocalFileShell = { openPath: (p) => shell.openPath(p), showItemInFolder: (p) => shell.showItemInFolder(p), launch: launchDetached };

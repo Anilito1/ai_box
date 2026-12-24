@@ -13,7 +13,7 @@ import { masterPrompt, workerPrompt } from './prompts';
 // The hub's instructions are reread on every request of every session: each section keeps a size budget, and the two
 // languages say the same things (same sections, same rules). A change past a budget is a choice, made here on purpose.
 
-const BUDGET = { master: 18_000, worker: 6_500, section: 4_000 };
+const BUDGET = { master: 18_000, worker: 6_600, section: 4_000 };
 
 function prompts(l: Lang) {
   setLang(l);

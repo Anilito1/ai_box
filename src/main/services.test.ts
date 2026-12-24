@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { GB, type MachineView, type ServiceView } from '../shared/services';
+import type { TeamRole } from '../shared/types';
+import { loadConfig } from './config';
+import type { CostLog } from './costLog';
 import { busyShare, parseNvidiaSmi } from './machine';
+import type { McpHub } from './mcpHub';
 import { logLines, portAnswers, ServiceError, Services } from './services';
+import { SessionManager } from './sessions';
 import { alive } from './updateExec';
 
 // Services and jobs: real runners and real processes of this machine, in a folder of each test's own.
@@ -194,4 +199,49 @@ test('nvidia-smi: each card with its load and memory, the unreadable figures lef
   assert.deepEqual(parseNvidiaSmi('No devices were found'), []);
   assert.equal(busyShare({ idle: 100, total: 200 }, { idle: 150, total: 400 }), 0.75);
   assert.equal(busyShare({ idle: 1, total: 2 }, { idle: 1, total: 2 }), null);
+});
+
+test('a session starts services with the tool; they outlive the hub, and the next one takes them up', async () => {
+  const dir = folder();
+  const work = join(dir, 'work');
+  mkdirSync(work);
+  const cfg = loadConfig(dir, 'en');
+  cfg.workspaces = [work];
+  const manager = () => new SessionManager({ cfg, dataDir: dir, executable: () => '', codexExecutable: () => '', geminiExecutable: () => '', mcpHub: {} as McpHub, sessionEnv: () => ({ set: {}, unset: [] }), persist: () => undefined, costLog: { today: () => 0 } as unknown as CostLog, capabilities: async () => '' });
+  const m = manager();
+  const inner = m as unknown as {
+    sessions: Map<string, { name: string; cwd: string }>;
+    createRole(args: Record<string, unknown>, signal: AbortSignal): Promise<string>;
+    serviceStart(s: unknown, a: { command: string; port?: number; life?: string }): Promise<string>;
+    teamStatus(): string;
+  };
+  const [first, second] = [await freePort(), await freePort()];
+  let next: SessionManager | null = null;
+  try {
+    await inner.createRole({ name: 'front', description: 'ui', folders: [work] }, new AbortController().signal);
+    const s = inner.sessions.get((cfg.team[0] as TeamRole).id);
+    assert.match(await inner.serviceStart(s, { command: web, port: first }), new RegExp(`Listening: http://localhost:${first} \\(id \\w+\\), for 2 hours`));
+    await inner.serviceStart(s, { command: web, port: second, life: 'stop' });
+    assert.deepEqual(m.snapshot().services.map((v) => [v.port, v.owner, v.cwd, v.state]), [[first, 'hub-front', work, 'running'], [second, 'hub-front', work, 'running']]);
+    assert.match(inner.teamStatus(), new RegExp(`Services \\(2\\):\\n- \\w+ · .* · http://localhost:${first} · running for \\d+ min, PID \\d+ · \\d+ min left · hub-front · server · `));
+    await assert.rejects(inner.serviceStart(s, { command: web, port: first }), /already has a service of the hub/);
+    assert.match(await m.stopService(String(second)), /^Stopped: /);
+    await until(async () => !(await portAnswers(second)));
+
+    m.killAll();
+    assert.ok(await portAnswers(first), 'the server outlives the hub');
+    // Its worker is gone meanwhile: the service stays, and says so.
+    cfg.team = [];
+    next = manager();
+    const again = next;
+    await until(() => again.snapshot().services.some((v) => v.port === first && v.state === 'running'));
+    assert.equal(again.snapshot().services.find((v) => v.port === first)?.ownerClosed, true);
+    assert.match(await again.stopService(String(first)), /^Stopped: /);
+    await until(async () => !(await portAnswers(first)));
+  } finally {
+    for (const v of (next ?? m).snapshot().services.filter((v) => v.state !== 'ended')) await (next ?? m).stopService(v.id).catch(() => undefined);
+    if (next) next.killAll();
+    else m.killAll();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+  }
 });

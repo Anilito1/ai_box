@@ -20,6 +20,7 @@ import { sessionMascot } from './mascot';
 import { isMod, paletteOpen, shortcut, showPalette, type Command } from './palette';
 import { RepoPanel } from './repo';
 import { PurgeView } from './purge';
+import { ServicesView, serviceLink, serviceOwner, serviceState, stopButton } from './services';
 import { SetupView } from './setup';
 import { TopicsView } from './topics';
 import './tooltip';
@@ -56,8 +57,8 @@ const teamList = $('team-list');
 const teamGroup = $('team-group');
 const folders = new TeamFolders(window.hub, teamList, teamGroup.querySelector('.side-label') as HTMLElement, () => render());
 const reposRoot = $('repos');
-const serversGroup = $('servers-group');
-const serversList = $('servers-list');
+const servicesGroup = $('services-group');
+const servicesList = $('services-list');
 
 translateDom();
 initDictation(hub);
@@ -83,9 +84,11 @@ const skillsButton = capButton(t('side.skills'), ICONS.sparkle);
 const purgeButton = capButton(t('side.purge'), ICONS.broom);
 purgeButton.title = t('purge.title');
 purgeButton.classList.add('ph-purge');
+const servicesButton = capButton(t('svc.button'), ICONS.pulse);
+servicesButton.title = t('svc.title');
 const updateSlot = h('div', 'ph-update');
 const headActions = h('div', 'ph-actions');
-headActions.append(updateSlot, forumButton, mcpButton, skillsButton, purgeButton, settingsButton);
+headActions.append(updateSlot, forumButton, mcpButton, skillsButton, purgeButton, servicesButton, settingsButton);
 const masterView = new ChatView($('pane-master'), hub, `${t('master.empty')}\n${t('palette.hint', { key: shortcut('K') })}`, undefined, false, headActions);
 const workerView = new ChatView($('pane-worker'), hub, t('worker.empty'), () => openWorker(null), true);
 // The master's header is the window's top bar: it spans the open worker too, which opens under it.
@@ -107,6 +110,7 @@ const speedrun = new SpeedrunView($('pane-master'), hub, {
     capsView.isOpen ||
     forumView.isOpen ||
     purgeView.isOpen ||
+    servicesView.isOpen ||
     paletteOpen() ||
     newConversationOpen() ||
     !$('menu').hidden ||
@@ -122,11 +126,13 @@ window.addEventListener('hub-settings', seasonFromSettings);
 const capsView = new CapsView(hub);
 const forumView = new ForumView(hub);
 const purgeView = new PurgeView(hub);
+const servicesView = new ServicesView(hub);
 forumButton.addEventListener('click', () => void forumView.open());
 settingsButton.addEventListener('click', () => void setup.open('settings'));
 mcpButton.addEventListener('click', () => void capsView.open('mcp'));
 skillsButton.addEventListener('click', () => void capsView.open('skills'));
 purgeButton.addEventListener('click', () => void purgeView.open());
+servicesButton.addEventListener('click', () => servicesView.open());
 
 interface Card {
   root: HTMLDivElement;
@@ -153,7 +159,7 @@ const repoPanel = new RepoPanel(hub);
 const store = new Map<string, Map<string, ChatItem>>();
 /** The hub sent its state: before it, an empty queue only means that nothing is known yet. */
 let known = false;
-let snapshot: HubSnapshot = { sessions: [], costToday: { day: 0, cost: 0 }, models: [], catalogs: {}, usage: null, spend: null, topics: [], accounts: [], providers: [], decisions: [], closedDecisions: [], servers: [], autonomy: { enabled: false, minutes: 20, nextAt: null, pending: false } };
+let snapshot: HubSnapshot = { sessions: [], costToday: { day: 0, cost: 0 }, models: [], catalogs: {}, usage: null, spend: null, topics: [], accounts: [], providers: [], decisions: [], closedDecisions: [], services: [], autonomy: { enabled: false, minutes: 20, nextAt: null, pending: false } };
 // Worker whose conversation is open beside the master; null = the master alone.
 let opened: string | null = null;
 /** A conversation the user just opened: shown beside the master as soon as a snapshot has it. */
@@ -484,38 +490,29 @@ closedGroup.addEventListener('toggle', () => {
   }
 });
 
-let serversKey = '';
-/** Demo servers the hub holds for the sessions: the link, who asked for it and until when, a button to stop it. */
-function renderServers(): void {
-  const { servers } = snapshot;
-  setHidden(serversGroup, servers.length === 0);
-  setText($('servers-count'), servers.length ? String(servers.length) : '');
-  const key = servers.map((v) => `${v.id}\t${v.endsAt}`).join('\n');
-  if (key === serversKey) return;
-  serversKey = key;
-  serversList.replaceChildren(
-    ...servers.map((v) => {
+let servicesKey = '';
+/** The services running or queued (servers, long and heavy jobs): the link or the name, who asked and where it stands,
+ * a button to stop it; the panel (the label's button) has the machine, the log and the ended ones. */
+function renderServices(): void {
+  servicesView.update(snapshot.services);
+  const active = snapshot.services.filter((v) => v.state !== 'ended');
+  setHidden(servicesGroup, active.length === 0);
+  setText($('services-count'), active.length ? String(active.length) : '');
+  const now = Date.now();
+  const key = [Math.floor(now / 60_000), ...active.map((v) => `${v.id}\t${v.state}\t${v.waiting?.detail ?? ''}\t${v.ownerClosed ?? ''}`)].join('\n');
+  if (key === servicesKey) return;
+  servicesKey = key;
+  servicesList.replaceChildren(
+    ...active.map((v) => {
       const row = h('div', 'serve-row');
-      row.title = `${v.command}\n${v.cwd}\n${v.owner}`;
-      const link = h('a', 'serve-link', `localhost:${v.port}`);
-      link.href = v.url;
-      link.addEventListener('click', (e) => {
-        e.preventDefault();
-        hub.openExternal(v.url);
-      });
-      const until = v.endsAt === null ? t('serve.noEnd') : t('serve.until', { time: new Date(v.endsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
-      const stop = h('button', 'btn ghost small', t('serve.stop'));
-      stop.type = 'button';
-      stop.setAttribute('aria-label', t('serve.stop.label', { port: v.port }));
-      stop.addEventListener('click', () => {
-        stop.disabled = true;
-        void hub.stopServer(v.id);
-      });
-      row.append(link, h('span', 'serve-what', `${until} · ${v.owner}`), stop);
+      row.title = `${v.command}\n${v.cwd}\n${serviceOwner(v)}`;
+      const head = (v.state === 'running' && serviceLink(v, (url) => hub.openExternal(url))) || h('span', 'serve-name', v.name);
+      row.append(head, h('span', 'serve-what', `${serviceState(v, now)} · ${serviceOwner(v)}`), stopButton(v, hub));
       return row;
     }),
   );
 }
+$('services-open').addEventListener('click', () => servicesView.open());
 
 function renderRepos(): void {
   repoPanel.setWorkers(snapshot.sessions);
@@ -690,7 +687,7 @@ function render(): void {
   const worker = sessions.find((s) => s.id === opened);
   workerView.show(worker, worker && store.get(worker.id), models, snapshot.accounts, snapshot.catalogs, snapshot.providers);
   renderStatusbar(snapshot.usage);
-  renderServers();
+  renderServices();
   renderRepos();
   refreshSubagent();
   keepView();
@@ -757,6 +754,7 @@ function commands(): Command[] {
     { title: t('caps.mcp'), run: () => void capsView.open('mcp') },
     { title: t('caps.skills'), run: () => void capsView.open('skills') },
     { title: t('purge.title'), run: () => void purgeView.open() },
+    { title: t('palette.services'), run: () => servicesView.open() },
     { title: t('palette.cost'), run: () => document.querySelector<HTMLElement>('.sb-cost')?.click() },
     { title: t('palette.git'), keys: shortcut('G', true), run: () => repoPanel.toggle() },
     { title: t('palette.favorites'), keys: shortcut('M', true), run: openFavorites },
@@ -777,7 +775,7 @@ function openFavorites(): void {
 }
 
 document.addEventListener('keydown', (e) => {
-  if (e.defaultPrevented || e.isComposing || setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen) return;
+  if (e.defaultPrevented || e.isComposing || setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || servicesView.isOpen) return;
   if (isMod(e) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     showPalette(commands());
@@ -921,7 +919,7 @@ initSounds(hub);
 initCliUpdates(hub);
 hub.ready();
 // An unattended restart waits while a message is being written or the settings are open.
-initUpdates(hub, () => setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || paletteOpen() || newConversationOpen() || fileActionsOpen() || [...document.querySelectorAll('textarea')].some((el) => el.value.trim() !== ''), updateSlot);
+initUpdates(hub, () => setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || servicesView.isOpen || paletteOpen() || newConversationOpen() || fileActionsOpen() || [...document.querySelectorAll('textarea')].some((el) => el.value.trim() !== ''), updateSlot);
 masterView.focus();
 // A first run opens the setup; so does a language change made in the middle of it (the page reloads).
 if (!setup.resume()) {
@@ -930,4 +928,4 @@ if (!setup.resume()) {
   });
 }
 // What changed since the last start (none on a new install): over the window once.
-void showReleaseNotes(hub, () => setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || paletteOpen() || newConversationOpen() || fileActionsOpen());
+void showReleaseNotes(hub, () => setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || servicesView.isOpen || paletteOpen() || newConversationOpen() || fileActionsOpen());

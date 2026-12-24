@@ -640,7 +640,7 @@ kbd,
 }
 
 /* ---------- source control (bottom of the sidebar): VS Code's SCM view and Source Control Graph, denser ---------- */
-/* Demo servers the hub holds: the link, who asked and until when, a button to stop it. */
+/* Services the hub holds (servers, long and heavy jobs): the link or the name, where it stands, a button to stop it. */
 .side-servers {
   flex: none;
   padding: 0 var(--sp-2) var(--sp-2);
@@ -653,15 +653,49 @@ kbd,
   padding: 2px var(--sp-2);
   font-size: var(--fs-sm);
 }
-.serve-link {
+.svc-link {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   flex: none;
   color: var(--accent-text);
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
 }
-.serve-link:hover {
+.svc-link:hover {
   color: var(--accent);
+}
+.serve-row > .svc-link,
+.serve-name {
+  flex: 0 1 auto;
+  max-width: 55%;
+}
+.serve-name {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-label-btn {
+  display: flex;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+.side-label-btn:hover {
+  color: var(--text-2);
+}
+.side-label-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--r-md);
 }
 .serve-what {
   flex: 1;
@@ -2046,6 +2080,162 @@ kbd,
 }
 .meter-fill.danger {
   background: var(--danger);
+}
+
+/* ---------- Services panel (services.ts): the machine's gauges, then the services, their links, stops and logs ---------- */
+.services-card {
+  grid-template-columns: minmax(0, 1fr);
+  width: min(820px, 100%);
+  container-type: inline-size;
+}
+.svc-gauges {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--sp-2);
+}
+.svc-gauge {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+}
+.svc-gauge-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.svc-gauge-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.svc-gauge-value {
+  flex: none;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.svc-gauge .meter {
+  height: 4px;
+}
+.svc-hint {
+  margin: 0;
+}
+.svc-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--sp-2);
+  border-radius: var(--r-md);
+}
+.svc-row:hover {
+  background: var(--hover);
+}
+.svc-top {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.svc-top .spacer {
+  flex: 1;
+}
+.svc-top > .btn {
+  flex: none;
+}
+.svc-dot {
+  flex: none;
+}
+.svc-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.svc-badges {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+.svc-badge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  background: var(--hover-strong);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  white-space: nowrap;
+}
+.svc-top > .svc-link {
+  flex: 0 1 auto;
+  font-size: var(--fs-sm);
+}
+.svc-sub {
+  padding-left: 16px;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.svc-logbox {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: var(--sp-1) 0 0 16px;
+}
+.svc-log {
+  max-height: 260px;
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  overflow: auto;
+  border-radius: var(--r-md);
+  background: var(--panel);
+  color: var(--text-2);
+  font: var(--fs-sm) / 1.45 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.svc-log:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.svc-logfacts {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+/* Narrow (a small window): the badges go (the name's tooltip has the command), the text takes the width. */
+@container (max-width: 560px) {
+  .services-card .setup-content,
+  .services-card .setup-foot {
+    padding-inline: var(--sp-4);
+  }
+  .svc-badges {
+    display: none;
+  }
+  .svc-sub {
+    padding-left: 0;
+    white-space: normal;
+  }
+  .svc-logbox {
+    margin-left: 0;
+  }
 }
 
 /* ---------- workspace ---------- */
