@@ -58,6 +58,13 @@ test('read then compact passes while other workers of the topic write and get me
     assert.deepEqual(late.notes_since_read, [{ from: 'hub-b', text: 'NOTE_B' }]);
     assert.ok(m.contextMemory.packet('topic-a').recent.some((n: { text: string }) => n.text === 'NOTE_B'), 'kept for the next reader');
     assert.equal(ok(await a({ action: 'compact', anonymized: true, text: 'HANDOFF_WITH_NOTE_B' })).notes_since_read, undefined);
+
+    // An update or a decision counts as a read too: the notes it had not seen come back with it, never lost in between.
+    ok(await b({ action: 'remember', anonymized: true, text: 'NOTE_B2' }));
+    assert.deepEqual(ok(await a({ action: 'decision', anonymized: true, text: 'DECISION_A', source: 'MESSAGE_001' })).notes_since_read, [{ from: 'hub-b', text: 'NOTE_B2' }]);
+    ok(await b({ action: 'remember', anonymized: true, text: 'NOTE_B3' }));
+    assert.deepEqual(ok(await a({ action: 'update', anonymized: true, state: { nextStep: 'STEP_A' } })).notes_since_read, [{ from: 'hub-b', text: 'NOTE_B3' }]);
+    assert.equal(ok(await a({ action: 'update', anonymized: true, state: { nextStep: 'STEP_A2' } })).notes_since_read, undefined, 'told once');
   } finally {
     done();
   }

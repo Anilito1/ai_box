@@ -88,6 +88,34 @@ test('an idle worker with uncommitted work stays open and the master hears it on
   }
 });
 
+test('files that change while it waits are no news; after it worked again they are, unless they are the same', async () => {
+  const { m, s, work, told, idle, looked, done } = hub();
+  const sweep = async () => {
+    m.closeIdle();
+    await looked();
+  };
+  try {
+    writeFileSync(join(work, 'FIRST.ts'), '');
+    idle(20 * MIN);
+    await sweep();
+    assert.equal(told.length, 1);
+    // The user goes on editing in the shared checkout: the worker is still waiting, not a word.
+    writeFileSync(join(work, 'SECOND.ts'), '');
+    await sweep();
+    assert.equal(told.length, 1);
+    // It worked in between: the new file is said, once.
+    s.activeAt += MIN;
+    await sweep();
+    assert.equal(told.length, 2);
+    assert.match(told[1], /SECOND\.ts/);
+    s.activeAt += MIN;
+    await sweep();
+    assert.equal(told.length, 2, 'the same files: said already');
+  } finally {
+    done();
+  }
+});
+
 test('a message while the folder is looked at cancels the close', async () => {
   const { m, s, stopped, idle, looked, done } = hub();
   try {
@@ -113,6 +141,51 @@ test('the close the master asked for mid-turn is held at the end of the turn, an
     assert.deepEqual(stopped, []);
     assert.equal(s.closeWhenDone, false, 'the close is off');
     assert.equal(told.length, 1);
+    // Asked again, the same files: the master expects it gone, so it is answered again.
+    s.closeWhenDone = true;
+    m.closeIfDone(s, s.query);
+    await looked();
+    assert.deepEqual(stopped, []);
+    assert.equal(told.length, 2);
+  } finally {
+    done();
+  }
+});
+
+test('a close asked for while the idle sweep looks at the folder waits for it, never lost', async () => {
+  const { m, s, stopped, idle, looked, done } = hub();
+  const real = globalThis.setTimeout;
+  try {
+    idle(MIN);
+    s.closeWhenDone = true;
+    s.dirtyChecking = true;
+    const later: (() => void)[] = [];
+    globalThis.setTimeout = ((fn: () => void) => void later.push(fn)) as unknown as typeof setTimeout;
+    m.closeIfDone(s, s.query);
+    globalThis.setTimeout = real;
+    assert.equal(later.length, 1, 'tried again later');
+    s.dirtyChecking = false;
+    later[0]();
+    await looked();
+    assert.deepEqual(stopped, ['id-w']);
+  } finally {
+    globalThis.setTimeout = real;
+    done();
+  }
+});
+
+test('close_worker: a turn started while the folder is looked at is not cut, it closes at its end', async () => {
+  const { m, s, stopped, idle, tool, done } = hub();
+  try {
+    idle(MIN);
+    const checkouts = m.checkoutsOf(s);
+    m.checkoutsOf = () => {
+      s.status = 'busy';
+      return checkouts;
+    };
+    assert.match((await tool('close_worker')({ name: 'hub-w' })).content[0].text, /hub-w is finishing its turn: it will close by itself/);
+    assert.deepEqual(stopped, []);
+    assert.equal(s.closeWhenDone, true);
   } finally {
     done();
   }

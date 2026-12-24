@@ -283,8 +283,8 @@ interface Session extends Omit<SessionView, 'idleSince' | 'post' | 'instance' | 
   reportTo: string | null;
   /** The master closed it mid-turn: it closes once the turn and its background tasks are over. */
   closeWhenDone: boolean;
-  /** The uncommitted work the master was last told keeps it open (uncommittedKey); '' when none. */
-  dirtyTold: string;
+  /** The uncommitted work the master was last told keeps it open (uncommittedKey), and the idle spell (activeAt) it was told in. */
+  dirtyTold: { key: string; at: number } | null;
   /** Its folders are being looked at before a close the hub decided. */
   dirtyChecking: boolean;
   /** Last message, turn or prompt: the idle timer runs from here. */
@@ -4046,7 +4046,8 @@ export class SessionManager extends EventEmitter {
         }
         if (!s.inbox || this.settled(s)) this.memoryTopic = topic;
       }
-      if (!state) return prompt;
+      // A topic the topic tool only declared holds nothing yet: an empty packet would only ask for a handoff.
+      if (!state || this.contextMemory.blank(topic)) return prompt;
       // The full packet goes when the conversation opens, resumes or was compacted; the messages after it carry only
       // the fields and the notes it does not have. Everything sent is read again by every later request.
       const sent = this.memorySent.get(`${s.id}:${topic}`);
@@ -4452,7 +4453,8 @@ export class SessionManager extends EventEmitter {
     if (s.query !== q || !s.closeWhenDone || !this.settled(s)) return;
     // The user drives it from elsewhere: they alone end it (Remote Control off, then it closes as usual).
     if (s.remote) return;
-    if (Date.now() - s.activeAt < SILENCE_MS) {
+    // The idle sweep may be looking at its folders right now: this close waits for the look to end rather than being lost.
+    if (Date.now() - s.activeAt < SILENCE_MS || s.dirtyChecking) {
       setTimeout(() => this.closeIfDone(s, q), SILENCE_MS);
       return;
     }
@@ -4468,6 +4470,8 @@ export class SessionManager extends EventEmitter {
       this.tellKept(s);
     }, () => {
       s.closeWhenDone = false;
+      // A close the master asked for is answered, even for files it heard about already: it expects the worker gone.
+      if (!s.handoffDone && !s.diagOf) s.dirtyTold = null;
     });
   }
 
@@ -4598,9 +4602,10 @@ export class SessionManager extends EventEmitter {
 
   /**
    * A close the hub decided (idle, asleep, end of its turn) happens once the worker's checkouts hold no uncommitted
-   * work. Otherwise it stays open, so that its folder stays its own (a new worker there gets a worktree), the master
-   * hears it once for each state of those files, and `held` undoes what waited on the close; a later sweep looks again.
-   * A message meanwhile cancels the close. Outside git, nothing to look at: the close happens now.
+   * work. Otherwise it stays open, so that its folder stays its own (a new worker there gets a worktree), and `held`
+   * undoes what waited on the close; a later sweep looks again. The master hears it at most once per idle spell, and
+   * never twice for the same files: files that change while it waits (the user's own, in a shared checkout) are no
+   * news. A message meanwhile cancels the close. Outside git, nothing to look at: the close happens now.
    */
   private closeWhenClean(s: Session, close: () => void, held?: () => void): void {
     const checkouts = this.checkoutsOf(s);
@@ -4612,13 +4617,13 @@ export class SessionManager extends EventEmitter {
       s.dirtyChecking = false;
       if (!query || s.query !== query || s.activeAt !== activeAt || this.quitting) return;
       if (found.length === 0) {
-        s.dirtyTold = '';
+        s.dirtyTold = null;
         return close();
       }
       held?.();
       const key = uncommittedKey(found);
-      if (s.dirtyTold === key) return;
-      s.dirtyTold = key;
+      if (s.dirtyTold && (s.dirtyTold.key === key || s.dirtyTold.at === activeAt)) return;
+      s.dirtyTold = { key, at: activeAt };
       this.notice(s, t('notice.uncommittedHeld'), 'info');
       this.notifyMaster(t('hub.uncommitted', { name: displayName(s) }), t('hub.uncommitted.note', { name: s.name, list: uncommittedText(found) }), s);
     });
@@ -4837,15 +4842,16 @@ export class SessionManager extends EventEmitter {
         const seen = this.memorySeen.get(`${s.id}:${topic}`);
         const current = this.contextMemory.get(topic)?.version ?? 0;
         const covered = args.covered_event ?? seen?.event ?? this.contextMemory.lastEvent(topic);
-        const written = (result: unknown) => {
+        // A write counts as a read of the topic up to now: the notes it had not seen come back with it, or it would
+        // never see them.
+        const unseen = this.contextMemory.notesAfter(topic, covered, s.name).map(({ note }) => ({ from: note.provenance.actor, text: note.text }));
+        const written = (result: object) => {
           this.sawMemory(s, topic, true);
-          return JSON.stringify(result);
+          return JSON.stringify(unseen.length && !('notes_since_read' in result) ? { ...result, notes_since_read: unseen } : result);
         };
         if (args.action === 'decision') return written(this.contextMemory.decision(topic, args.text ?? '', provenance, args.version ?? current, args.supersedes));
         if (args.action === 'compact') return written(this.contextMemory.compact(topic, args.text ?? args.state?.summary ?? '', provenance, args.version, covered));
-        const unseen = args.state?.summary !== undefined ? this.contextMemory.notesAfter(topic, covered, s.name).map(({ note }) => ({ from: note.provenance.actor, text: note.text })) : [];
-        const state = this.contextMemory.update(topic, args.state ?? {}, provenance, args.version ?? seen?.version ?? current);
-        return written(unseen.length ? { ...state, notes_since_read: unseen } : state);
+        return written(this.contextMemory.update(topic, args.state ?? {}, provenance, args.version ?? seen?.version ?? current));
       }));
     if (role === 'worker') {
       const toMaster = tool('message_master', t('tool.messageMaster'), { message: z.string().describe(t('tool.messageMaster.message')) }, ({ message }) =>
@@ -4975,17 +4981,24 @@ export class SessionManager extends EventEmitter {
               // The user's own conversation: they alone close it (it falls asleep by itself when idle).
               if (s.userOpened) throw new Error(t('close.userOpened', { name: s.name }));
               if (s.remote) throw new Error(t('close.remote', { name: s.name }));
-              if (!s.query) {
-                const tree = s.retiring ? await s.retiring : '';
-                return tree || t(s.roleId ? 'close.alreadyAsleep' : this.ended(s) ? 'close.alreadyEnded' : 'close.already', { name: s.name });
-              }
-              if (this.isWorking(s) && !force) {
+              // Nothing to close now: it is closed already, or closes at the end of its turn. '' when it can be closed.
+              const notNow = async () => {
+                if (!s.query) {
+                  const tree = s.retiring ? await s.retiring : '';
+                  return tree || t(s.roleId ? 'close.alreadyAsleep' : this.ended(s) ? 'close.alreadyEnded' : 'close.already', { name: s.name });
+                }
+                if (!this.isWorking(s) || force) return '';
                 s.closeWhenDone = true;
                 const what = s.background.length > 0 ? t('close.tasks', { list: s.background.join(' ; ') }) : t('close.turn');
                 return t('close.later', { name: s.name, what });
-              }
+              };
+              const before = await notNow();
+              if (before) return before;
               // Work no commit has: never closed in silence. Without force it stays open; with it, the answer says what stays.
               const found = await uncommittedIn(this.checkoutsOf(s));
+              // A message may have started a turn during the look, or the idle sweep closed it.
+              const since = await notNow();
+              if (since) return since;
               if (found.length > 0 && !force) return t('close.uncommitted', { name: s.name, list: uncommittedText(found) });
               const left = found.length > 0 ? `\n${t('close.uncommittedLeft', { list: uncommittedText(found) })}` : '';
               // Said in this answer, not in a message of its own.
@@ -6729,7 +6742,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       turnConfirmed: false,
       userWroteAt: 0,
       closeWhenDone: false,
-      dirtyTold: '',
+      dirtyTold: null,
       dirtyChecking: false,
       activeAt: Date.now(),
       warmSpec: null,

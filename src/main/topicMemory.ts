@@ -125,6 +125,11 @@ export class TopicMemory {
     check({}, provenance);
     return this.get(topic) ?? this.transaction(() => this.get(topic) ?? this.writeState(topic, {}, provenance, 0));
   }
+  /** Nothing stored for the topic but its name (as `ensure` leaves it): no packet is worth sending. */
+  blank(topic: string): boolean {
+    const s = this.get(topic);
+    return !s || (!s.objective && !s.summary && !s.nextStep && ![s.decisions, s.constraints, s.tasks, s.blockers, s.artifacts].some(list => list.length) && !this.lastNoteSeq(topic));
+  }
   pressure(topic: string): { tokens: number; level: 'normal' | 'warning' | 'compact' | 'hard' } {
     let tokens = estimateTokens(this.get(topic) ?? {});
     for (const row of this.database().prepare('SELECT body FROM messages WHERE topic=?').all(topic)) tokens += estimateTokens(String(row.body));

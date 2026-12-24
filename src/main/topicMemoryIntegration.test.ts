@@ -76,6 +76,19 @@ test('provider hard threshold renews same topic; restart uses saved destination 
   } finally { memory.close(); }
 });
 
+test('a topic only declared sends no packet; its first content does', () => {
+  const { memory, manager, session } = fixture();
+  try {
+    memory.ensure('declared', provenance);
+    assert.equal(memory.blank('declared'), true);
+    const prompt = { text: 'Continue', images: [], topic: 'declared' };
+    assert.equal(manager.withTopicMemory(session, prompt).text, 'Continue');
+    memory.remember('declared', 'ANONYMIZED_NOTE', provenance);
+    assert.equal(memory.blank('declared'), false);
+    assert.match(manager.withTopicMemory(session, prompt).text, /ANONYMIZED_NOTE/);
+  } finally { memory.close(); }
+});
+
 test('SQLite unavailable leaves ordinary prompts unchanged', () => {
   const { memory, manager, session } = fixture();
   const absent = new TopicMemory(':memory:', {}, () => { throw new Error('missing'); });
