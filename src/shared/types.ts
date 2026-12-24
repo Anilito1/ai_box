@@ -648,8 +648,12 @@ export interface HubSnapshot {
   servers: ServerView[];
 }
 
-/** A snapshot on its way to the window: a session none of whose fields changed since the one before is its id alone. */
-export type SnapshotWire = Omit<HubSnapshot, 'sessions'> & { sessions: (SessionView | string)[] };
+/**
+ * A snapshot on its way to the window: a session none of whose fields changed since the one before is its id alone, and
+ * the decisions queue is left out while no card changed.
+ */
+export type SnapshotWire = Omit<HubSnapshot, 'sessions' | Queue> & Partial<Pick<HubSnapshot, Queue>> & { sessions: (SessionView | string)[] };
+type Queue = 'decisions' | 'closedDecisions';
 
 /** How long a demo server lives: half an hour, two hours, or until it is stopped. */
 export type ServeLife = '30m' | '2h' | 'stop';

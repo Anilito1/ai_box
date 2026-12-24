@@ -5,6 +5,7 @@ import {
   answerTo,
   answersOf,
   askedOf,
+  byGroup,
   commits,
   dedupeKey,
   goneOf,
@@ -18,8 +19,10 @@ import {
   questionKey,
   questionsOf,
   replyKey,
+  replyMark,
   riskOf,
   saidOf,
+  storedDrafts,
   type AnswerDrafts,
   type ClosedDecision,
   type DecisionAnswer,
@@ -136,6 +139,19 @@ test('the risk rises with what the card commits to; "final" is what its producer
 test('the questions go oldest first, and a permission is not one of them', () => {
   const cards = [card({ id: 5 }), card({ id: 2, risk: 'high' }), card({ id: 3, source: 'permission' }), card({ id: 4, status: 'decided' }), card({ id: 9 })];
   assert.deepEqual(questionsOf(cards).map((c) => c.id), [2, 5, 9]);
+});
+
+test('lines stand by topic, in the order they were filed, and a topic keeps its place while it has a line', () => {
+  const first = new Map<string, number>();
+  const line = (id: number, group: string) => ({ id, group });
+  const ids = (...lines: { id: number; group: string }[]) => byGroup(lines, first).map((l) => l.id);
+  const [a1, b2, a3, none4, b5] = [line(1, 'a'), line(2, 'b'), line(3, 'a'), line(4, ''), line(5, 'b')];
+  assert.deepEqual(ids(b5, none4, a3, b2, a1), [1, 3, 2, 5, 4]);
+  // Its first question answered, a topic does not jump under the next one.
+  assert.deepEqual(ids(b2, a3, none4, b5), [3, 2, 5, 4]);
+  // Asked about again once it had none left, it comes last.
+  assert.deepEqual(ids(b2, none4, b5), [2, 5, 4]);
+  assert.deepEqual(ids(b2, none4, b5, line(6, 'a')), [2, 5, 4, 6]);
 });
 
 test('yes, no and the third answer stand for what the card says, never for something else', () => {
@@ -299,4 +315,18 @@ test('what the window sends is checked: one well-formed answer a question', () =
   const given = { id: 1, asked: 'q', answer: choose('yes') };
   assert.deepEqual(parseGiven([given]), [given]);
   for (const raw of [null, {}, [], [given, given], [{ ...given, id: '1' }], [{ ...given, answer: { kind: 'reply', text: ' ' } }], [given, 'x'], [{ id: 1, answer: choose('yes') }]]) assert.equal(parseGiven(raw), null, JSON.stringify(raw));
+});
+
+test('hundreds of long answers are stored once each, recognised once sent, and sent together', () => {
+  const words = (id: number) => `${'Garde les deux versions. '.repeat(700)}${id}`;
+  const asked = (id: number): AnswerDrafts[number] => ({ asked: 'q', title: `Question ${id} ?`, answer: { kind: 'reply', text: words(id) }, text: words(id) });
+  const drafts: AnswerDrafts = Object.fromEntries(Array.from({ length: 250 }, (_, i) => [i + 1, asked(i + 1)]));
+  drafts[251] = { asked: 'q', title: 'À moitié ?', answer: { kind: 'choose', option: 'yes', reply: 'ce soir' }, text: 'pas fini' };
+  const stored = storedDrafts(drafts);
+  // Chromium gives a window 5 million characters.
+  assert.ok(stored.length < 4_700_000, String(stored.length));
+  assert.deepEqual(parseDrafts(stored), drafts);
+  const sent = Array.from({ length: 250 }, (_, i): ClosedDecision => ({ id: i + 1, status: 'decided', note: '', choice: '', reply: replyMark(words(i + 1)) }));
+  assert.deepEqual(goneOf(drafts, [], sent).map((g) => g.id), [251]);
+  assert.equal(parseGiven(Array.from({ length: 250 }, (_, i) => ({ id: i + 1, asked: 'q', answer: { kind: 'reply', text: words(i + 1) } })))?.length, 250);
 });

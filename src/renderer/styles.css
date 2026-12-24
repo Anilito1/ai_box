@@ -9072,6 +9072,14 @@ input[type='radio']:focus-visible {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
+/* Where a topic begins. */
+.sr-row.first {
+  border-top-color: var(--line-strong);
+}
+.sr-row.first .sr-topic {
+  color: var(--text);
+  font-weight: 600;
+}
 .sr-ask {
   min-width: 0;
 }

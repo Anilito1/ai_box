@@ -4,15 +4,18 @@ import {
   answerTo,
   answersOf,
   askedOf,
+  byGroup,
   commits,
   draftOf,
   goneOf,
+  groupOf,
   isActive,
   keptDrafts,
   parseDrafts,
   questionKey,
   questionsOf,
   replyKey,
+  storedDrafts,
   tooLong,
   wordsOf,
   type AnswerDraft,
@@ -50,6 +53,8 @@ type Place = number | 'send' | null;
 interface Row {
   key: string;
   id: number;
+  /** Its topic: the lines of one stand together. */
+  group: string;
   title: string;
   card: DecisionCard | null;
   was: DecisionCard | null;
@@ -98,6 +103,14 @@ export class SpeedrunView {
   private questions: DecisionCard[] = [];
   /** The questions that went under the user's eyes: each keeps its line, so that no other moves. */
   private readonly ghosts = new Map<number, DecisionCard>();
+  /** Where each topic stands in the table, for as long as it has a line there. */
+  private readonly groups = new Map<string, number>();
+  /** Questions that came above the one being answered: not passed over, never seen. */
+  private readonly late = new Set<number>();
+  /** The lines as last drawn: where one stood that left since. */
+  private order: number[] = [];
+  /** The queue as it was last given. */
+  private state: [DecisionCard[], ClosedDecision[]] | null = null;
   /** The permission requests that wait: answered where they are asked, never here. */
   private asks: DecisionCard[] = [];
   private closed: ClosedDecision[] = [];
@@ -218,6 +231,9 @@ export class SpeedrunView {
 
   /** The queue's cards at each state of the hub. */
   update(cards: DecisionCard[], closed: ClosedDecision[]): void {
+    // The hub's state comes many times a second; the queue in it is the very same until a card changes.
+    if (this.state?.[0] === cards && this.state[1] === closed) return;
+    this.state = [cards, closed];
     const waiting = questionsOf(cards);
     const waits = (id: number, asked: string) => waiting.some((c) => c.id === id && askedOf(c) === asked);
     for (const [id, asked] of this.left) if (!waits(id, asked)) this.left.delete(id);
@@ -230,7 +246,11 @@ export class SpeedrunView {
       if (this.unfolded.delete(c.id) || !stays) this.movedAt = performance.now();
     }
     for (const [id, c] of this.ghosts) if (waits(id, askedOf(c))) this.ghosts.delete(id);
+    const had = new Set(this.questions.map((c) => c.id));
     this.questions = waiting.filter((c) => !this.left.has(c.id));
+    this.arrange();
+    if (typeof this.at === 'number') for (const c of this.around(this.at).above) if (!had.has(c.id)) this.late.add(c.id);
+    for (const id of this.late) if (!this.questions.some((c) => c.id === id)) this.late.delete(id);
     this.asks = cards.filter((c) => isActive(c) && c.source === 'permission');
     this.closed = closed;
     this.known = true;
@@ -319,15 +339,30 @@ export class SpeedrunView {
     return goneOf(this.drafts, this.questions, this.closed);
   }
 
-  /** Oldest first: a new question goes last, one that went keeps its place. */
+  /** The questions in the order of their lines, which is the one the keys follow. */
+  private arrange(): void {
+    const place = new Map(this.rows().map((r, i) => [r.id, i]));
+    this.questions.sort((a, b) => place.get(a.id)! - place.get(b.id)!);
+  }
+
+  /** The questions whose line is above this one, and those under it; its own may be gone. */
+  private around(id: number): { above: DecisionCard[]; below: DecisionCard[] } {
+    const now = this.rows().map((r) => r.id);
+    const order = now.includes(id) ? now : this.order;
+    const before = new Set(order.slice(0, order.lastIndexOf(id) + 1));
+    return { above: this.questions.filter((c) => c.id !== id && before.has(c.id)), below: this.questions.filter((c) => !before.has(c.id)) };
+  }
+
+  /** By topic, then oldest first: a new question goes last of its topic, one that went keeps its place. */
   private rows(): Row[] {
     const live = new Set(this.questions.map((c) => c.id));
     const gone = new Map(this.gone().map((g) => [g.id, g]));
     const went = [...new Set([...this.ghosts.keys(), ...gone.keys()])].map((id): Row => {
       const was = this.ghosts.get(id) ?? null;
-      return { key: live.has(id) ? `${id}-gone` : String(id), id, title: was?.title ?? gone.get(id)?.title ?? '', card: null, was, gone: gone.get(id) ?? null };
+      return { key: live.has(id) ? `${id}-gone` : String(id), id, group: was ? groupOf(was) : '', title: was?.title ?? gone.get(id)?.title ?? '', card: null, was, gone: gone.get(id) ?? null };
     });
-    return [...went, ...this.questions.map((card): Row => ({ key: String(card.id), id: card.id, title: card.title, card, was: null, gone: null }))].sort((a, b) => a.id - b.id);
+    const lines = [...went, ...this.questions.map((card): Row => ({ key: String(card.id), id: card.id, group: groupOf(card), title: card.title, card, was: null, gone: null }))];
+    return byGroup(lines, this.groups);
   }
 
   /** The question the keys answer. */
@@ -335,9 +370,10 @@ export class SpeedrunView {
     return this.questions.find((c) => c.id === this.at) ?? null;
   }
 
-  /** The first question without an answer after `id`, else the button that sends what was answered. */
+  /** The first question without an answer under `id`, else one that came above meanwhile, else the button that sends what was answered. */
   private firstLeft(after = 0): Place {
-    const left = this.questions.find((c) => c.id > after && !this.answerOf(c));
+    const unanswered = (c: DecisionCard) => !this.answerOf(c);
+    const left = (after ? this.around(after).below : this.questions).find(unanswered) ?? this.questions.find((c) => this.late.has(c.id) && unanswered(c));
     return left?.id ?? (this.answered().length > 0 ? 'send' : (this.questions[0]?.id ?? null));
   }
 
@@ -380,8 +416,8 @@ export class SpeedrunView {
     const to =
       at === null ? this.questions[0]
       : at === 'send' ? (by === -1 ? this.questions.at(-1) : undefined)
-      : by === 1 ? this.questions.find((c) => c.id > at)
-      : [...this.questions].reverse().find((c) => c.id < at);
+      : by === 1 ? this.around(at).below[0]
+      : this.around(at).above.at(-1);
     if (to) this.go(to.id);
     else if (by === 1 && this.answered().length > 0) this.go('send');
     else return;
@@ -422,7 +458,7 @@ export class SpeedrunView {
     if (same) return;
     this.drafts = drafts;
     try {
-      localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts));
+      localStorage.setItem(DRAFTS_KEY, storedDrafts(drafts));
     } catch {
       // The storage is full or refused: the answers still live as long as the window.
     }
@@ -659,6 +695,8 @@ export class SpeedrunView {
     // The row the keys were on left: the next one, without a word from the user, takes nothing else.
     if (this.at === null || (typeof this.at === 'number' && !rows.some((r) => r.id === this.at))) this.at = this.firstLeft(this.at ?? 0);
     if (this.at === 'send' && !this.sending && this.answered().length === 0) this.at = this.firstLeft();
+    this.order = rows.map((r) => r.id);
+    if (typeof this.at === 'number') this.late.delete(this.at);
     // Redrawn only when something changed: a click, a selection or a scrolled detail stay where they are meanwhile.
     const drawn = JSON.stringify([
       rows.map((r) => [r, r.card && this.answerOf(r.card), !r.card && this.noteOf(r), this.unfolded.has(r.id) && (this.details.get(r.id) ?? null)]),
@@ -675,12 +713,16 @@ export class SpeedrunView {
     const top = still?.getBoundingClientRect().top ?? 0;
 
     this.used.clear();
-    if (rows.length > 0) sync(this.list, rows.map((r) => this.rowNode(r)));
+    if (rows.length > 0) sync(this.list, rows.map((r, i) => this.rowNode(r, i === 0 || r.group !== rows[i - 1].group)));
     const asks = this.asks.length > 0 ? [this.asksNode()] : [];
     sync(this.body, rows.length > 0 ? [this.topNode(), this.stage, this.footNode(), ...asks] : [this.topNode(), this.restNode(), ...asks]);
     for (const name of [...this.pieces.keys()]) if (!this.used.has(name)) this.pieces.delete(name);
 
-    if (still?.isConnected) this.stage.scrollTop += still.getBoundingClientRect().top - top;
+    if (still?.isConnected) {
+      this.stage.scrollTop += still.getBoundingClientRect().top - top;
+      // Nothing to scroll that far: a question that came above moved it.
+      if (Math.abs(still.getBoundingClientRect().top - top) > 1) this.movedAt = performance.now();
+    }
     if (this.moved) {
       if (typeof this.at === 'number') this.list.querySelector('.sr-row.on')?.scrollIntoView({ block: 'nearest' });
       setText(this.live, this.said());
@@ -746,8 +788,8 @@ export class SpeedrunView {
     });
   }
 
-  /** A line: the question and its answers, then what the user opened under it. */
-  private rowNode(row: Row): HTMLElement {
+  /** A line: the question and its answers, then what the user opened under it. `first`: of its topic. */
+  private rowNode(row: Row, first: boolean): HTMLElement {
     const { key, id, card } = row;
     const li = this.piece(`row-${key}`, null, () => {
       const el = h('li', 'sr-row');
@@ -761,6 +803,7 @@ export class SpeedrunView {
     const here = this.at === id && key === String(id);
     li.classList.toggle('on', here);
     li.classList.toggle('gone', !card);
+    li.classList.toggle('first', first);
     if (here) li.setAttribute('aria-current', 'true');
     else li.removeAttribute('aria-current');
     const open = this.open === id && key === String(id);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Topic } from '../shared/topics';
+import { isTopicId, type Topic } from '../shared/topics';
 import { answeredTopics, answersBlock, frameSteps, replayInput, topicBlock, topicOfText } from './topics';
 import { visibleText } from './transcript';
 
@@ -37,6 +37,12 @@ test('answers sent together: their topics come back from the transcript, files n
   // Only the user answers, and a worker's words inside a note never do.
   assert.deepEqual(replayInput('peer', 'hub', text), { topic: null });
   assert.deepEqual(answeredTopics('<hub-note>\n<hub-topics ids="pay-a">\n</hub-topics>\n</hub-note>'), []);
+});
+
+test('answers about as many topics as there can be all come back from the transcript', () => {
+  const ids = Array.from({ length: 80 }, (_, i) => `worker:hub-un-chantier-au-nom-vraiment-tres-tres-long-numero-${i}`);
+  assert.ok(ids.every(isTopicId), ids[0]);
+  assert.deepEqual(answeredTopics(answersBlock(ids.map((id) => topic({ id })))), ids);
 });
 
 test('a frame of the master: text first, then its calls in order, workers named as the hub names them', () => {

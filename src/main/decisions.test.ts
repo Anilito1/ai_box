@@ -185,11 +185,48 @@ test('a card whose source went away expires, one its source answered is settled'
 
 test('the window gets the cards that wait, without their detail, and what closed lately', () => {
   const queue = new DecisionQueue(new DecisionStore(null));
-  for (let i = 0; i < 40; i++) queue.add(draft({ title: `Question numéro ${i} ?`, detail: 'long' }));
-  queue.decide(queue.active().slice(0, 35).map((card) => ({ card, answer: choose('yes') })), () => {});
+  for (let i = 0; i < 510; i++) queue.add(draft({ title: `Question numéro ${i} ?`, detail: 'long' }));
+  queue.decide(queue.active().slice(0, 505).map((card) => ({ card, answer: choose('yes') })), () => {});
   const list = queue.list();
-  assert.deepEqual(list.map((c) => c.id), [36, 37, 38, 39, 40]);
+  assert.deepEqual(list.map((c) => c.id), [506, 507, 508, 509, 510]);
   assert.ok(!('detail' in list[0]) && !('dedupe' in list[0]));
   assert.equal(queue.active('master').length, 5);
-  assert.equal(queue.closed().length, 30);
+  assert.equal(queue.closed().length, 500);
+});
+
+test('a hundred cards, answered in two times, are all found as they were after a restart', () =>
+  fixture((path) => {
+    let store = new DecisionStore(path);
+    let queue = new DecisionQueue(store);
+    for (let i = 1; i <= 100; i++) queue.add(draft({ title: `Question numéro ${i} ?` }));
+    const reply = (id: number): DecisionAnswer => ({ kind: 'reply', text: `${'mot '.repeat(1000)}${id}` });
+    const send = (ids: number[]) => queue.decide(ids.map((id) => ({ card: queue.get(id)!, answer: reply(id) })), () => {});
+    const ids = Array.from({ length: 100 }, (_, i) => i + 1);
+    send(ids.slice(0, 60));
+    queue.expire((c) => c.id === 61, 'Retirée.');
+    store.close();
+    store = new DecisionStore(path);
+    queue = new DecisionQueue(store);
+    assert.deepEqual(queue.list().map((c) => c.id), ids.slice(61));
+    assert.equal(queue.closed().length, 61);
+    send(ids.slice(61));
+    store.close();
+    store = new DecisionStore(path);
+    queue = new DecisionQueue(store);
+    assert.deepEqual(queue.list(), []);
+    for (const id of ids) assert.equal(store.get(id)?.reply, id === 61 ? '' : `${'mot '.repeat(1000)}${id}`);
+    // The window gets enough of each to recognise its own words, not all of them.
+    assert.ok(queue.closed().every((c) => c.reply.length < 220));
+    store.close();
+  }));
+
+test('the window is given the very same lists until a card changes', () => {
+  const queue = new DecisionQueue(new DecisionStore(null));
+  const { card } = queue.add(draft());
+  const [open, closed] = [queue.list(), queue.closed()];
+  assert.ok(queue.add(draft()).duplicate);
+  assert.equal(queue.expire(() => false), 0);
+  assert.ok(queue.list() === open && queue.closed() === closed);
+  answer(queue, card.id, choose('yes'));
+  assert.deepEqual([queue.list().length, queue.closed().length], [0, 1]);
 });

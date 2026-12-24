@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Topic } from '../shared/topics';
-import { askedOf, type DecisionAnswer } from '../shared/decisions';
+import { askedOf, wordsOf, type DecisionAnswer } from '../shared/decisions';
 import type { PermissionDecision } from '../shared/types';
-import { DecisionDesk, type DeskHost } from './decisionDesk';
+import { DecisionDesk, LONG_ANSWERS, type DeskHost } from './decisionDesk';
 import { DecisionQueue, DecisionStore } from './decisions';
 import { setLang } from './i18n';
 import { decisionsSection, speedrunNote } from './decisionPrompt';
@@ -17,6 +17,7 @@ function hub(over: Partial<DeskHost> = {}) {
   const log = {
     master: [] as [string, string[]][],
     only: [] as boolean[],
+    files: [] as ({ name: string; text: string } | undefined)[],
     notes: [] as string[],
     memory: [] as [string, string, string][],
     permissions: [] as [string, PermissionDecision][],
@@ -25,8 +26,9 @@ function hub(over: Partial<DeskHost> = {}) {
   const state = { topics: [topic()], speedrun: true, pending: new Set(['perm-1']), current: 't1' };
   const host: DeskHost = {
     masterDown: () => '',
-    tellMaster: (text, topics, only) => {
+    tellMaster: (text, topics, only, file) => {
       log.master.push([text, topics]);
+      log.files.push(file);
       log.only.push(only);
     },
     worker: (name) => (name === 'hub-search' || name === 'search' ? { name: 'hub-search', cwd: 'A:/repo-wt' } : null),
@@ -95,14 +97,91 @@ test('the master is told what is wrong with a card, and the same card is not fil
   assert.deepEqual(log.notes, ['Carte #1 ajoutée à la file de décisions : Fusionner la branche de la recherche ?']);
 });
 
-test('the master cannot flood the queue', () => {
+test('a hundred questions wait at once, the same one never twice, and one is withdrawn', () => {
   const { desk } = hub();
-  for (let i = 0; i < 20; i++) desk.ask(ask({ title: `Question numéro ${i} à trancher ?` }));
-  assert.throws(() => desk.ask(ask({ title: 'Une question de trop ?' })), /déjà 20 cartes ouvertes/);
+  for (let i = 1; i <= 100; i++) assert.match(desk.ask(ask({ title: `Question numéro ${i} à trancher ?` })), new RegExp(`^Carte #${i} créée \\(${i} ouvertes`));
+  for (let i = 0; i < 30; i++) assert.match(desk.ask(ask({ title: 'Question numéro 7 à trancher ?' })), /^Déjà dans la file : carte #7/);
   assert.equal(desk.withdraw(3, 'réglé autrement'), 'Carte #3 retirée.');
   assert.throws(() => desk.withdraw(3, ''), /Carte #3 : introuvable/);
   assert.deepEqual(desk.closed(), [{ id: 3, status: 'expired', note: 'Retirée par le maître : réglé autrement', choice: '', reply: '' }]);
-  desk.ask(ask({ title: 'Une question de plus ?' }));
+  assert.equal(desk.list().length, 99);
+});
+
+const LONG = 'Oui, mais garde aussi l’ancienne version, et préviens l’équipe avant de commencer. ';
+const reply = (i: number, length: number): DecisionAnswer => ({ kind: 'reply', text: `${LONG.repeat(Math.ceil(length / LONG.length)).slice(0, length - 8)} FIN${i}.` });
+
+test('a hundred answers, long ones among them, arrive whole, in one message then in two', () => {
+  const { desk, log, submit } = hub();
+  for (let i = 1; i <= 100; i++) desk.ask(ask({ title: `Question numéro ${i} à trancher ?` }));
+  const given = (from: number, to: number) => Object.fromEntries(Array.from({ length: to - from + 1 }, (_, k) => [from + k, (from + k) % 2 ? choose('yes') : reply(from + k, 1500)]));
+  assert.deepEqual(submit(given(1, 60)), { ok: true });
+  assert.equal(desk.list().length, 40);
+  assert.deepEqual(submit(given(61, 100)), { ok: true });
+  assert.deepEqual([log.master.length, log.files, desk.list().length], [2, [undefined, undefined], 0]);
+  const lines = log.master.flatMap(([text]) => text.split('\n').slice(1));
+  assert.equal(lines.length, 100);
+  lines.forEach((line, k) => {
+    const i = k + 1;
+    assert.ok(line.startsWith(`#${i} Question numéro ${i} à trancher ? → ${i % 2 ? 'OUI' : `AUTRE : « ${LONG}`}`), line.slice(0, 120));
+    if (i % 2 === 0) assert.ok(line.includes(`FIN${i}. »`));
+  });
+  // Every one is said to be answered: an answer the window still holds is recognised as gone.
+  assert.equal(desk.closed().filter((c) => c.status === 'decided').length, 100);
+});
+
+test('answers longer than a model reads at once go whole in an attached file, the message keeping a line each', () => {
+  const { desk, log, submit } = hub();
+  for (let i = 1; i <= 100; i++) desk.ask(ask({ title: `Question numéro ${i} à trancher ?` }));
+  const solid = 'x'.repeat(5000);
+  const answers: Record<number, DecisionAnswer> = { ...Object.fromEntries(Array.from({ length: 100 }, (_, k) => [k + 1, reply(k + 1, 20_000)])), 1: choose('yes'), 2: { kind: 'reply', text: 'Court.' }, 3: { kind: 'reply', text: solid } };
+  assert.deepEqual(submit(answers), { ok: true });
+  const [text] = log.master[0];
+  const [file] = log.files;
+  assert.ok(text.length < LONG_ANSWERS.message && file);
+  const lines = text.split('\n');
+  assert.equal(lines.length, 102);
+  assert.match(lines[1], /fichier joint : lis-le en entier/);
+  assert.match(lines[2], /^#1 .* → OUI · /);
+  assert.match(lines[3], /^#2 .* → AUTRE : « Court\. » · /);
+  assert.match(lines[5], /^#4 .*… » \(début seulement : la réponse entière est sous #4 /);
+  const blocks = new Map(file.text.split(/^(?=#\d+ Question)/m).map((b) => [Number(/^#(\d+)/.exec(b)![1]), b.slice(b.indexOf('\n')).trim()]));
+  assert.equal(blocks.size, 98);
+  for (const [id, words] of blocks) {
+    const whole = wordsOf(answers[id]);
+    assert.ok(words.replace(/\s+/g, id === 3 ? '' : ' ') === whole.replace(/\s+/g, ' '), `#${id}: ${words.length} characters for ${whole.length}`);
+  }
+  assert.ok(file.text.split('\n').every((line) => line.length <= LONG_ANSWERS.line));
+});
+
+test('the memory of a topic takes many decisions as one short entry, and a title it refuses loses only its own', () => {
+  const { desk, log, submit } = hub();
+  for (let i = 1; i <= 100; i++) desk.ask(ask({ title: `Question numéro ${i} à trancher ?` }));
+  submit(Object.fromEntries(Array.from({ length: 100 }, (_, k) => [k + 1, choose('yes')])));
+  assert.equal(log.memory.length, 1);
+  const [, text, source] = log.memory[0];
+  assert.ok(text.length < 1400);
+  assert.equal(source, 'decision#1-100');
+  const lines = text.split('\n');
+  assert.equal(lines.at(-1), `${100 - lines.length + 1} autres décisions sont dans le message « [Décisions] ».`);
+  log.memory.length = 0;
+  desk.ask(ask({ title: 'Écrire à quelquun@example.com ?' }));
+  desk.ask(ask({ title: 'Prévenir toute l’équipe ?' }));
+  submit({ 101: choose('yes'), 102: choose('no') });
+  assert.deepEqual(log.memory, [['t1', 'Décision #102 (validation) : Prévenir toute l’équipe ? → NON\n1 autre décision est dans le message « [Décisions] ».', 'decision#101-102']]);
+});
+
+test('hundreds of short answers past what a model reads at once are all in the file; an emoji is never cut in two', () => {
+  const { desk, log, submit } = hub();
+  for (let i = 1; i <= 500; i++) desk.ask(ask({ title: `Question numéro ${i} à trancher ?` }));
+  submit(Object.fromEntries(Array.from({ length: 500 }, (_, k) => [k + 1, reply(k + 1, 290)])));
+  assert.ok(log.master[0][0].length < 1000);
+  const paragraphs = log.files[0]!.text.trim().split('\n\n');
+  assert.equal(paragraphs.length, 500);
+  paragraphs.forEach((p, k) => assert.ok(p.startsWith(`#${k + 1} `) && p.includes(`FIN${k + 1}. »`), p.slice(0, 80)));
+  for (let i = 1; i <= 100; i++) desk.ask(ask({ title: `Autre question numéro ${i} ?` }));
+  submit(Object.fromEntries(desk.list().map((c) => [c.id, { kind: 'reply', text: `${'a'.repeat(299)}${'😀'.repeat(1500)}` }])));
+  const sent = log.master[1][0] + log.files[1]!.text;
+  assert.ok(sent.includes('😀') && !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(sent));
 });
 
 test('the answers reach the master in one message, a line a decision, and each goes to its topic memory', () => {
@@ -128,13 +207,9 @@ test('the answers reach the master in one message, a line a decision, and each g
   ]);
   assert.deepEqual(log.master[0][1], ['t1', 't2']);
   // The memory keeps the choice, never the words the user typed.
-  assert.deepEqual(log.memory.map(([id, text, source]) => [id, text.split(' → ')[1], source]), [
-    ['t1', 'OUI', 'decision#1'],
-    ['t1', 'Les deux visibles', 'decision#2'],
-    ['t2', 'OUI', 'decision#3'],
-    ['t1', 'chercher', 'decision#4'],
-    ['t1', "réponse libre de l'utilisateur (dans la conversation)", 'decision#5'],
-    ['t1', 'NON', 'decision#6'],
+  assert.deepEqual(log.memory.map(([id, text, source]) => [id, text.split('\n').map((line) => line.split(' → ')[1]), source]), [
+    ['t1', ['OUI', 'Les deux visibles', 'chercher', "réponse libre de l'utilisateur (dans la conversation)", 'NON'], 'decision#1-6'],
+    ['t2', ['OUI'], 'decision#3'],
   ]);
   assert.deepEqual(desk.list(), []);
 });

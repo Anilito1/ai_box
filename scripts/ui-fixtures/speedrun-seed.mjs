@@ -1,6 +1,6 @@
 // A data folder to try the speedrun mode on (docs/speedrun.md): the mode on, and a queue holding a question of each shape.
 //   node scripts/ui-fixtures/speedrun-seed.mjs [dir] [n]  writes <tmp>/hub-ui-speedrun (or dir), with the first n
-//   questions (all of them by default), and prints the command that opens it
+//   questions (20 by default; beyond them, they come again under other names), and prints the command that opens it
 // The cards are real rows of the `decisions` table (same statements as src/main/decisions.ts): the app loads them at
 // start and the diff link is read in this repo. Pressing Send is safe: the isolated app's master is a stand-in (never
 // open these cards with --real-agents, a real master would act on the answers).
@@ -96,10 +96,15 @@ const questions = [
   { kind: 'question', title: 'Afficher les prix hors taxes par défaut ?', recommended: 'no', reason: 'Les clients de la boutique sont des particuliers.', topicTitle: 'Boutique', worker: 'hub-boutique' },
   { kind: 'conflict', title: 'Suivre la consigne la plus récente sur les couleurs ?', context: ['Le document de mars et celui de juin se contredisent.'], recommended: 'yes', reason: 'Celui de juin a été relu.', topicTitle: 'Boutique', worker: 'hub-boutique' },
 ];
-const count = Math.min(Math.max(Number(process.argv[3] ?? questions.length), 0), questions.length);
+const count = Math.max(Math.trunc(Number(process.argv[3] ?? questions.length)) || 0, 0);
+const question = (i) => {
+  const round = Math.floor(i / questions.length);
+  const card = questions[i % questions.length];
+  return round === 0 ? card : { ...card, title: card.title.replace(/ \?$/, `, lot ${round + 1} ?`) };
+};
 
 /** [minutes ago, status, card] */
-const cards = questions.slice(0, count).map((card, i) => [(count - i) * 7, 'open', card]);
+const cards = Array.from({ length: count }, (_, i) => [(count - i) * 7, 'open', question(i)]);
 
 rmSync(dir, { recursive: true, force: true });
 mkdirSync(dir, { recursive: true });

@@ -9,6 +9,7 @@ import {
   parseGiven,
   saidOf,
   takes,
+  wordsOf,
   type ClosedDecision,
   type DecisionAnswer,
   type DecisionCard,
@@ -17,14 +18,18 @@ import {
 import type { Topic } from '../shared/topics';
 import type { DecisionDetail, DecisionSubmitResult, PermissionDecision } from '../shared/types';
 import { DecisionQueue, type StoredCard } from './decisions';
-import { t } from './i18n';
+import { t, tn } from './i18n';
+import { check } from './topicMemory';
 
 /** What the desk needs of the hub: its sessions, its topics and its memory, and nothing of how they work. */
 export interface DeskHost {
   /** Why the master cannot take a message now ("" when it can). */
   masterDown(): string;
-  /** A message of the user to the master, which answers these topics of its. `only`: it is about nothing else. */
-  tellMaster(text: string, topics: string[], only: boolean): void;
+  /**
+   * A message of the user to the master, which answers these topics of its. `only`: it is about nothing else. `file`: a
+   * text attached to it. Throws when nothing left.
+   */
+  tellMaster(text: string, topics: string[], only: boolean, file?: { name: string; text: string }): void;
   /** A worker by its name, and where it works. */
   worker(name: string): { name: string; cwd: string } | null;
   /** Answers a pending permission request; false when it no longer waits. */
@@ -76,6 +81,9 @@ export interface RemoteCard {
 }
 export type RemoteCheck = { ok: true; card: RemoteCard; choice: string } | { ok: false; error: string };
 
+/** Characters one sending may take of a topic's memory, which is small and read by every session of the topic. */
+const MEMORY_MAX = 1200;
+
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 const same = (v: unknown) => (typeof v === 'string' ? oneLine(v) : '');
 
@@ -84,13 +92,51 @@ const clip = (text: string, max: number): string => {
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 };
 
+/** The memory takes no secret nor address: one in a title must not keep the others out. */
+const storable = (text: string): boolean => {
+  try {
+    check(text, { actor: 'user', source: 'decision', anonymized: true });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const kindLabel = (kind: string): string => ((DECISION_KINDS as readonly string[]).includes(kind) ? t(`decision.kind.${kind}` as 'decision.kind.question') : kind);
 
+type Answers = { card: StoredCard; answer: DecisionAnswer }[];
+
+/**
+ * Beyond `message` characters (about 30,000 tokens), a message could be more than the master's model takes at once: the
+ * replies longer than `start` go whole in an attached file. Its lines stay short enough for the tools that read it,
+ * which cut the longest.
+ */
+export const LONG_ANSWERS = { message: 100_000, start: 300, line: 1000 };
+
 /** The user's answers as the master reads them, in one message: a line each. */
-function answersMessage(answers: { card: StoredCard; answer: DecisionAnswer }[]): string {
-  const lines = answers.map(({ card, answer }) => {
+export function answersMessage(answers: Answers): { text: string; file?: { name: string; text: string } } {
+  const head = t('decision.msg.head', { n: String(answers.length) });
+  const message = (...lines: string[]) => [head, ...lines].join('\n');
+  const whole = answerLines(answers, Infinity);
+  const text = message(...whole);
+  if (text.length <= LONG_ANSWERS.message) return { text };
+  const name = t('decision.msg.fileName');
+  const short = message(t('decision.msg.file'), ...answerLines(answers, LONG_ANSWERS.start));
+  // Too many of them, even short: the file has every line.
+  if (short.length > LONG_ANSWERS.message) return { text: message(t('decision.msg.allInFile')), file: { name, text: whole.map((line) => `${wrap(line)}\n`).join('\n') } };
+  const long = answers.filter(({ answer }) => oneLine(wordsOf(answer)).length > LONG_ANSWERS.start);
+  return { text: short, file: { name, text: long.map(({ card, answer }) => `#${card.id} ${card.title}\n\n${wrap(wordsOf(answer))}\n`).join('\n') } };
+}
+
+/** The same words, on lines of a bounded length, broken at spaces when there are some. */
+const wrap = (text: string): string => text.replace(new RegExp(`([^\\n]{1,${LONG_ANSWERS.line}})(?:[^\\S\\n]+|$)|([^\\n]{${LONG_ANSWERS.line}})`, 'gmu'), (_all, words?: string, solid?: string) => `${words ?? solid}\n`).replace(/\n+$/, '');
+
+/** `max`: longer replies give only their start, and say where the rest is. */
+function answerLines(answers: Answers, max: number): string[] {
+  return answers.map(({ card, answer }) => {
     const { as, label, text } = saidOf(card, answer);
-    const words = oneLine(text) ? t('decision.msg.words', { text: oneLine(text) }) : '';
+    const flat = oneLine(text);
+    const words = flat.length > max ? t('decision.msg.start', { text: flat.slice(0, max).replace(/[\uD800-\uDBFF]$/, '').trimEnd(), id: String(card.id) }) : flat ? t('decision.msg.words', { text: flat }) : '';
     const said = as === 'choice' ? [label, words] : [[t(`decision.msg.${as}`), label || words].filter(Boolean).join(t('decision.msg.colon')), label ? words : ''];
     return [
       `#${card.id} ${card.title} → ${said.filter(Boolean).join(', ')}`,
@@ -101,7 +147,6 @@ function answersMessage(answers: { card: StoredCard; answer: DecisionAnswer }[])
       .filter(Boolean)
       .join(' · ');
   });
-  return [t('decision.msg.head', { n: String(answers.length) }), ...lines].join('\n');
 }
 
 /**
@@ -133,8 +178,6 @@ export class DecisionDesk {
     const parsed = parseAsk(raw);
     if (!parsed.ok) throw new Error(t('decision.invalid', { error: parsed.error }));
     const call = parsed.call;
-    const open = this.queue.active('master').length;
-    if (open >= DECISION_LIMITS.openFromMaster) throw new Error(t('decision.full', { n: String(open) }));
     const named = (name: string) => {
       const w = this.host.worker(name);
       if (!w) throw new Error(t('worker.notFound', { name }));
@@ -170,7 +213,7 @@ export class DecisionDesk {
     if (duplicate) return t('decision.duplicate', { id: String(card.id) });
     // Out of speedrun mode nothing shows the queue: the conversation says a card waits.
     if (!this.host.speedrun()) this.host.note(t('notice.decisionFiled', { id: String(card.id), title: card.title }));
-    return t('decision.created', { id: String(card.id), open: String(open + 1) });
+    return t('decision.created', { id: String(card.id), open: String(this.queue.active('master').length) });
   }
 
   /** `withdraw_decision`: the master takes back a card nobody answered yet. */
@@ -245,17 +288,17 @@ export class DecisionDesk {
 
   // ---------- answered from the phone, through the master (Remote Control) ----------
 
-  /** The requests that wait for the user, the riskiest first. */
-  remoteCards(): RemoteCard[] {
+  /** The requests that wait for the user, the riskiest first. `brief`: without their long detail. */
+  remoteCards(brief = false): RemoteCard[] {
     const risky = (c: StoredCard) => (c.risk === 'high' ? 0 : 1);
     const cards = this.queue.active().sort((a, b) => risky(a) - risky(b) || a.id - b.id);
     return cards.flatMap((c) => {
-      const card = this.remoteCard(c);
+      const card = this.remoteCard(c, brief);
       return card ? [card] : [];
     });
   }
 
-  private remoteCard(c: StoredCard): RemoteCard | null {
+  private remoteCard(c: StoredCard, brief = false): RemoteCard | null {
     const ask = c.source === 'permission' ? this.asks.get(c.ref) : undefined;
     if (c.source === 'permission' && !ask) return null;
     return {
@@ -263,7 +306,7 @@ export class DecisionDesk {
       from: ask ? ask.session : c.worker || 'master',
       kind: c.kind,
       request: clip(ask ? `${ask.tool}: ${ask.summary}` : c.title, 300),
-      context: ask || !c.detail ? c.context : [...c.context, c.detail],
+      context: ask || brief || !c.detail ? c.context : [...c.context, c.detail],
       choices: c.options
         .filter((o) => o.id !== 'always')
         .map((o) => ({ id: o.id, label: saidOf(c, { kind: 'choose', option: o.id }).as === 'done' ? t('decision.msg.done') : o.label })),
@@ -356,17 +399,37 @@ export class DecisionDesk {
     const known = new Set(this.host.topics().map((o) => o.id));
     const topics = [...new Set(answers.map(({ card }) => card.topic))].filter((id) => known.has(id) && !asking.has(id));
     const only = topics.length === 1 && answers.every(({ card }) => card.topic === topics[0]);
-    this.queue.decide(answers, () => this.host.tellMaster(answersMessage(answers), topics, only), note);
+    const message = answersMessage(answers);
+    this.queue.decide(answers, () => this.host.tellMaster(message.text, topics, only, message.file), note);
+    for (const topic of known) {
+      const mine = answers.filter(({ card }) => card.topic === topic);
+      if (mine.length > 0) this.remember(topic, mine);
+    }
+  }
+
+  /**
+   * The choices, never what the user typed, as one entry: an entry each, and thirty answers would fill the topic's
+   * memory. Those past `MEMORY_MAX` characters are only counted, and so is a title the memory would refuse.
+   */
+  private remember(topic: string, answers: Answers): void {
+    const lines: string[] = [];
+    let size = 0;
     for (const { card, answer } of answers) {
-      if (!known.has(card.topic)) continue;
-      // The memory keeps the choice, never what the user typed.
       const { as, label } = saidOf(card, answer);
       const choice = answer.kind === 'reply' ? t('decision.memory.reply') : label || t(`decision.msg.${as}` as 'decision.msg.yes');
-      try {
-        this.host.remember(card.topic, t('decision.memory', { id: String(card.id), kind: kindLabel(card.kind), title: card.title, choice }), `decision#${card.id}`);
-      } catch {
-        /* a memory that refuses the text (a secret, a conflict) does not undo the decision */
-      }
+      const line = t('decision.memory', { id: String(card.id), kind: kindLabel(card.kind), title: card.title, choice });
+      if (!storable(line)) continue;
+      size += line.length;
+      if (lines.length > 0 && size > MEMORY_MAX) break;
+      lines.push(line);
+    }
+    const ids = answers.map(({ card }) => card.id);
+    const more = answers.length - lines.length;
+    if (more > 0) lines.push(tn('decision.memory.more', more));
+    try {
+      this.host.remember(topic, lines.join('\n'), ids.length > 1 ? `decision#${ids[0]}-${ids.at(-1)}` : `decision#${ids[0]}`);
+    } catch {
+      /* a full memory, or a conflict, does not undo the decision */
     }
   }
 

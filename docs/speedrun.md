@@ -38,12 +38,16 @@ Entretien    Effacer les anciens journaux du serveur ?            [Oui]   [Non] 
 
 ### Rien ne bouge sous la main
 
-- Une nouvelle question arrive en dernière ligne.
+- Les questions sont rangées par sujet, dans l'ordre où elles ont été déposées (`byGroup`) ; à défaut de sujet, par repo.
+  Une nouvelle question arrive en dernière ligne de son sujet, un nouveau sujet à la fin. Un sujet garde sa place tant
+  qu'il lui reste une ligne. Au clavier, une question arrivée plus haut est proposée avant le bouton d'envoi.
 - Une question retirée garde sa ligne et sa hauteur, barrée, avec la raison. Elle s'en va avec « Compris », au prochain
   envoi, ou quand l'utilisateur quitte la fenêtre ou la vue. Tant qu'elle porte des mots de l'utilisateur, elle reste.
 - Seule la ligne qui change est redessinée : le champ ouvert n'est jamais sorti de la page (curseur, accent en cours de
   composition et dictée intacts), même quand sa propre question est retirée. La ligne en cours reste à la même hauteur
-  de l'écran quand ce qui est au-dessus change.
+  de l'écran quand ce qui est au-dessus change ; si le tableau est trop court pour défiler, elle bouge, et un clic déjà
+  parti n'est pas pris (300 ms).
+- Le titre, l'en-tête du tableau, le compteur et le bouton d'envoi restent visibles, quel que soit le nombre de lignes.
 
 ### Ce que valent Oui et Non
 
@@ -116,8 +120,12 @@ Le maître reçoit un message de l'utilisateur :
 #14 Mettre en ligne les corrections ? → AUTRE : « Demain matin. » · sujet « Export » (export)
 ```
 
-- Les cartes passent à `decided`, et chaque sujet reçoit une `decision` dans sa mémoire : le choix, jamais le texte libre
-  de l'utilisateur (il n'est pas garanti anonymisé).
+- Le nombre de réponses n'est pas limité. Au-delà de 100 000 caractères (`LONG_ANSWERS`), un message pourrait dépasser ce
+  que le modèle lit d'un coup : les réponses de plus de 300 caractères partent alors entières dans un fichier joint, sous
+  leur numéro, et leur ligne en donne le début et le dit ; si cela ne suffit pas, toutes les lignes vont dans le fichier. Si le fichier ne peut pas être enregistré, rien ne part.
+- Les cartes passent à `decided`, et chaque sujet reçoit une `decision` dans sa mémoire, une seule par envoi : les choix,
+  jamais le texte libre de l'utilisateur (il n'est pas garanti anonymisé). Cette mémoire est petite : au-delà de
+  1 200 caractères, les choix suivants y sont seulement comptés, comme un titre qu'elle refuserait (une adresse, un secret).
 - Un bloc `<hub-topics>`, invisible pour l'utilisateur, nomme les sujets : leurs badges s'éteignent, aussi quand la
   conversation est relue après un redémarrage. Un sujet dont la propre question a été passée garde le sien.
 - La réponse à la question d'un worker passe par le maître, qui la lui transmet.
@@ -134,8 +142,8 @@ Le maître reçoit un message de l'utilisateur :
 
 `ask_decision` refuse, avec la raison, ce qui ne se lit pas d'un coup d'œil : titre de 80 caractères au plus, une seule
 question, à laquelle oui ou non répond (sinon des choix), une ligne de contexte de 100 caractères ; tout le reste va dans
-`detail`. `final` dit qu'un oui ne se rattrape pas. Un doublon rend « carte #N déjà ouverte » ; au plus 20 cartes du
-maître ouvertes. `withdraw_decision` retire une carte devenue sans objet. Les cartes plus anciennes, écrites avant ces
+`detail`. `final` dit qu'un oui ne se rattrape pas. Un doublon rend « carte #N déjà ouverte » : c'est la
+seule protection, le nombre de cartes ouvertes n'est pas limité. `withdraw_decision` retire une carte devenue sans objet. Les cartes plus anciennes, écrites avant ces
 limites, restent lisibles : leur question longue est écrite plus petit, leur contexte entier est dans le détail.
 
 Le maître connaît le mode par son prompt de lancement (`src/main/decisionPrompt.ts`) et par une note du hub quand

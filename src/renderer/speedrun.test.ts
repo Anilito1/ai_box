@@ -500,6 +500,81 @@ test('the app closed half way: the answers, and the words being typed, are there
   assert.equal(await page.locator('.sr-reply-input').inputValue(), 'à moitié');
 });
 
+test('a question that comes higher up is offered before Send, and the keys leave a line that was withdrawn both ways', async () => {
+  const of = (id: number, title: string, topic: string) => card(id, title, { topic, topicTitle: topic });
+  const [a, b, c, late] = [of(1, 'Premier accueil ?', 'Accueil'), of(2, 'Première boutique ?', 'Boutique'), of(3, 'Seconde boutique ?', 'Boutique'), of(4, 'Second accueil ?', 'Accueil')];
+  await start([a, b, c]);
+  await page.keyboard.press('ArrowDown');
+  await queue([a, b, c, late]);
+  await shows(late.title);
+  assert.deepEqual([await here(), await table()], [b.title, [a, late, b, c].map((x) => x.title)]);
+  await page.keyboard.press('o');
+  await page.keyboard.press('o');
+  // The first one was passed over; this one was never seen.
+  assert.equal(await here(), late.title);
+  await page.keyboard.press('o');
+  assert.equal(await here(), 'SEND');
+  await press('ArrowUp', c.title);
+  await queue([a, b, late], [expired(3, 'Réglé.')]);
+  await page.waitForSelector('.sr-row.gone');
+  await press('ArrowUp', b.title);
+});
+
+test('a hundred questions: by topic, the title and Send always in view, answered in two sendings around a withdrawal and a restart', async () => {
+  const topics = ['Accueil', 'Boutique', 'Clients', 'Livraisons'];
+  const many = Array.from({ length: 100 }, (_, i) => card(i + 1, `Question numéro ${i + 1} ?`, { topic: `t${i % 4}`, topicTitle: topics[i % 4], context: ['Une ligne qui aide à répondre.'] }));
+  const byTopic = [0, 1, 2, 3].flatMap((t) => many.filter((_, i) => i % 4 === t));
+  // Filed one after the other, the table open: each goes last of its topic.
+  await start(many.slice(0, 50));
+  await queue(many);
+  await page.waitForFunction(() => document.querySelectorAll('.sr-row').length === 100);
+  assert.deepEqual(await table(), byTopic.map((c) => c.title));
+  assert.deepEqual(await page.locator('.sr-row.first .sr-topic').allInnerTexts(), topics);
+  const inView = () =>
+    page.evaluate(() => ['.sr-title', '.sr-cols', '.sr-primary'].map((sel) => {
+      const r = document.querySelector(sel)!.getBoundingClientRect();
+      return r.height > 0 && document.querySelector(sel)!.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    }));
+  for (const at of [0, 0.5, 1]) {
+    await page.evaluate((part) => { const s = document.querySelector('.sr-stage')!; s.scrollTop = part * s.scrollHeight; }, at);
+    assert.deepEqual(await inView(), [true, true, true], `scrolled to ${at}`);
+  }
+  // The keys follow the lines: thirty answers go through the first topic, then into the second.
+  for (let i = 0; i < 30; i++) await page.keyboard.press(i % 2 ? 'n' : 'o');
+  assert.deepEqual([await here(), await status()], [byTopic[30].title, '30 réponses sur 100']);
+  // Withdrawn while the user writes there: nothing moves, the words stay.
+  await openWords();
+  await page.keyboard.type('attends lundi');
+  const top = () => page.evaluate(() => Math.round(document.querySelector('.sr-reply-input')!.getBoundingClientRect().top));
+  const before = await top();
+  const rest = many.filter((c) => c !== byTopic[2] && c !== byTopic[40]);
+  await queue(rest, [byTopic[2], byTopic[40]].map((c) => expired(c.id, 'Réglé.')));
+  await page.waitForFunction(() => document.querySelectorAll('.sr-row.gone').length === 2);
+  assert.deepEqual([await top(), await words(), await writing(), await status()], [before, 'attends lundi', true, '29 réponses sur 98']);
+  await page.keyboard.press('Enter');
+  // The first sending takes what is answered, in the order of the table.
+  await sending(() => page.click(send));
+  const first = byTopic.slice(0, 31).filter((c) => c !== byTopic[2]);
+  assert.deepEqual((await answers())[0].map(([id]) => id), first.map((c) => c.id));
+  assert.equal((await answers())[0].at(-1)![1], 'attends lundi');
+  const left = rest.filter((c) => !first.includes(c));
+  await queue(left, first.map((c) => ({ id: c.id, status: 'decided', note: '', choice: 'yes', reply: '' })));
+  assert.equal(await here(), byTopic[31].title);
+  for (let i = 0; i < 20; i++) await page.keyboard.press('o');
+  assert.equal(await status(), '20 réponses sur 68');
+  await quit();
+  await launch();
+  await queue(left);
+  // The hub's own three questions were there first: the page starts again with these alone.
+  await page.reload();
+  await page.waitForFunction(() => document.querySelectorAll('.sr-row').length === 68);
+  assert.equal(await status(), '20 réponses sur 68');
+  while ((await here()) !== 'SEND') await page.keyboard.press('o');
+  assert.equal(await status(), '68 réponses sur 68');
+  await sending(() => page.click(send));
+  assert.deepEqual((await answers())[0].length, 68);
+});
+
 const fromEngine = (type: 'partial' | 'final', text: string) => app.evaluate(({ BrowserWindow }, e) => BrowserWindow.getAllWindows()[0].webContents.send('dictation:event', e), { type, text });
 const words = () => page.locator('.sr-reply-input').inputValue();
 const speechEnds = () => until(async () => (await fake()).stops === 1, () => new Promise((r) => setTimeout(r, 10)));

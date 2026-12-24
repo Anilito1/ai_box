@@ -415,6 +415,13 @@ test('live, a request about several jobs is added to each topic its reply names,
     [['u1'], 'a', false],
     [['u1'], 'b', true],
   ]);
+  // Answers to a whole table of questions are about every topic of it.
+  calls.length = 0;
+  tracker.shown('u3', { user: true }, true);
+  tracker.taken();
+  for (let i = 0; i < 40; i++) tracker.declare(call(`job-${i}`, { title: `Job ${i}` }));
+  tracker.end();
+  assert.equal(calls.filter(([ids]) => ids.includes('u3')).length, 40);
   // A message the user filed themselves stays where they put it.
   calls.length = 0;
   tracker.shown('u2', { user: true, topic: 'a' }, false);

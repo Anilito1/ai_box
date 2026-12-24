@@ -9,7 +9,7 @@ import { GROUP_LIMITS } from './topicGroups';
  */
 
 /** `worker`: longest session name slug a worker can have ("<post>-<job>" of 48, plus "-2"…). */
-/** `links`: workers whose topic is remembered; `also`: further topics of one message. */
+/** `links`: workers whose topic is remembered; `also`: how many topics a reply may name and still be filed under each. */
 /** `removed`: topics the user deleted that are remembered, `removedItems`: the items each one took away. */
 export const TOPIC_LIMITS = { id: 48, title: 60, question: 200, workers: 200, topics: 80, worker: 64, links: 400, also: 12, removed: 40, removedItems: 1500 } as const;
 
@@ -372,7 +372,8 @@ export class TopicTracker {
       if (ids.length > 0) this.ctx.assign(ids, call.id);
     } else if (fresh) {
       // A reply about several jobs: the user's request and the reply's words belong to each topic it names.
-      const requests = turn.inputs.filter((i) => i.byReply && i.user && i.topic !== call.id && !i.also.includes(call.id) && i.also.length < TOPIC_LIMITS.also);
+      // The request, however many it names: the user's answers to a whole table of questions are about each of theirs.
+      const requests = turn.inputs.filter((i) => i.byReply && i.user && i.topic !== call.id && !i.also.includes(call.id));
       for (const input of requests) input.also.push(call.id);
       const ids = [...requests.map((i) => i.id), ...(turn.named.length <= TOPIC_LIMITS.also ? turn.texts : [])];
       if (ids.length > 0) this.ctx.assign(ids, call.id, true);

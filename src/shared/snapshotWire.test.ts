@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SnapshotReceiver, SnapshotSender } from './snapshotWire';
+import type { ClosedDecision, DecisionCard } from './decisions';
 import type { HubSnapshot, SessionView } from './types';
 
 const session = (id: string, extra: object = {}) => ({ id, name: id, status: 'idle', background: [], ...extra }) as unknown as SessionView;
-const snapshot = (...sessions: SessionView[]) => ({ sessions, topics: [] }) as unknown as HubSnapshot;
+const decisions: DecisionCard[] = [], closedDecisions: ClosedDecision[] = [];
+const snapshot = (...sessions: SessionView[]) => ({ sessions, topics: [], decisions, closedDecisions }) as unknown as HubSnapshot;
 
 test('only the sessions that changed travel, and the page ends with the whole hub', () => {
   const sender = new SnapshotSender(), receiver = new SnapshotReceiver();
@@ -39,4 +41,17 @@ test('a page that just loaded gets everything, and says when it is missing a ses
   const fresh = new SnapshotReceiver();
   assert.equal(fresh.take(sender.changed(snapshot(session('a')))), null);
   assert.equal(fresh.take(sender.full(snapshot(session('a'))))?.sessions[0].id, 'a');
+});
+
+test('the decisions queue travels when a card changed, and to a page that just loaded', () => {
+  const sender = new SnapshotSender(), receiver = new SnapshotReceiver();
+  const first = receiver.take(structuredClone(sender.full(snapshot(session('a')))))!;
+  const still = sender.changed(snapshot(session('a', { status: 'busy' })));
+  assert.ok(!('decisions' in still) && !('closedDecisions' in still));
+  // The very same arrays: the table knows nothing changed.
+  assert.equal(receiver.take(structuredClone(still))!.decisions, first.decisions);
+  const more = [{ id: 1 }] as unknown as DecisionCard[];
+  assert.deepEqual(receiver.take(structuredClone(sender.changed({ ...snapshot(session('a')), decisions: more })))!.decisions, more);
+  assert.equal(new SnapshotReceiver().take(sender.changed({ ...snapshot(), decisions: more })), null);
+  assert.ok('decisions' in sender.full({ ...snapshot(session('a')), decisions: more }));
 });

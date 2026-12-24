@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import type { DatabaseSync } from 'node:sqlite';
-import { DECISION_LIMITS, dedupeKey, isActive, riskOf, type ClosedDecision, type DecisionAnswer, type DecisionCard, type DecisionDraft, type DecisionStatus } from '../shared/decisions';
+import { DECISION_LIMITS, dedupeKey, isActive, replyMark, riskOf, type ClosedDecision, type DecisionAnswer, type DecisionCard, type DecisionDraft, type DecisionStatus } from '../shared/decisions';
 
 /** A card's row: without a permission's detail (a whole command, a file's content), whose card ends with the run anyway. */
 const body = (card: Omit<StoredCard, 'id'>) => JSON.stringify(card.source === 'permission' ? { ...card, detail: '' } : card);
@@ -14,8 +14,11 @@ export interface StoredCard extends DecisionCard {
 /** "deferred" is an older version's: a card put off still waits. */
 const statusOf = (raw: string): DecisionStatus => (raw === 'deferred' ? 'open' : (raw as DecisionStatus));
 
-/** Closed cards kept at hand (the rest stays in the table until it is pruned). */
-const RECENT = 30;
+/**
+ * Closed cards kept at hand (the rest stays in the table until it is pruned): well over what the user sends at once, or
+ * the window would take a question they just answered for one that was withdrawn.
+ */
+const RECENT = 500;
 const KEEP_MS = 90 * 24 * 3600_000;
 
 /**
@@ -97,10 +100,10 @@ export class DecisionStore {
     return stored;
   }
 
-  /** Saves a card that changed, and lets go of the oldest closed ones. */
-  update(card: StoredCard): void {
-    this.cards.set(card.id, card);
-    this.write(card);
+  /** Saves the cards that changed, in one write to the disk, and lets go of the oldest closed ones. */
+  update(cards: StoredCard[]): void {
+    for (const card of cards) this.cards.set(card.id, card);
+    this.write(cards);
     const closed = this.all().filter((c) => !isActive(c));
     if (closed.length > RECENT) {
       closed.sort((a, b) => (b.decidedAt ?? 0) - (a.decidedAt ?? 0) || b.id - a.id);
@@ -117,10 +120,13 @@ export class DecisionStore {
     this.db = null;
   }
 
-  private write(card: StoredCard): void {
+  private write(cards: StoredCard[]): void {
     if (!this.db) return;
     try {
-      this.db.prepare('UPDATE decisions SET status=?, risk=?, body=?, decided_at=? WHERE id=?').run(card.status, card.riskScore, body(card), card.decidedAt, card.id);
+      this.db.exec('BEGIN IMMEDIATE');
+      const save = this.db.prepare('UPDATE decisions SET status=?, risk=?, body=?, decided_at=? WHERE id=?');
+      for (const card of cards) save.run(card.status, card.riskScore, body(card), card.decidedAt, card.id);
+      this.db.exec('COMMIT');
     } catch {
       this.forget();
     }
@@ -133,11 +139,28 @@ export class DecisionStore {
 }
 
 export class DecisionQueue {
+  /** What the window is shown, the very same arrays until a card changes: only then do they travel again (snapshotWire). */
+  private shown: { open: DecisionCard[]; closed: ClosedDecision[] } | null = null;
+
   constructor(
     private readonly store: DecisionStore,
-    private readonly changed: () => void = () => {},
+    private readonly onChange: () => void = () => {},
     private readonly now: () => number = Date.now,
   ) {}
+
+  private changed(): void {
+    this.shown = null;
+    this.onChange();
+  }
+
+  private view(): { open: DecisionCard[]; closed: ClosedDecision[] } {
+    return (this.shown ??= {
+      open: this.active()
+        .sort((a, b) => a.id - b.id)
+        .map(({ detail: _detail, dedupe: _dedupe, ...card }) => card),
+      closed: this.store.all().flatMap((c) => (isActive(c) ? [] : [{ id: c.id, status: c.status, note: c.note, choice: c.choice, reply: replyMark(c.reply) }])),
+    });
+  }
 
   /** Files a card, or gives back the open one that already asks the same thing. */
   add(draft: DecisionDraft): { card: StoredCard; duplicate: boolean } {
@@ -175,14 +198,12 @@ export class DecisionQueue {
 
   /** The cards that wait, as the window shows them: without their long detail. */
   list(): DecisionCard[] {
-    return this.active()
-      .sort((a, b) => a.id - b.id)
-      .map(({ detail: _detail, dedupe: _dedupe, ...card }) => card);
+    return this.view().open;
   }
 
   /** The last cards that closed. */
   closed(): ClosedDecision[] {
-    return this.store.all().flatMap((c) => (isActive(c) ? [] : [{ id: c.id, status: c.status, note: c.note, choice: c.choice, reply: c.reply }]));
+    return this.view().closed;
   }
 
   /**
@@ -191,25 +212,30 @@ export class DecisionQueue {
    */
   decide(answers: { card: StoredCard; answer: DecisionAnswer }[], send: () => void, note = ''): void {
     send();
-    for (const { card, answer } of answers) {
-      const given = answer.kind === 'choose' ? { choice: answer.option, reply: (answer.reply ?? '').trim() } : { choice: '', reply: answer.text.trim() };
-      this.store.update({ ...card, ...given, status: 'decided', decidedAt: this.now(), note });
-    }
+    this.store.update(
+      answers.map(({ card, answer }) => {
+        const given = answer.kind === 'choose' ? { choice: answer.option, reply: (answer.reply ?? '').trim() } : { choice: '', reply: answer.text.trim() };
+        return { ...card, ...given, status: 'decided', decidedAt: this.now(), note };
+      }),
+    );
     this.changed();
   }
 
   /** Closes active cards nobody answered: the request went away, the topic moved on, the master withdrew it. */
   expire(which: (card: StoredCard) => boolean, note = ''): number {
     const gone = this.store.all().filter((c) => isActive(c) && which(c));
-    for (const card of gone) this.store.update({ ...card, status: 'expired', decidedAt: this.now(), note });
-    if (gone.length > 0) this.changed();
+    if (gone.length > 0) {
+      this.store.update(gone.map((card) => ({ ...card, status: 'expired', decidedAt: this.now(), note })));
+      this.changed();
+    }
     return gone.length;
   }
 
   /** A card its source settled by itself (a permission answered in the worker's own conversation). */
   settle(which: (card: StoredCard) => boolean, choice: string, note = ''): void {
     const done = this.store.all().filter((c) => isActive(c) && which(c));
-    for (const card of done) this.store.update({ ...card, status: 'decided', decidedAt: this.now(), choice: card.options.some((o) => o.id === choice) ? choice : '', note });
-    if (done.length > 0) this.changed();
+    if (done.length === 0) return;
+    this.store.update(done.map((card) => ({ ...card, status: 'decided', decidedAt: this.now(), choice: card.options.some((o) => o.id === choice) ? choice : '', note })));
+    this.changed();
   }
 }

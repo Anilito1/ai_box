@@ -88,14 +88,20 @@ export interface GivenAnswer {
   answer: DecisionAnswer;
 }
 
-/** A card that waits for nothing any more, as the window needs it: to say what became of an answer not sent yet. */
+/**
+ * A card that waits for nothing any more, as the window needs it: to say what became of an answer not sent yet.
+ * `reply` is only the mark of the user's words (`replyMark`): the window has them already when they are its own.
+ */
 export type ClosedDecision = Pick<DecisionCard, 'id' | 'status' | 'note' | 'choice' | 'reply'>;
+
+/** Enough of a reply to recognise it, so that long ones do not travel again with every state of the hub. */
+export const replyMark = (reply: string): string => (reply.length > 200 ? `${reply.slice(0, 200)}…${reply.length}` : reply);
 
 /**
  * `title` and `context` are what the user reads before answering: short enough for one glance. `question`: a question
  * the hub takes from a topic, already cut to that by the topics.
  */
-export const DECISION_LIMITS = { title: 80, question: 200, context: 100, options: 4, label: 40, reason: 200, detail: 1500, links: 4, reply: 20_000, stored: 6000, openFromMaster: 20 };
+export const DECISION_LIMITS = { title: 80, question: 200, context: 100, options: 4, label: 40, reason: 200, detail: 1500, links: 4, reply: 20_000, stored: 6000 };
 
 const YES_NO = 2;
 
@@ -219,10 +225,23 @@ export const isFinal = (c: Pick<DecisionCard, 'riskWhy'>): boolean => c.riskWhy.
 
 export const isActive = (c: Pick<DecisionCard, 'status'>) => c.status === 'open';
 
+/** What a question is filed under in the table: its topic, else its repo; '' for none. */
+export const groupOf = (c: Pick<DecisionCard, 'topic' | 'topicTitle' | 'repo'>): string => c.topic || c.topicTitle || c.repo;
+
 /**
- * The questions the user goes through, oldest first: a new one goes last. A permission is not one of them: it is
- * answered on its own, where its session asks it.
+ * Lines side by side by group, in the order they were filed: the group whose first question is the oldest comes first,
+ * and a new question goes last of its group. `first` remembers where each group stands, so that its first question
+ * leaving moves no other; a group nobody is in any more is forgotten.
  */
+export function byGroup<T extends { id: number; group: string }>(lines: T[], first: Map<string, number> = new Map()): T[] {
+  const oldest = [...lines].sort((a, b) => a.id - b.id);
+  const groups = new Set(oldest.map((l) => l.group));
+  for (const group of first.keys()) if (!groups.has(group)) first.delete(group);
+  for (const { group, id } of oldest) if (!first.has(group)) first.set(group, id);
+  return oldest.sort((a, b) => first.get(a.group)! - first.get(b.group)! || a.id - b.id);
+}
+
+/** The questions the user goes through. A permission is not one of them: it is answered on its own, where its session asks it. */
 export const questionsOf = (cards: DecisionCard[]): DecisionCard[] => cards.filter((c) => isActive(c) && c.source !== 'permission').sort((a, b) => a.id - b.id);
 
 // ---------- how a card is answered ----------
@@ -395,7 +414,7 @@ export function goneOf(drafts: AnswerDrafts, cards: DecisionCard[], closed: Clos
     const was = closed.find((c) => c.id === id);
     const answered = was?.status === 'decided';
     // This very answer went: the window closed before it could forget it.
-    if (answered && draft.answer && was.choice === (draft.answer.kind === 'choose' ? draft.answer.option : '') && was.reply === wordsOf(draft.answer)) return [];
+    if (answered && draft.answer && was.choice === (draft.answer.kind === 'choose' ? draft.answer.option : '') && was.reply === replyMark(wordsOf(draft.answer))) return [];
     return [{ id, title: draft.title, answered, note: was?.note ?? '', text }];
   });
 }
@@ -417,6 +436,13 @@ const parsedAnswer = (raw: unknown): DecisionAnswer | null => {
   return a.kind === 'reply' && text(a.text).trim() ? { kind: 'reply', text: text(a.text) } : null;
 };
 
+/** The drafts to store: words that are the answer itself are written once, since the window's storage is bounded. */
+export const storedDrafts = (drafts: AnswerDrafts): string =>
+  JSON.stringify(drafts, (_key, v: unknown) => {
+    const d = v as Partial<AnswerDraft> | null;
+    return d && typeof d === 'object' && d.answer && typeof d.text === 'string' && d.text === wordsOf(d.answer) ? { ...d, text: undefined } : v;
+  });
+
 /** The drafts as they were stored; what is malformed is dropped. */
 export function parseDrafts(raw: string | null): AnswerDrafts {
   let saved: unknown;
@@ -427,17 +453,17 @@ export function parseDrafts(raw: string | null): AnswerDrafts {
   }
   if (!saved || typeof saved !== 'object') return {};
   return Object.fromEntries(
-    Object.entries(saved as Record<string, Partial<Record<keyof AnswerDraft, unknown>> | null>).flatMap(([id, d]) =>
-      Number.isInteger(Number(id)) && typeof d?.asked === 'string' && typeof d.title === 'string'
-        ? [[id, { asked: d.asked, title: d.title, answer: parsedAnswer(d.answer), text: typeof d.text === 'string' ? d.text : '' }]]
-        : [],
-    ),
+    Object.entries(saved as Record<string, Partial<Record<keyof AnswerDraft, unknown>> | null>).flatMap(([id, d]) => {
+      if (!Number.isInteger(Number(id)) || typeof d?.asked !== 'string' || typeof d.title !== 'string') return [];
+      const answer = parsedAnswer(d.answer);
+      return [[id, { asked: d.asked, title: d.title, answer, text: typeof d.text === 'string' ? d.text : answer ? wordsOf(answer) : '' }]];
+    }),
   );
 }
 
-/** The answers the window sends, checked; null when one of them is not an answer. One answer a question. */
+/** The answers the window sends, checked, however many; null when one of them is not an answer. One answer a question. */
 export function parseGiven(raw: unknown): GivenAnswer[] | null {
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 200) return null;
+  if (!Array.isArray(raw) || raw.length === 0) return null;
   const given = raw.flatMap((entry): GivenAnswer[] => {
     const g = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
     const answer = parsedAnswer(g.answer);

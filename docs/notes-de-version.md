@@ -14,6 +14,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Modifié
 
+- Speedrun : plus de limite au nombre de questions. Elles sont rangées par sujet, et toutes tes réponses partent d'un coup, même avec cent questions et de longues réponses.
 - Linux : les programmes lancés par les workers ne laissent plus de gros fichiers quand ils plantent. Pour analyser un plantage : Réglages › Sessions, « Garder les fichiers de plantage des workers ».
 - L'app demande moins au processeur quand plusieurs sessions travaillent, et écrit beaucoup moins sur le disque. Les mascottes bougent comme avant.
 - Speedrun : une longue réponse dictée part en entier, sans être coupée. Si elle est vraiment trop longue, l'app le dit et garde ton texte.

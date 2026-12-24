@@ -40,7 +40,7 @@ export function answersBlock(topics: Topic[], l: Lang = lang()): string {
 
 const NOTE_BLOCK = /<hub-note>[\s\S]*?<\/hub-note>/g;
 const TOPIC_BLOCK = /<hub-topic id="([^"\n]{1,80})">/g;
-const ANSWERS_BLOCK = /<hub-topics ids="([^"\n]{1,4000})">/;
+const ANSWERS_BLOCK = /<hub-topics ids="([^"\n]+)">/;
 
 /**
  * The topic a stored message carries: the hub's own block, read outside the notes (a worker's words only ever travel

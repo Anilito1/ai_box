@@ -532,6 +532,8 @@ const REMOTE_ANSWER = 'answer_confirmation';
 const WORKER_EFFORT: Effort = 'medium';
 /** A handoff note longer than this is cut: it goes into every later prompt of the post. */
 const NOTE_MAX = 6000;
+/** Characters of `pending_confirmations` with every request's detail. */
+const PENDING_MAX = 60_000;
 const ITEMS_MAX = 1500;
 const ITEMS_TRIM = 300;
 const HISTORY_MAX = 400;
@@ -946,8 +948,8 @@ export class SessionManager extends EventEmitter {
     if (s) this.notice(s, t('notice.refused', { reason, text: text.trim() ? ` : « ${oneLine(text, 300)} »` : '' }), 'error');
   }
 
-  /** A message typed by the user in a session's composer; `topic`: the master's topic it is written in. */
-  send(id: string, text: string, images: ImageInput[] = [], topic: string | string[] | null = null, files: FileInput[] = []): void {
+  /** A message typed by the user in a session's composer; `topic`: the master's topic it is written in; `kept`: files already saved. */
+  send(id: string, text: string, images: ImageInput[] = [], topic: string | string[] | null = null, files: FileInput[] = [], kept: Required<AttachedFile>[] = []): void {
     const s = this.sessions.get(id);
     const shown = text.trim();
     if (!s || (!shown && images.length === 0 && files.length === 0)) return;
@@ -958,7 +960,7 @@ export class SessionManager extends EventEmitter {
     const captures = this.saveImages(s, images);
     images = captures.map((capture) => capture.image);
     const paths = captures.map((capture) => capture.path);
-    const saved = this.saveFiles(s, files);
+    const saved = [...kept, ...this.saveFiles(s, files)];
     if (!shown && images.length === 0 && saved.length === 0) return;
     const command = parseSlash(shown) !== null;
     // Written in one of the master's topics, or answering several (a list): the master is told which, the user does not see it.
@@ -1592,8 +1594,11 @@ export class SessionManager extends EventEmitter {
         const master = this.sessions.get(MASTER_ID);
         return master && !this.ended(master) ? '' : t('decision.masterDown');
       },
-      tellMaster: (text, topics, only) => {
-        this.send(MASTER_ID, text, [], only ? topics[0] : topics);
+      tellMaster: (text, topics, only, file) => {
+        // Saved first: when it cannot be, nothing leaves and the answers stay with the user.
+        const data = file && Buffer.from(file.text, 'utf8');
+        const kept = file && data ? [new AttachmentStore(this.attachDir).save({ name: file.name, size: data.byteLength, data })] : [];
+        this.send(MASTER_ID, text, [], only ? topics[0] : topics, [], kept);
         // Now, not once the message is taken: a master that starts again first would have them asked anew meanwhile.
         this.topics.answer(topics);
       },
@@ -3803,7 +3808,15 @@ export class SessionManager extends EventEmitter {
   private remotePending(s: Session): string {
     if (!this.remoteOn(s)) throw new Error(t('remote.answer.off'));
     const cards = this.decisions.remoteCards();
-    return cards.length === 0 ? t('remote.pending.none') : `${t('remote.pending.head', { n: String(cards.length) })}\n${JSON.stringify(cards, null, 1)}`;
+    if (cards.length === 0) return t('remote.pending.none');
+    const head = t('remote.pending.head', { n: String(cards.length) });
+    const full = JSON.stringify(cards, null, 1);
+    // Claude Code does not hand its model a tool's answer of more than 25,000 tokens.
+    if (full.length <= PENDING_MAX) return `${head}\n${full}`;
+    let room = PENDING_MAX;
+    const brief = this.decisions.remoteCards(true).map((card) => JSON.stringify(card));
+    const listed = brief.filter((card) => (room -= card.length + 1) >= 0);
+    return `${head}\n${t('remote.pending.brief', { n: String(listed.length) })}\n[${listed.join(',\n')}]`;
   }
 
   /**
