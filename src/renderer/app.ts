@@ -356,6 +356,9 @@ function openSub(s: SessionView, id: string): void {
   openSubagent(s.id, id);
 }
 
+/** Far more than a card's line shows, of a text that may be pages long: every card is written again at each change. */
+const cardLine = (text: string): string => oneLine(text.slice(0, 600)).slice(0, 300);
+
 function cardSub(s: SessionView, last: ChatItem | undefined): { text: string; cls: string } {
   if (s.status === 'attention') return { text: t('card.attention'), cls: 'warn' };
   if (s.tree?.install === 'running' && !isClosed(s)) return { text: t('card.installing'), cls: 'live' };
@@ -367,9 +370,9 @@ function cardSub(s: SessionView, last: ChatItem | undefined): { text: string; cl
   }
   if (s.background.length > 0 && !isClosed(s)) return { text: cardBackground(s), cls: 'live' };
   if (failed(s)) return { text: t('card.failed', { error: s.error }), cls: 'error' };
-  if (s.post && asleep(s)) return { text: oneLine(s.post.description), cls: '' };
-  if (s.lastMessage) return { text: oneLine(s.lastMessage), cls: '' };
-  if (s.mission) return { text: oneLine(s.mission), cls: '' };
+  if (s.post && asleep(s)) return { text: cardLine(s.post.description), cls: '' };
+  if (s.lastMessage) return { text: cardLine(s.lastMessage), cls: '' };
+  if (s.mission) return { text: cardLine(s.mission), cls: '' };
   return { text: s.role === 'master' ? t('master.yourConversation') : t(`status.${s.status}`), cls: '' };
 }
 

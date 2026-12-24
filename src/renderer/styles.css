@@ -4929,14 +4929,13 @@ kbd,
   width: 64px;
   height: 64px;
 }
-/* Props thrown off or dropped in from above fade at the edges instead of being cut. The stage arrives a moment after
-   the first paint (clawd/load.ts): the mascots fade in. */
+/* The stage arrives a moment after the first paint (clawd/load.ts): the mascots fade in. */
 .clawd-3d {
+  position: relative;
   display: block;
   width: 100%;
   height: 100%;
-  mask-image: linear-gradient(to bottom, transparent, #000 12%), linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
-  mask-composite: intersect;
+  overflow: hidden;
   opacity: 0;
   transition: opacity var(--dur-4) var(--ease-out);
 }
@@ -4945,6 +4944,29 @@ kbd,
 }
 .clawd-3d[hidden] {
   display: none;
+}
+.clawd-live {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* Above their cards, all the mascots then all their badges: with each card's own in between, Chromium sorts the layers of
+   the whole window twice as slowly, each time a text changes. */
+.avatar-card .clawd-3d {
+  z-index: 1;
+}
+.avatar-card .avatar-badge {
+  z-index: 2;
+}
+/* A loop at work, its frames side by side, slid under the box (clawd/reel.ts), which the live canvas leaves meanwhile. */
+.clawd-reel {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+.clawd-reel,
+.clawd-live:not(:only-child) {
+  will-change: transform;
 }
 .avatar.off .clawd-3d {
   filter: saturate(0.5);

@@ -2,6 +2,7 @@ import {
   AnimationMixer,
   BackSide,
   BoxGeometry,
+  CustomBlending,
   DirectionalLight,
   LoopOnce,
   LoopRepeat,
@@ -10,9 +11,13 @@ import {
   OrthographicCamera,
   PMREMGenerator,
   PerspectiveCamera,
+  PlaneGeometry,
   Scene,
+  ShaderMaterial,
   SkinnedMesh,
+  SrcAlphaFactor,
   WebGLRenderer,
+  ZeroFactor,
   type AnimationAction,
   type AnimationClip,
   type Material,
@@ -28,6 +33,7 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import glb from '../../../assets/clawd.glb';
 import { atBeat, CALM_BEATS, nextBeat, SLACK_MS, untilBeat } from '../beat';
 import type { MascotId } from '../mascot';
+import { columnsOf, frameAt, momentOf, reelOf, SHELF_PX, type Reel } from './reel';
 import { CLIPS, frameRate, MAX_STEP_S, REST, SLOWEST_FPS, type Clip, type Hat, type Mind, type Pose } from './state';
 
 declare global {
@@ -47,6 +53,8 @@ declare global {
 //   half as fast on battery;
 // - at rest, a still pose, livened now and then by a blink or a fidget while someone is at the hub (presence.ts);
 // - a closed session, or any with the hub out of focus, is drawn once per change; a hidden hub draws nothing.
+// A loop at work, which goes on for minutes, is drawn once as a reel (reel.ts) then slid: only what is worth a frame of
+// its own (a reaction, a blink, going from one loop to another) is drawn live.
 
 /** Frames are drawn this long before the beat they show on: the GPU hands a bitmap back a few milliseconds later. */
 const LEAD_MS = 20;
@@ -55,6 +63,9 @@ const SHOT_FADE_S = 0.1;
 const OVERLAY_FADE_S = 0.3;
 /** A resting view still checks its mind this often (drowsiness, a fidget due), without drawing. */
 const REST_CHECK_MS = 1000;
+/** A loop has played this long before it is worth a reel, and this many frames of reels are drawn on a beat, in all. */
+const REEL_AFTER_MS = 500;
+const REEL_FRAMES_A_BEAT = 4;
 const HAT_BONES: Record<Hat, string> = {
   crown: 'prop_crown',
   pumpkin: 'prop_hat_pumpkin',
@@ -80,6 +91,18 @@ export interface Model {
   readonly recolor: string | null;
 }
 
+/** A loop's frames side by side, in rows, on a canvas of its own. */
+interface Sheet {
+  readonly reel: Reel;
+  readonly canvas: HTMLCanvasElement;
+  readonly ctx: CanvasRenderingContext2D;
+  readonly columns: number;
+  /** Its clock is the frame shown, and past the last, none (slides). */
+  readonly slide: Animation;
+  /** Frames drawn so far. */
+  done: number;
+}
+
 class Stage {
   readonly scene = new Scene();
   readonly views = new Set<StageView>();
@@ -94,8 +117,13 @@ class Stage {
   private timer = 0;
   private timerAt = Infinity;
   private lost = false;
+  private readonly edges = edges();
   /** Frames drawn, waiting for the beat. */
-  private readonly ready = new Map<StageView, ImageBitmap>();
+  private readonly ready = new Map<StageView, ImageBitmap | number>();
+  /** Every view's sheets, the last used at the end. */
+  private readonly shelf = new Map<Sheet, StageView>();
+  /** Reel frames that may still be drawn on this beat. */
+  reelFrames = 0;
   /** The main bundle's own (beat.ts), set by load.ts: this file has a copy that shares no timer with it. */
   atBeat = atBeat;
 
@@ -112,6 +140,7 @@ class Stage {
     // the world matrices of all of them. The light never moves; a view refreshes its own rig (draw).
     key.updateMatrixWorld();
     this.scene.matrixWorldAutoUpdate = false;
+    this.scene.add(this.edges);
 
     renderer.domElement.addEventListener('webglcontextlost', () => {
       this.lost = true;
@@ -136,8 +165,8 @@ class Stage {
   }
 
   /** `large`: the mascot atop an open conversation, its reactions at the full rate. */
-  attach(canvas: HTMLCanvasElement, mind: Mind, model: Model, color: string, large: boolean, onLost: () => void): StageView {
-    const view = new StageView(this, canvas, mind, model, color, large, onLost);
+  attach(box: HTMLElement, canvas: HTMLCanvasElement, mind: Mind, model: Model, color: string, large: boolean, onLost: () => void): StageView {
+    const view = new StageView(this, box, canvas, mind, model, color, large, onLost);
     this.views.add(view);
     this.wake();
     return view;
@@ -157,7 +186,7 @@ class Stage {
       await breathe();
       // Its shaders compile in the GPU process while the page keeps running (KHR_parallel_shader_compile), instead of
       // freezing it on the first frame.
-      await this.renderer.compileAsync(model.rig, model.camera, this.scene);
+      await Promise.all([model.rig, this.edges].map((o) => this.renderer.compileAsync(o, model.camera, this.scene)));
       return model;
     } catch (err) {
       console.warn(`Mascot ${id} unavailable:`, err);
@@ -186,17 +215,37 @@ class Stage {
     this.timer = window.setTimeout(this.tick, delay);
   }
 
-  show(view: StageView, bitmap: ImageBitmap): void {
-    this.ready.get(view)?.close();
-    this.ready.set(view, bitmap);
+  /** `frame`: a drawing, or the number of a frame of its reel. */
+  show(view: StageView, frame: ImageBitmap | number): void {
+    const late = this.ready.get(view);
+    if (typeof late === 'object') late.close();
+    this.ready.set(view, frame);
     const t = performance.now();
     this.atBeat(this.showReady, t + untilBeat(t));
   }
 
   private readonly showReady = (): void => {
-    for (const [view, bitmap] of this.ready) view.put(bitmap);
+    for (const [view, frame] of this.ready) view.put(frame);
     this.ready.clear();
   };
+
+  /** A sheet is used: the ones unused for longest make room for it. */
+  keep(sheet: Sheet, view: StageView): void {
+    this.shelf.delete(sheet);
+    this.shelf.set(sheet, view);
+    let room = SHELF_PX;
+    for (const { canvas } of this.shelf.keys()) room -= canvas.width * canvas.height;
+    for (const [old, owner] of this.shelf) {
+      if (room >= 0) return;
+      if (old === sheet || owner.shows(old)) continue;
+      room += old.canvas.width * old.canvas.height;
+      owner.drop(old);
+    }
+  }
+
+  forget(sheet: Sheet): void {
+    this.shelf.delete(sheet);
+  }
 
   private stop(): void {
     window.clearTimeout(this.timer);
@@ -210,6 +259,7 @@ class Stage {
     const now = Date.now();
     const t = performance.now();
     let next = Infinity;
+    this.reelFrames = REEL_FRAMES_A_BEAT;
     for (const view of this.views) next = Math.min(next, view.frame(now, t));
     if (next !== Infinity) this.schedule(Math.max(0, next - performance.now()));
   };
@@ -219,6 +269,50 @@ export type { Stage };
 
 /** When to draw the frame of the beat after the one `t` draws for. */
 const dueBefore = (t: number, fps: number): number => nextBeat(t + LEAD_MS, fps) - LEAD_MS;
+/** Out of the box, which clips it. */
+const ASIDE = 'translate(-1000%)';
+/**
+ * The places an element goes to by the clock of a paused animation, a millisecond each: writing a style instead, on each
+ * beat, would have Chromium sort the layers of the whole window again.
+ */
+function slides(el: HTMLElement, places: string[]): Animation {
+  const animation = el.animate([...places.map((transform) => ({ transform, easing: 'steps(1)' })), { transform: places[places.length - 1] }], { duration: places.length, fill: 'both' });
+  animation.pause();
+  return animation;
+}
+/** Halfway through its millisecond, where no rounding can show the next place. */
+const slideTo = (slide: Animation, place: number): void => void (slide.currentTime = place + 0.5);
+/** The number of the beat `t` draws for. */
+const beatOf = (t: number): number => Math.floor(((t + LEAD_MS + SLACK_MS) * CALM_BEATS) / 1000);
+
+/**
+ * Props thrown off or dropped in from above fade at the edges instead of being cut: drawn last, over the whole view, it
+ * only lowers what is there. A CSS mask would do the same, at the price of a pass of its own per mascot, each time the
+ * window is drawn.
+ */
+function edges(): Mesh {
+  const material = new ShaderMaterial({
+    vertexShader: 'varying vec2 at; void main() { at = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `varying vec2 at; void main() {
+      float top = min((1.0 - at.y) / 0.12, 1.0);
+      float sides = min(min(at.x, 1.0 - at.x) / 0.08, 1.0);
+      gl_FragColor = vec4(0.0, 0.0, 0.0, top * sides);
+    }`,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+    blending: CustomBlending,
+    blendSrc: ZeroFactor,
+    blendDst: SrcAlphaFactor,
+    blendSrcAlpha: ZeroFactor,
+    blendDstAlpha: SrcAlphaFactor,
+  });
+  const mesh = new Mesh(new PlaneGeometry(2, 2), material);
+  mesh.renderOrder = 1000;
+  mesh.frustumCulled = false;
+  return mesh;
+}
 
 /** One mascot on screen: its own copy of the rig, animation mixer and tinted body. */
 export class StageView {
@@ -249,9 +343,20 @@ export class StageView {
   private last = 0;
   /** Latest frame sent: a bitmap that resolves after a newer one is dropped. */
   private sent = 0;
+  private readonly sheets = new Map<string, Sheet>();
+  /** The reel playing: the frame it was on at a beat (beatOf). */
+  private rolling: { sheet: Sheet; clip: Clip; frame: number; beat: number } | null = null;
+  /** The sheet in the box, and whether it shows rather than the live canvas. */
+  private slid: Sheet | null = null;
+  private onReel = false;
+  private aside: Animation | null = null;
+  /** Nothing to loop for now: the sheet leaves the page once the live canvas shows. */
+  private idle = false;
 
+  /** `box` clips the live canvas and the reel beside it. */
   constructor(
     private readonly stage: Stage,
+    private readonly box: HTMLElement,
     private readonly canvas: HTMLCanvasElement,
     private readonly mind: Mind,
     private readonly model: Model,
@@ -283,7 +388,7 @@ export class StageView {
       this.visible = entries[entries.length - 1].isIntersecting; // The latest of a batch wins.
       if (this.visible) stage.wake();
     });
-    this.visibility.observe(canvas);
+    this.visibility.observe(box);
     this.resize = new ResizeObserver(([entry]) => {
       const box = entry.devicePixelContentBoxSize?.[0];
       const width = Math.round(box?.inlineSize ?? entry.contentRect.width * devicePixelRatio);
@@ -291,6 +396,7 @@ export class StageView {
       if (width === canvas.width && height === canvas.height) return;
       canvas.width = width;
       canvas.height = height;
+      this.dropAll();
       this.drawn = '';
       this.dirty = true;
       stage.wake();
@@ -304,6 +410,8 @@ export class StageView {
 
   dispose(): void {
     this.disposed = true;
+    this.dropAll();
+    this.aside?.cancel(); // Its canvas stays, for the next mascot.
     this.visibility.disconnect();
     this.resize.disconnect();
     this.mixer.stopAllAction();
@@ -323,6 +431,7 @@ export class StageView {
     // Closed, reduced motion or nobody watching: one frame per change, of the base loop. Out of focus the mind is
     // still checked once a second, as at rest: a worker done or dozing off shows on the next still frame.
     if (pose.still || this.stage.reduced || quiet) {
+      this.idle = true;
       const clip = pose.still ? pose.clip : pose.base;
       const key = `${clip}|${pose.hat}|${pose.blueprint}|${this.canvas.width}x${this.canvas.height}`;
       if (key !== this.drawn) {
@@ -340,6 +449,7 @@ export class StageView {
     }
     // A Clawd at rest holds a still pose; one-shots, blinks and work loops move.
     const resting = REST.has(pose.clip);
+    this.idle = resting;
     if (pose.serial !== this.serial) {
       this.serial = pose.serial;
       this.start(pose, resting, t);
@@ -367,13 +477,119 @@ export class StageView {
       return dueBefore(t + (calm ? REST_CHECK_MS : Math.max(0, Math.min(REST_CHECK_MS, this.mind.nextChange(now) - now))), CALM_BEATS);
     }
     if (t < this.nextAt - SLACK_MS) return this.nextAt;
+    const loop = !resting && pose.reps === Infinity && t >= this.settleUntil;
+    const key = `${pose.clip}|${pose.hat}|${pose.blueprint}|${pose.sweat}`;
+    const sheet = loop ? this.sheets.get(key) : undefined;
     this.nextAt = dueBefore(t, frameRate(pose.clip, this.large, pose.reps !== Infinity, this.stage.onBattery));
+    if (sheet && sheet.done === sheet.reel.frames) {
+      this.roll(sheet, pose.clip, t);
+      return this.nextAt;
+    }
+    this.unroll();
     const dt = this.last ? Math.min(MAX_STEP_S, (t - this.last) / 1000) : 0;
     this.last = t;
     this.mixer.update(dt);
     this.release();
     this.draw();
+    if (loop && t >= this.settleUntil + REEL_AFTER_MS && this.stage.reelFrames > 0) {
+      const filling = sheet ?? this.newSheet(key, pose);
+      if (filling) this.fill(filling, pose.clip);
+    }
     return this.nextAt;
+  }
+
+  /** An empty sheet for a loop; null when it is one to draw live. */
+  private newSheet(key: string, pose: Pose): Sheet | null {
+    const { width, height } = this.canvas;
+    // A model without the clip plays another in its place (action), of another length.
+    const reel = this.model.clips.has(pose.clip) ? reelOf(pose.clip, this.mind.speed, pose.sweat) : null;
+    const columns = reel && columnsOf(reel.frames, width, height);
+    if (!reel || !columns) return null;
+    const canvas = document.createElement('canvas');
+    canvas.className = 'clawd-reel';
+    canvas.width = columns * width;
+    canvas.height = Math.ceil(reel.frames / columns) * height;
+    canvas.style.width = `${canvas.width / devicePixelRatio}px`;
+    canvas.style.height = `${canvas.height / devicePixelRatio}px`;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const at = (frame: number) => `translate(${(-(frame % columns) * width) / devicePixelRatio}px, ${(-Math.floor(frame / columns) * height) / devicePixelRatio}px)`;
+    const slide = slides(canvas, [...Array.from({ length: reel.frames }, (_, frame) => at(frame)), ASIDE]);
+    slideTo(slide, reel.frames);
+    const sheet: Sheet = { reel, canvas, ctx, columns, slide, done: 0 };
+    this.sheets.set(key, sheet);
+    this.stage.keep(sheet, this);
+    return sheet;
+  }
+
+  /** Draws the next frames of a sheet, then puts the live loop back where it was. */
+  private fill(sheet: Sheet, clip: Clip): void {
+    const { width, height } = this.canvas;
+    const loop = this.action(clip);
+    const sweat = this.sweat === 'moving' ? this.action('sweat_overlay') : null;
+    const live = { clip: loop.time, sweat: sweat?.time ?? 0 };
+    for (; sheet.done < sheet.reel.frames && this.stage.reelFrames > 0; sheet.done++, this.stage.reelFrames--) {
+      this.moveTo(momentOf(sheet.reel, clip, sheet.done), loop, sweat);
+      this.mixer.update(0);
+      this.render();
+      const source = this.stage.renderer.domElement;
+      const x = (sheet.done % sheet.columns) * width;
+      const y = Math.floor(sheet.done / sheet.columns) * height;
+      // On a canvas this large the copy stays in the GPU.
+      sheet.ctx.drawImage(source, 0, source.height - height, width, height, x, y, width, height);
+    }
+    this.moveTo(live, loop, sweat);
+  }
+
+  private moveTo(at: { clip: number; sweat: number }, loop: AnimationAction, sweat: AnimationAction | null): void {
+    loop.time = at.clip;
+    if (sweat) sweat.time = at.sweat;
+  }
+
+  /** Shows the reel's frame of this beat, from the one the live loop was on. */
+  private roll(sheet: Sheet, clip: Clip, t: number): void {
+    const beat = beatOf(t);
+    if (this.rolling?.sheet !== sheet) {
+      const at = { clip: this.action(clip).time, sweat: this.sweat === 'moving' ? this.action('sweat_overlay').time : 0 };
+      this.rolling = { sheet, clip, frame: frameAt(sheet.reel, clip, at), beat: this.last ? beatOf(this.last) : beat };
+      this.stage.keep(sheet, this);
+    }
+    this.last = t;
+    this.sent++; // A live frame still on its way is late.
+    this.stage.show(this, this.frameOf(this.rolling, beat));
+  }
+
+  private frameOf(rolling: NonNullable<StageView['rolling']>, beat: number): number {
+    return (rolling.frame + Math.max(0, beat - rolling.beat)) % rolling.sheet.reel.frames;
+  }
+
+  /** The live loop takes over from the frame the reel was on. */
+  private unroll(): void {
+    if (!this.rolling) return;
+    const { sheet, clip } = this.rolling;
+    this.moveTo(momentOf(sheet.reel, clip, this.frameOf(this.rolling, beatOf(this.last))), this.action(clip), this.sweat === 'moving' ? this.action('sweat_overlay') : null);
+    this.rolling = null;
+  }
+
+  shows(sheet: Sheet): boolean {
+    return this.slid === sheet || this.rolling?.sheet === sheet;
+  }
+
+  drop(sheet: Sheet): void {
+    for (const [key, known] of this.sheets) if (known === sheet) this.sheets.delete(key);
+    if (this.rolling?.sheet === sheet) this.unroll();
+    if (this.slid === sheet) {
+      this.slid = null;
+      if (this.onReel) this.stepAside(false);
+    }
+    sheet.slide.cancel();
+    sheet.canvas.remove();
+    sheet.canvas.width = 0; // Its memory goes now, not with the next garbage collection.
+    this.stage.forget(sheet);
+  }
+
+  private dropAll(): void {
+    for (const sheet of [...this.sheets.values()]) this.drop(sheet);
   }
 
   private action(clip: Clip): AnimationAction {
@@ -394,6 +610,7 @@ export class StageView {
 
   /** From the base loop to a one-shot (or back), crossfaded; loops start at the worker's own phase, rest poses hold. */
   private start(pose: Pose, resting: boolean, t: number): void {
+    this.unroll();
     const next = this.action(pose.clip);
     const once = pose.reps !== Infinity;
     const prev = this.current;
@@ -423,6 +640,7 @@ export class StageView {
   private overlay(on: boolean, resting: boolean, t: number): void {
     const want = !on ? 'off' : resting ? 'still' : 'moving';
     if (want === this.sweat) return;
+    this.unroll();
     const sweat = this.action('sweat_overlay');
     if (want === 'off') {
       sweat.fadeOut(OVERLAY_FADE_S);
@@ -456,6 +674,7 @@ export class StageView {
   /** Freezes the pose on one frame of `clip`; the next animated pose crossfades from it. */
   private pin(clip: Clip): void {
     this.mixer.stopAllAction();
+    this.rolling = null;
     this.sweat = 'off';
     const action = this.action(clip);
     action.reset();
@@ -475,12 +694,56 @@ export class StageView {
     }
   }
 
-  put(bitmap: ImageBitmap): void {
-    if (this.disposed) bitmap.close();
-    else this.ctx.transferFromImageBitmap(bitmap);
+  put(frame: ImageBitmap | number): void {
+    if (typeof frame === 'number') {
+      const sheet = this.rolling?.sheet;
+      if (!sheet) return;
+      // Here and not when the loop starts: on the beat, it costs no image of its own.
+      if (this.slid !== sheet) {
+        this.slid?.canvas.remove();
+        this.slid = sheet;
+        this.box.append(sheet.canvas);
+      }
+      slideTo(sheet.slide, frame);
+      if (!this.onReel) this.stepAside(true);
+      return;
+    }
+    if (this.disposed) return frame.close();
+    this.ctx.transferFromImageBitmap(frame);
+    if (this.onReel) {
+      this.stepAside(false);
+      if (this.slid) slideTo(this.slid.slide, this.slid.reel.frames);
+    }
+    if (this.idle && this.slid) {
+      this.slid.canvas.remove();
+      this.slid = null;
+    }
+  }
+
+  /** The live canvas leaves the box to the reel, or takes it back. */
+  private stepAside(aside: boolean): void {
+    this.onReel = aside;
+    this.aside ??= slides(this.canvas, ['translate(0)', ASIDE]);
+    slideTo(this.aside, aside ? 1 : 0);
   }
 
   private draw(): void {
+    this.render();
+    const { width, height } = this.canvas;
+    // The viewport sits at the bottom-left of the shared canvas; bitmap coordinates start at the top. The snapshot
+    // is taken now, before the next view draws over the shared canvas.
+    const source = this.stage.renderer.domElement;
+    const frame = ++this.sent;
+    createImageBitmap(source, 0, source.height - height, width, height).then(
+      (bitmap) => {
+        if (this.disposed || frame !== this.sent) bitmap.close();
+        else this.stage.show(this, bitmap);
+      },
+      () => undefined, // Context lost meanwhile: that handler switches the mascots to SVG; this frame just goes.
+    );
+  }
+
+  private render(): void {
     const { renderer, scene } = this.stage;
     const { camera } = this.model;
     const { width, height } = this.canvas;
@@ -493,17 +756,6 @@ export class StageView {
     this.root.updateMatrixWorld();
     renderer.render(scene, camera);
     this.root.visible = false;
-    // The viewport sits at the bottom-left of the shared canvas; bitmap coordinates start at the top. The snapshot
-    // is taken now, before the next view draws over the shared canvas.
-    const source = renderer.domElement;
-    const frame = ++this.sent;
-    createImageBitmap(source, 0, source.height - height, width, height).then(
-      (bitmap) => {
-        if (this.disposed || frame !== this.sent) bitmap.close();
-        else this.stage.show(this, bitmap);
-      },
-      () => undefined, // Context lost meanwhile: that handler switches the mascots to SVG; this frame just goes.
-    );
   }
 }
 

@@ -119,7 +119,8 @@ export function noteFleet(sessions: SessionView[]): void {
 /** A session's mascot, its provider's: 3D on the shared stage, or flat when WebGL is unavailable. */
 export class Avatar {
   readonly root = h('span', 'avatar');
-  private readonly canvas = h('canvas', 'clawd-3d');
+  private readonly canvas = h('canvas', 'clawd-live');
+  private readonly box = h('span', 'clawd-3d');
   private readonly badge: HTMLSpanElement | null = null;
   private view: StageView | null = null;
   private flat: SVGSVGElement | HTMLImageElement | null = null;
@@ -135,7 +136,8 @@ export class Avatar {
   constructor(size: 'card' | 'stage') {
     this.large = size === 'stage';
     this.root.classList.add(`avatar-${size}`);
-    this.root.append(this.canvas);
+    this.box.append(this.canvas);
+    this.root.append(this.box);
     if (size === 'card') {
       this.badge = h('span', 'dot avatar-badge');
       this.root.append(this.badge);
@@ -173,7 +175,7 @@ export class Avatar {
     this.flat?.remove();
     this.flat = null;
     this.mascot = mascot;
-    this.canvas.hidden = false;
+    this.box.hidden = false;
     // Until its model is on the 3D stage (a moment after the first paint), the flat mascot holds the place, still.
     if (!drawable.has(mascot)) {
       this.root.classList.remove('drawn');
@@ -186,7 +188,7 @@ export class Avatar {
       if (turn !== this.following) return; // Switched to another session or provider meanwhile.
       if (!stage || !model) return this.fallback();
       drawable.add(mascot);
-      this.view = stage.attach(this.canvas, mindOf(s.id), model, shadeOf(s), this.large, () => this.fallback());
+      this.view = stage.attach(this.box, this.canvas, mindOf(s.id), model, shadeOf(s), this.large, () => this.fallback());
       this.root.classList.add('drawn'); // The 3D mascot fades in over the flat one, which then leaves.
       const placeholder = this.flat;
       if (placeholder) {
@@ -202,7 +204,7 @@ export class Avatar {
   private fallback(): void {
     this.view?.dispose();
     this.view = null;
-    this.canvas.hidden = true;
+    this.box.hidden = true;
     this.root.classList.remove('drawn');
     if (this.session && !this.flat) {
       this.flat = flatMascot(this.session, this.mascot);
