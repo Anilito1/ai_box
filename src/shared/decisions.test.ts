@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  DECISION_LIMITS,
   answerTo,
   answersOf,
   askedOf,
@@ -279,6 +280,19 @@ test('the stored answers come back as they were, whatever else the storage holds
   assert.deepEqual(parseDrafts(JSON.stringify(drafts)), drafts);
   for (const raw of [null, '', '{', '[]', '"x"', '{"a":1}', '{"1":null}', '{"1":{"asked":3}}']) assert.deepEqual(parseDrafts(raw), {}, String(raw));
   assert.equal(parseDrafts(JSON.stringify({ 1: { asked: 'q', title: 't', answer: { kind: 'later' }, text: '' } }))[1].answer, null);
+});
+
+test('a long answer, dictated, arrives whole; one that is too long is refused, never cut', () => {
+  const long = 'mot '.repeat(1500).trim();
+  const words = [choose('yes', long), { kind: 'reply', text: long } as const];
+  for (const answer of words) assert.deepEqual(parseGiven([{ id: 1, asked: 'q', answer }]), [{ id: 1, asked: 'q', answer }]);
+  const over = 'a'.repeat(DECISION_LIMITS.reply + 1);
+  for (const answer of [choose('yes', over), { kind: 'reply', text: over }]) {
+    assert.equal(parseGiven([{ id: 1, asked: 'q', answer }]), null);
+    const kept = parseDrafts(JSON.stringify({ 1: { asked: 'q', title: 't', answer, text: over } }))[1];
+    assert.equal(kept.answer, null);
+    assert.equal(kept.text, over);
+  }
 });
 
 test('what the window sends is checked: one well-formed answer a question', () => {

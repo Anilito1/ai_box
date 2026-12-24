@@ -13,6 +13,7 @@ import {
   questionKey,
   questionsOf,
   replyKey,
+  tooLong,
   wordsOf,
   type AnswerDraft,
   type AnswerDrafts,
@@ -167,7 +168,6 @@ export class SpeedrunView {
     pane.prepend(this.root);
 
     this.input.rows = 2;
-    this.input.maxLength = DECISION_LIMITS.reply;
     this.input.placeholder = t('speedrun.words');
     this.input.setAttribute('aria-label', t('speedrun.words'));
     this.input.addEventListener('keydown', (e) => this.wordsKey(e));
@@ -452,6 +452,7 @@ export class SpeedrunView {
   private answer(card: DecisionCard, option: string, next: boolean): void {
     if (this.sending || this.speechEnded()) return;
     const words = this.open === card.id ? this.input.value.trim() : '';
+    if (tooLong(words)) return this.sayTooLong(card);
     if (this.open === card.id) this.shut();
     else this.leaveWords();
     this.write(card, { answer: { kind: 'choose', option, ...(words ? { reply: words } : {}) } });
@@ -474,6 +475,7 @@ export class SpeedrunView {
     const card = this.field;
     if (!card || this.open === null || this.sending || this.speechEnded()) return;
     if (this.isLive(card) && !this.input.value.trim()) return this.input.focus();
+    if (tooLong(this.input.value)) return this.sayTooLong(card);
     if (this.isLive(card)) this.write(card, { answer: { kind: 'reply', text: this.input.value.trim() } });
     this.shut();
     this.answeredAt(card, next);
@@ -485,7 +487,7 @@ export class SpeedrunView {
     const card = this.field;
     if (this.open === null || !card) return false;
     const text = this.input.value.trim();
-    const wrote = text !== '' && text !== this.opened && this.isLive(card);
+    const wrote = text !== '' && text !== this.opened && this.isLive(card) && !tooLong(text);
     if (wrote) this.write(card, { answer: { kind: 'reply', text } });
     this.shut();
     return wrote;
@@ -551,6 +553,12 @@ export class SpeedrunView {
     this.render();
   }
 
+  /** The words stay in the field, for the user to shorten. */
+  private sayTooLong(card: DecisionCard): void {
+    const fmt = (n: number) => n.toLocaleString(document.documentElement.lang || undefined);
+    this.say(card.id, t('speedrun.tooLong', { n: fmt(this.input.value.trim().length), max: fmt(DECISION_LIMITS.reply) }));
+  }
+
   private toggleDetail(card: DecisionCard): void {
     this.movedAt = performance.now();
     this.at = card.id;
@@ -589,6 +597,7 @@ export class SpeedrunView {
   /** Every answer, in one message. Nothing is forgotten before the hub says the master has it. */
   private async send(): Promise<void> {
     if (this.sending || this.speechEnded()) return;
+    if (this.open !== null && this.field && this.isLive(this.field) && tooLong(this.input.value)) return this.sayTooLong(this.field);
     this.go('send');
     this.error = '';
     // Words written in the open field and not confirmed: they join the answers first, so that what leaves was read there.

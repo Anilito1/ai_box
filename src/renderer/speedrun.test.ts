@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import type { ElectronApplication, Page } from 'playwright-core';
 import { privateDisplay } from '../../scripts/privateDisplay.mjs';
-import { optionsOf, type ClosedDecision, type DecisionCard, type GivenAnswer } from '../shared/decisions';
+import { DECISION_LIMITS, optionsOf, type ClosedDecision, type DecisionCard, type GivenAnswer } from '../shared/decisions';
 import type { DecisionSubmitResult } from '../shared/types';
 import { DecisionStore } from '../main/decisions';
 
@@ -34,6 +34,8 @@ interface Fake {
   result: DecisionSubmitResult;
   /** An answer is held back until this is false: what a slow hub looks like. */
   held: boolean;
+  /** How many times the window ended a speech. */
+  stops: number;
 }
 
 const card = (id: number, title: string, over: Partial<DecisionCard> = {}): DecisionCard => ({
@@ -54,7 +56,7 @@ async function launch(): Promise<void> {
   page.setDefaultTimeout(TIMEOUT_MS);
   await page.waitForSelector('.speedrun', { state: 'attached', timeout: 30_000 });
   await app.evaluate(({ BrowserWindow, ipcMain }) => {
-    const fake: Fake = { queue: null, sent: [], result: { ok: true }, held: false };
+    const fake: Fake = { queue: null, sent: [], result: { ok: true }, held: false, stops: 0 };
     (globalThis as unknown as { fake: Fake }).fake = fake;
     const win = BrowserWindow.getAllWindows()[0];
     win.setPosition(-4000, -4000);
@@ -68,6 +70,13 @@ async function launch(): Promise<void> {
     });
     ipcMain.removeHandler('decisions:detail');
     ipcMain.handle('decisions:detail', () => ({ text: 'Le détail complet.', links: [] }));
+    const says = { 'dictation:support': { available: true, installed: true, streaming: true }, 'dictation:permission': { ok: true, error: '' }, 'dictation:start': { ok: true, error: '' } };
+    for (const [channel, answer] of Object.entries(says)) {
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, () => answer);
+    }
+    ipcMain.removeAllListeners('dictation:stop');
+    ipcMain.on('dictation:stop', () => fake.stops++);
   });
 }
 
@@ -142,7 +151,7 @@ before(async () => {
   display = await privateDisplay();
   await launch();
 });
-beforeEach(() => hold({ sent: [], result: { ok: true }, held: false }));
+beforeEach(() => hold({ sent: [], result: { ok: true }, held: false, stops: 0 }));
 after(async () => {
   await quit();
   display?.stop();
@@ -489,4 +498,65 @@ test('the app closed half way: the answers, and the words being typed, are there
   assert.deepEqual([await table(), await here()], [[`${A.title} | Oui`, B.title, C.title], B.title]);
   await openWords();
   assert.equal(await page.locator('.sr-reply-input').inputValue(), 'à moitié');
+});
+
+const fromEngine = (type: 'partial' | 'final', text: string) => app.evaluate(({ BrowserWindow }, e) => BrowserWindow.getAllWindows()[0].webContents.send('dictation:event', e), { type, text });
+const words = () => page.locator('.sr-reply-input').inputValue();
+const speechEnds = () => until(async () => (await fake()).stops === 1, () => new Promise((r) => setTimeout(r, 10)));
+
+/** V on the first question, and a speech that has said `partial`. */
+async function speaking(partial: string): Promise<void> {
+  await page.evaluate(() => void (navigator.mediaDevices.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream));
+  await page.keyboard.press('v');
+  await page.waitForSelector('.sr-mic.recording');
+  await fromEngine('partial', partial);
+  await page.waitForFunction((want) => document.querySelector<HTMLTextAreaElement>('.sr-reply-input')?.value === want, partial);
+}
+
+test('a dictated answer leaves whole, however long; one too long stays in its field and says so', async () => {
+  await start([A, B]);
+  await speaking('Oui');
+  await page.keyboard.press('Enter');
+  await speechEnds();
+  const long = 'Oui, mais garde aussi l’ancienne version. '.repeat(200).trim();
+  await fromEngine('final', long);
+  await page.waitForFunction((n) => document.querySelector<HTMLTextAreaElement>('.sr-reply-input')?.value.length === n, long.length);
+  await press('Enter', B.title);
+  await openWords();
+  await page.locator('.sr-reply-input').fill('a'.repeat(DECISION_LIMITS.reply + 1));
+  await page.keyboard.press('Enter');
+  await shows('Trop long');
+  await page.click(send);
+  assert.deepEqual([await here(), (await words()).length, (await fake()).sent], [B.title, DECISION_LIMITS.reply + 1, []]);
+  await page.locator('.sr-reply-input').fill('Non');
+  await page.keyboard.press('Enter');
+  await sending(() => page.click(send));
+  assert.deepEqual(await answers(), [[[1, long], [2, 'Non']]]);
+});
+
+test('the microphone never outlives its question: the view closed, or a withdrawn question closed, ends the speech', async () => {
+  await start([A, B]);
+  await speaking('Oui mais');
+  await page.click('.ph-speedrun');
+  await speechEnds();
+  await fromEngine('final', 'Oui, mais demain.');
+  await page.waitForFunction(() => !document.querySelector('.sr-mic.recording, .sr-mic.transcribing'));
+  await page.click('.ph-speedrun');
+  await page.waitForSelector('.sr-reply-input:visible');
+  assert.equal(await words(), 'Oui, mais demain.');
+
+  await start([A, B]);
+  await hold({ stops: 0 });
+  await speaking('Oui mais');
+  await queue([B], [expired(1, 'Réglé.')]);
+  await shows('Réglé.');
+  // Its line stays while the user speaks; closing it ends the speech first, and its words settle before it goes.
+  assert.equal(await page.locator('.sr-mic.recording').count(), 1);
+  const close = () => row(A).locator('.sr-answer', { hasText: 'Compris' }).click();
+  await until(async () => (await fake()).stops === 1, close);
+  assert.equal(await row(A).count(), 1);
+  await fromEngine('final', 'Oui, mais demain.');
+  await page.waitForFunction(() => !document.querySelector('.sr-mic.recording, .sr-mic.transcribing'));
+  await until(async () => (await row(A).count()) === 0, close);
+  assert.deepEqual([await here(), (await fake()).stops], [B.title, 1]);
 });

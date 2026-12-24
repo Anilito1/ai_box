@@ -95,7 +95,7 @@ export type ClosedDecision = Pick<DecisionCard, 'id' | 'status' | 'note' | 'choi
  * `title` and `context` are what the user reads before answering: short enough for one glance. `question`: a question
  * the hub takes from a topic, already cut to that by the topics.
  */
-export const DECISION_LIMITS = { title: 80, question: 200, context: 100, options: 4, label: 40, reason: 200, detail: 1500, links: 4, reply: 2000, stored: 6000, openFromMaster: 20 };
+export const DECISION_LIMITS = { title: 80, question: 200, context: 100, options: 4, label: 40, reason: 200, detail: 1500, links: 4, reply: 20_000, stored: 6000, openFromMaster: 20 };
 
 const YES_NO = 2;
 
@@ -406,9 +406,13 @@ export function keptDrafts(drafts: AnswerDrafts, cards: DecisionCard[], closed: 
   return Object.fromEntries(Object.entries(drafts).filter(([id]) => kept.has(Number(id))));
 }
 
+/** Longer than an answer can be: refused where it is given, never cut (a quarter of an hour of dictation fits). */
+export const tooLong = (words: string): boolean => words.trim().length > DECISION_LIMITS.reply;
+
 const parsedAnswer = (raw: unknown): DecisionAnswer | null => {
   const a = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const text = (v: unknown) => (typeof v === 'string' ? v.slice(0, DECISION_LIMITS.reply) : '');
+  const text = (v: unknown) => (typeof v === 'string' ? v : '');
+  if (tooLong(text(a.reply)) || tooLong(text(a.text))) return null;
   if (a.kind === 'choose' && typeof a.option === 'string') return { kind: 'choose', option: a.option, ...(text(a.reply).trim() ? { reply: text(a.reply) } : {}) };
   return a.kind === 'reply' && text(a.text).trim() ? { kind: 'reply', text: text(a.text) } : null;
 };
