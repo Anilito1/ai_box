@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +9,7 @@ import { GB, type MachineView, type ServiceView } from '../shared/services';
 import type { TeamRole } from '../shared/types';
 import { loadConfig } from './config';
 import type { CostLog } from './costLog';
-import { busyShare, parseNvidiaSmi } from './machine';
+import { busyShare, MachineWatch, parseNvidiaSmi } from './machine';
 import type { McpHub } from './mcpHub';
 import { logLines, portAnswers, SERVICE_LIFE_MS, ServiceError, Services } from './services';
 import { SessionManager } from './sessions';
@@ -179,7 +180,7 @@ test('a server ends at the end of its life, the hub open or closed; one without 
     await until(async () => !(await portAnswers(short)));
 
     const r = await first.s.start({ command: web, cwd: dir, owner: 'hub-a', port: closed, life: '30m' });
-    first.s.close();
+    first.s.close('none');
     // The hub is closed: the runner ends it.
     await until(() => !alive(r.service.pid as number));
     assert.equal(await portAnswers(closed), false);
@@ -194,20 +195,212 @@ test('a server ends at the end of its life, the hub open or closed; one without 
   }
 });
 
-test('a test instance ends its services with it', async () => {
+test('a test instance ends its services with it, those asked to stay too', async () => {
   const dir = folder();
   try {
     const { s } = services(dir);
     const port = await freePort();
-    await s.start({ command: web, cwd: dir, owner: 'hub-a', port, life: 'stop' });
-    s.close(true);
+    await s.start({ command: web, cwd: dir, owner: 'hub-a', port, life: 'stop', keep: true });
+    const job = await s.start({ command: sleeper(30_000), cwd: dir, owner: 'hub-a' });
+    s.close('all');
     await until(async () => !(await portAnswers(port)));
+    await until(() => !alive(job.service.pid as number));
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
 
-test('one heavy GPU job at a time: the next one waits its turn and starts when the first ends, or is refused', async () => {
+test('the app closes: its demo servers end with it, the one asked to stay and the jobs go on, the queue is kept', async () => {
+  const dir = folder();
+  const first = services(dir);
+  let last = first;
+  try {
+    const [demo, stays] = [await freePort(), await freePort()];
+    await first.s.start({ command: web, cwd: dir, owner: 'hub-a', port: demo, life: 'stop' });
+    await first.s.start({ command: web, cwd: dir, owner: 'hub-a', port: stays, life: 'stop', keep: true });
+    const job = await first.s.start({ command: sleeper(60_000), cwd: dir, owner: 'hub-a', heavy: 'cpu', name: 'scan' });
+    const waits = await first.s.start({ command: sleeper(60_000), cwd: dir, owner: 'hub-a', heavy: 'cpu', name: 'next-scan' });
+    const queuedServer = await first.s.start({ command: web, cwd: dir, owner: 'hub-a', heavy: 'cpu', port: await freePort() });
+    assert.deepEqual([waits.outcome, queuedServer.outcome], ['queued', 'queued']);
+    first.s.close('servers');
+    await until(async () => !(await portAnswers(demo)));
+    assert.equal(await portAnswers(stays), true);
+    assert.equal(alive(job.service.pid as number), true);
+    await assert.rejects(first.s.start({ command: sleeper(1), cwd: dir, owner: 'hub-a' }), ServiceError, 'nothing starts any more');
+
+    last = services(dir);
+    await last.s.attach();
+    const now = new Map(last.s.list().map((v) => [v.id, v]));
+    assert.deepEqual(last.s.list().filter((v) => v.port === demo).map((v) => [v.state, v.end?.why]), [['ended', 'stopped']]);
+    assert.equal(now.get(queuedServer.service.id)?.end?.why, 'cancelled');
+    assert.deepEqual([now.get(job.service.id)?.state, now.get(waits.service.id)?.state], ['running', 'queued']);
+    assert.equal(last.s.list().find((v) => v.port === stays)?.state, 'running');
+  } finally {
+    for (const v of last.s.active().sort((a) => (a.state === 'queued' ? -1 : 1))) await last.s.stop(v.id);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+  }
+});
+
+test('the app opens again at once: every server stays, and one told to end that is still there ends then', async () => {
+  const dir = folder();
+  const first = services(dir);
+  let last = first;
+  try {
+    const [stays, stubborn] = [await freePort(), await freePort()];
+    await first.s.start({ command: web, cwd: dir, owner: 'hub-a', port: stays });
+    const told = await first.s.start({ command: web, cwd: dir, owner: 'hub-a', port: stubborn });
+    first.s.close('none');
+    const file = join(dir, 'registry.json');
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as { services: { id: string; stopping?: string }[] };
+    for (const r of raw.services) if (r.id === told.service.id) r.stopping = 'stopped';
+    writeFileSync(file, JSON.stringify(raw));
+    last = services(dir);
+    await last.s.attach();
+    await until(async () => !(await portAnswers(stubborn)));
+    await until(() => last.s.active().length === 1);
+    assert.equal(last.s.active()[0].port, stays);
+    assert.equal(await portAnswers(stays), true);
+  } finally {
+    for (const v of last.s.active()) await last.s.stop(v.id);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+  }
+});
+
+test('a program that got the PID of a runner of an earlier run is neither taken for it nor ended', async () => {
+  const dir = folder();
+  const other = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { stdio: 'ignore', detached: true });
+  try {
+    const before = services(dir);
+    const { service } = await before.s.start({ command: `${node} -e "0"`, cwd: dir, owner: 'hub-a' });
+    before.s.close('none');
+    rmSync(join(dir, `${service.id}.exit`), { force: true });
+    const file = join(dir, 'registry.json');
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as { services: Record<string, unknown>[] };
+    Object.assign(raw.services[0], { state: 'running', pid: other.pid, startedAt: Date.now() - 3_600_000, end: undefined });
+    writeFileSync(file, JSON.stringify(raw));
+    const after = services(dir);
+    await after.s.attach();
+    assert.deepEqual(after.s.list().map((v) => [v.state, v.end?.why]), [['ended', 'lost']]);
+    assert.equal(alive(other.pid as number), true);
+  } finally {
+    other.kill();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+  }
+});
+
+test('two starts at once: one heavy job takes the lock and the other waits, one server takes the port', async () => {
+  const dir = folder();
+  const { s } = services(dir);
+  try {
+    const port = await freePort();
+    const heavy = () => s.start({ command: sleeper(60_000), cwd: dir, owner: 'hub-a', heavy: 'gpu' });
+    const server = () => s.start({ command: web, cwd: dir, owner: 'hub-a', port }).then((r) => r.outcome, (err: ServiceError) => err.problem);
+    const [a, b, c, d] = await Promise.all([heavy(), heavy(), server(), server()]);
+    assert.deepEqual([a.outcome, b.outcome].sort(), ['queued', 'running']);
+    assert.deepEqual([c, d].sort(), ['listening', 'ours']);
+  } finally {
+    for (const v of s.active().sort((a) => (a.state === 'queued' ? -1 : 1))) await s.stop(v.id);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+  }
+});
+
+test('a job taken out of the queue while the machine is measured never starts', async () => {
+  const dir = folder();
+  let measured: (() => void) | null = null;
+  let full = true;
+  const sample = async () => {
+    if (!full) await new Promise<void>((ok) => (measured = ok));
+    return { ...roomy, ramUsed: full ? 31 * GB : 4 * GB, at: Date.now() };
+  };
+  const { s, started } = services(dir, { machine: { sample }, pollMs: 20 });
+  try {
+    const r = await s.start({ command: sleeper(60_000), cwd: dir, owner: 'hub-a', heavy: 'cpu' });
+    assert.equal(r.service.waiting?.why, 'ram');
+    full = false;
+    await until(() => measured !== null);
+    await s.stop(r.service.id);
+    measured!();
+    await new Promise((ok) => setTimeout(ok, 200));
+    assert.deepEqual([started.length, s.active().length, s.list()[0].end?.why], [0, 0, 'cancelled']);
+  } finally {
+    for (const v of s.active()) await s.stop(v.id);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+  }
+});
+
+test('a queue that waits for memory neither tells the windows nor writes at each reading', async () => {
+  const dir = folder();
+  let readings = 0;
+  // Never twice the same figure, never enough.
+  const sample = async () => ({ ...roomy, cpu: 0.5 + (readings % 40) / 100, ramUsed: (28 + (readings++ % 30) / 10) * GB, at: Date.now() });
+  const { s, changes } = services(dir, { machine: { sample }, pollMs: 10 });
+  try {
+    const r = await s.start({ command: sleeper(1), cwd: dir, owner: 'hub-a', heavy: 'cpu', needRamGb: 2 });
+    assert.equal(r.service.waiting?.why, 'ram');
+    const [told, seen, text] = [changes(), readings, JSON.stringify(s.list())];
+    const file = join(dir, 'registry.json');
+    // Written again, it would come back.
+    rmSync(file);
+    await until(() => readings > seen + 10);
+    assert.equal(changes(), told, 'a reading sends the snapshot');
+    assert.equal(existsSync(file), false, 'a reading writes the registry');
+    assert.equal(JSON.stringify(s.list()), text);
+  } finally {
+    for (const v of s.active()) await s.stop(v.id);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+  }
+});
+
+test('the gauges are measured only while the panel is open, and sent only when one moved', async () => {
+  let readings = 0;
+  let cpu = 0.101;
+  const sent: MachineView[] = [];
+  const watch = new MachineWatch({ sample: async () => ({ ...roomy, at: ++readings, cpu }) }, (m) => sent.push(m), 10);
+  await new Promise((ok) => setTimeout(ok, 50));
+  assert.equal(readings, 0, 'the panel is closed');
+  watch.set(true);
+  await until(() => readings > 5);
+  assert.equal(sent.length, 1, 'the same figures travel once');
+  cpu = 0.104;
+  let seen = readings;
+  await until(() => readings > seen + 3);
+  assert.equal(sent.length, 1, 'shown the same: 10 %');
+  cpu = 0.42;
+  await until(() => sent.length === 2);
+  watch.set(false);
+  await new Promise((ok) => setTimeout(ok, 30));
+  seen = readings;
+  cpu = 0.9;
+  await new Promise((ok) => setTimeout(ok, 80));
+  assert.deepEqual([readings, sent.length], [seen, 2]);
+  watch.set(true);
+  await until(() => sent.length === 3);
+  watch.set(false);
+});
+
+test('a heavy job starts at once when asked, whatever the lock and the memory; a queued one too', async () => {
+  const dir = folder();
+  const { s, started } = services(dir);
+  try {
+    await s.start({ command: sleeper(60_000), cwd: dir, owner: 'hub-a', heavy: 'gpu', name: 'first' });
+    const now = await s.start({ command: sleeper(60_000), cwd: dir, owner: 'hub-b', heavy: 'gpu', now: true, needRamGb: 500 });
+    assert.equal(now.outcome, 'running');
+    assert.equal(now.service.low, true, 'still below normal priority');
+    const queued = await s.start({ command: sleeper(60_000), cwd: dir, owner: 'hub-c', heavy: 'gpu', name: 'third' });
+    assert.equal(queued.outcome, 'queued');
+    const v = await s.startNow('third');
+    assert.deepEqual([v.id, v.state, v.waiting], [queued.service.id, 'running', undefined]);
+    assert.deepEqual(started.map((x) => x.id), [v.id]);
+    assert.equal(alive(v.pid as number), true);
+    assert.equal(await problemOf(s.startNow('third')), 'notQueued');
+    assert.equal(await problemOf(s.startNow('nobody')), 'unknown');
+  } finally {
+    for (const v of s.active()) await s.stop(v.id);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+  }
+});
+
+test('one heavy GPU job at a time: the next one waits its turn and starts when the first ends', async () => {
   const dir = folder();
   try {
     const { s, started } = services(dir);
@@ -219,7 +412,6 @@ test('one heavy GPU job at a time: the next one waits its turn and starts when t
     assert.equal(second.outcome, 'queued');
     assert.equal(second.service.waiting?.why, 'gpu-lock');
     assert.match(second.service.waiting?.detail ?? '', /test-gpu \(hub-a\)/);
-    await assert.rejects(s.start({ command: `${node} -e "0"`, cwd: dir, owner: 'hub-c', heavy: 'gpu', queue: false }), (err: unknown) => err instanceof ServiceError && err.problem === 'refused');
     // A heavy CPU job is another lock.
     assert.equal((await s.start({ command: `${node} -e "0"`, cwd: dir, owner: 'hub-c', heavy: 'cpu' })).outcome !== 'queued', true);
     await until(() => started.length === 1);
@@ -264,7 +456,7 @@ test('a hub started again takes up the services still running, and learns how th
     const before = services(dir);
     const kept = await before.s.start({ command: sleeper(30_000), cwd: dir, owner: 'hub-a', long: true });
     const quick = await before.s.start({ command: `${node} -e "setTimeout(()=>process.exit(5),1500)"`, cwd: dir, owner: 'hub-a' });
-    before.s.close();
+    before.s.close('servers');
     // The hub is closed: the quick one ends meanwhile, on its own.
     await until(() => existsSync(join(dir, `${quick.service.id}.exit`)));
     const after = services(dir, { ownerOpen: (name) => name !== 'hub-a' });
@@ -302,7 +494,7 @@ test('nvidia-smi: each card with its load and memory, the unreadable figures lef
   assert.equal(busyShare({ idle: 1, total: 2 }, { idle: 1, total: 2 }), null);
 });
 
-test('a session starts services with the tool; they outlive the hub, and the next one takes them up', async () => {
+test('a session starts services with the tool; a restart of the hub keeps them, closing the app ends the servers', async () => {
   const dir = folder();
   const work = join(dir, 'work');
   mkdirSync(work);
@@ -313,7 +505,7 @@ test('a session starts services with the tool; they outlive the hub, and the nex
   const inner = m as unknown as {
     sessions: Map<string, { name: string; cwd: string }>;
     createRole(args: Record<string, unknown>, signal: AbortSignal): Promise<string>;
-    serviceStart(s: unknown, a: { command: string; port?: number; life?: string }): Promise<string>;
+    serviceStart(s: unknown, a: { command?: string; port?: number; life?: string; heavy?: string; ram_gb?: number; now?: boolean; service?: string }): Promise<string>;
     teamStatus(): string;
   };
   const [first, second] = [await freePort(), await freePort()];
@@ -332,15 +524,24 @@ test('a session starts services with the tool; they outlive the hub, and the nex
     assert.match(await m.stopService(String(second)), /^Stopped: /);
     await until(async () => !(await portAnswers(second)));
 
-    m.killAll();
-    assert.ok(await portAnswers(first), 'the server outlives the hub');
+    await assert.rejects(inner.serviceStart(s, {}), /Give a command/);
+    // More memory than any computer has: it waits, until someone starts it all the same.
+    const id = /\(id (\w+)\)/.exec(await inner.serviceStart(s, { command: sleeper(60_000), heavy: 'cpu', ram_gb: 4096 }))?.[1] as string;
+    assert.match(inner.teamStatus(), new RegExp(`- ${id} · .* · queued for \\d+ min, waits for \\d+\\.\\d GB of free RAM`));
+    assert.match(await inner.serviceStart(s, { service: id }), /^Started at once: /);
+    assert.match(await m.stopService(id), /^Stopped: /);
+
+    m.killAll(true);
+    assert.ok(await portAnswers(first), 'the server outlives a restart of the hub');
     // Its worker is gone meanwhile: the service stays, and says so.
     cfg.team = [];
     next = manager();
     const again = next;
     await until(() => again.snapshot().services.some((v) => v.port === first && v.state === 'running'));
     assert.equal(again.snapshot().services.find((v) => v.port === first)?.ownerClosed, true);
-    assert.match(await again.stopService(String(first)), /^Stopped: /);
+    // The app closes for good: a demo server ends with it (once its PID was checked: before, at the next start).
+    await (again as unknown as { services: Services }).services.ready;
+    again.killAll();
     await until(async () => !(await portAnswers(first)));
   } finally {
     for (const v of (next ?? m).snapshot().services.filter((v) => v.state !== 'ended')) await (next ?? m).stopService(v.id).catch(() => undefined);

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { cpus, freemem, totalmem } from 'node:os';
-import type { GpuView, MachineView } from '../shared/services';
+import { shownMachine, type GpuView, type MachineView } from '../shared/services';
 
 // What the computer has left: the cores, the RAM, and the NVIDIA cards' memory and load (nvidia-smi). Read only when
 // someone asks: a heavy job about to start, the window's Services panel open, a tool. The cores and the RAM cost
@@ -58,6 +58,42 @@ const runSmi: Smi = (file, args) =>
       done({ missing: (err as NodeJS.ErrnoException).code === 'ENOENT' });
     }),
   );
+
+/**
+ * The Services panel's gauges: a reading every few seconds while the panel is open, on a channel of their own and only
+ * when a figure it shows moved. Never through the hub's snapshot, which would then travel (and be saved) at each one.
+ */
+export class MachineWatch {
+  private timer: NodeJS.Timeout | null = null;
+  private last = '';
+
+  constructor(
+    private readonly machine: Pick<Machine, 'sample'>,
+    private readonly send: (m: MachineView) => void,
+    private readonly everyMs = 3_000,
+  ) {}
+
+  set(on: boolean): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.last = '';
+    if (!on) return;
+    const tick = () =>
+      void this.machine.sample(1_000).then(
+        (m) => {
+          const shown = shownMachine(m);
+          const text = JSON.stringify(shown);
+          if (!this.timer || text === this.last) return;
+          this.last = text;
+          this.send(shown);
+        },
+        () => undefined,
+      );
+    this.timer = setInterval(tick, this.everyMs);
+    this.timer.unref();
+    tick();
+  }
+}
 
 export class Machine {
   private times = cpuTimes();

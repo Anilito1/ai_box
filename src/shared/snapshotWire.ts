@@ -1,3 +1,4 @@
+import type { ServiceView } from './services';
 import type { HubSnapshot, SessionView, SnapshotWire } from './types';
 
 // Snapshots leave up to 12 times a second while sessions work, and most of their weight is the missions and last
@@ -14,11 +15,14 @@ export class SnapshotSender {
   private last = new Map<string, Mark>();
   /** The queue gives the very same arrays until a card changes (DecisionQueue). */
   private queue: Pick<HubSnapshot, 'decisions' | 'closedDecisions'> | null = null;
+  /** As text: the hub changes its services in place. */
+  private services = '';
 
   /** For a page that just loaded. */
   full(snapshot: HubSnapshot): SnapshotWire {
     this.last.clear();
     this.queue = null;
+    this.services = '';
     return this.changed(snapshot);
   }
 
@@ -31,10 +35,18 @@ export class SnapshotSender {
       return last && same(last, mark) ? s.id : s;
     });
     this.last = marks;
-    const { decisions, closedDecisions, ...rest } = snapshot;
-    if (this.queue?.decisions === decisions && this.queue.closedDecisions === closedDecisions) return { ...rest, sessions };
-    this.queue = { decisions, closedDecisions };
-    return { ...rest, sessions, decisions, closedDecisions };
+    const { decisions, closedDecisions, services, ...rest } = snapshot;
+    const wire: SnapshotWire = { ...rest, sessions };
+    if (this.queue?.decisions !== decisions || this.queue.closedDecisions !== closedDecisions) {
+      this.queue = { decisions, closedDecisions };
+      Object.assign(wire, this.queue);
+    }
+    const text = JSON.stringify(services);
+    if (text !== this.services) {
+      this.services = text;
+      wire.services = services;
+    }
+    return wire;
   }
 }
 
@@ -42,8 +54,9 @@ export class SnapshotSender {
 export class SnapshotReceiver {
   private known = new Map<string, SessionView>();
   private queue: Pick<HubSnapshot, 'decisions' | 'closedDecisions'> | null = null;
+  private services: ServiceView[] | null = null;
 
-  /** Null when it names a session, or leaves out a queue, this page never got (sent before the page asked for a full one): not to be shown. */
+  /** Null when it names a session, or leaves out a queue or services, this page never got (sent before the page asked for a full one): not to be shown. */
   take(wire: SnapshotWire): HubSnapshot | null {
     const sessions: SessionView[] = [];
     for (const s of wire.sessions) {
@@ -52,9 +65,11 @@ export class SnapshotReceiver {
       sessions.push(view);
     }
     const queue = wire.decisions && wire.closedDecisions ? { decisions: wire.decisions, closedDecisions: wire.closedDecisions } : this.queue;
-    if (!queue) return null;
+    const services = wire.services ?? this.services;
+    if (!queue || !services) return null;
     this.queue = queue;
+    this.services = services;
     this.known = new Map(sessions.map((s) => [s.id, s]));
-    return { ...wire, ...queue, sessions };
+    return { ...wire, ...queue, services, sessions };
   }
 }

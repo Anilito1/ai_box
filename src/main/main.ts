@@ -113,6 +113,7 @@ import { installTool, setToolsDir, type Tool } from './providers/tools';
 import { ProviderNewsWatch, resolved } from './news';
 import { CliUpdater, realRunner, simulatedRunner } from './cliUpdate';
 import { ModelLists } from './modelLists';
+import { MachineWatch } from './machine';
 import { ReleaseNotes } from './releaseNotes';
 import { buildIfStale } from './selfBuild';
 import { installRunning, Updater } from './updater';
@@ -146,6 +147,8 @@ let mcpHubRef: McpHub | undefined;
 let dictation: Dictation | undefined;
 /** A restart from the settings: an update left for the close waits, the new hub starts right away. */
 let relaunching = false;
+/** The app opens again right after this quit (an update, a restart button): the demo servers stay up. */
+let reopening = false;
 let repoWatchers: RepoWatcher[] = [];
 const gitReader = new GitReader(join(here, 'git-worker.cjs'));
 let rendererReady = false;
@@ -157,8 +160,6 @@ const send = (channel: string, ...args: unknown[]) => {
 /** What the page has of the sessions: it asks for all of them when it loads (hub:ready). */
 const snapshots = new SnapshotSender();
 
-/** The Services panel's gauges: a reading this often while it is open. */
-const MACHINE_EVERY_MS = 3_000;
 let awakeBlocker: number | null = null;
 /** A service marked long runs: the computer does not go to sleep (the screen may). Let go when the last one ends. */
 function keepAwake(on: boolean): void {
@@ -539,6 +540,7 @@ class Hub {
       // The user chose (or nothing runs): no second question; sessions cut pick up after the restart.
       restart: (relaunch) => {
         quitting = true;
+        reopening = true;
         if (relaunch) app.relaunch();
         app.quit();
       },
@@ -1334,17 +1336,12 @@ class Hub {
     handle('services:stop', async (id) => {
       if (isStr(id)) await mgr.stopService(id).catch(() => undefined);
     });
-    handle('services:detail', (id) => (isStr(id) ? mgr.serviceDetail(id) : null));
-    // The machine's figures, every few seconds, only while the Services panel is open.
-    let machineTimer: NodeJS.Timeout | null = null;
-    on('machine:watch', (watch) => {
-      if (machineTimer) clearInterval(machineTimer);
-      machineTimer = null;
-      if (watch !== true) return;
-      const tick = () => void mgr.machine.sample(1_000).then((m) => send('hub:machine', m), () => undefined);
-      tick();
-      machineTimer = setInterval(tick, MACHINE_EVERY_MS);
+    handle('services:now', async (id) => {
+      if (isStr(id)) await mgr.startServiceNow(id).catch(() => undefined);
     });
+    handle('services:detail', (id) => (isStr(id) ? mgr.serviceDetail(id) : null));
+    const gauges = new MachineWatch(mgr.machine, (m) => send('hub:machine', m));
+    on('machine:watch', (watch) => gauges.set(watch === true));
     // Looked up at each call: a test replaces shell's methods once the app is up.
     const fileShell: LocalFileShell = { openPath: (p) => shell.openPath(p), showItemInFolder: (p) => shell.showItemInFolder(p), launch: launchDetached };
     handle('session:open-file', (id, path, action, digest) =>
@@ -1703,6 +1700,7 @@ class Hub {
     on('app:relaunch', () => {
       quitting = true;
       relaunching = true;
+      reopening = true;
       app.relaunch();
       app.quit();
     });
@@ -1851,7 +1849,7 @@ if (!app.requestSingleInstanceLock()) {
     updater?.stop();
     for (const repo of repoWatchers) repo.stop();
     gitReader.stop();
-    manager?.killAll();
+    manager?.killAll(reopening);
     dictation?.cancel();
     bridge?.stop();
     mcpHubRef?.stop();

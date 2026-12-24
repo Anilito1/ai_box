@@ -38,6 +38,7 @@ const api: HubApi = {
   repoBranches: (path) => ipcRenderer.invoke('repo:branches', path),
   repoAction: (path, action) => ipcRenderer.invoke('repo:action', path, action),
   stopService: (id) => ipcRenderer.invoke('services:stop', id),
+  startServiceNow: (id) => ipcRenderer.invoke('services:now', id),
   serviceDetail: (id) => ipcRenderer.invoke('services:detail', id),
   watchMachine: (on) => ipcRenderer.send('machine:watch', on),
   onMachine: (cb) => {

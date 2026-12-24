@@ -651,10 +651,10 @@ export interface HubSnapshot {
 
 /**
  * A snapshot on its way to the window: a session none of whose fields changed since the one before is its id alone, and
- * the decisions queue is left out while no card changed.
+ * the decisions queue and the services are left out while no card, no service changed.
  */
-export type SnapshotWire = Omit<HubSnapshot, 'sessions' | Queue> & Partial<Pick<HubSnapshot, Queue>> & { sessions: (SessionView | string)[] };
-type Queue = 'decisions' | 'closedDecisions';
+export type SnapshotWire = Omit<HubSnapshot, 'sessions' | Unsent> & Partial<Pick<HubSnapshot, Unsent>> & { sessions: (SessionView | string)[] };
+type Unsent = 'decisions' | 'closedDecisions' | 'services';
 
 /** What the Services panel shows of one service beside its row: the end of its log, and its process tree. */
 export interface ServiceDetail {
@@ -1036,9 +1036,10 @@ export interface HubApi {
   repoDetails(path: string, id: string): Promise<CommitDetails>;
   repoBranches(path: string): Promise<RepoBranch[]>;
   repoAction(path: string, action: RepoAction): Promise<RepoActionResult>;
-  /** Stops a demo server the hub holds (its id). */
   /** Stops a service (a queued one leaves the queue). */
   stopService(id: string): Promise<void>;
+  /** Starts a queued job at once, in spite of what it waits for. */
+  startServiceNow(id: string): Promise<void>;
   serviceDetail(id: string): Promise<ServiceDetail | null>;
   /** The machine's figures come every few seconds while `on` (the Services panel is open). */
   watchMachine(on: boolean): void;

@@ -531,8 +531,8 @@ type PermissionItem = Extract<ChatItem, { kind: 'permission' }>;
 type ListOptions = { detail?: boolean | null; name?: string | null; all?: boolean | null };
 /** start_service's arguments, as the tool takes them. */
 type ServiceArgs = {
-  command: string; name?: string | null; dir?: string | null; port?: number | null; url?: string | null; life?: ServiceLife | null; heavy?: HeavyKind | null;
-  long?: boolean | null; priority?: 'normal' | 'low' | null; threads?: number | null; ram_gb?: number | null; vram_gb?: number | null; queue?: boolean | null;
+  command?: string | null; service?: string | null; now?: boolean | null; keep?: boolean | null; name?: string | null; dir?: string | null; port?: number | null; url?: string | null; life?: ServiceLife | null; heavy?: HeavyKind | null;
+  long?: boolean | null; priority?: 'normal' | 'low' | null; threads?: number | null; ram_gb?: number | null; vram_gb?: number | null;
 };
 /** Ended workers list_workers shows by default, the most recent: the others are only counted, unless all=true. */
 const ENDED_SHOWN = 5;
@@ -1235,16 +1235,16 @@ export class SessionManager extends EventEmitter {
     }
   }
 
-  killAll(): void {
+  /** The hub quits. `reopening`: it opens again right after (an update, a restart button), and its demo servers stay up. */
+  killAll(reopening = false): void {
     this.quitting = true;
     this.opts.quotaFile?.write(closedFigures());
     if (this.sweepTimer) clearInterval(this.sweepTimer);
     if (this.masterRestartTimer) clearTimeout(this.masterRestartTimer);
     this.autonomy.stop();
     this.net?.stop();
-    // The services go on under their runners: the next start takes them up (services.ts). A test instance's end with it.
     if (this.orphanTimer) clearInterval(this.orphanTimer);
-    this.services.close(this.opts.temporary);
+    this.services.close(this.opts.temporary ? 'all' : reopening ? 'none' : 'servers');
     try {
       this.save();
     } catch {
@@ -4831,24 +4831,26 @@ export class SessionManager extends EventEmitter {
     const listRepos = tool('list_repos', t('tool.listRepos', { roots: cfg.workspaces.join(', ') }), {}, () => run(() => this.listRepos()));
     // Services and jobs: started by any session, held by the hub, stopped by any (the master, from the phone too).
     const byService = z.string().describe(t('tool.service.ref'));
-    const serve = [
+    const services = [
       tool(
         'start_service',
         t('tool.startService'),
         {
-          command: z.string().min(1).max(2000).describe(t('tool.startService.command')),
+          command: z.string().min(1).max(2000).nullish().describe(t('tool.startService.command')),
           name: z.string().max(60).nullish().describe(t('tool.startService.name')),
           dir: z.string().nullish().describe(t('tool.startService.dir')),
           port: z.number().int().nullish().describe(t('tool.startService.port')),
           url: z.string().max(500).nullish().describe(t('tool.startService.url')),
           life: z.enum(['30m', '2h', 'stop']).nullish().describe(t('tool.startService.life')),
+          keep: z.boolean().nullish().describe(t('tool.startService.keep')),
           heavy: z.enum(['gpu', 'cpu']).nullish().describe(t('tool.startService.heavy')),
           long: z.boolean().nullish().describe(t('tool.startService.long')),
           priority: z.enum(['normal', 'low']).nullish().describe(t('tool.startService.priority')),
           threads: z.number().int().min(1).max(256).nullish().describe(t('tool.startService.threads')),
           ram_gb: z.number().min(0).max(4096).nullish().describe(t('tool.startService.ram')),
           vram_gb: z.number().min(0).max(1024).nullish().describe(t('tool.startService.vram')),
-          queue: z.boolean().nullish().describe(t('tool.startService.queue')),
+          now: z.boolean().nullish().describe(t('tool.startService.now')),
+          service: z.string().nullish().describe(t('tool.startService.service')),
         },
         (a) => run(() => this.serviceStart(s, a as ServiceArgs)),
       ),
@@ -4942,7 +4944,7 @@ export class SessionManager extends EventEmitter {
       // A diagnosis worker reads who does what and reports: no message to a worker, no topic memory to write.
       if (s.diagOf) return [listWorkers, toMaster];
       const exploreTool = harness === 'claude' ? [this.exploreTool(s, run)] : [];
-      return [...(this.topics.linkOf(s.name) ? [memory] : []), ...leadTools, listRepos, listCapabilities, ...video, ...serve, toMaster, ...toLead, ...exploreTool, ...(harness === 'claude' ? [] : [sendMessage])];
+      return [...(this.topics.linkOf(s.name) ? [memory] : []), ...leadTools, listRepos, listCapabilities, ...video, ...services, toMaster, ...toLead, ...exploreTool, ...(harness === 'claude' ? [] : [sendMessage])];
     }
     const signalOf = (extra: unknown) => (extra as { signal?: AbortSignal } | undefined)?.signal ?? new AbortController().signal;
 
@@ -5022,7 +5024,7 @@ export class SessionManager extends EventEmitter {
         teamStatus,
         listRepos,
         listCapabilities,
-        ...serve,
+        ...services,
         tool('worker_report', t('tool.report'), { name: byName }, ({ name }) => run(() => this.workerReport(name))),
         tool(
           'close_worker',
@@ -6165,14 +6167,14 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       v.state === 'queued'
         ? t('service.state.queued', { why: v.waiting ? t(`service.wait.${v.waiting.why}`, { detail: v.waiting.detail }) : '?', min: min(Date.now() - v.createdAt) })
         : v.state === 'running'
-          ? t('service.state.running', { min: min(Date.now() - (v.startedAt ?? Date.now())), pid: v.pid ?? '?' }) + (v.kind === 'job' ? '' : ` · ${v.endsAt === null ? t('serve.noEnd') : t('serve.left', { min: min(v.endsAt - Date.now()) })}`)
+          ? t('service.state.running', { min: min(Date.now() - (v.startedAt ?? Date.now())), pid: v.pid ?? '?' }) + (v.kind === 'job' ? '' : ` · ${v.endsAt === null ? t('service.noEnd') : t('service.left', { min: min(v.endsAt - Date.now()) })}`)
           : t(`service.end.${v.end?.why ?? 'exited'}`, { code: v.end?.code ?? '?', min: min(Date.now() - (v.end?.at ?? Date.now())) });
     const owner = v.ownerClosed ? t('service.ownerClosed', { owner: v.owner }) : v.owner;
     return `- ${v.id} · ${v.name}${v.url ? ` · ${v.url}` : ''} · ${state} · ${owner} · ${traits.join(', ')} · ${oneLine(v.command, 80)} · ${v.cwd}`;
   }
 
   private serviceTraits(v: ServiceView): string[] {
-    return [v.heavy ? t(`service.trait.heavy.${v.heavy}`) : '', v.long ? t('service.trait.long') : '', v.low ? t('service.trait.low') : '', v.threads ? t('service.trait.threads', { n: v.threads }) : ''].filter(Boolean);
+    return [v.keep ? t('service.trait.keep') : '', v.heavy ? t(`service.trait.heavy.${v.heavy}`) : '', v.long ? t('service.trait.long') : '', v.low ? t('service.trait.low') : '', v.threads ? t('service.trait.threads', { n: v.threads }) : ''].filter(Boolean);
   }
 
   /** The machine in one line: the cores, the RAM, each NVIDIA card. */
@@ -6193,18 +6195,21 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
   }
 
   private async serviceStart(s: Session, a: ServiceArgs): Promise<string> {
+    if (a.service?.trim()) return this.startServiceNow(a.service);
+    const command = a.command?.trim();
+    if (!command) throw new Error(t('service.err.command'));
     const cwd = a.dir?.trim() ? resolve(s.cwd, a.dir.trim()) : s.cwd;
-    const refused = this.refuseCommand(s, 'start_service', { command: a.command }, cwd);
+    const refused = this.refuseCommand(s, 'start_service', { command }, cwd);
     if (refused) throw new Error(refused);
     const req: StartRequest = {
-      command: a.command, cwd, owner: s.name, name: a.name, port: a.port, url: a.url, life: a.life, heavy: a.heavy, long: a.long,
-      low: a.priority ? a.priority === 'low' : null, threads: a.threads, needRamGb: a.ram_gb, needVramGb: a.vram_gb, queue: a.queue,
+      command, cwd, owner: s.name, name: a.name, port: a.port, url: a.url, life: a.life, keep: a.keep, heavy: a.heavy, long: a.long,
+      low: a.priority ? a.priority === 'low' : null, threads: a.threads, needRamGb: a.ram_gb, needVramGb: a.vram_gb, now: a.now,
     };
     try {
       const r = await this.services.start(req);
       const v = r.service;
       const traits = this.serviceTraits(v).join(', ');
-      const facts = { id: v.id, name: v.name, url: v.url ?? '', port: v.port ?? '', pid: v.pid ?? '?', life: t(`serve.life.${req.life ?? '2h'}`), traits: traits ? ` (${traits})` : '', output: r.output || t('hub.noText') };
+      const facts = { id: v.id, name: v.name, url: v.url ?? '', port: v.port ?? '', pid: v.pid ?? '?', life: t(`service.life.${req.life ?? '2h'}`) + (v.keep ? t('service.life.keep') : ''), traits: traits ? ` (${traits})` : '', output: r.output || t('hub.noText') };
       if (r.outcome === 'queued') {
         const why = v.waiting ? t(`service.wait.${v.waiting.why}`, { detail: v.waiting.detail }) : '?';
         this.notifyMaster(t('service.queuedMaster', { owner: s.name, name: v.name, why }), t('service.queuedNote', { id: v.id }), s);
@@ -6215,13 +6220,16 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       if (r.outcome === 'starting') return t(v.port !== null ? 'service.starting' : 'service.startingUrl', facts);
       return t('service.running', facts);
     } catch (err) {
-      // A heavy job refused rather than queued: its owner has the reason, the master hears of it.
-      if (err instanceof ServiceError && err.problem === 'refused') {
-        const waiting = JSON.parse(err.detail) as NonNullable<ServiceView['waiting']>;
-        const why = t(`service.wait.${waiting.why}`, { detail: waiting.detail });
-        this.notifyMaster(t('service.refusedMaster', { owner: s.name, command: oneLine(a.command, 80), why }), t('service.refusedNote'), s);
-        throw new Error(t('service.err.refused', { why }));
-      }
+      throw this.serviceError(err);
+    }
+  }
+
+  /** Starts a queued job at once, in spite of what it waits for: start_service with `service`, and the panel's button. */
+  async startServiceNow(ref: string): Promise<string> {
+    try {
+      const v = await this.services.startNow(ref);
+      return t('service.startedNow', { id: v.id, name: v.name, pid: v.pid ?? '?' });
+    } catch (err) {
       throw this.serviceError(err);
     }
   }

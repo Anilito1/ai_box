@@ -15,7 +15,8 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 ### Ajouté
 
 - Services : un nouveau panneau montre la charge de l'ordinateur (processeur, mémoire, carte graphique) et tout ce que les workers font tourner en fond, avec son lien, son journal et un bouton Arrêter.
-- Les tâches lourdes des workers passent une à la fois et attendent qu'il reste assez de mémoire, en priorité basse ; une tâche longue empêche l'ordinateur de se mettre en veille.
+- Les tâches lourdes des workers passent une à la fois et attendent qu'il reste assez de mémoire, en priorité basse. Le bouton « Lancer maintenant » du panneau Services les démarre sans attendre.
+- Une tâche longue continue quand tu fermes l'app et, tant que l'app est ouverte, empêche l'ordinateur de se mettre en veille.
 
 ### Modifié
 
@@ -28,7 +29,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Après un redémarrage, le maître apprend quels workers arrêtés ont laissé du travail non commité.
 - La veille de l'ordinateur ne compte plus comme de l'inactivité : les workers ne sont plus fermés ni endormis au réveil.
 - La mémoire des sujets enregistre les passations et les décisions même quand d'autres workers y écrivent en même temps.
-- Serveurs de démo : ils continuent maintenant quand l'app redémarre ou se ferme ; arrête-les depuis la barre latérale ou le panneau Services.
+- Serveurs de démo : une mise à jour ou un redémarrage de l'app ne les coupe plus. Ils s'arrêtent toujours quand tu fermes l'app, sauf si tu demandes d'en garder un.
 - Speedrun : toutes les questions sont maintenant visibles d'un coup, dans un tableau, avec les réponses dans chaque ligne. Réponds dans l'ordre que tu veux, puis envoie tout avec un seul bouton. Au clavier : ↑ ↓ pour changer de ligne, Entrée pour aller à l'envoi puis envoyer.
 - Speedrun : avant de partir, une réponse définitive est rappelée et demande une confirmation.
 

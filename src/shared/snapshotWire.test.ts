@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SnapshotReceiver, SnapshotSender } from './snapshotWire';
 import type { ClosedDecision, DecisionCard } from './decisions';
+import type { ServiceView } from './services';
 import type { HubSnapshot, SessionView } from './types';
 
 const session = (id: string, extra: object = {}) => ({ id, name: id, status: 'idle', background: [], ...extra }) as unknown as SessionView;
 const decisions: DecisionCard[] = [], closedDecisions: ClosedDecision[] = [];
-const snapshot = (...sessions: SessionView[]) => ({ sessions, topics: [], decisions, closedDecisions }) as unknown as HubSnapshot;
+const snapshot = (...sessions: SessionView[]) => ({ sessions, topics: [], decisions, closedDecisions, services: [] }) as unknown as HubSnapshot;
 
 test('only the sessions that changed travel, and the page ends with the whole hub', () => {
   const sender = new SnapshotSender(), receiver = new SnapshotReceiver();
@@ -33,6 +34,21 @@ test('a value that went away travels, a session that left is forgotten, an order
   assert.deepEqual(next.sessions.map((s) => [s.id, 'error' in s]), [['b', false], ['a', false]]);
   receiver.take(sender.changed(snapshot(session('b'))));
   assert.equal(typeof sender.changed(snapshot(session('b'), session('a'))).sessions[1], 'object');
+});
+
+test('the services travel only when one changed, and the page keeps the ones it has', () => {
+  const sender = new SnapshotSender(), receiver = new SnapshotReceiver();
+  const service = { id: 's1', state: 'queued' } as unknown as ServiceView;
+  const hub = (services: ServiceView[], status = 'idle') => ({ ...snapshot(session('a', { status })), services });
+  const first = receiver.take(sender.full(hub([service])))!;
+  const wire = sender.changed(hub([{ ...service }], 'busy'));
+  assert.ok(!('services' in wire), 'a session at work does not send them again');
+  assert.equal(receiver.take(structuredClone(wire))!.services, first.services);
+  // Changed in place by the hub: it travels.
+  service.state = 'running';
+  assert.deepEqual(receiver.take(sender.changed(hub([service])))!.services.map((v) => v.state), ['running']);
+  assert.deepEqual(receiver.take(sender.changed(hub([])))!.services, []);
+  assert.equal(new SnapshotReceiver().take({ ...sender.changed(hub([])), sessions: [] }), null, 'a page that never got them asks for all of it');
 });
 
 test('a page that just loaded gets everything, and says when it is missing a session', () => {

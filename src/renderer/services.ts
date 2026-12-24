@@ -29,7 +29,10 @@ export function serviceLink(v: ServiceView, onOpen: (url: string) => void): HTML
 /** One line on where a service stands: queued and why, running since when (a server: until when), or how it ended.
  * `brief`: of a running server, its end alone. */
 export function serviceState(v: ServiceView, now = Date.now(), brief = false): string {
-  if (v.state === 'queued' && v.waiting) return t('svc.queued', { why: t(`svc.wait.${v.waiting.why}` as Key, { detail: v.waiting.detail }) });
+  if (v.state === 'queued' && v.waiting) {
+    const { why, detail } = v.waiting;
+    return t('svc.queued', { why: t(`svc.wait.${why}` as Key, { detail: why === 'ram' || why === 'vram' ? num(Number(detail)) : detail }) });
+  }
   if (v.state === 'ended' && v.end) {
     const why = v.end.why === 'exited' ? t('svc.end.exited', { code: v.end.code ?? '?' }) : t(`svc.end.${v.end.why}` as Key);
     return `${why} · ${ago(v.end.at)}`;
@@ -54,6 +57,20 @@ export function stopButton(v: ServiceView, hub: HubApi, cls = 'btn ghost small')
   b.addEventListener('click', () => {
     b.disabled = true;
     void hub.stopService(v.id).catch(() => (b.disabled = false));
+  });
+  return b;
+}
+
+/** Starts a queued job at once: the queue makes it wait, it never forbids. */
+function nowButton(v: ServiceView, hub: HubApi): HTMLButtonElement {
+  const b = h('button', 'btn small', t('svc.now'));
+  b.type = 'button';
+  b.dataset.key = `now:${v.id}`;
+  b.title = t('svc.now.title');
+  b.setAttribute('aria-label', t('svc.now.label', { name: v.name }));
+  b.addEventListener('click', () => {
+    b.disabled = true;
+    void hub.startServiceNow(v.id).catch(() => (b.disabled = false));
   });
   return b;
 }
@@ -86,6 +103,8 @@ export class ServicesView {
         this.close();
       } else if (e.key === 'Tab') this.trapFocus(e);
     });
+    // The page may have been loaded again with the panel open: the hub measures for nobody.
+    hub.watchMachine(false);
     hub.onMachine((m) => {
       this.machine = m;
       if (this.isOpen) {
@@ -221,6 +240,7 @@ export class ServicesView {
     if (v.long) badges.append(badge('svc.badge.long'));
     if (v.low) badges.append(badge('svc.badge.low'));
     if (v.threads) badges.append(badge('svc.badge.threads', { n: v.threads }));
+    if (v.keep) badges.append(badge('svc.badge.keep'));
     top.append(badges, h('span', 'spacer'));
     const link = v.state === 'running' ? serviceLink(v, (url) => this.hub.openExternal(url)) : null;
     if (link) top.append(link);
@@ -230,7 +250,9 @@ export class ServicesView {
     log.dataset.key = `log:${v.id}`;
     log.setAttribute('aria-expanded', String(unfolded));
     log.addEventListener('click', () => (unfolded ? this.fold() : this.unfold(v.id)));
-    top.append(log);
+    // Nothing is written before it starts.
+    if (v.state === 'queued') top.append(nowButton(v, this.hub));
+    else top.append(log);
     if (v.state !== 'ended') top.append(stopButton(v, this.hub));
     const sub = h('div', 'svc-sub', [serviceOwner(v), serviceState(v, now), v.cwd].filter(Boolean).join(' · '));
     sub.title = v.cwd;

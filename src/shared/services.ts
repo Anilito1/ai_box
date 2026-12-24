@@ -40,8 +40,13 @@ export interface ServiceView {
   startedAt: number | null;
   /** Epoch ms of a server's end; null: until it is stopped (and always for a job). */
   endsAt: number | null;
+  /** A server asked to go on when the app closes: the others end with it. A job goes on whatever this says. */
+  keep: boolean;
   state: 'queued' | 'running' | 'ended';
-  /** Queued: what it waits on, and the detail (who holds the lock, what is free). */
+  /**
+   * Queued: what it waits on, and the detail: who holds the lock, how much must be free. Never the figure of the
+   * moment: this travels with the hub's snapshot and is saved, and a figure would do both at each reading.
+   */
   waiting?: { why: WaitReason; detail: string };
   end?: { why: ServiceEnd; code: number | null; at: number };
 }
@@ -98,14 +103,14 @@ export function admit(job: Pick<ServiceView, 'heavy' | 'needRamGb' | 'needVramGb
   const ramClaimed = settling.reduce((sum, s) => sum + (s.needRamGb ?? 0) * GB, 0);
   const ramFree = m.ramTotal - m.ramUsed - ramClaimed;
   const ramNeed = (job.needRamGb ?? 0) * GB + Math.max(room.ramReserve, m.ramTotal * room.ramReserveShare);
-  if (ramFree < ramNeed) return { why: 'ram', detail: `${gb(Math.max(0, ramFree))}/${gb(ramNeed)}` };
+  if (ramFree < ramNeed) return { why: 'ram', detail: gb(ramNeed) };
   if (job.heavy === 'gpu' && m.gpus && m.gpus.length > 0) {
     const vramClaimed = settling.filter((s) => s.heavy === 'gpu').reduce((sum, s) => sum + (s.needVramGb ?? 0) * GB, 0);
     const vramFree = Math.max(...m.gpus.map((g) => g.vramTotal - g.vramUsed)) - vramClaimed;
     const vramNeed = (job.needVramGb ?? 0) * GB + room.vramReserve;
-    if (vramFree < vramNeed) return { why: 'vram', detail: `${gb(Math.max(0, vramFree))}/${gb(vramNeed)}` };
+    if (vramFree < vramNeed) return { why: 'vram', detail: gb(vramNeed) };
   }
-  if (job.heavy === 'cpu' && m.cpu !== null && m.cpu >= room.cpuBusy) return { why: 'cpu', detail: `${Math.round(m.cpu * 100)}%` };
+  if (job.heavy === 'cpu' && m.cpu !== null && m.cpu >= room.cpuBusy) return { why: 'cpu', detail: `${Math.round(room.cpuBusy * 100)}%` };
   return null;
 }
 
@@ -150,6 +155,14 @@ export function portOfUrl(url: string): number | null {
 
 /** Only a link to this computer is shown as a link. */
 export const isLocalUrl = (url: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(url);
+
+/** A reading as the gauges show it: whole percents and tenths of GB, so that two alike are the same. */
+export function shownMachine(m: MachineView): MachineView {
+  const share = (v: number | null) => (v === null ? null : Math.round(v * 100) / 100);
+  const size = (bytes: number) => Math.round((bytes / GB) * 10) * (GB / 10);
+  const gpus = m.gpus && m.gpus.map((g) => ({ ...g, load: share(g.load), vramUsed: size(g.vramUsed) }));
+  return { ...m, at: 0, cpu: share(m.cpu), ramUsed: size(m.ramUsed), gpus };
+}
 
 /** Busy shares a gauge tints: warn from 75 %, danger from 90 %. */
 export const gaugeTone = (share: number) => (share >= 0.9 ? 'danger' : share >= 0.75 ? 'warn' : '');

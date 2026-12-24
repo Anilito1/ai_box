@@ -1,16 +1,22 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { join } from 'node:path';
 import { admit, heavyThreads, isLocalUrl, nameOf, portOfUrl, threadEnv, type HeavyKind, type MachineView, type Room, type ServiceLife, type ServiceView } from '../shared/services';
-import { leftBehind, listProcs } from './procTree';
+import { leftBehind, listProcs, type Proc } from './procTree';
 import { alive } from './updateExec';
 
 // Background services and jobs the hub runs for the sessions (a dev server, a model test, a scan): outside the session
 // that asked, so that they outlive its turn, its close, and the hub itself. Each one runs under a small runner of the
 // hub's (RUNNER): the runner sets its priority, sends its output to a log file and writes its exit code, so a hub
 // started again finds every one of them still running (attach) or learns how it ended.
+//
+// The app closed for good, jobs go on; servers end with it (close), unless they were asked to stay (`keep`). Heavy
+// jobs wait their turn; whoever wants one at once starts it all the same (`now`, startNow).
+//
+// What a start decides on (the limits, the port, the locks) is read and acted on without an await in between: two
+// starts at once, or a stop while the machine is being measured, never both go through.
 //
 // Windows: the runner is the computer's own Node.js where there is one, not the hub's Electron: a running program's
 // files cannot be replaced, and an update of the hub replaces Electron's. The runner itself has no console; the
@@ -37,7 +43,7 @@ const LIFE_GRACE_MS = 15_000;
 /** The hub stamps a runner when spawn() returns, a moment after the system created it. */
 const STAMP_SLACK_MS = 5_000;
 
-export type ServiceProblem = 'port' | 'dir' | 'url' | 'ours' | 'busy' | 'full' | 'fullJobs' | 'exited' | 'unknown' | 'refused' | 'runtime';
+export type ServiceProblem = 'port' | 'dir' | 'url' | 'ours' | 'busy' | 'full' | 'fullJobs' | 'exited' | 'unknown' | 'notQueued' | 'alive' | 'runtime';
 export class ServiceError extends Error {
   constructor(readonly problem: ServiceProblem, readonly detail = '') {
     super(detail ? `${problem}: ${detail}` : problem);
@@ -55,6 +61,8 @@ export interface StartRequest {
   url?: string | null;
   /** A server's life (2 h when not given); a job has none. */
   life?: ServiceLife | null;
+  /** A server that goes on when the app closes; a job always does. */
+  keep?: boolean | null;
   heavy?: HeavyKind | null;
   long?: boolean | null;
   /** Below-normal priority; a heavy job's default. */
@@ -62,8 +70,8 @@ export interface StartRequest {
   threads?: number | null;
   needRamGb?: number | null;
   needVramGb?: number | null;
-  /** A heavy job that cannot start now waits for its turn (the default), or is refused. */
-  queue?: boolean | null;
+  /** A heavy job starts at once, in spite of the locks and of the memory left, instead of waiting for its turn. */
+  now?: boolean | null;
 }
 
 export interface StartResult {
@@ -229,8 +237,12 @@ export class Services {
   private poll: NodeJS.Timeout | null = null;
   private awake = false;
   private runtime: Promise<Runtime> | null = null;
+  /** The hub quits: nothing starts any more. */
+  private closed = false;
   /** The services of the last run taken up: a start or a stop waits for it. */
   private attached: Promise<void> = Promise.resolve();
+  /** Being taken up: listed as the last run left them, none of their PIDs checked yet. */
+  private taking = false;
   /** Starts not answered yet: a service that ends meanwhile is told by the start itself, once. */
   private readonly starting = new Set<string>();
   private readonly registry: string;
@@ -283,8 +295,9 @@ export class Services {
 
   /** The services left running by the hub's last run: still running ones are taken up again, the others are told ended. */
   attach(): Promise<void> {
-    // Before it is done, active() misses them: whoever decides on it waits for `ready`.
-    return (this.attached = this.takeUp());
+    // Before it is done, active() may name some that are over: whoever decides on it waits for `ready`.
+    this.taking = true;
+    return (this.attached = this.takeUp().finally(() => (this.taking = false)));
   }
 
   private async takeUp(): Promise<void> {
@@ -295,7 +308,12 @@ export class Services {
     } catch {
       // No registry yet, or unreadable: nothing to take up.
     }
+    // Not heavy, a queued one was cut in the middle of its start: nobody waits for it any more.
+    saved = saved.filter((r) => r.state !== 'queued' || r.heavy);
+    this.recs = saved;
     const procs = saved.some((r) => r.state === 'running') ? await listProcs() : null;
+    // The app closed meanwhile: its registry is written (close), the next start takes them up.
+    if (this.closed) return;
     for (const r of saved) {
       if (r.state !== 'running') continue;
       const held = r.pid !== null && this.stillOurs(r, procs);
@@ -308,22 +326,21 @@ export class Services {
       this.live.set(r.id, { timer: null, child: false });
       this.arm(r);
     }
-    this.recs = saved;
     this.prune();
     this.save();
     this.awakeNow();
     this.schedule();
     this.opts.changed();
+    // Told to end when the app closed, and still there: ended now.
+    for (const r of saved) if (r.state === 'running' && r.stopping) void this.end(r, r.stopping);
   }
 
   /** The runner of an earlier run still runs under its PID (not another process that got the PID since). */
-  private stillOurs(r: Rec, procs: Awaited<ReturnType<typeof listProcs>>): boolean {
+  private stillOurs(r: Rec, procs: Proc[] | null): boolean {
     const pid = r.pid as number;
-    if (!alive(pid)) return false;
-    if (procs) {
-      const p = procs.find((x) => x.pid === pid);
-      return !!p && (p.created === 0 || Math.abs(p.created - (r.startedAt ?? 0)) <= STAMP_SLACK_MS);
-    }
+    // Its exit code is written: whatever runs under this PID now is another program.
+    if (!alive(pid) || this.exitOf(r)) return false;
+    if (procs) return isRunner(procs, pid, r.startedAt ?? 0);
     if (process.platform === 'linux') {
       try {
         return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(r.id);
@@ -331,7 +348,13 @@ export class Services {
         return false;
       }
     }
-    return true;
+    // Windows would not list its processes: held until its exit code or its PID says otherwise, never ended on its PID alone.
+    if (process.platform === 'win32') return true;
+    try {
+      return execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 5_000 }).includes(r.id);
+    } catch {
+      return false;
+    }
   }
 
   async start(req: StartRequest): Promise<StartResult> {
@@ -343,18 +366,23 @@ export class Services {
     if (url && portOfUrl(url) === null) throw new ServiceError('url', url);
     const port = req.port ?? (url && isLocalUrl(url) ? portOfUrl(url) : null);
     if (port !== null && (!Number.isInteger(port) || port < 1024 || port > 65535)) throw new ServiceError('port', String(port));
-    const active = this.recs.filter((r) => r.state !== 'ended');
-    if (port !== null) {
-      const ours = active.find((r) => r.port === port);
-      if (ours) throw new ServiceError('ours', `${ours.name} (${ours.owner})`);
-    }
     const kind = port !== null || url ? 'server' : 'job';
-    const max = kind === 'server' ? (this.opts.serversMax ?? SERVERS_MAX) : JOBS_MAX;
-    if (active.filter((r) => r.kind === kind).length >= max) throw new ServiceError(kind === 'server' ? 'full' : 'fullJobs', String(max));
+    const free = () => {
+      const active = this.recs.filter((r) => r.state !== 'ended');
+      const ours = port === null ? undefined : active.find((r) => r.port === port);
+      if (ours) throw new ServiceError('ours', `${ours.name} (${ours.owner})`);
+      const max = kind === 'server' ? (this.opts.serversMax ?? SERVERS_MAX) : JOBS_MAX;
+      if (active.filter((r) => r.kind === kind).length >= max) throw new ServiceError(kind === 'server' ? 'full' : 'fullJobs', String(max));
+      return active;
+    };
+    free();
     if (port !== null && (await portBusy(port))) throw new ServiceError('busy', String(port));
 
     const heavy = req.heavy ?? null;
     const m = heavy ? await this.opts.machine.sample() : null;
+    const rt = await this.runner();
+    // From here to its launch, no await: another start may have come in during those above.
+    const active = free();
     const life = kind === 'server' ? (req.life ?? '2h') : null;
     const r: Rec = {
       id: randomUUID().slice(0, 8),
@@ -371,6 +399,7 @@ export class Services {
       needVramGb: req.needVramGb ?? null,
       port,
       url: url ?? (port !== null ? `http://localhost:${port}` : null),
+      keep: kind === 'server' && !!req.keep,
       pid: null,
       createdAt: Date.now(),
       startedAt: null,
@@ -378,12 +407,11 @@ export class Services {
       state: 'queued',
       life,
     };
-    if (heavy) {
+    if (heavy && !req.now) {
       // First come, first served: a job queued before this one, of the same kind, goes first.
       const ahead = active.find((q) => q.state === 'queued' && q.heavy === heavy);
       const waiting = ahead ? { why: heavy === 'gpu' ? ('gpu-lock' as const) : ('cpu-lock' as const), detail: `${ahead.name} (${ahead.owner})` } : admit(r, active, m, this.opts.room);
       if (waiting) {
-        if (req.queue === false) throw new ServiceError('refused', JSON.stringify(waiting));
         r.waiting = waiting;
         this.recs.push(r);
         this.save();
@@ -392,15 +420,11 @@ export class Services {
         return { service: view(r), outcome: 'queued', output: '' };
       }
     }
+    this.launch(r, rt);
     this.recs.push(r);
     this.starting.add(r.id);
+    this.shown();
     try {
-      await this.launch(r).catch((err: unknown) => {
-        this.recs = this.recs.filter((x) => x !== r);
-        this.save();
-        this.opts.changed();
-        throw err;
-      });
       return await this.settled(r);
     } finally {
       this.starting.delete(r.id);
@@ -441,10 +465,15 @@ export class Services {
     return logLines(tail(this.file(r, 'log'), 16_000), 15).join('\n');
   }
 
-  private async launch(r: Rec): Promise<void> {
+  /** What the runners run on, looked for once. */
+  private runner(): Promise<Runtime> {
+    return (this.runtime ??= (this.opts.runtime ?? (() => defaultRuntime(this.opts.env())))());
+  }
+
+  /** Starts its runner: running when it returns, or an error. The caller shows and saves it (shown). */
+  private launch(r: Rec, rt: Runtime): void {
+    if (this.closed) throw new ServiceError('runtime', 'closing');
     mkdirSync(this.opts.dir, { recursive: true });
-    this.runtime ??= (this.opts.runtime ?? (() => defaultRuntime(this.opts.env())))();
-    const rt = await this.runtime;
     const runner = join(this.opts.dir, 'runner.cjs');
     if (!existsSync(runner) || readFileSync(runner, 'utf8') !== RUNNER) writeFileSync(runner, RUNNER);
     const ms = r.life ? (this.opts.lives ?? SERVICE_LIFE_MS)[r.life] : null;
@@ -453,11 +482,12 @@ export class Services {
     rmSync(this.file(r, 'exit'), { force: true });
     const env = { ...this.opts.env(), ...(r.threads ? threadEnv(r.threads) : {}), ...(r.port !== null ? { PORT: String(r.port) } : {}), AIBOX_SERVICE: r.id, ...rt.env };
     const child = spawn(rt.file, [runner, this.file(r, 'json')], { cwd: r.cwd, env, detached: true, stdio: 'ignore', windowsHide: true });
-    const failed = await new Promise<Error | null>((done) => {
-      child.once('error', done);
-      child.once('spawn', () => done(null));
-    });
-    if (failed || !child.pid) throw new ServiceError('runtime', failed?.message ?? rt.file);
+    // Without a PID it did not start; the error itself comes later, and says no more than this.
+    child.on('error', () => undefined);
+    if (!child.pid) {
+      rmSync(this.file(r, 'json'), { force: true });
+      throw new ServiceError('runtime', rt.file);
+    }
     child.unref();
     r.pid = child.pid;
     r.startedAt = Date.now();
@@ -467,6 +497,10 @@ export class Services {
     this.live.set(r.id, { timer: null, child: true });
     child.once('exit', (code) => this.finish(r, code));
     this.arm(r);
+  }
+
+  /** One started or ended: on the disk, and on the screens. */
+  private shown(): void {
     this.save();
     this.awakeNow();
     this.opts.changed();
@@ -492,9 +526,7 @@ export class Services {
     const why = r.stopping ?? exit?.why ?? 'exited';
     r.end = { why, code: exit?.code ?? (why === 'exited' ? (code ?? null) : null), at: Date.now() };
     this.prune();
-    this.save();
-    this.awakeNow();
-    this.opts.changed();
+    this.shown();
     if (!this.starting.has(r.id)) this.opts.ended?.(view(r), this.output(r));
     void this.pump();
   }
@@ -513,7 +545,41 @@ export class Services {
       return view(r);
     }
     if (r.state === 'running') await this.end(r, 'stopped');
+    // Neither asked nor forced did it end: said, rather than shown as stopped.
+    if (r.state === 'running') throw new ServiceError('alive', `${r.name} (PID ${r.pid})`);
     return view(r);
+  }
+
+  /** Starts a queued job at once, in spite of what it waits for. */
+  async startNow(ref: string): Promise<ServiceView> {
+    await this.attached;
+    const rt = await this.runner();
+    const r = this.find(ref);
+    if (!r) throw new ServiceError('unknown', ref);
+    if (r.state !== 'queued') throw new ServiceError('notQueued', r.name);
+    if (this.closed) throw new ServiceError('runtime', 'closing');
+    this.leaveQueue(r, rt);
+    if (r.end) throw new ServiceError('runtime', this.output(r));
+    return view(r);
+  }
+
+  /** A queued job starts, or ends on what kept it from starting. */
+  private leaveQueue(r: Rec, rt: Runtime): void {
+    try {
+      this.launch(r, rt);
+    } catch (err) {
+      r.state = 'ended';
+      delete r.waiting;
+      r.end = { why: 'exited', code: null, at: Date.now() };
+      try {
+        writeFileSync(this.file(r, 'log'), `${err instanceof Error ? err.message : String(err)}\n`, { flag: 'a' });
+      } catch {
+        // The disk itself refuses: its end alone says it.
+      }
+    }
+    this.shown();
+    if (r.end) this.opts.ended?.(view(r), this.output(r));
+    else this.opts.started?.(view(r), (r.startedAt ?? Date.now()) - r.createdAt);
   }
 
   /** The services still running end with their trees (the window's Stop, a tool, the end of a life). */
@@ -521,12 +587,17 @@ export class Services {
     if (r.state !== 'running' || r.pid === null) return;
     r.stopping ??= why;
     this.save();
-    await killTree(r.pid, r.startedAt ?? 0);
+    await killTree(r.pid, r.startedAt ?? 0, !!this.live.get(r.id)?.child);
     // A runner of an earlier run is no child to hear from: its end is seen here, or at the next look.
     for (const until = Date.now() + KILL_AFTER_MS + 1_000; r.state === 'running' && Date.now() < until; ) {
-      if (!alive(r.pid)) this.finish(r);
+      if (this.over(r)) this.finish(r);
       else await new Promise((ok) => setTimeout(ok, 150));
     }
+  }
+
+  /** Its runner is gone; the exit code it left says so too, should another program have its PID by now. */
+  private over(r: Rec): boolean {
+    return r.pid === null || !alive(r.pid) || !!this.exitOf(r);
   }
 
   private find(ref: string): Rec | undefined {
@@ -558,27 +629,39 @@ export class Services {
     return treeOf(r.pid, r.startedAt ?? 0);
   }
 
-  /** Services whose owner is closed, not told yet: told now (the caller tells the master). */
+  /**
+   * Services whose owner is closed, not told yet: told now (the caller tells the master). Not a server with an end: a
+   * worker closed once its demo is delivered is the usual case, and that one goes away by itself.
+   */
   orphaned(): ServiceView[] {
     const open = this.opts.ownerOpen;
-    if (!open) return [];
-    const found = this.recs.filter((r) => r.state !== 'ended' && !r.toldClosed && !open(r.owner));
+    if (!open || this.taking) return [];
+    const found = this.recs.filter((r) => r.state !== 'ended' && !r.toldClosed && !(r.kind === 'server' && r.life !== 'stop') && !open(r.owner));
     for (const r of found) r.toldClosed = true;
     if (found.length > 0) this.save();
     return found.map((r) => ({ ...view(r), ownerClosed: true }));
   }
 
   /**
-   * The hub quits: the services go on, under their runners; the registry says where they are. `endAll`: they end with
-   * it (a test instance, whose folder nobody opens again); nothing waits at a quit, the signal is all it can leave.
+   * The hub quits. `ending`: what ends with it. `servers`: the app closes, its demo servers with it, except those asked
+   * to stay (`keep`); jobs go on under their runners, and queued ones start when the app is open again. `none`: it opens
+   * again at once (an update, a restart button) and takes everything up. `all`: a test instance, whose folder nobody
+   * opens again. Nothing waits at a quit: the signal is all it leaves, and the next start ends what ignored it (takeUp).
    */
-  close(endAll = false): void {
-    if (endAll)
-      for (const r of this.recs) {
-        if (r.state !== 'running' || r.pid === null) continue;
+  close(ending: 'none' | 'servers' | 'all'): void {
+    this.closed = true;
+    for (const r of this.recs) {
+      if (r.state === 'ended' || ending === 'none' || (ending === 'servers' && (r.kind === 'job' || r.keep))) continue;
+      if (r.state === 'running' && r.pid !== null) {
         r.stopping = 'stopped';
-        endNow(r.pid);
+        // Not checked yet, its PID may be another program's: left to the next start.
+        if (!this.taking) endNow(r.pid);
+      } else {
+        r.state = 'ended';
+        r.end = { why: 'cancelled', code: null, at: Date.now() };
+        delete r.waiting;
       }
+    }
     if (this.poll) clearInterval(this.poll);
     this.poll = null;
     for (const live of this.live.values()) if (live.timer) clearTimeout(live.timer);
@@ -587,7 +670,7 @@ export class Services {
 
   /** The queue tried, and the services of an earlier run looked at, while there are any. */
   private schedule(): void {
-    const needed = this.recs.some((r) => r.state === 'queued') || [...this.live.values()].some((l) => !l.child);
+    const needed = !this.closed && (this.recs.some((r) => r.state === 'queued') || [...this.live.values()].some((l) => !l.child));
     if (needed && !this.poll) {
       this.poll = setInterval(() => this.tick(), this.opts.pollMs ?? POLL_MS);
       this.poll.unref();
@@ -600,7 +683,7 @@ export class Services {
   private tick(): void {
     for (const r of this.recs) {
       const live = this.live.get(r.id);
-      if (r.state === 'running' && live && !live.child && r.pid !== null && !alive(r.pid)) this.finish(r);
+      if (r.state === 'running' && live && !live.child && this.over(r)) this.finish(r);
     }
     void this.pump();
   }
@@ -608,36 +691,27 @@ export class Services {
   private pumping = false;
   /** Starts the queued jobs the locks and the machine now let through, first come first served for each kind. */
   private async pump(): Promise<void> {
-    if (this.pumping) return;
+    if (this.pumping || this.closed) return;
     this.pumping = true;
     try {
-      const queued = this.recs.filter((r) => r.state === 'queued');
-      if (queued.length === 0) return;
-      const m = await this.opts.machine.sample();
-      let moved = false;
+      const next = (kind: HeavyKind) => this.recs.find((r) => r.state === 'queued' && r.heavy === kind);
+      const waits = (r: Rec, m: MachineView | null) => admit(r, this.recs.filter((x) => x.state === 'running'), m, this.opts.room);
+      const heads = [next('gpu'), next('cpu')].filter((r) => r !== undefined);
+      if (heads.length === 0) return;
+      // A lock held is enough to know: the machine is measured (nvidia-smi is a program) only for a job it alone holds.
+      const m = heads.some((r) => !waits(r, null)) ? await this.opts.machine.sample() : null;
+      const rt = await this.runner();
+      if (this.closed) return;
       for (const kind of ['gpu', 'cpu'] as const) {
-        const r = queued.find((q) => q.heavy === kind);
+        // Read again: one may have left the queue meanwhile (stopped, or started at once).
+        const r = next(kind);
         if (!r) continue;
-        const waiting = admit(r, this.recs.filter((x) => x.state === 'running'), m, this.opts.room);
-        if (waiting) {
-          if (JSON.stringify(waiting) !== JSON.stringify(r.waiting)) ((r.waiting = waiting), (moved = true));
-          continue;
+        const waiting = waits(r, m);
+        if (!waiting && m) this.leaveQueue(r, rt);
+        else if (waiting && (waiting.why !== r.waiting?.why || waiting.detail !== r.waiting.detail)) {
+          r.waiting = waiting;
+          this.shown();
         }
-        if (!r.threads && r.heavy) r.threads = heavyThreads(m.cores);
-        try {
-          await this.launch(r);
-          this.opts.started?.(view(r), (r.startedAt ?? Date.now()) - r.createdAt);
-        } catch (err) {
-          r.state = 'ended';
-          r.end = { why: 'exited', code: null, at: Date.now() };
-          writeFileSync(this.file(r, 'log'), `${err instanceof Error ? err.message : String(err)}\n`, { flag: 'a' });
-          this.opts.ended?.(view(r), this.output(r));
-        }
-        moved = true;
-      }
-      if (moved) {
-        this.save();
-        this.opts.changed();
       }
     } finally {
       this.pumping = false;
@@ -678,10 +752,12 @@ export class Services {
   }
 }
 
-/** Ends a runner and what is under it, without waiting nor insisting. */
+/** Ends a runner and what is under it, without waiting nor insisting: the hub may be gone before it is done. */
 function endNow(pid: number): void {
   if (process.platform === 'win32') {
-    execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => undefined);
+    const kill = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, detached: true, stdio: 'ignore' });
+    kill.on('error', () => undefined);
+    kill.unref();
     return;
   }
   try {
@@ -690,6 +766,9 @@ function endNow(pid: number): void {
     // Already gone.
   }
 }
+
+/** The process under this PID is the runner started then, not another program that got its number since. */
+const isRunner = (procs: Proc[], pid: number, startedAt: number) => procs.some((p) => p.pid === pid && Math.abs(p.created - startedAt) <= STAMP_SLACK_MS);
 
 /** The PIDs of a runner's tree, the runner first (Windows: through the parents; Linux: its process group). */
 async function treeOf(pid: number, startedAt: number): Promise<number[] | null> {
@@ -715,17 +794,23 @@ async function treeOf(pid: number, startedAt: number): Promise<number[] | null> 
 /**
  * Ends a runner and everything under it. Windows: taskkill through the parents, then whatever the listing taken
  * before found and still runs (a process whose parent had ended). Elsewhere the runner leads its own process group:
- * the group is asked to end, then killed.
+ * the group is asked to end, then killed. `child`: started by this run of the hub, whose PID nobody else can have;
+ * one of an earlier run is checked first.
  */
-async function killTree(pid: number, startedAt: number): Promise<void> {
+async function killTree(pid: number, startedAt: number, child: boolean): Promise<void> {
   if (process.platform === 'win32') {
-    const tree = (await treeOf(pid, startedAt)) ?? [pid];
+    const before = await listProcs();
+    if (!child && !(before && isRunner(before, pid, startedAt))) return;
+    const under = before ? leftBehind(before, { pid, startedAt }) : [];
     await new Promise<void>((done) => execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout: 10_000 }, () => done()));
-    for (const p of tree) {
+    // Windows gives a PID away as soon as it is free: only the very same processes, by their birth.
+    const left = under.length > 0 ? await listProcs() : null;
+    for (const p of under) {
+      if (!left?.some((q) => q.pid === p.pid && Math.abs(q.created - p.created) < 1)) continue;
       try {
-        process.kill(p);
+        process.kill(p.pid);
       } catch {
-        // Already gone.
+        // Ended meanwhile.
       }
     }
     return;
