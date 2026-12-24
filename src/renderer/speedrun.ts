@@ -13,17 +13,18 @@ import {
   questionKey,
   questionsOf,
   replyKey,
-  saidOf,
   wordsOf,
   type AnswerDraft,
   type AnswerDrafts,
   type ClosedDecision,
   type DecisionAnswer,
   type DecisionCard,
+  type DecisionOption,
+  type GivenAnswer,
   type GoneAnswer,
 } from '../shared/decisions';
 import { createDictationUi, dictationReady, isDictating, startDictation, stopDictation, type DictationUi } from './dictation';
-import { folderName, h, icon, ICONS, oneLine, setHidden, setText, setTitle } from './dom';
+import { folderName, h, icon, ICONS, setHidden, setText, setTitle } from './dom';
 import { t, tn, type Key } from './i18n';
 
 /** What the questions ask of the window around them. */
@@ -38,13 +39,21 @@ export interface SpeedrunHost {
 
 /** Where the answers wait until they are sent: they outlive the view, the window and the app. */
 const DRAFTS_KEY = 'speedrunDrafts';
-/** What just came into view takes no answer for this long: a second press, or click, was meant for what stood there. */
+/** Right after something moved or came under the pointer, a second click or Enter was meant for what stood there. */
 const GUARD_MS = 300;
-/** Beyond this many characters a question is set smaller, to stay on a few lines. */
-const LONG_QUESTION = 90;
 
-/** A question (its card's id), the recap, what follows the sending; null: nothing to answer. */
-type Place = number | 'recap' | 'sent' | null;
+/** Where the keys act: a question's row (its card's id) or the button that sends; null: nothing to answer. */
+type Place = number | 'send' | null;
+
+/** A line of the table. Without its `card`, the question went: `was` as it stood, `gone` what the user had for it. */
+interface Row {
+  key: string;
+  id: number;
+  title: string;
+  card: DecisionCard | null;
+  was: DecisionCard | null;
+  gone: GoneAnswer | null;
+}
 
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
 
@@ -56,10 +65,19 @@ function readDrafts(): AnswerDrafts {
   }
 }
 
+/** Puts these children in this order, touching only those that change: a field being typed in is never taken out. */
+function sync(parent: HTMLElement, children: HTMLElement[]): void {
+  const wanted = new Set<Element>(children);
+  for (const el of [...parent.children]) if (!wanted.has(el)) el.remove();
+  children.forEach((el, i) => {
+    if (parent.children[i] !== el) parent.insertBefore(el, parent.children[i] ?? null);
+  });
+}
+
 /**
- * The speedrun mode (docs/speedrun.md): in the master's pane, one question at a time instead of the conversation. An
- * answer brings the next question; nothing leaves before the recap, where one button sends every answer to the master
- * in one message.
+ * The speedrun mode (docs/speedrun.md): in the master's pane, a table of the questions that wait instead of the
+ * conversation, each with its answers in its row. Nothing leaves before one button sends every answer to the master in
+ * one message.
  */
 export class SpeedrunView {
   /** The switch, for the master's header; its badge counts the questions whether the mode is on or not. */
@@ -67,7 +85,9 @@ export class SpeedrunView {
   private readonly badge = h('b', 'ph-count');
   private readonly root = h('section', 'speedrun');
   private readonly body = h('div', 'sr-body');
-  /** Says the question to a screen reader when another one comes into view. */
+  private readonly stage = h('div', 'sr-stage');
+  private readonly list = h('ul', 'sr-rows');
+  /** Says the question to a screen reader when the keys reach another one. */
   private readonly live = h('div', 'sr-live');
   private readonly peekCount = h('span', 'sr-peek-count');
   private on = false;
@@ -75,39 +95,45 @@ export class SpeedrunView {
   /** The hub's state came: before it, a kept answer without its question is not gone, its question is not known yet. */
   private known = false;
   private questions: DecisionCard[] = [];
+  /** The questions that went under the user's eyes: each keeps its line, so that no other moves. */
+  private readonly ghosts = new Map<number, DecisionCard>();
   /** The permission requests that wait: answered where they are asked, never here. */
   private asks: DecisionCard[] = [];
   private closed: ClosedDecision[] = [];
   private drafts = readDrafts();
   private at: Place = null;
-  /** The question in view, as it was when it came: withdrawn since, it stays there and says so. */
-  private shown: DecisionCard | null = null;
-  /** The recap's line being changed. */
-  private row: number | null = null;
   /** The card whose words field is open. */
   private open: number | null = null;
-  /** The card whose words the field holds, open or not: a dictation still settles there after its question went. */
+  /** The card whose words the field holds, open or not: a dictation still settles there after it closed. */
   private field: DecisionCard | null = null;
-  /** Words were written in the field since it opened. */
-  private wrote = false;
-  private detailOf: number | null = null;
+  /** What the field held when it opened: found again as it was, it says nothing new. */
+  private opened = '';
+  private readonly unfolded = new Set<number>();
   /** null: being read; 'failed': it could not be. */
   private readonly details = new Map<number, DecisionDetail | 'failed' | null>();
   /** The questions whose answer just left, until the hub's state says so too. */
   private readonly left = new Map<number, string>();
+  /** The questions being sent. */
+  private leaving = new Set<number>();
   private sending = false;
+  /** The answers about to leave, as they stood when the user was asked to confirm those that cannot be undone. */
+  private confirming = '';
   private sentCount = 0;
   private error = '';
-  private hint = '';
-  private movedAt = 0;
-  /** The place changed since the last redraw. */
+  private hint: { id: number; text: string } | null = null;
+  private movedAt = -GUARD_MS;
+  /** The keys went elsewhere since the last redraw: that row comes into view, and is said. */
   private moved = false;
   private focusWords = false;
-  /** One field for every question: the redraws move it, so that neither the caret nor a dictation is lost. */
+  /** One field for every question, so that neither the caret nor a dictation is lost. */
   private readonly input = h('textarea', 'sr-reply-input');
+  private readonly words = h('div', 'sr-words');
   /** The composer's dictation, on that field: the same engine, settings and microphone. */
   private readonly voice: DictationUi;
   private drawn = '';
+  /** What is on screen, by name, with the state it was drawn from: only what changed is drawn again. */
+  private readonly pieces = new Map<string, { state: string; el: HTMLElement }>();
+  private readonly used = new Set<string>();
 
   constructor(
     private readonly pane: HTMLElement,
@@ -129,6 +155,11 @@ export class SpeedrunView {
     back.addEventListener('click', () => this.peek(false));
     bar.append(icon(ICONS.bolt), h('span', 'sr-peek-title', t('speedrun.peekbar')), this.peekCount, back);
 
+    const cols = h('div', 'sr-cols');
+    cols.setAttribute('aria-hidden', 'true');
+    cols.append(h('span', '', t('speedrun.col.topic')), h('span', '', t('speedrun.col.question')), h('span', '', t('speedrun.col.answer')));
+    this.stage.append(cols, this.list);
+
     this.live.setAttribute('aria-live', 'polite');
     this.root.tabIndex = -1;
     this.root.setAttribute('aria-label', t('speedrun.title'));
@@ -137,18 +168,30 @@ export class SpeedrunView {
 
     this.input.rows = 2;
     this.input.maxLength = DECISION_LIMITS.reply;
+    this.input.placeholder = t('speedrun.words');
+    this.input.setAttribute('aria-label', t('speedrun.words'));
     this.input.addEventListener('keydown', (e) => this.wordsKey(e));
     this.input.addEventListener('input', () => this.typed());
     this.voice = createDictationUi({
       input: this.input,
       terms: () => this.terms(),
-      note: (text) => this.say(text),
+      note: (text) => this.say(this.open, text),
       changed: () => this.typed(),
       refocus: () => this.covering && this.open !== null,
     });
     // The composer's button, with words: what it does, then what it is doing, as its colour says.
     this.voice.button.classList.add('sr-mic');
     this.voice.button.append(h('span', 'sr-mic-idle', t('dictation.label')), h('span', 'sr-mic-on', t('dictation.listening')), h('span', 'sr-mic-wait', t('dictation.transcribing')));
+    const foot = h('div', 'sr-words-bar');
+    foot.append(this.voice.button, this.control('sr-ok', 'words', t('speedrun.words.keep'), () => this.guarded(() => this.keepWords(false)), '↵'));
+    this.words.append(this.voice.field, foot);
+
+    // Away from the window nobody is answering: the lines kept only to hold the others still can go.
+    window.addEventListener('blur', () => {
+      if (this.ghosts.size === 0) return;
+      this.sweep();
+      this.render();
+    });
   }
 
   /** The mode as the settings kept it. */
@@ -166,16 +209,27 @@ export class SpeedrunView {
     this.on = !this.on;
     this.peeking = false;
     this.host.save({ speedrun: this.on });
-    // Words still settling go to the question they were said for: it stays.
-    if (this.on && this.known && !isDictating(this.input)) this.place(this.firstLeft());
+    this.sentCount = 0;
+    this.confirming = '';
+    this.sweep();
     this.apply();
-    if (this.on) this.root.focus();
+    if (this.on) this.focusRoot();
   }
 
   /** The queue's cards at each state of the hub. */
   update(cards: DecisionCard[], closed: ClosedDecision[]): void {
     const waiting = questionsOf(cards);
-    for (const [id, asked] of this.left) if (!waiting.some((c) => c.id === id && askedOf(c) === asked)) this.left.delete(id);
+    const waits = (id: number, asked: string) => waiting.some((c) => c.id === id && askedOf(c) === asked);
+    for (const [id, asked] of this.left) if (!waits(id, asked)) this.left.delete(id);
+    const seen = this.covering && document.hasFocus();
+    for (const c of this.questions) {
+      if (waits(c.id, askedOf(c)) || this.leaving.has(c.id)) continue;
+      const stays = seen || this.open === c.id || !!draftOf(this.drafts, c);
+      if (stays) this.ghosts.set(c.id, c);
+      // Its line, or the detail open under it, goes: the lines below move up.
+      if (this.unfolded.delete(c.id) || !stays) this.movedAt = performance.now();
+    }
+    for (const [id, c] of this.ghosts) if (waits(id, askedOf(c))) this.ghosts.delete(id);
     this.questions = waiting.filter((c) => !this.left.has(c.id));
     this.asks = cards.filter((c) => isActive(c) && c.source === 'permission');
     this.closed = closed;
@@ -200,37 +254,37 @@ export class SpeedrunView {
       e.preventDefault();
       return true;
     }
-    // A button that has the focus answers to its own keys.
-    if ((k === 'enter' || k === ' ') && e.target instanceof HTMLButtonElement) return false;
-    if (!this.takesKey(k, e)) return false;
+    // A button that has the focus answers to its own keys; held, it presses once.
+    if ((k === 'enter' || k === ' ') && e.target instanceof HTMLButtonElement) {
+      if (!e.repeat || !this.root.contains(e.target)) return false;
+    } else if (k === 'enter' && e.target !== document.body && !this.root.contains(e.target as Node)) return false;
+    else if (!this.takesKey(k, e)) return false;
     e.preventDefault();
     return true;
   }
 
   private takesKey(k: string, e: KeyboardEvent): boolean {
-    if (k === 'arrowdown' || k === 'arrowup') return this.vertical(k === 'arrowdown' ? 1 : -1);
+    const card = this.current();
+    const does = questionKey(card ? answersOf(card) : { shape: 'open', rest: [] }, k);
+    if (does?.do === 'up' || does?.do === 'down') return this.step(does.do === 'down' ? 1 : -1), true;
     if (e.repeat) return false;
     if (k === 'm') return this.peek(true), true;
     if (k === 'escape') return this.closeOne();
-    const card = this.current();
-    if (k === 'enter') return this.guarded(() => this.enter()), true;
-    if (!card) {
-      if (k !== 'arrowleft' && k !== 'arrowright') return false;
-      return this.step(k === 'arrowleft' ? -1 : 1), true;
-    }
-    const does = questionKey(answersOf(card), k);
-    if (!does) return false;
-    if (does.do === 'answer') this.guarded(() => this.answer(does.option));
-    else if (does.do === 'other') this.guarded(() => this.openWords());
-    else if (does.do === 'voice') this.guarded(() => this.dictate(e.code));
-    else if (does.do === 'back') this.step(-1);
-    else if (does.do === 'next') this.step(1);
-    else if (this.at !== 'recap') this.toggleDetail();
+    if (k === 'enter') return this.enter(), true;
+    if (!card || !does) return false;
+    if (does.do === 'answer') this.answer(card, does.option, true);
+    else if (does.do === 'other') this.openWords(card);
+    else if (does.do === 'voice') this.dictate(card, e.code);
+    else this.toggleDetail(card);
     return true;
   }
 
   private guarded(run: () => void): void {
     if (performance.now() - this.movedAt >= GUARD_MS) run();
+  }
+
+  private focusRoot(): void {
+    this.root.focus({ preventScroll: true });
   }
 
   private apply(): void {
@@ -240,53 +294,77 @@ export class SpeedrunView {
     this.button.setAttribute('aria-pressed', String(this.on));
     this.render();
     // The composer the keys were going to is hidden: they are the questions' from now on.
-    if (this.covering && this.pane.contains(document.activeElement) && !this.root.contains(document.activeElement)) this.root.focus();
+    if (this.covering && this.pane.contains(document.activeElement) && !this.root.contains(document.activeElement)) this.focusRoot();
   }
 
   private peek(on: boolean): void {
     if (!this.on || this.peeking === on) return;
     this.peeking = on;
+    this.sweep();
     this.apply();
-    if (!on) this.root.focus();
+    if (!on) this.focusRoot();
   }
 
-  // ---------- where the user is ----------
+  // ---------- the rows, and where the keys act ----------
 
   private answerOf(card: DecisionCard): DecisionAnswer | null {
     return answerTo(this.drafts, card);
   }
 
-  private standing(card: DecisionCard | null): DecisionCard | null {
-    return (card && this.questions.find((c) => c.id === card.id && askedOf(c) === askedOf(card))) ?? null;
-  }
-
-  /** The question the answers go to: the one in view, or the recap's line being changed. */
-  private current(): DecisionCard | null {
-    if (typeof this.at === 'number') return this.standing(this.shown);
-    return this.at === 'recap' ? (this.questions.find((c) => c.id === this.row) ?? null) : null;
+  private answered(): DecisionCard[] {
+    return this.questions.filter((c) => this.answerOf(c));
   }
 
   private gone(): GoneAnswer[] {
     return goneOf(this.drafts, this.questions, this.closed);
   }
 
-  /** The first question without an answer (after `id`), else the recap. */
-  private firstLeft(after = 0): Place {
-    return this.questions.find((c) => c.id > after && !this.answerOf(c))?.id ?? (this.questions.length > 0 || this.gone().length > 0 ? 'recap' : null);
+  /** Oldest first: a new question goes last, one that went keeps its place. */
+  private rows(): Row[] {
+    const live = new Set(this.questions.map((c) => c.id));
+    const gone = new Map(this.gone().map((g) => [g.id, g]));
+    const went = [...new Set([...this.ghosts.keys(), ...gone.keys()])].map((id): Row => {
+      const was = this.ghosts.get(id) ?? null;
+      return { key: live.has(id) ? `${id}-gone` : String(id), id, title: was?.title ?? gone.get(id)?.title ?? '', card: null, was, gone: gone.get(id) ?? null };
+    });
+    return [...went, ...this.questions.map((card): Row => ({ key: String(card.id), id: card.id, title: card.title, card, was: null, gone: null }))].sort((a, b) => a.id - b.id);
   }
 
-  private place(at: Place): void {
+  /** The question the keys answer. */
+  private current(): DecisionCard | null {
+    return this.questions.find((c) => c.id === this.at) ?? null;
+  }
+
+  /** The first question without an answer after `id`, else the button that sends what was answered. */
+  private firstLeft(after = 0): Place {
+    const left = this.questions.find((c) => c.id > after && !this.answerOf(c));
+    return left?.id ?? (this.answered().length > 0 ? 'send' : (this.questions[0]?.id ?? null));
+  }
+
+  private go(at: Place): void {
+    if (at === 'send' && this.at !== 'send') this.movedAt = performance.now();
     this.at = at;
-    this.shown = this.questions.find((c) => c.id === at) ?? null;
-    this.row = null;
-    this.open = null;
-    this.detailOf = null;
-    this.hint = '';
-    this.error = '';
-    this.movedAt = performance.now();
     this.moved = true;
-    // Only words answer it: its field is there from the start.
-    if (this.shown && answersOf(this.shown).shape === 'open') this.showWords(this.shown, !this.answerOf(this.shown));
+  }
+
+  /** The lines kept for a question that went leave, except those where the user had something. */
+  private sweep(): void {
+    const kept = new Set(this.gone().map((g) => g.id));
+    for (const id of this.ghosts.keys()) {
+      if (kept.has(id) || this.open === id) continue;
+      this.ghosts.delete(id);
+      this.movedAt = performance.now();
+    }
+  }
+
+  /** The user has read what became of these questions. */
+  private dismiss(ids: number[]): void {
+    if (this.speechEnded()) return;
+    if (ids.includes(this.open ?? 0)) this.open = null;
+    this.keep(Object.fromEntries(Object.entries(this.drafts).filter(([id]) => !ids.includes(Number(id)) || this.questions.some((c) => c.id === Number(id) && draftOf(this.drafts, c)))));
+    for (const id of ids) this.ghosts.delete(id);
+    this.movedAt = performance.now();
+    this.render();
   }
 
   /** Nothing moves under a dictation: what was asked ends the speech, and its words settle first. */
@@ -296,71 +374,44 @@ export class SpeedrunView {
     return true;
   }
 
-  private go(at: Place): void {
-    if (this.sending || this.speechEnded()) return;
-    this.place(at);
-    this.render();
-    if (!this.root.contains(document.activeElement) || document.activeElement !== this.input) this.root.focus();
-  }
-
-  /** The question beside the one in view, answered or not; the recap stands after the last. */
   private step(by: 1 | -1): void {
-    if (this.at === 'recap') {
-      if (by === -1 && this.questions.length > 0) this.go(this.questions[this.questions.length - 1].id);
-      return;
-    }
-    if (typeof this.at !== 'number') return;
+    if (this.sending || this.speechEnded()) return;
     const at = this.at;
-    const beside = by === 1 ? this.questions.find((c) => c.id > at) : [...this.questions].reverse().find((c) => c.id < at);
-    if (beside) this.go(beside.id);
-    else if (by === 1) this.go(this.firstLeft(Infinity));
-  }
-
-  /** Up and down: the recap's lines, or a long detail. */
-  private vertical(by: 1 | -1): boolean {
-    if (this.at === 'recap') {
-      if (this.sending || this.speechEnded()) return true;
-      const ids = this.questions.map((c) => c.id);
-      const from = this.row === null ? (by === 1 ? -1 : ids.length) : ids.indexOf(this.row);
-      this.pick(ids[Math.min(Math.max(from + by, 0), ids.length - 1)] ?? null);
-      return true;
-    }
-    if (this.detailOf === null) return false;
-    this.body.querySelector('.sr-stage')?.scrollBy({ top: by * 80 });
-    return true;
-  }
-
-  private pick(id: number | null): void {
-    if (this.row === id) return;
-    this.row = id;
-    this.open = null;
-    this.hint = '';
-    const card = this.current();
-    if (card && answersOf(card).shape === 'open') this.showWords(card, true);
+    const to =
+      at === null ? this.questions[0]
+      : at === 'send' ? (by === -1 ? this.questions.at(-1) : undefined)
+      : by === 1 ? this.questions.find((c) => c.id > at)
+      : [...this.questions].reverse().find((c) => c.id < at);
+    if (to) this.go(to.id);
+    else if (by === 1 && this.answered().length > 0) this.go('send');
+    else return;
+    this.leaveWords();
+    this.confirming = '';
     this.render();
-    this.body.querySelector('.sr-row.on')?.scrollIntoView({ block: 'nearest' });
+    this.focusRoot();
   }
 
+  /** Enter goes to the button that sends, then presses it: it never answers a question. */
   private enter(): void {
-    if (this.at === 'recap') return this.questions.length > 0 ? void this.send() : this.acknowledge();
-    if (this.at === 'sent') return this.go(this.firstLeft());
-    // Without an answer Enter does nothing: it never says yes.
-    const card = this.current();
-    if (!card) this.go(this.firstLeft(typeof this.at === 'number' ? this.at : 0));
-    else if (this.answerOf(card)) this.step(1);
+    if (this.sending || this.speechEnded()) return;
+    if (this.at === 'send') return this.guarded(() => void this.send());
+    if (this.questions.length === 0) return this.guarded(() => this.dismiss(this.rows().map((r) => r.id)));
+    this.leaveWords();
+    if (this.answered().length === 0) return;
+    this.go('send');
+    this.render();
   }
 
-  /** Escape: the words, then the detail, then the line being changed. */
+  /** Escape: the confirmation, then the words, then the row's detail. */
   private closeOne(): boolean {
     if (this.speechEnded()) return true;
-    const card = this.current();
-    if (this.open !== null && card && answersOf(card).shape !== 'open') this.open = null;
-    else if (this.detailOf !== null) this.detailOf = null;
-    else if (this.row !== null) this.row = null;
-    else return false;
-    this.hint = '';
+    if (this.confirming) this.confirming = '';
+    else if (this.open !== null) this.open = null;
+    else if (typeof this.at !== 'number' || !this.unfolded.delete(this.at)) return false;
+    this.movedAt = performance.now();
+    this.hint = null;
     this.render();
-    this.root.focus();
+    this.focusRoot();
     return true;
   }
 
@@ -382,62 +433,92 @@ export class SpeedrunView {
     this.keep({ ...this.drafts, [card.id]: { ...was, ...patch } });
   }
 
+  private isLive(card: DecisionCard): boolean {
+    return this.questions.some((c) => c.id === card.id && askedOf(c) === askedOf(card));
+  }
+
   /** The words typed so far are kept as they come; taken out of the field, they are taken out of the answer. */
   private typed(): void {
     const card = this.field;
     if (!card) return;
     const text = this.input.value;
-    this.wrote = true;
     const was = this.answerOf(card);
     const emptied = !text.trim() && !!was && !!wordsOf(was);
     this.write(card, { text, ...(emptied ? { answer: was.kind === 'reply' ? null : { kind: 'choose', option: was.option } } : {}) });
     if (emptied || this.open !== card.id) this.render();
   }
 
-  /** The answer the open field holds for a card, alone or with one of its options. */
-  private worded(card: DecisionCard, option?: string): DecisionAnswer | null {
+  /** One of the card's options, with the words of its open field if any. By key, the next question without an answer follows. */
+  private answer(card: DecisionCard, option: string, next: boolean): void {
+    if (this.sending || this.speechEnded()) return;
     const words = this.open === card.id ? this.input.value.trim() : '';
-    if (option !== undefined) return { kind: 'choose', option, ...(words ? { reply: words } : {}) };
-    return words ? { kind: 'reply', text: words } : null;
+    if (this.open === card.id) this.shut();
+    else this.leaveWords();
+    this.write(card, { answer: { kind: 'choose', option, ...(words ? { reply: words } : {}) } });
+    this.answeredAt(card, next);
   }
 
-  /** One of the card's options, or the words of the field; the next question without an answer takes its place. */
-  private answer(option?: string): void {
-    const card = this.current();
-    if (!card || this.sending || this.speechEnded()) return;
-    const answer = this.worded(card, option);
-    if (!answer) return this.input.focus();
-    this.write(card, { answer });
-    if (this.at === 'recap') {
-      this.open = null;
-      this.error = '';
-    } else this.place(this.firstLeft(card.id));
+  private answeredAt(card: DecisionCard, next: boolean): void {
+    this.sentCount = 0;
+    this.error = '';
+    this.hint = null;
+    this.confirming = '';
+    if (next) this.go(this.firstLeft(card.id));
+    else this.at = card.id;
     this.render();
-    if (document.activeElement !== this.input || this.open === null) this.root.focus();
+    if (next) this.focusRoot();
   }
 
-  private showWords(card: DecisionCard, focus: boolean): void {
+  /** The words of the field are the answer. */
+  private keepWords(next: boolean): void {
+    const card = this.field;
+    if (!card || this.open === null || this.sending || this.speechEnded()) return;
+    if (this.isLive(card) && !this.input.value.trim()) return this.input.focus();
+    if (this.isLive(card)) this.write(card, { answer: { kind: 'reply', text: this.input.value.trim() } });
+    this.shut();
+    this.answeredAt(card, next);
+    this.focusRoot();
+  }
+
+  /** The field closes because the user went on elsewhere: what they wrote there is their answer, for them to see. */
+  private leaveWords(): boolean {
+    const card = this.field;
+    if (this.open === null || !card) return false;
+    const text = this.input.value.trim();
+    const wrote = text !== '' && text !== this.opened && this.isLive(card);
+    if (wrote) this.write(card, { answer: { kind: 'reply', text } });
+    this.shut();
+    return wrote;
+  }
+
+  private shut(): void {
+    this.open = null;
+    this.movedAt = performance.now();
+  }
+
+  private openWords(card: DecisionCard): void {
+    if (this.sending || (this.open !== card.id && this.speechEnded())) return;
+    if (this.open === card.id) return this.input.focus();
+    this.leaveWords();
+    this.at = card.id;
     this.open = card.id;
     this.field = card;
-    this.wrote = false;
     this.input.value = draftOf(this.drafts, card)?.text ?? '';
-    this.focusWords = focus;
-  }
-
-  private openWords(): void {
-    const card = this.current();
-    if (!card || this.sending) return;
-    if (this.open === card.id) return this.input.focus();
-    this.showWords(card, true);
+    this.opened = this.input.value.trim();
+    this.focusWords = true;
+    this.moved = true;
+    this.hint = null;
+    this.confirming = '';
+    this.movedAt = performance.now();
     this.render();
   }
 
   /** V: the field opens and the microphone with it. `key`: its code, still down: held, its release ends the speech. */
-  private dictate(key?: string): void {
+  private dictate(card: DecisionCard, key?: string): void {
     if (this.speechEnded() || this.sending) return;
-    this.openWords();
+    this.openWords(card);
     const started = startDictation(this.input, key);
-    if (started !== 'started') this.say(t(started === 'off' ? 'speedrun.voice.off' : 'speedrun.voice.busy'));
+    if (started !== 'started') this.say(card.id, t(started === 'off' ? 'speedrun.voice.off' : 'speedrun.voice.busy'));
   }
 
   private wordsKey(e: KeyboardEvent): void {
@@ -447,73 +528,87 @@ export class SpeedrunView {
       e.preventDefault();
       if (does === 'close') {
         e.stopPropagation();
-        if (!this.closeOne()) this.root.focus();
+        this.closeOne();
       } else if (does === 'end-speech') stopDictation(this.input);
-      else if (does === 'answer') this.guarded(() => this.answer());
+      else if (does === 'answer') this.keepWords(true);
       return;
     }
     // An empty field has no use for the arrows: they go where they go outside of it.
-    if (dictating || this.input.value !== '' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
-    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-      const rest = this.body.querySelector<HTMLElement>('.sr-rest button');
-      if (rest) rest.focus();
-      else if (!this.vertical(e.key === 'ArrowDown' ? 1 : -1)) return;
-    } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.repeat) this.step(e.key === 'ArrowLeft' ? -1 : 1);
-    else return;
+    if (dictating || this.input.value !== '' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    this.step(e.key === 'ArrowDown' ? 1 : -1);
     e.preventDefault();
   }
 
   /** Names the dictation should favour: those of the question. */
   private terms(): string[] {
-    const card = this.current();
+    const card = this.field;
     return card ? [card.worker, card.repo ? folderName(card.repo) : '', card.topicTitle].filter(Boolean) : [];
   }
 
-  private say(text: string): void {
-    this.hint = text;
+  private say(id: number | null, text: string): void {
+    if (id === null) return;
+    this.hint = { id, text };
     this.render();
   }
 
-  private toggleDetail(): void {
-    const card = this.current();
-    if (!card) return;
-    this.detailOf = this.detailOf === card.id ? null : card.id;
-    if (this.detailOf !== null) {
-      // Read again each time: the diff of a branch at work moves.
-      if (!this.details.has(card.id)) this.details.set(card.id, null);
-      void this.hub
-        .decisionDetail(card.id)
-        .catch(() => null)
-        .then((detail) => {
-          this.details.set(card.id, detail ?? 'failed');
-          this.render();
-        });
-    }
+  private toggleDetail(card: DecisionCard): void {
+    this.movedAt = performance.now();
+    this.at = card.id;
+    this.moved = true;
+    if (this.unfolded.delete(card.id)) return this.render();
+    this.unfolded.add(card.id);
+    // Read again each time: the diff of a branch at work moves.
+    if (!this.details.has(card.id)) this.details.set(card.id, null);
+    void this.hub
+      .decisionDetail(card.id)
+      .catch(() => null)
+      .then((detail) => {
+        this.details.set(card.id, detail ?? 'failed');
+        this.render();
+      });
     this.render();
   }
 
   // ---------- sending ----------
 
-  /** Every answer, in one message. Nothing is forgotten before the hub says the master has it. */
-  private async send(): Promise<void> {
-    if (this.sending || this.speechEnded()) return;
-    // Words written in the open field and not confirmed: they join the recap first, so that what leaves was read there.
-    if (this.open !== null && this.wrote && this.input.value.trim()) {
-      this.answer();
-      this.row = null;
-      this.error = t('speedrun.noted');
-      this.movedAt = performance.now();
-      return this.render();
-    }
-    this.open = null;
-    const given = this.questions.flatMap((c) => {
+  private given(): GivenAnswer[] {
+    return this.questions.flatMap((c) => {
       const answer = this.answerOf(c);
       return answer ? [{ id: c.id, asked: askedOf(c), answer }] : [];
     });
-    if (given.length === 0) return;
-    const seen = this.gone().map((g) => g.id);
-    this.sending = true;
+  }
+
+  /** The answers that go ahead with something that cannot be undone. */
+  private finals(): DecisionCard[] {
+    return this.questions.filter((c) => {
+      const answer = this.answerOf(c);
+      return !!answer && commits(c, answer);
+    });
+  }
+
+  /** Every answer, in one message. Nothing is forgotten before the hub says the master has it. */
+  private async send(): Promise<void> {
+    if (this.sending || this.speechEnded()) return;
+    this.go('send');
     this.error = '';
+    // Words written in the open field and not confirmed: they join the answers first, so that what leaves was read there.
+    if (this.leaveWords()) {
+      this.error = t('speedrun.noted');
+      this.confirming = '';
+      return this.render();
+    }
+    const given = this.given();
+    if (given.length === 0) return this.render();
+    const asked = JSON.stringify(given);
+    if (this.finals().length > 0 && this.confirming !== asked) {
+      this.confirming = asked;
+      this.movedAt = performance.now();
+      return this.render();
+    }
+    this.confirming = '';
+    this.sending = true;
+    this.leaving = new Set(given.map((g) => g.id));
+    const seen = this.gone().filter((g) => !g.text).map((g) => g.id);
     this.render();
     let result: DecisionSubmitResult;
     try {
@@ -522,23 +617,18 @@ export class SpeedrunView {
       result = { ok: false, error: 'failed' };
     }
     this.sending = false;
+    this.leaving.clear();
     if (result.ok) {
       const done = new Set([...given.map((g) => g.id), ...seen]);
       for (const { id, asked } of given) this.left.set(id, asked);
       this.questions = this.questions.filter((c) => !this.left.has(c.id));
       this.keep(Object.fromEntries(Object.entries(this.drafts).filter(([id]) => !done.has(Number(id)))));
       this.sentCount = given.length;
-      this.place('sent');
+      this.sweep();
+      this.go(this.firstLeft());
+      this.movedAt = performance.now();
     } else this.error = result.error === 'failed' ? t('speedrun.err.failed', { detail: result.detail ?? '' }).trim() : t('speedrun.err.changed');
     this.render();
-    if (this.covering) this.root.focus();
-  }
-
-  /** The answers left without their question were seen: they go. */
-  private acknowledge(): void {
-    const seen = new Set(this.gone().map((g) => g.id));
-    this.keep(Object.fromEntries(Object.entries(this.drafts).filter(([id]) => !seen.has(Number(id)))));
-    this.go(this.firstLeft());
   }
 
   // ---------- drawing ----------
@@ -546,54 +636,72 @@ export class SpeedrunView {
   private render(): void {
     if (!this.covering) stopDictation(this.input);
     if (!this.on || !this.known) return;
-    // Words still settling were said for the question that went: the next one waits for them.
-    if (this.at === null && this.firstLeft() !== null && !isDictating(this.input)) {
-      this.place(this.firstLeft());
-      // It came by itself: the user may be writing to a worker beside it.
-      this.focusWords &&= document.activeElement === document.body || this.root.contains(document.activeElement);
-    }
-    const gone = this.gone();
-    if (this.at === 'recap' && this.questions.length === 0 && gone.length === 0) {
-      stopDictation(this.input);
-      this.place(null);
-    }
-    if (this.row !== null && !this.questions.some((c) => c.id === this.row)) this.row = null;
-    const card = this.current();
-    if (this.open !== null && this.open !== card?.id) {
+    const rows = this.rows();
+    if (this.open !== null && !rows.some((r) => r.id === this.open)) {
       stopDictation(this.input);
       this.open = null;
     }
+    if (this.confirming && this.confirming !== JSON.stringify(this.given())) this.confirming = '';
+    // The row the keys were on left: the next one, without a word from the user, takes nothing else.
+    if (this.at === null || (typeof this.at === 'number' && !rows.some((r) => r.id === this.at))) this.at = this.firstLeft(this.at ?? 0);
+    if (this.at === 'send' && !this.sending && this.answered().length === 0) this.at = this.firstLeft();
     // Redrawn only when something changed: a click, a selection or a scrolled detail stay where they are meanwhile.
-    const answers = this.questions.map((c) => [c.id, c.title, this.answerOf(c)]);
-    const signature = JSON.stringify([this.at, this.shown, card, answers, gone, this.row, this.open, this.detailOf, this.detailOf === null ? 0 : this.details.get(this.detailOf), this.sending, this.error, this.hint, this.asks.map((c) => c.worker), this.sentCount, dictationReady()]);
-    if (signature === this.drawn && !this.moved) return;
-    this.drawn = signature;
+    const drawn = JSON.stringify([
+      rows.map((r) => [r, r.card && this.answerOf(r.card), !r.card && this.noteOf(r), this.unfolded.has(r.id) && (this.details.get(r.id) ?? null)]),
+      [...this.unfolded], this.at, this.open, this.sending, this.error, this.hint, this.confirming, this.sentCount, this.asks.map((c) => c.worker), dictationReady(),
+    ]);
+    if (drawn === this.drawn && !this.moved) return;
+    this.drawn = drawn;
 
     const focused = document.activeElement;
-    const caret = focused === this.input ? ([this.input.selectionStart, this.input.selectionEnd] as const) : null;
-    const kept = !this.moved && focused instanceof HTMLElement && this.body.contains(focused) ? focused.dataset.k : undefined;
-    const stage = this.body.querySelector('.sr-stage');
-    const scrolled = this.moved ? 0 : (stage?.scrollTop ?? 0);
-    const nodes = this.at === 'recap' ? this.recapNodes(gone) : this.at === 'sent' ? this.sentNodes() : this.shown ? this.questionNodes(this.shown, card) : this.emptyNodes();
-    if (this.asks.length > 0) nodes.push(this.asksNode());
-    this.body.replaceChildren(...nodes);
-    const drawnStage = this.body.querySelector('.sr-stage');
-    if (drawnStage) drawnStage.scrollTop = scrolled;
-    if (this.open !== null && (caret || this.focusWords)) {
-      const end = this.input.value.length;
-      this.input.focus();
-      this.input.setSelectionRange(caret && !this.focusWords ? caret[0] : end, caret && !this.focusWords ? caret[1] : end);
-    } else if (kept) this.body.querySelector<HTMLElement>(`[data-k="${CSS.escape(kept)}"]`)?.focus();
-    else if (caret) this.root.focus();
-    if (this.moved) setText(this.live, this.said());
+    const inside = focused instanceof HTMLElement && this.root.contains(focused);
+    const caret = [this.input.selectionStart, this.input.selectionEnd] as const;
+    // What the user is on stays under their eyes and their pointer, whatever changes above it.
+    const still = this.words.closest('.sr-row') ?? this.list.querySelector('.sr-row:hover') ?? this.list.querySelector('.sr-row.on');
+    const top = still?.getBoundingClientRect().top ?? 0;
+
+    this.used.clear();
+    if (rows.length > 0) sync(this.list, rows.map((r) => this.rowNode(r)));
+    const asks = this.asks.length > 0 ? [this.asksNode()] : [];
+    sync(this.body, rows.length > 0 ? [this.topNode(), this.stage, this.footNode(), ...asks] : [this.topNode(), this.restNode(), ...asks]);
+    for (const name of [...this.pieces.keys()]) if (!this.used.has(name)) this.pieces.delete(name);
+
+    if (still?.isConnected) this.stage.scrollTop += still.getBoundingClientRect().top - top;
+    if (this.moved) {
+      if (typeof this.at === 'number') this.list.querySelector('.sr-row.on')?.scrollIntoView({ block: 'nearest' });
+      setText(this.live, this.said());
+    }
+    if (this.open !== null && this.focusWords) {
+      this.input.focus({ preventScroll: true });
+      this.input.setSelectionRange(this.input.value.length, this.input.value.length);
+    } else if (inside && document.activeElement !== focused) {
+      const again = focused.dataset.k && this.body.querySelector<HTMLElement>(`[data-k="${CSS.escape(focused.dataset.k)}"]`);
+      if (focused === this.input && this.input.isConnected) {
+        this.input.focus({ preventScroll: true });
+        this.input.setSelectionRange(...caret);
+      } else if (again) again.focus({ preventScroll: true });
+      else this.focusRoot();
+    }
     this.focusWords = false;
     this.moved = false;
   }
 
-  /** The place that just came into view, in words. */
+  /** The element of this name, built again only when the state it shows changed. */
+  private piece(name: string, state: unknown, build: () => HTMLElement): HTMLElement {
+    this.used.add(name);
+    const now = JSON.stringify(state);
+    const kept = this.pieces.get(name);
+    if (kept?.state === now) return kept.el;
+    const el = build();
+    this.pieces.set(name, { state: now, el });
+    return el;
+  }
+
+  /** Where the keys are, in words. */
   private said(): string {
-    if (this.shown) return `${t('speedrun.question', { n: this.questions.indexOf(this.shown) + 1, total: this.questions.length })} ${this.shown.title}`;
-    return this.at === 'recap' ? this.recapTitle() : this.at === 'sent' ? tn('speedrun.sent', this.sentCount) : t('speedrun.empty');
+    const card = this.current();
+    if (card) return `${t('speedrun.question', { n: this.questions.indexOf(card) + 1, total: this.questions.length })} ${card.title}`;
+    return this.at === 'send' ? this.statusText() : this.sentCount > 0 ? tn('speedrun.sent', this.sentCount) : t('speedrun.empty');
   }
 
   /** A button of the view. `k` names it across redraws, for the focus. */
@@ -604,110 +712,140 @@ export class SpeedrunView {
     b.disabled = this.sending;
     b.append(h('span', 'sr-label', label));
     if (key) b.append(h('kbd', '', key));
-    b.addEventListener('click', run);
+    b.addEventListener('click', (e) => {
+      run();
+      // Clicked, it does not keep the keys: they stay the table's. Reached with Tab, it does.
+      const now = document.activeElement;
+      if (e.detail > 0 && (now === document.body || (now instanceof HTMLElement && now.dataset.k === k))) this.focusRoot();
+    });
     return b;
   }
 
-  private top(left: HTMLElement): HTMLElement {
-    const top = h('header', 'sr-top');
-    const look = this.control('sr-link', 'peek', t('speedrun.peek'), () => this.peek(true), 'M');
-    look.title = t('speedrun.peek.title');
-    top.append(left, look);
-    return top;
+  private topNode(): HTMLElement {
+    const n = this.questions.length;
+    return this.piece('top', [n, this.sending], () => {
+      const top = h('header', 'sr-top');
+      const look = this.control('sr-link', 'peek', t('speedrun.peek'), () => this.peek(true), 'M');
+      look.title = t('speedrun.peek.title');
+      top.append(h('h2', 'sr-title', n > 0 ? tn('speedrun.count', n) : ''), look);
+      return top;
+    });
   }
 
-  private questionNodes(shown: DecisionCard, card: DecisionCard | null): HTMLElement[] {
-    const count = h('span', 'sr-count', card ? `${this.questions.indexOf(card) + 1}/${this.questions.length}` : '');
-    const stage = h('div', 'sr-stage');
-    const ask = h('div', this.moved ? 'sr-ask entering' : 'sr-ask');
-    ask.append(h('h2', shown.title.length > LONG_QUESTION ? 'sr-question long' : 'sr-question', shown.title));
-    if (!card) {
-      const kept = this.gone().find((g) => g.id === shown.id)?.text;
-      ask.append(h('p', 'sr-context', this.closed.find((c) => c.id === shown.id)?.note || t('speedrun.gone')));
-      if (kept) ask.append(h('p', 'sr-kept', kept));
-    } else if (card.context[0]) ask.append(h('p', 'sr-context', card.context[0]));
-    stage.append(ask);
-    const nav = h('nav', 'sr-nav');
-    const back = this.control('sr-link', 'back', t('speedrun.back'), () => this.step(-1), '←');
-    back.disabled = !this.questions.some((c) => c.id < shown.id);
-    nav.append(back);
-    if (card) {
-      stage.append(this.answersNode(card));
-      if (this.open === card.id) stage.append(this.wordsNode(card));
-      const detail = this.control('sr-link', 'detail', t('speedrun.detail'), () => this.toggleDetail(), 'D');
-      detail.setAttribute('aria-expanded', String(this.detailOf === card.id));
-      nav.append(detail);
-    }
-    nav.append(this.control('sr-link', 'next', t(card && !this.answerOf(card) ? 'speedrun.next' : 'speedrun.forward'), () => this.guarded(() => (card ? this.step(1) : this.enter())), '→'));
-    stage.append(nav);
-    if (this.hint) stage.append(this.hintNode(this.hint));
-    if (card && this.detailOf === card.id) stage.append(this.detailNode(card));
-    return [this.top(count), stage];
+  /** A line: the question and its answers, then what the user opened under it. */
+  private rowNode(row: Row): HTMLElement {
+    const { key, id, card } = row;
+    const li = this.piece(`row-${key}`, null, () => {
+      const el = h('li', 'sr-row');
+      el.addEventListener('click', () => {
+        if (this.at === id || this.sending || !this.questions.some((c) => c.id === id)) return;
+        this.at = id;
+        this.render();
+      });
+      return el;
+    });
+    const here = this.at === id && key === String(id);
+    li.classList.toggle('on', here);
+    li.classList.toggle('gone', !card);
+    if (here) li.setAttribute('aria-current', 'true');
+    else li.removeAttribute('aria-current');
+    const open = this.open === id && key === String(id);
+    const parts = [card ? this.questionNode(card, open) : this.goneNode(row, open)];
+    if (open) parts.push(this.words);
+    if (this.hint?.id === id && key === String(id)) parts.push(this.piece(`hint-${key}`, this.hint.text, () => this.hintNode(this.hint?.text ?? '')));
+    if (card && this.unfolded.has(id)) parts.push(this.piece(`detail-${key}`, [card, this.details.get(id) ?? null, this.sending], () => this.detailNode(card)));
+    sync(li, parts);
+    return li;
   }
 
-  /** The three answers (or the card's own choices), each with its key; the one given is filled. */
-  private answersNode(card: DecisionCard): HTMLElement {
-    const { shape, yes, no, rest } = answersOf(card);
-    const row = h('div', `sr-answers ${shape}`);
-    if (shape === 'open') return row;
+  private topicNode(card: DecisionCard | null): HTMLElement {
+    const text = card?.topicTitle || (card?.repo ? folderName(card.repo) : '');
+    const topic = h('div', 'sr-topic', text);
+    if (text) topic.title = text;
+    return topic;
+  }
+
+  private questionNode(card: DecisionCard, open: boolean): HTMLElement {
     const given = this.answerOf(card);
-    const said = given && saidOf(card, given);
+    return this.piece(`main-${card.id}`, [card, given, open, this.unfolded.has(card.id), this.sending], () => {
+      const main = h('div', 'sr-main');
+      const ask = h('div', 'sr-ask');
+      ask.append(h('p', 'sr-question', card.title));
+      if (card.context[0]) ask.append(h('p', 'sr-context', card.context[0]));
+      const meta = h('div', 'sr-meta');
+      const advised = card.options.find((o) => o.id === card.recommended)?.label;
+      if (advised) {
+        const advice = h('span', 'sr-advice', t('speedrun.advice', { option: advised }));
+        if (card.reason) advice.title = card.reason;
+        meta.append(advice);
+      }
+      if (given && commits(card, given)) meta.append(h('span', 'sr-tag final', t('speedrun.final')));
+      const detail = this.control('sr-link', `detail-${card.id}`, t('speedrun.detail'), () => this.guarded(() => this.toggleDetail(card)), 'D');
+      detail.setAttribute('aria-expanded', String(this.unfolded.has(card.id)));
+      meta.append(detail);
+      ask.append(meta);
+      const words = given && !open ? wordsOf(given) : '';
+      if (words) ask.append(h('p', 'sr-mine', `« ${words} »`));
+      main.append(this.topicNode(card), ask, this.answersNode(card, given, open));
+      return main;
+    });
+  }
+
+  /** Every answer the card offers, each with its key; the one given is filled. */
+  private answersNode(card: DecisionCard, given: DecisionAnswer | null, open: boolean): HTMLElement {
+    const { shape, yes, no, rest } = answersOf(card);
+    const box = h('div', `sr-answers ${shape}`);
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', card.title);
     const button = (as: string, label: string, key: string, on: boolean, sub: string, run: () => void) => {
-      const b = this.control(`sr-answer ${as}`, `answer-${key}`, label, () => this.guarded(run), key);
+      const b = this.control(`sr-answer ${as}`, `answer-${card.id}-${key}`, label, () => this.guarded(run), key);
       b.setAttribute('aria-pressed', String(on));
       if (sub) {
-        const line = h('span', 'sr-sub', oneLine(sub));
+        const line = h('span', 'sr-sub', sub);
         line.title = sub;
         b.append(line);
       }
-      row.append(b);
+      box.append(b);
+      return b;
     };
-    const words = said?.text ? `« ${said.text} »` : '';
-    const sub = (on: boolean, label = '') => [label, on ? words : ''].filter(Boolean).join(' ');
-    const chosen = (id: string) => given?.kind === 'choose' && given.option === id;
-    if (shape === 'choices') rest.forEach((o, i) => button('choice', o.label, String(i + 1), chosen(o.id), sub(chosen(o.id)), () => this.answer(o.id)));
-    if (yes) button('yes', t(shape === 'todo' ? 'speedrun.done' : 'speedrun.yes'), 'O', chosen(yes.id), sub(chosen(yes.id), yes.role ? '' : yes.label), () => this.answer(yes.id));
-    if (no) button('no', t('speedrun.no'), 'N', chosen(no.id), sub(chosen(no.id), no.role ? '' : no.label), () => this.answer(no.id));
-    const other = said?.as === 'other';
-    const offered = shape === 'yes-no' ? rest.map((o) => o.label).join(', ') : '';
-    button('other', t('speedrun.other'), 'A', other, other ? sub(true, said.label) : offered, () => this.openWords());
-    row.querySelector('.other')?.setAttribute('aria-expanded', String(this.open === card.id));
-    return row;
+    const option = (as: string, o: DecisionOption, key: string, label = o.label) =>
+      button(as, label, key, given?.kind === 'choose' && given.option === o.id, label === o.label || o.role ? '' : o.label, () => this.answer(card, o.id, false));
+    if (yes) option('yes', yes, 'O', t(shape === 'todo' ? 'speedrun.done' : 'speedrun.yes'));
+    if (no) option('no', no, 'N', t('speedrun.no'));
+    rest.forEach((o, i) => option('choice', o, String(i + 1)));
+    const other = button('other', t(shape === 'open' ? 'speedrun.reply' : 'speedrun.other'), 'A', given?.kind === 'reply', '', () => this.openWords(card));
+    other.setAttribute('aria-expanded', String(open));
+    return box;
   }
 
-  /** The third answer: what else the card offers, one click away, and the user's own words. */
-  private wordsNode(card: DecisionCard): HTMLElement {
-    const { shape, rest } = answersOf(card);
-    const panel = h('div', 'sr-words');
-    const offered = shape === 'yes-no' ? rest : [];
-    if (offered.length > 0) {
-      const given = this.answerOf(card);
-      const list = h('div', 'sr-rest');
-      offered.forEach((o, i) => {
-        const b = this.control('sr-choice', `rest-${o.id}`, o.label, () => this.guarded(() => this.answer(o.id)), i === 0 ? '↑' : '');
-        b.setAttribute('aria-pressed', String(given?.kind === 'choose' && given.option === o.id));
-        list.append(b);
-      });
-      const stops = () => [...list.querySelectorAll<HTMLElement>('button'), this.input];
-      list.addEventListener('keydown', (e) => {
-        const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
-        if (!by) return;
-        e.preventDefault();
-        const all = stops();
-        all[(all.indexOf(document.activeElement as HTMLElement) + by + all.length) % all.length].focus();
-      });
-      panel.append(list);
-    }
-    this.input.placeholder = t(offered.length > 0 ? 'speedrun.words.or' : 'speedrun.words');
-    this.input.setAttribute('aria-label', this.input.placeholder);
-    this.input.disabled = this.sending;
-    const bar = h('div', 'sr-words-bar');
-    bar.append(this.voice.button, this.control('sr-ok', 'words', t('speedrun.words.keep'), () => this.guarded(() => this.answer()), '↵'));
-    panel.append(this.voice.field, bar);
-    return panel;
+  private noteOf(row: Row): { tag: string; note: string } {
+    const was = this.closed.find((c) => c.id === row.id);
+    return { tag: t(was?.status === 'decided' ? 'speedrun.gone.answered' : 'speedrun.gone.short'), note: was?.note || t('speedrun.gone') };
   }
 
-  /** What explains the question, on demand: the only place where the advice, the worker and the repo are named. */
+  /** The line of a question that went, as tall as it was: it says why, and gives back what the user wrote. */
+  private goneNode(row: Row, open: boolean): HTMLElement {
+    const { tag, note } = this.noteOf(row);
+    const name = `main-${row.key}`;
+    return this.piece(name, [row, tag, note, open, this.sending], () => {
+      const main = h('div', 'sr-main');
+      const height = this.pieces.get(name)?.el.offsetHeight ?? 0;
+      if (height > 0) main.style.minHeight = `${height}px`;
+      const ask = h('div', 'sr-ask');
+      ask.append(h('p', 'sr-question', row.title));
+      if (row.was?.context[0]) ask.append(h('p', 'sr-context', row.was.context[0]));
+      const meta = h('div', 'sr-meta');
+      meta.append(h('span', 'sr-tag', tag), h('span', 'sr-note', note));
+      ask.append(meta);
+      if (row.gone?.text && !open) ask.append(h('p', 'sr-kept', row.gone.text));
+      const box = h('div', 'sr-answers');
+      box.append(this.control('sr-answer', `close-${row.id}`, t('speedrun.close'), () => this.guarded(() => this.dismiss([row.id]))));
+      main.append(this.topicNode(row.was), ask, box);
+      return main;
+    });
+  }
+
+  /** What explains the question, on demand: the only place where the reason, the worker and the repo are named. */
   private detailNode(card: DecisionCard): HTMLElement {
     const box = h('div', 'sr-detail');
     if (card.context.length > 1) box.append(...card.context.map((line) => h('p', '', line)));
@@ -725,10 +863,10 @@ export class SpeedrunView {
     for (const link of card.links) {
       if (link.kind === 'report') {
         const { worker } = link;
-        links.append(this.control('sr-link', `report-${worker}`, t('speedrun.link.report', { worker }), () => this.host.openWorker(worker) || this.say(t('speedrun.link.gone', { worker }))));
+        links.append(this.control('sr-link', `report-${card.id}-${worker}`, t('speedrun.link.report', { worker }), () => this.host.openWorker(worker) || this.say(card.id, t('speedrun.link.gone', { worker }))));
       } else if (link.kind === 'url') {
         const { url } = link;
-        const b = this.control('sr-link', `url-${url}`, url.replace(/^https?:\/\//, '').slice(0, 60), () => this.host.openUrl(url));
+        const b = this.control('sr-link', `url-${card.id}-${url}`, url.replace(/^https?:\/\//, '').slice(0, 60), () => this.host.openUrl(url));
         b.title = url;
         links.append(b);
       }
@@ -744,89 +882,59 @@ export class SpeedrunView {
     return hint;
   }
 
-  private recapTitle(): string {
-    const n = this.questions.filter((c) => this.answerOf(c)).length;
-    return n === 0 ? t('speedrun.recap.none') : tn('speedrun.recap', n, { total: this.questions.length });
+  private statusText(): string {
+    const n = this.answered().length;
+    if (n > 0) return tn('speedrun.recap', n, { total: this.questions.length });
+    return this.sentCount > 0 ? tn('speedrun.sent', this.sentCount) : this.questions.length > 0 ? t('speedrun.recap.none') : '';
   }
 
-  /** One line a question, changed in place, and the one button that sends them all. */
-  private recapNodes(gone: GoneAnswer[]): HTMLElement[] {
-    const stage = h('div', 'sr-stage recap');
-    const list = h('ul', 'sr-rows');
-    list.append(...this.questions.map((c) => this.rowNode(c)));
-    for (const { title, note, text, answered } of gone) {
-      const row = h('li', 'sr-row gone');
-      const line = h('div', 'sr-line');
-      line.append(h('span', 'sr-line-title', title), h('span', 'sr-tag', t(answered ? 'speedrun.gone.answered' : 'speedrun.gone.short')));
-      row.append(line);
-      if (note) row.append(h('p', 'sr-line-sub', note));
-      if (text) row.append(h('p', 'sr-kept', text));
-      list.append(row);
-    }
-    stage.append(list);
-    const foot = h('footer', 'sr-send');
-    if (this.error) foot.append(this.hintNode(this.error));
-    const back = this.control('sr-link', 'back', t('speedrun.back'), () => this.step(-1), '←');
-    back.disabled = this.questions.length === 0;
-    foot.append(back);
-    if (this.questions.length === 0) foot.append(this.control('sr-primary', 'close', t('speedrun.close'), () => this.guarded(() => this.acknowledge()), '↵'));
-    else {
-      const go = this.control('sr-primary', 'send', t(this.sending ? 'speedrun.sending' : 'speedrun.send'), () => this.guarded(() => void this.send()), '↵');
-      go.disabled = this.sending || !this.questions.some((c) => this.answerOf(c));
-      foot.append(go);
-    }
-    return [this.top(h('h2', 'sr-title', this.recapTitle())), stage, foot];
-  }
-
-  private rowNode(card: DecisionCard): HTMLElement {
-    const active = card.id === this.row;
-    const row = h('li', active ? 'sr-row on' : 'sr-row');
-    const answer = this.answerOf(card);
-    const said = answer && saidOf(card, answer);
-    const line = h('button', 'sr-line');
-    line.type = 'button';
-    line.dataset.k = `row-${card.id}`;
-    line.disabled = this.sending;
-    line.setAttribute('aria-expanded', String(active));
-    line.append(h('span', 'sr-line-title', card.title));
-    if (answer && commits(card, answer)) line.append(h('span', 'sr-tag final', t('speedrun.final')));
-    // A named choice stands for itself; yes, no and the third answer keep the option or the words behind them below.
-    const label = !said ? t('speedrun.passed') : said.as === 'choice' ? said.label : t(`speedrun.${said.as}` as Key);
-    line.append(h('span', said ? `sr-said ${said.as}` : 'sr-said', label));
-    line.addEventListener('click', () => !this.speechEnded() && this.pick(active ? null : card.id));
-    row.append(line);
-    const sub = said ? [said.as === 'choice' ? '' : said.label, said.text ? `« ${said.text} »` : ''].filter(Boolean).join(' ') : '';
-    if (sub && !active) row.append(h('p', 'sr-line-sub', sub));
-    if (active) {
-      row.append(this.answersNode(card));
-      if (this.open === card.id) row.append(this.wordsNode(card));
-      if (this.hint) row.append(this.hintNode(this.hint));
-    }
-    return row;
-  }
-
-  private sentNodes(): HTMLElement[] {
+  /** How many answers are ready, and the one button that sends them all; before what cannot be undone, it asks once more. */
+  private footNode(): HTMLElement {
+    const status = this.statusText();
+    const asking = this.confirming !== '';
+    const finals = asking ? this.finals().map((c) => c.title) : [];
     const left = this.questions.length;
-    const more = left > 0 ? this.control('sr-primary', 'more', tn('speedrun.left', left), () => this.guarded(() => this.enter()), '↵') : h('p', 'sr-empty-sub', t('speedrun.empty.sub'));
-    return [this.top(h('span')), this.restNode(tn('speedrun.sent', this.sentCount), more)];
+    const ready = this.answered().length > 0;
+    return this.piece('foot', [status, finals, asking, left === 0, ready, this.at === 'send', this.sending, this.error], () => {
+      const foot = h('footer', asking ? 'sr-send asking' : 'sr-send');
+      if (this.error) foot.append(this.hintNode(this.error));
+      if (asking) {
+        const box = h('div', 'sr-confirm');
+        box.setAttribute('role', 'alert');
+        box.append(h('p', '', tn('speedrun.confirm', finals.length)), ...finals.map((title) => h('p', 'sr-confirm-title', title)));
+        foot.append(box);
+      }
+      foot.append(h('span', 'sr-count', status));
+      if (left === 0) foot.append(this.control('sr-primary', 'close-all', t('speedrun.close'), () => this.guarded(() => this.dismiss(this.rows().map((r) => r.id))), '↵'));
+      else {
+        if (asking) foot.append(this.control('sr-link', 'back', t('speedrun.confirm.back'), () => this.closeOne(), t('speedrun.key.esc')));
+        const go = this.control('sr-primary', 'send', t(this.sending ? 'speedrun.sending' : asking ? 'speedrun.confirm.send' : 'speedrun.send'), () => this.guarded(() => void this.send()), '↵');
+        go.classList.toggle('on', this.at === 'send');
+        go.disabled = this.sending || !(ready || this.open !== null);
+        foot.append(go);
+      }
+      return foot;
+    });
   }
 
-  private emptyNodes(): HTMLElement[] {
-    return [this.top(h('span')), this.restNode(t('speedrun.empty'), h('p', 'sr-empty-sub', t('speedrun.empty.sub')))];
-  }
-
-  private restNode(title: string, below: HTMLElement): HTMLElement {
-    const box = h('div', 'sr-empty');
-    box.append(icon(ICONS.check, 'ico sr-empty-ico'), h('h2', 'sr-empty-title', title), below);
-    return box;
+  /** Nothing to answer: what just left, or nothing at all. */
+  private restNode(): HTMLElement {
+    const title = this.sentCount > 0 ? tn('speedrun.sent', this.sentCount) : t('speedrun.empty');
+    return this.piece('rest', title, () => {
+      const box = h('div', 'sr-empty');
+      box.append(icon(ICONS.check, 'ico sr-empty-ico'), h('h2', 'sr-empty-title', title), h('p', 'sr-empty-sub', t('speedrun.empty.sub')));
+      return box;
+    });
   }
 
   /** A permission is answered where it is asked: here, only that one waits, and the way to it. */
   private asksNode(): HTMLElement {
     const [first] = this.asks;
-    const line = h('div', 'sr-asks');
-    const who = first.worker || t('speedrun.asks.master');
-    line.append(h('span', '', tn('speedrun.asks', this.asks.length, { who })), this.control('sr-link', 'asks', t('speedrun.asks.see'), () => (first.worker ? void this.host.openWorker(first.worker) : this.peek(true))));
-    return line;
+    return this.piece('asks', [this.asks.length, first.worker], () => {
+      const line = h('div', 'sr-asks');
+      const who = first.worker || t('speedrun.asks.master');
+      line.append(h('span', '', tn('speedrun.asks', this.asks.length, { who })), this.control('sr-link', 'asks', t('speedrun.asks.see'), () => (first.worker ? void this.host.openWorker(first.worker) : this.peek(true))));
+      return line;
+    });
   }
 }

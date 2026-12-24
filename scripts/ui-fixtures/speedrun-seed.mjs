@@ -86,6 +86,15 @@ const questions = [
   { kind: 'conflict', title: 'Faire passer la recherche avant l’export ?', context: ['Les deux modifient le même schéma.'], recommended: 'yes', reason: 'La recherche est prête.', topicTitle: 'Recherche plein texte', repo, worker: 'hub-export' },
   { kind: 'question', title: 'Afficher le total des heures sur l’accueil ?', recommended: 'yes', reason: 'C’est le chiffre le plus demandé.', topicTitle: 'Accueil', worker: 'hub-accueil' },
   { kind: 'validation', title: 'Envoyer le rapport de la semaine à l’équipe ?', context: ['Douze destinataires.'], recommended: 'yes', reason: 'Il est relu.', risk: 'high', riskScore: 60, riskWhy: ['irreversible'], topicTitle: 'Rapport', worker: 'hub-rapport' },
+  { kind: 'question', title: 'Quel ordre pour la liste des clients ?', options: named('Par nom', 'Par date', 'Par ville', 'Le plus actif d’abord'), recommended: 'o4', reason: 'C’est ce que l’équipe cherche en ouvrant la page.', topicTitle: 'Clients', worker: 'hub-clients' },
+  { kind: 'question', title: 'Ajouter la recherche par numéro de téléphone ?', recommended: 'yes', reason: 'Demandée trois fois cette semaine.', topicTitle: 'Clients', worker: 'hub-clients' },
+  { kind: 'question', title: 'Prévenir le transporteur du retard ?', recommended: 'yes', reason: 'Il a demandé à l’être la dernière fois.', topicTitle: 'Livraisons', worker: 'hub-livraisons' },
+  { kind: 'question', title: 'Quel nom pour la page des retours ?', options: named('Retours', 'Retours et échanges'), recommended: 'o2', reason: 'Les échanges passent par la même page.', topicTitle: 'Livraisons', worker: 'hub-livraisons' },
+  { kind: 'validation', title: 'Remplacer l’ancien calendrier par le nouveau ?', context: ['Les deux restent en place jusqu’à la réponse.'], recommended: 'yes', reason: 'Le nouveau couvre tous les cas de l’ancien.', topicTitle: 'Calendrier', worker: 'hub-calendrier' },
+  { kind: 'question', title: 'Garder les photos d’origine après compression ?', context: ['Elles prennent 12 Go.'], recommended: 'yes', reason: 'La compression ne se défait pas.', topicTitle: 'Photos', worker: 'hub-photos' },
+  { kind: 'budget', title: 'Prolonger l’essai du service de cartes d’un mois ?', context: ['19 € ; sans lui, les adresses se saisissent à la main.'], recommended: 'no', reason: 'Deux adresses par semaine seulement.', topicTitle: 'Livraisons', worker: 'hub-livraisons' },
+  { kind: 'question', title: 'Afficher les prix hors taxes par défaut ?', recommended: 'no', reason: 'Les clients de la boutique sont des particuliers.', topicTitle: 'Boutique', worker: 'hub-boutique' },
+  { kind: 'conflict', title: 'Suivre la consigne la plus récente sur les couleurs ?', context: ['Le document de mars et celui de juin se contredisent.'], recommended: 'yes', reason: 'Celui de juin a été relu.', topicTitle: 'Boutique', worker: 'hub-boutique' },
 ];
 const count = Math.min(Math.max(Number(process.argv[3] ?? questions.length), 0), questions.length);
 

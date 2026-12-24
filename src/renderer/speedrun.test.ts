@@ -10,7 +10,7 @@ import { optionsOf, type ClosedDecision, type DecisionCard, type GivenAnswer } f
 import type { DecisionSubmitResult } from '../shared/types';
 import { DecisionStore } from '../main/decisions';
 
-// The questions one at a time, in the built app, isolated as `npm run ui` is. The hub's own queue holds A, B and C; most
+// The table of questions, in the built app, isolated as `npm run ui` is. The hub's own queue holds A, B and C; most
 // tests show the window another one. What "Send" gives the hub is read where it arrives: no master ever gets it.
 // Waits are on facts, never on a delay.
 
@@ -80,10 +80,27 @@ async function quit(): Promise<void> {
 const fake = () => app.evaluate(() => (globalThis as unknown as { fake: Fake }).fake);
 const hold = (patch: Partial<Fake>) => app.evaluate((_e, p) => void Object.assign((globalThis as unknown as { fake: Fake }).fake, p), patch);
 const screen = () => page.locator('.sr-body').innerText();
-const title = () => page.locator('.sr-question, .sr-title, .sr-empty-title').first().innerText();
-const count = () => page.locator('.sr-count').innerText();
-const lines = () => page.locator('.sr-row').evaluateAll((rows) => rows.map((r) => (r as HTMLElement).innerText.replace(/\s*\n\s*/g, ' | ')));
+/** Where the keys are: a question, the button that sends, or what is said when there is none. */
+const here = () =>
+  page.evaluate(() => {
+    const text = (sel: string) => document.querySelector<HTMLElement>(sel)?.innerText;
+    return text('.sr-row.on .sr-question') ?? (document.querySelector('.sr-primary.on') ? 'SEND' : (text('.sr-empty-title') ?? ''));
+  });
+const status = () => page.locator('.sr-count').innerText();
+/** A line a row: the question, what is answered (or what became of it), the user's words. */
+const table = () =>
+  page.locator('.sr-row').evaluateAll((rows) =>
+    rows.map((r) =>
+      ['.sr-question', '.sr-tag:not(.final)', '.sr-note', '.sr-answer[aria-pressed="true"] .sr-label', '.sr-tag.final', '.sr-mine', '.sr-main .sr-kept']
+        .flatMap((sel) => [...r.querySelectorAll<HTMLElement>(sel)].filter((el) => !el.closest('.sr-detail')).map((el) => el.innerText))
+        .join(' | '),
+    ),
+  );
 const shows = (text: string) => page.waitForFunction((want) => document.querySelector<HTMLElement>('.sr-body')?.innerText.includes(want), text);
+const row = (c: DecisionCard) => page.locator('.sr-row', { hasText: c.title });
+const pick = (c: DecisionCard, label: string) => row(c).locator('.sr-answer', { has: page.locator(`.sr-label:text-is("${label}")`) }).click();
+const send = '.sr-primary';
+const answers = async () => (await fake()).sent.map((s) => s.map((g) => [g.id, g.answer.kind === 'reply' ? g.answer.text : g.answer.option]));
 
 /** The hub's state changes: the window gets it as it would. */
 async function queue(decisions: DecisionCard[], closedDecisions: ClosedDecision[] = []): Promise<void> {
@@ -101,8 +118,9 @@ async function until(done: () => Promise<boolean>, act: () => Promise<unknown>):
     await act();
   }
 }
-const press = (key: string, leadsTo: string) => until(async () => (await title()) === leadsTo, () => page.keyboard.press(key));
-const openWords = () => until(() => page.evaluate(() => document.activeElement?.classList.contains('sr-reply-input') ?? false), () => page.keyboard.press('a'));
+const press = (key: string, leadsTo: string) => until(async () => (await here()) === leadsTo, () => page.keyboard.press(key));
+const writing = () => page.evaluate(() => document.activeElement?.classList.contains('sr-reply-input') ?? false);
+const openWords = () => until(writing, () => page.keyboard.press('a'));
 const sending = (act: () => Promise<unknown>) => until(async () => (await fake()).sent.length > 0, act);
 
 /** A fresh start on this queue: no answer kept, the mode on. */
@@ -112,7 +130,7 @@ async function start(decisions: DecisionCard[]): Promise<void> {
   await page.reload();
   await page.waitForSelector('.speedrun', { state: 'attached' });
   await queue(decisions);
-  await page.waitForSelector('.sr-question');
+  await page.waitForFunction((n) => document.querySelectorAll('.sr-row').length === n, decisions.filter((c) => c.source !== 'permission').length);
 }
 
 before(async () => {
@@ -131,77 +149,217 @@ after(async () => {
   rmSync(dataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 });
 
-test('with the keys alone: one question at a time, nothing leaves before the recap, then one message', async () => {
+test('every question is there at once with its answers; with the keys alone, nothing leaves before Send, then one message', async () => {
   await start([A, B, C]);
-  assert.deepEqual([await count(), await title()], ['1/3', A.title]);
-  // Nothing else than the question and its three answers: neither the advice, nor the worker, nor the number.
-  assert.doesNotMatch(await screen(), /vert|#1|Conseillé/);
-  // Enter never says yes.
+  assert.deepEqual(await table(), [A.title, B.title, C.title]);
+  assert.deepEqual(await page.locator('.sr-row').evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll('.sr-answer .sr-label')].map((l) => l.textContent))), [
+    ['Oui', 'Non', 'Autre'],
+    ['Oui', 'Non', 'Les deux visibles', 'Autre'],
+    ['Oui', 'Non', 'Autre'],
+  ]);
+  assert.deepEqual(await page.locator('.sr-advice').allInnerTexts(), ['Conseillé : Oui', 'Conseillé : Toutes', 'Conseillé : Oui']);
+  // Enter never says yes, and there is nothing to send yet.
   await page.keyboard.press('Enter');
-  assert.equal(await title(), A.title);
-  await press('o', B.title);
+  assert.deepEqual([await here(), await status()], [A.title, 'Aucune réponse pour l’instant']);
+  await page.keyboard.press('o');
+  assert.deepEqual([await here(), await status()], [B.title, '1 réponse sur 3']);
   await openWords();
   await page.keyboard.type('non, on attend lundi');
-  assert.equal(await title(), B.title, 'letters are typed, not answers');
-  await press('Enter', C.title);
-  await press('o', '3 réponses sur 3');
+  await page.keyboard.press('Enter');
+  assert.equal(await here(), C.title);
+  await page.keyboard.press('n');
+  assert.deepEqual([await here(), await status()], ['SEND', '3 réponses sur 3']);
+  // Up, to change one: it shows at once.
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('n');
+  assert.deepEqual(await table(), [`${A.title} | Non`, `${B.title} | Autre | « non, on attend lundi »`, `${C.title} | Non`]);
   assert.deepEqual((await fake()).sent, []);
-  assert.deepEqual(await lines(), [`${A.title} | Oui`, `${B.title} | Autre | « non, on attend lundi »`, `${C.title} | définitif | Oui`]);
   await press('Enter', '3 réponses envoyées au maître');
-  const { sent } = await fake();
-  assert.equal(sent.length, 1);
-  assert.deepEqual(sent[0].map((g) => [g.id, g.answer]), [[1, { kind: 'choose', option: 'yes' }], [2, { kind: 'reply', text: 'non, on attend lundi' }], [3, { kind: 'choose', option: 'yes' }]]);
+  assert.deepEqual(await answers(), [[[1, 'no'], [2, 'non, on attend lundi'], [3, 'no']]]);
   // The hub says it too: nothing is asked again.
   await queue([], [A, B, C].map((c) => ({ ...expired(c.id, ''), status: 'decided' })));
   assert.equal(await page.evaluate(() => localStorage.getItem('speedrunDrafts')), '{}');
 });
 
-test('a held key answers one question, not the whole queue', async () => {
+test('a held key answers one question; two quick ones answer two', async () => {
   await start([A, B, C]);
-  await press('ArrowRight', B.title);
-  await press('ArrowLeft', A.title);
-  await until(async () => (await title()) !== A.title, async () => {
-    await page.keyboard.up('o');
-    await page.keyboard.down('o');
-  });
   for (let i = 0; i < 20; i++) await page.keyboard.down('o');
   await page.keyboard.up('o');
-  assert.equal(await title(), B.title);
+  assert.deepEqual([await here(), await status()], [B.title, '1 réponse sur 3']);
+  await page.keyboard.press('o');
+  await page.keyboard.press('n');
+  assert.deepEqual(await table(), [`${A.title} | Oui`, `${B.title} | Oui`, `${C.title} | Non`]);
 });
 
-test('an answer is changed on the way back or in the recap, a question passed over stays out of the message', async () => {
+test('with the mouse: answers in any order, changed by a click; what has none stays open', async () => {
+  const D = card(4, 'Une question de plus ?');
+  await start([A, B, C, D]);
+  await pick(C, 'Non');
+  assert.equal(await here(), C.title, 'the row clicked keeps the keys');
+  await pick(B, 'Les deux visibles');
+  await pick(A, 'Oui');
+  assert.deepEqual(await table(), [`${A.title} | Oui`, `${B.title} | Les deux visibles`, `${C.title} | Non`, D.title]);
+  await pick(A, 'Non');
+  await until(async () => (await table())[0] === `${A.title} | Non`, () => pick(A, 'Non'));
+  assert.equal(await status(), '3 réponses sur 4');
+  await sending(() => page.click(send));
+  assert.deepEqual(await answers(), [[[1, 'no'], [2, 'o2'], [3, 'no']]]);
+  await shows('3 réponses envoyées au maître');
+  assert.deepEqual([await table(), await here()], [[D.title], D.title]);
+});
+
+test('a yes that cannot be undone is named and confirmed before anything leaves', async () => {
+  await start([A, C]);
+  await pick(C, 'Oui');
+  await pick(A, 'Oui');
+  assert.deepEqual(await table(), [`${A.title} | Oui`, `${C.title} | Oui | définitif`]);
+  const asked = async () => (await page.locator('.sr-confirm-title').allInnerTexts()).join();
+  // A double click asks, and does not confirm.
+  await until(async () => (await asked()) !== '', () => page.locator(send).dblclick());
+  assert.deepEqual([await asked(), await page.locator(send).innerText().then((x) => x.split('\n')[0]), (await fake()).sent], [C.title, 'Confirmer et envoyer', []]);
+  await page.keyboard.press('Escape');
+  assert.equal(await asked(), '');
+  // Asked again after a change: what was to be confirmed is not what was shown.
+  await until(async () => (await asked()) !== '', () => page.click(send));
+  await pick(A, 'Non');
+  await until(async () => (await asked()) === '', () => pick(A, 'Non'));
+  assert.deepEqual((await fake()).sent, []);
+  await until(async () => (await asked()) !== '', () => page.keyboard.press('Enter'));
+  await sending(() => page.keyboard.press('Enter'));
+  assert.deepEqual(await answers(), [[[1, 'no'], [3, 'yes']]]);
+  await shows('2 réponses envoyées au maître');
+});
+
+test('a question that comes or goes while another is being answered moves nothing, erases nothing, keeps the keyboard there', async () => {
+  const D = card(4, 'Une question de plus ?');
   await start([A, B, C]);
-  await press('n', B.title);
-  await press('ArrowRight', C.title);
-  await press('n', '2 réponses sur 3');
-  assert.deepEqual(await lines(), [`${A.title} | Non`, `${B.title} | sans réponse`, `${C.title} | Non`]);
-  // In place, with the mouse: the line opens, the third choice is one click away under "Autre".
-  await page.click('.sr-row:nth-child(2) .sr-line');
-  await until(async () => (await page.locator('.sr-rest').count()) > 0, () => page.click('.sr-row.on .sr-answer.other'));
-  await page.click('.sr-rest button');
-  await page.waitForFunction(() => document.querySelector('.sr-title')?.textContent === '3 réponses sur 3');
-  // With the keys: up to the first line, yes.
-  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowDown');
+  await openWords();
+  await page.keyboard.type('attends lundi');
+  await page.keyboard.press('ArrowLeft');
+  const field = () =>
+    page.evaluate(() => {
+      const input = document.querySelector<HTMLTextAreaElement & { same?: boolean }>('.sr-reply-input')!;
+      const was = input.same;
+      input.same = true;
+      return { same: was, focus: document.activeElement === input, value: input.value, caret: input.selectionStart, top: Math.round(input.getBoundingClientRect().top) };
+    });
+  // Taken out of the page and put back, the field would lose an accent being composed: it is told by its blur.
+  await page.evaluate(() => document.querySelector('.sr-reply-input')!.addEventListener('blur', () => ((window as unknown as { blurred: boolean }).blurred = true)));
+  const before = await field();
+  await queue([A, B, C, D]);
+  await shows(D.title);
+  assert.deepEqual(await field(), { ...before, same: true });
+  // The one above goes: its line stays and says why.
+  await queue([B, C, D], [expired(1, 'Retirée par le maître : réglé.')]);
+  await shows('réglé.');
+  assert.deepEqual(await field(), { ...before, same: true });
+  assert.deepEqual(await table(), [`${A.title} | retirée | Retirée par le maître : réglé.`, B.title, C.title, D.title]);
+  // The very one being answered goes: the words stay in the field, then on its line, and are never sent.
+  await queue([C, D], [expired(1, 'Retirée par le maître : réglé.'), expired(2, 'La question a changé.')]);
+  await shows('La question a changé.');
+  assert.deepEqual(await field(), { ...before, same: true });
+  assert.equal(await page.evaluate(() => (window as unknown as { blurred?: boolean }).blurred), undefined);
+  await page.keyboard.type('i');
+  await page.keyboard.press('Enter');
+  assert.equal((await table())[1], `${B.title} | retirée | La question a changé. | attends lundii`);
+  assert.equal(await here(), C.title);
+  await page.keyboard.press('n');
+  await sending(() => page.click(send));
+  assert.deepEqual(await answers(), [[[3, 'no']]]);
+  // The words are given back until the user has read them.
+  await shows('1 réponse envoyée au maître');
+  assert.deepEqual(await table(), [`${B.title} | retirée | La question a changé. | attends lundii`, D.title]);
+  await until(async () => (await table()).length === 1, () => row(B).locator('.sr-answer').click());
+  assert.equal(await page.evaluate(() => localStorage.getItem('speedrunDrafts')), '{}');
+});
+
+test('further down a long table, what goes above leaves the row where it is', async () => {
+  const many = Array.from({ length: 20 }, (_, i) => card(i + 1, `Question numéro ${i + 1} ?`, { context: ['Une ligne qui aide à répondre.'] }));
+  await start(many);
+  for (let i = 0; i < 14; i++) await page.keyboard.press('ArrowDown');
+  assert.equal(await here(), many[14].title);
+  const place = () => page.evaluate(() => {
+    const [r, s] = ['.sr-row.on', '.sr-stage'].map((sel) => document.querySelector(sel)!.getBoundingClientRect());
+    return { top: Math.round(r.top), inView: r.top >= s.top && r.bottom <= s.bottom + 1 };
+  });
+  const before = await place();
+  assert.equal(before.inView, true, 'the keys bring their row into view');
+  // Away from the window, nothing is kept for a question that went: the lines above leave for good.
+  await queue(many.slice(3), [1, 2, 3].map((id) => expired(id, 'Réglé.')));
+  await page.waitForFunction(() => document.querySelectorAll('.sr-row.gone').length === 3);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  assert.equal(await page.locator('.sr-row').count(), 17);
+  assert.deepEqual(await place(), before);
+});
+
+test('a detail that goes with its question moves the lines below: a click already on its way answers nothing', async () => {
+  await start([A, B, C]);
+  await page.keyboard.press('d');
+  await shows('Le détail complet.');
+  // Opening it held the clicks back too: that is over.
+  const opened = await page.evaluate(() => performance.now());
+  await page.waitForFunction((at) => performance.now() > at + 350, opened);
+  await hold({ queue: { decisions: [B, C], closedDecisions: [expired(1, 'Réglé.')] } });
+  await page.evaluate(
+    (title) =>
+      new Promise<void>((done) => {
+        new MutationObserver((_m, seen) => {
+          if (!document.querySelector('.sr-row.gone')) return;
+          seen.disconnect();
+          [...document.querySelectorAll('.sr-row')].find((r) => r.textContent!.includes(title))!.querySelector<HTMLElement>('.sr-answer')!.click();
+          done();
+        }).observe(document.querySelector('.sr-rows')!, { subtree: true, childList: true, attributes: true });
+        (window as unknown as { hub: { ready(): void } }).hub.ready();
+      }),
+    B.title,
+  );
+  assert.deepEqual([await page.locator('.sr-detail').count(), (await table()).slice(1)], [0, [B.title, C.title]]);
+});
+
+test('Enter on something else than the table is not the table’s', async () => {
+  await start([A]);
   await page.keyboard.press('o');
-  // "irreversible" is said only of an answer that goes ahead.
-  assert.deepEqual((await lines()).map((l) => l.split(' | ')[1]), ['Oui', 'Autre', 'Non']);
-  await press('ArrowLeft', C.title);
-  await press('ArrowRight', '3 réponses sur 3');
-  await queue([A, B, C, card(4, 'Une question de plus ?')]);
-  assert.equal(await title(), '3 réponses sur 4', 'a new one goes last and moves nothing');
-  await press('Enter', '3 réponses envoyées au maître');
-  assert.deepEqual((await fake()).sent.map((s) => s.map((g) => g.id)), [[1, 2, 3]]);
-  await press('Enter', 'Une question de plus ?');
+  await page.keyboard.press('ArrowUp');
+  await page.evaluate(() => {
+    const link = document.createElement('a');
+    link.id = 'beside';
+    link.href = '#';
+    link.addEventListener('click', (e) => e.preventDefault());
+    document.body.append(link);
+    link.focus();
+  });
+  await page.keyboard.press('Enter');
+  assert.equal(await here(), A.title);
+  await page.evaluate(() => document.getElementById('beside')?.remove());
+});
+
+test('an answer to a question that went, or was asked otherwise, is shown and never sent', async () => {
+  await start([A, B, C]);
+  await page.keyboard.press('o');
+  await page.keyboard.press('o');
+  const again = card(5, 'Fusionner la recherche demain ?');
+  await queue([C, again], [expired(1, 'La question a changé.'), { ...expired(2, 'Répondue depuis le téléphone.'), status: 'decided', choice: 'o3' }]);
+  await shows(again.title);
+  assert.deepEqual(await table(), [`${A.title} | retirée | La question a changé.`, `${B.title} | déjà répondue | Répondue depuis le téléphone.`, C.title, again.title]);
+  assert.equal(await status(), 'Aucune réponse pour l’instant');
+  await page.keyboard.press('n');
+  await sending(() => page.click(send));
+  assert.deepEqual(await answers(), [[[3, 'no']]]);
+  await shows('1 réponse envoyée au maître');
+  assert.deepEqual(await table(), [again.title]);
 });
 
 test('a double click on Send sends once', async () => {
   await start([A]);
-  await press('o', '1 réponse sur 1');
+  await page.keyboard.press('o');
   await hold({ held: true });
-  await sending(() => page.locator('.sr-primary').dblclick({ force: true }));
-  await page.locator('.sr-primary').click({ force: true });
+  await sending(() => page.locator(send).dblclick({ force: true }));
+  await page.locator(send).click({ force: true });
   await page.keyboard.press('Enter');
-  assert.equal(await page.locator('.sr-primary').isDisabled(), true);
+  assert.equal(await page.locator(send).isDisabled(), true);
   await hold({ held: false });
   await shows('1 réponse envoyée au maître');
   assert.equal((await fake()).sent.length, 1);
@@ -209,90 +367,61 @@ test('a double click on Send sends once', async () => {
 
 test('what could not be sent is kept, and says so', async () => {
   await start([A, B]);
-  await press('o', B.title);
-  await press('n', '2 réponses sur 2');
+  await page.keyboard.press('o');
+  await page.keyboard.press('n');
   await hold({ result: { ok: false, error: 'failed', detail: 'Le maître ne tourne pas.' } });
   await sending(() => page.keyboard.press('Enter'));
   await shows('Rien n’est parti, tes réponses sont gardées. Le maître ne tourne pas.');
-  assert.deepEqual(await lines(), [`${A.title} | Oui`, `${B.title} | Non | Aucune`]);
+  assert.deepEqual(await table(), [`${A.title} | Oui`, `${B.title} | Non`]);
   await hold({ result: { ok: true }, sent: [] });
   await press('Enter', '2 réponses envoyées au maître');
   assert.equal((await fake()).sent.length, 1);
 });
 
-test('a question withdrawn under the eyes says so; its answer is shown in the recap, never sent', async () => {
+test('words: kept when the user goes on elsewhere, shown before they leave, given up with Escape, taken out with the answer', async () => {
   await start([A, B, C]);
-  await press('o', B.title);
-  await queue([A, C], [expired(2, 'Retirée par le maître : réglé.')]);
-  await shows('Retirée par le maître : réglé.');
-  assert.equal(await title(), B.title, 'no other question takes its place unasked');
-  assert.equal(await page.locator('.sr-answer').count(), 0);
-  await page.keyboard.press('o');
-  await press('Enter', C.title);
-  await press('o', '2 réponses sur 2');
-  // The first one is asked again, otherwise: the answer given to the old words does not go to the new ones.
-  const again = card(5, 'Fusionner la recherche demain ?');
-  await queue([C, again], [expired(1, 'La question a changé.')]);
-  assert.deepEqual(await lines(), [`${C.title} | définitif | Oui`, `${again.title} | sans réponse`, `${A.title} | retirée | La question a changé.`]);
-  await press('Enter', '1 réponse envoyée au maître');
-  assert.deepEqual((await fake()).sent.map((s) => s.map((g) => g.id)), [[3]]);
-});
-
-test('in the recap, the words typed over an answer replace it, and words taken out leave with it', async () => {
-  await start([A, C]);
-  await press('n', C.title);
-  await press('o', '2 réponses sur 2');
-  await page.keyboard.press('ArrowUp');
   await openWords();
-  await page.keyboard.type('attends demain');
-  // Not confirmed: "Send" shows them in the recap first, and nothing leaves on a line nobody read.
-  await until(async () => (await screen()).includes('Rien n’est encore parti'), () => page.locator('.sr-primary').dblclick());
-  assert.deepEqual([(await fake()).sent, await lines()], [[], [`${A.title} | Non`, `${C.title} | Autre | « attends demain »`]]);
-  await sending(() => page.locator('.sr-primary').click());
-  assert.deepEqual((await fake()).sent[0].map((g) => [g.id, g.answer]), [[1, { kind: 'choose', option: 'no' }], [3, { kind: 'reply', text: 'attends demain' }]]);
-
-  // Words given up on, seen again by opening the field, do not replace the yes given since.
-  await hold({ sent: [] });
-  await start([C]);
+  await page.keyboard.type('demain');
+  // On to another row with the mouse: what was written is the answer, in sight.
+  await until(async () => (await table())[1].endsWith('Non'), () => pick(B, 'Non'));
+  assert.deepEqual(await table(), [`${A.title} | Autre | « demain »`, `${B.title} | Non`, C.title]);
+  // Not confirmed: "Send" shows them in their row first, and nothing leaves that nobody read.
+  await page.keyboard.press('ArrowDown');
   await openWords();
-  await page.keyboard.type('attends lundi');
+  await page.keyboard.type('attends');
+  await until(async () => (await screen()).includes('Rien n’est encore parti'), () => page.locator(send).dblclick());
+  assert.deepEqual([(await fake()).sent, (await table())[2]], [[], `${C.title} | Autre | « attends »`]);
+  // Given up on, then seen again by opening the field, words do not replace the answer given since.
+  await until(async () => (await here()) === A.title, () => page.keyboard.press('ArrowUp'));
+  await openWords();
+  await page.fill('.sr-reply-input', 'autre chose');
   await page.keyboard.press('Escape');
-  await press('o', '1 réponse sur 1');
+  assert.equal((await table())[0], `${A.title} | Autre | « demain »`);
+  await page.keyboard.press('o');
   await page.keyboard.press('ArrowUp');
+  await until(async () => (await here()) === A.title, () => page.keyboard.press('ArrowUp'));
   await openWords();
-  assert.equal(await page.locator('.sr-reply-input').inputValue(), 'attends lundi');
-  await sending(() => page.locator('.sr-primary').click());
-  assert.deepEqual((await fake()).sent[0].map((g) => g.answer), [{ kind: 'choose', option: 'yes' }]);
-
-  await hold({ sent: [] });
-  await start([A, B]);
+  assert.equal(await page.locator('.sr-reply-input').inputValue(), 'autre chose');
+  await page.keyboard.press('Escape');
+  assert.equal((await table())[0], `${A.title} | Oui`);
+  // Nor when the field only says it changed, as a dictation without a word does.
   await openWords();
-  await page.keyboard.type('lundi');
-  await press('Enter', B.title);
-  await press('ArrowLeft', A.title);
+  await page.evaluate(() => document.querySelector('.sr-reply-input')!.dispatchEvent(new Event('input')));
+  await pick(B, 'Non');
+  await until(async () => !(await page.locator('.sr-reply-input').count()), () => pick(B, 'Non'));
+  assert.equal((await table())[0], `${A.title} | Oui`);
+  // Emptied, the field takes its answer away.
+  await until(async () => (await here()) === C.title, () => page.keyboard.press('ArrowDown'));
   await openWords();
   await page.fill('.sr-reply-input', '');
   await page.keyboard.press('Escape');
-  await page.keyboard.press('ArrowRight');
-  await press('ArrowRight', 'Aucune réponse pour l’instant');
-});
-
-test('words being typed for a question that goes are given back, not lost', async () => {
-  await start([A, B]);
-  await openWords();
-  await page.keyboard.type('une longue réponse');
-  await queue([B], [expired(1, 'La question a changé.')]);
-  await shows('une longue réponse');
-  assert.equal(await title(), A.title);
-  await press('ArrowRight', B.title);
-  await press('o', '1 réponse sur 1');
-  assert.deepEqual(await lines(), [`${B.title} | Oui | Toutes`, `${A.title} | retirée | La question a changé. | une longue réponse`]);
+  assert.deepEqual([(await table())[2], await status()], [C.title, '2 réponses sur 3']);
 });
 
 test('a question that comes by itself does not take the keyboard from someone writing', async () => {
-  const open = card(8, 'Quel nom pour la page ?', { source: 'topic', recommended: '', reason: '' });
   await start([A]);
   await queue([]);
+  await page.waitForFunction(() => document.querySelectorAll('.sr-row.gone').length === 1);
   await press('Enter', 'Rien à trancher');
   await page.evaluate(() => {
     const field = document.createElement('textarea');
@@ -300,55 +429,64 @@ test('a question that comes by itself does not take the keyboard from someone wr
     document.body.append(field);
     field.focus();
   });
-  await queue([open]);
-  await page.waitForSelector('.sr-reply-input');
+  await queue([card(8, 'Quel nom pour la page ?', { source: 'topic', recommended: '', reason: '' })]);
+  await page.waitForSelector('.sr-row');
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'beside');
   await page.evaluate(() => document.getElementById('beside')?.remove());
-  // Nobody writes: the field is there for the words.
-  await start([open]);
-  await page.waitForFunction(() => document.activeElement?.classList.contains('sr-reply-input'));
 });
 
 test('a permission request is never one of the questions', async () => {
   const permission = card(9, 'hub-x demande : Bash', { kind: 'permission', source: 'permission', worker: 'hub-x' });
   await start([A, permission]);
-  assert.equal(await count(), '1/1');
+  assert.deepEqual(await table(), [A.title]);
   await shows('hub-x attend une autorisation');
-  await press('o', '1 réponse sur 1');
+  await page.keyboard.press('o');
   await press('Enter', '1 réponse envoyée au maître');
-  assert.deepEqual((await fake()).sent.map((s) => s.map((g) => g.id)), [[1]]);
+  assert.deepEqual(await answers(), [[[1, 'yes']]]);
 });
 
-test('the detail opens on demand and closes; something to do is not asked as yes or no', async () => {
+test('details open under their own row, the other questions still there; each kind of question has its answers', async () => {
   const todo = card(7, 'Envoyer le message au transporteur', { source: 'topic', recommended: '', reason: '' });
-  await start([A, todo]);
-  assert.equal(await page.locator('.sr-detail').count(), 0);
+  const open = card(8, 'Quel nom pour la page ?', { source: 'topic', recommended: '', reason: '' });
+  const choices = card(10, 'Quel format pour l’export ?', { options: optionsOf(['CSV', 'PDF', 'Les deux formats', 'Attendre la prochaine version'], '', '') });
+  await start([A, todo, open, choices]);
   await page.keyboard.press('d');
+  await until(async () => (await page.locator('.sr-detail').count()) === 2, () => row(choices).locator('.sr-link').click());
   await shows('Le détail complet.');
+  assert.deepEqual(await page.locator('.sr-row').evaluateAll((rows) => rows.map((r) => !!r.querySelector('.sr-detail'))), [true, false, false, true]);
+  assert.equal(await page.locator('.sr-question').count(), 4);
   await page.keyboard.press('Escape');
-  assert.equal(await page.locator('.sr-detail').count(), 0);
-  await press('o', todo.title);
-  assert.deepEqual(await page.locator('.sr-answer .sr-label').allInnerTexts(), ['C’est fait', 'Autre']);
+  assert.equal(await page.locator('.sr-detail').count(), 1);
+  const labels = (c: DecisionCard) => row(c).locator('.sr-label').allInnerTexts();
+  assert.deepEqual([await labels(todo), await labels(open)], [['Détail', 'C’est fait', 'Autre'], ['Détail', 'Écrire une réponse']]);
+  await page.keyboard.press('4');
+  assert.equal((await table())[3], `${choices.title} | Attendre la prochaine version`);
+  // In a narrow pane nothing sticks out.
+  await app.evaluate(({ BrowserWindow }) => {
+    const [win] = BrowserWindow.getAllWindows();
+    win.setMinimumSize(1, 1);
+    win.setContentSize(640, 760);
+  });
+  await page.waitForFunction(() => window.innerWidth <= 640);
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.sr-stage, .sr-send, .sr-answer')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className)), []);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1280, 800));
 });
 
 test('the app closed half way: the answers, and the words being typed, are there at the next start', async () => {
   await start([A, B, C]);
-  await press('o', B.title);
+  await page.keyboard.press('o');
   await openWords();
   await page.keyboard.type('à moitié');
-  // The view closes and opens again: same question, same answers.
+  // The view closes and opens again: same question, same answers, same words.
   await page.click('.ph-speedrun');
   await page.waitForSelector('.composer-input:visible');
   await page.click('.ph-speedrun');
-  assert.equal(await title(), B.title);
+  assert.equal(await here(), B.title);
+  assert.equal(await page.locator('.sr-reply-input').inputValue(), 'à moitié');
   await quit();
   await launch();
   await page.waitForSelector('.sr-question');
-  assert.deepEqual([await count(), await title()], ['2/3', B.title]);
-  await page.keyboard.press('ArrowRight');
-  await press('ArrowRight', '1 réponse sur 3');
-  await press('ArrowLeft', C.title);
-  await press('ArrowLeft', B.title);
+  assert.deepEqual([await table(), await here()], [[`${A.title} | Oui`, B.title, C.title], B.title]);
   await openWords();
   assert.equal(await page.locator('.sr-reply-input').inputValue(), 'à moitié');
 });

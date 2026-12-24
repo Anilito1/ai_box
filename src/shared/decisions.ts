@@ -214,7 +214,7 @@ export function riskOf(d: Pick<DecisionDraft, 'kind' | 'title' | 'context' | 'de
   return { score, level: riskLevel(score), why: hits.map(([tag]) => tag) };
 }
 
-/** A yes cannot be undone: the one warning the recap gives. */
+/** A yes cannot be undone: the one warning the user gets, confirmed before it is sent. */
 export const isFinal = (c: Pick<DecisionCard, 'riskWhy'>): boolean => c.riskWhy.includes('irreversible');
 
 export const isActive = (c: Pick<DecisionCard, 'status'>) => c.status === 'open';
@@ -230,7 +230,7 @@ export const questionsOf = (cards: DecisionCard[]): DecisionCard[] => cards.filt
 /** `todo`: something to do rather than a question. `open`: only words answer it. */
 export type AnswerShape = 'yes-no' | 'choices' | 'todo' | 'open';
 
-/** The answers a card offers. `rest`: what is neither yes nor no, one click away under the third answer. */
+/** The answers a card offers. `rest`: what is neither yes nor no, shown as named. */
 export interface CardAnswers {
   shape: AnswerShape;
   yes?: DecisionOption;
@@ -303,7 +303,7 @@ export function saidOf(card: Pick<DecisionCard, 'source' | 'title' | 'options' |
   return { as: shape === 'choices' ? 'choice' : option === yes ? 'yes' : option === no ? 'no' : 'other', label: option?.label ?? '', text };
 }
 
-/** The answer goes ahead with something that cannot be undone: said in one word before it is sent, and confirmed by it. */
+/** The answer goes ahead with something that cannot be undone: said in its row, and confirmed before it is sent. */
 export const commits = (card: DecisionCard, answer: DecisionAnswer): boolean => {
   if (!isFinal(card) || answer.kind === 'reply') return false;
   const { as, label } = saidOf(card, answer);
@@ -314,20 +314,20 @@ export const commits = (card: DecisionCard, answer: DecisionAnswer): boolean => 
 export const takes = (card: Pick<DecisionCard, 'options'>, answer: DecisionAnswer): boolean =>
   answer.kind === 'reply' ? answer.text.trim() !== '' : card.options.some((o) => o.id === answer.option);
 
-/** What a key asks of the question in view; null: not one of its keys. */
-export type QuestionKey = { do: 'answer'; option: string } | { do: 'other' | 'voice' | 'detail' | 'back' | 'next' };
+/** What a key asks of the question it is on; null: not one of its keys. */
+export type QuestionKey = { do: 'answer'; option: string } | { do: 'other' | 'voice' | 'detail' | 'up' | 'down' };
 
 export function questionKey(answers: CardAnswers, key: string): QuestionKey | null {
   const pick = (o: DecisionOption | undefined): QuestionKey | null => (o ? { do: 'answer', option: o.id } : null);
   const k = key.toLowerCase();
   if (k === 'o') return pick(answers.yes);
   if (k === 'n') return pick(answers.no);
-  if (/^[1-4]$/.test(k)) return answers.shape === 'choices' ? pick(answers.rest[Number(k) - 1]) : null;
+  if (/^[1-4]$/.test(k)) return pick(answers.rest[Number(k) - 1]);
   if (k === 'a') return { do: 'other' };
   if (k === 'v') return { do: 'voice' };
   if (k === 'd') return { do: 'detail' };
-  if (k === 'arrowleft') return { do: 'back' };
-  if (k === 'arrowright') return { do: 'next' };
+  if (k === 'arrowup') return { do: 'up' };
+  if (k === 'arrowdown') return { do: 'down' };
   return null;
 }
 

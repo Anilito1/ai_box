@@ -50,7 +50,7 @@ Your password may be asked once (git, or the security sandbox on Ubuntu 23.10+).
 | | |
 |---|---|
 | Topics | The master's chat is filed by topic and grouped by repo; a badge marks those waiting for you. |
-| Speedrun | One question at a time: yes, no or other, by key, click or voice. You read your answers over, then send them to the master in one message. [More](docs/speedrun.md) |
+| Speedrun | Every open question in one table: yes, no or other in its row, by key, click or voice. One button sends your answers to the master in one message. [More](docs/speedrun.md) |
 | Posts | Permanent workers (backend, frontend, QA…) keep a handoff note between missions and sleep when idle. |
 | Groups | Posts can work under a lead that drives them and reports to the master. |
 | Team folders | Drag posts into folders, reorder, rename. |

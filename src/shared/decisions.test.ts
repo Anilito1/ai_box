@@ -207,11 +207,14 @@ test('one key, one answer', () => {
   const plain = answersOf(card());
   assert.deepEqual(questionKey(plain, 'o'), { do: 'answer', option: 'yes' });
   assert.deepEqual(questionKey(plain, 'N'), { do: 'answer', option: 'no' });
-  assert.deepEqual(['a', 'v', 'd', 'arrowleft', 'arrowright'].map((k) => questionKey(plain, k)?.do), ['other', 'voice', 'detail', 'back', 'next']);
+  assert.deepEqual(['a', 'v', 'd', 'arrowup', 'arrowdown'].map((k) => questionKey(plain, k)?.do), ['other', 'voice', 'detail', 'up', 'down']);
   for (const k of ['1', 'enter', 'm', ' ', 'j', 'l', 'escape']) assert.equal(questionKey(plain, k), null, k);
   const choices = answersOf(named('Quel format ?', ['CSV', 'PDF']));
   assert.deepEqual(questionKey(choices, '2'), { do: 'answer', option: 'o2' });
   for (const k of ['o', 'n', '3']) assert.equal(questionKey(choices, k), null, k);
+  // Yes, no and one more choice: all three have their key.
+  const more = answersOf(named('Mettre en ligne les corrections ?', ['Toutes', 'Les deux visibles', 'Aucune']));
+  assert.deepEqual(['o', '1', 'n', '2'].map((k) => questionKey(more, k)), [{ do: 'answer', option: 'o1' }, { do: 'answer', option: 'o2' }, { do: 'answer', option: 'o3' }, null]);
   const todo = answersOf(topicCard('Envoyer le message'));
   assert.deepEqual(questionKey(todo, 'o'), { do: 'answer', option: 'yes' });
   assert.equal(questionKey(todo, 'n'), null);

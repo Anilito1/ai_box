@@ -8953,27 +8953,26 @@ input[type='radio']:focus-visible {
   overflow: hidden;
   clip-path: inset(50%);
 }
-/* One column for every screen: the counter, the question, its answers and the recap share their left edge. */
+/* The title, the table and the button that sends share their edges. */
 .sr-top,
 .sr-stage,
 .sr-send,
 .sr-asks {
-  width: 100%;
-  max-width: 720px;
-  margin: 0 auto;
-  padding-inline: var(--sp-6);
+  --edge: max(var(--sp-6), calc(50% - 540px));
+  flex: none;
+  padding-inline: var(--edge);
 }
 .sr-top {
   display: flex;
-  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-4);
   min-height: 56px;
 }
 .sr-count {
+  flex: 1;
   color: var(--text-2);
-  font: 600 var(--fs-xl) / 1 var(--font-ui);
+  font: 600 var(--fs-xl) / 1.3 var(--font-ui);
   font-variant-numeric: tabular-nums;
 }
 .sr-title {
@@ -8981,82 +8980,157 @@ input[type='radio']:focus-visible {
   font: 600 var(--fs-2xl) / var(--lh-tight) var(--font-display);
   font-variant-numeric: tabular-nums;
 }
-/* Scrolls at the pane's edge, its bar's place always kept: opening the detail moves nothing. */
+/* Scrolls at the pane's edge, its bar's place always kept: opening a detail moves nothing sideways. The view keeps the
+   line the user is on in place itself (speedrun.ts). */
 .sr-stage {
-  --edge: max(var(--sp-6), calc(50% - 336px));
   flex: 1;
   min-height: 0;
-  max-width: none;
   overflow-y: auto;
+  overflow-anchor: none;
   padding-right: calc(var(--edge) - 10px);
-  padding-bottom: var(--sp-6);
-  padding-left: var(--edge);
+  scroll-padding-top: 32px;
   scrollbar-gutter: stable;
 }
-/* The question sits on its answers: whatever its length, the buttons stay under the pointer. */
+
+/* The table: a line a question. A line's own colour reaches past the text, not the text itself. */
+.sr-cols,
+.sr-main {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr) 312px;
+  gap: var(--sp-5);
+}
+.sr-cols {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  align-items: center;
+  height: 28px;
+  background: var(--chat);
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+.sr-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sr-row {
+  position: relative;
+  padding-block: var(--sp-3);
+  border-top: 1px solid var(--line);
+}
+.sr-row:last-child {
+  border-bottom: 1px solid var(--line);
+}
+.sr-row.on {
+  background: var(--accent-soft);
+  box-shadow:
+    -12px 0 0 var(--accent-soft),
+    12px 0 0 var(--accent-soft);
+}
+.sr-row.on::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -12px;
+  width: 2px;
+  background: var(--accent);
+  content: '';
+}
+.sr-main {
+  align-items: start;
+}
+.sr-topic {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--fs-md);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
 .sr-ask {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: var(--sp-3);
-  min-height: min(42%, 340px);
-  padding-bottom: var(--sp-6);
-}
-.sr-ask.entering {
-  animation: sr-enter var(--dur-2) var(--ease-out);
-}
-@keyframes sr-enter {
-  from {
-    opacity: 0;
-    transform: translateX(10px);
-  }
+  min-width: 0;
 }
 .sr-question {
   margin: 0;
-  font: 600 28px / 1.22 var(--font-display);
-  letter-spacing: -0.015em;
+  font: 600 var(--fs-xl) / 20px var(--font-ui);
   overflow-wrap: anywhere;
-  text-wrap: balance;
-}
-.sr-question.long {
-  font-size: var(--fs-3xl);
-  line-height: 1.3;
-  letter-spacing: -0.01em;
 }
 .sr-context {
   display: -webkit-box;
-  margin: 0;
+  margin: 2px 0 0;
   overflow: hidden;
   color: var(--text-2);
-  font-size: var(--fs-lg);
+  font-size: var(--fs-md);
   line-height: var(--lh-base);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+.sr-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--sp-3);
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: var(--fs-md);
+}
+.sr-advice {
+  color: var(--text-2);
+}
+.sr-meta .sr-link {
+  min-height: var(--ctl-sm);
+  margin-inline: calc(-1 * var(--sp-2));
+}
+/* The user's own words, whole. */
+.sr-mine {
+  margin: 2px 0 0;
+  color: var(--accent-text);
+  font-size: var(--fs-lg);
+  line-height: var(--lh-base);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .sr-answers {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--sp-3);
+  gap: var(--sp-2);
 }
 .sr-answers.todo {
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
 }
-.sr-answers.choices {
+.sr-answers.open,
+.sr-answers:not([role]) {
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--sp-2);
 }
-.sr-answers.open {
-  display: none;
+/* Named choices keep their whole words: side by side when they fit, else one under the other. */
+.sr-answers.choices {
+  display: flex;
+  flex-wrap: wrap;
+}
+.sr-answers.choices .sr-answer {
+  flex: 1 1 auto;
+  max-width: 100%;
+}
+.sr-answers.choices .other {
+  flex-grow: 0;
+  min-width: 98px;
+}
+.sr-answers.yes-no .choice {
+  grid-column: 1 / -1;
+  order: 1;
 }
 .sr-answer {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-content: center;
   align-items: center;
-  gap: 2px var(--sp-2);
-  min-height: 76px;
-  padding: var(--sp-3) var(--sp-4);
+  gap: 0 var(--sp-2);
+  min-height: 40px;
+  padding: 6px var(--sp-2) 6px var(--sp-3);
   border: 1px solid var(--btn-border);
   border-radius: var(--r-md);
   background: var(--btn);
@@ -9066,13 +9140,12 @@ input[type='radio']:focus-visible {
   transition: background var(--dur-1);
 }
 .sr-answer .sr-label {
-  font: 600 20px / 1.2 var(--font-display);
+  font: 600 var(--fs-lg) / 1.3 var(--font-ui);
+  overflow-wrap: anywhere;
 }
-.sr-answers.choices .sr-answer {
-  min-height: 48px;
-}
-.sr-answers.choices .sr-answer .sr-label {
-  font-size: var(--fs-2xl);
+/* The keys act on one line: only that one names them, their place kept on the others. */
+.sr-row:not(.on) kbd {
+  visibility: hidden;
 }
 .sr-sub {
   grid-column: 1 / -1;
@@ -9090,7 +9163,6 @@ input[type='radio']:focus-visible {
   background: var(--pressed);
 }
 .sr-answer:disabled,
-.sr-choice:disabled,
 .sr-ok:disabled {
   cursor: default;
   opacity: 0.55;
@@ -9098,8 +9170,7 @@ input[type='radio']:focus-visible {
 .sr-answer[aria-expanded='true'] {
   border-color: var(--accent);
 }
-.sr-answer[aria-pressed='true'],
-.sr-choice[aria-pressed='true'] {
+.sr-answer[aria-pressed='true'] {
   border-color: transparent;
   background: var(--accent-fill);
   color: var(--text-on-accent);
@@ -9108,7 +9179,6 @@ input[type='radio']:focus-visible {
   color: inherit;
 }
 .sr-answer[aria-pressed='true'] kbd,
-.sr-choice[aria-pressed='true'] kbd,
 .sr-primary kbd {
   border-color: rgba(255, 255, 255, 0.35);
   background: none;
@@ -9123,17 +9193,8 @@ input[type='radio']:focus-visible {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
-  margin-top: var(--sp-3);
+  margin: var(--sp-2) 0 0 148px;
 }
-.sr-answers.open + .sr-words {
-  margin-top: 0;
-}
-.sr-rest {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-}
-.sr-choice,
 .sr-ok,
 .sr-primary {
   display: inline-flex;
@@ -9149,11 +9210,9 @@ input[type='radio']:focus-visible {
   text-align: left;
   cursor: pointer;
 }
-.sr-choice:hover,
 .sr-ok:hover {
   background: var(--btn-hover);
 }
-.sr-choice[aria-pressed='true']:hover,
 .sr-answer[aria-pressed='true']:hover {
   background: var(--accent-fill-hover);
 }
@@ -9258,12 +9317,6 @@ input[type='radio']:focus-visible {
 .sr-asks .sr-link {
   margin-right: calc(-1 * var(--sp-2));
 }
-.sr-nav {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  margin: var(--sp-4) calc(-1 * var(--sp-2)) 0;
-}
 .sr-hint {
   margin: var(--sp-2) 0 0;
   color: var(--danger-text);
@@ -9272,9 +9325,7 @@ input[type='radio']:focus-visible {
 }
 
 .sr-detail {
-  margin-top: var(--sp-3);
-  padding-top: var(--sp-4);
-  border-top: 1px solid var(--line);
+  margin: var(--sp-3) 0 0 148px;
   color: var(--text-2);
   font-size: var(--fs-lg);
   line-height: var(--lh-read);
@@ -9314,7 +9365,6 @@ input[type='radio']:focus-visible {
   color: var(--accent-text);
 }
 
-/* The recap: a line a question, its answer at the end of the line; the line being changed opens in place. */
 /* The user's words for a question that went: whole, to be copied. */
 .sr-kept {
   margin: 0;
@@ -9326,125 +9376,46 @@ input[type='radio']:focus-visible {
   user-select: text;
 }
 .sr-row .sr-kept {
-  margin-bottom: var(--sp-3);
-}
-.sr-rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.sr-row {
-  border-top: 1px solid var(--line);
-}
-.sr-row:last-child {
-  border-bottom: 1px solid var(--line);
-}
-.sr-line {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  width: 100%;
-  min-height: 44px;
-  padding: var(--sp-2) 0;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font: var(--fs-lg) / 1.4 var(--font-ui);
-  text-align: left;
-}
-button.sr-line {
-  cursor: pointer;
-}
-button.sr-line:disabled {
-  cursor: default;
-}
-.sr-line-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-button.sr-line:hover .sr-line-title {
-  color: var(--accent-text);
-}
-.sr-row.on .sr-line-title {
-  color: var(--text);
-  font-weight: 600;
-  white-space: normal;
-}
-.sr-line-sub {
-  margin: calc(-1 * var(--sp-2)) 0 var(--sp-2);
-  overflow: hidden;
-  color: var(--text-2);
-  font-size: var(--fs-md);
-  line-height: var(--lh-base);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sr-row.on .sr-line-sub {
-  white-space: normal;
-}
-.sr-said {
-  flex: none;
-  max-width: 45%;
-  overflow: hidden;
-  color: var(--text-3);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sr-said.yes,
-.sr-said.done,
-.sr-said.no,
-.sr-said.other,
-.sr-said.choice {
-  color: var(--accent-text);
-  font-weight: 600;
-}
-.sr-said.yes,
-.sr-said.done {
-  color: var(--ok);
-}
-.sr-said.no {
-  color: var(--danger);
+  margin-top: 2px;
 }
 .sr-tag {
   flex: none;
-  color: var(--text-3);
-  font-size: var(--fs-md);
 }
 .sr-tag.final {
   color: var(--warn);
 }
-.sr-row.gone .sr-line-title {
+.sr-row.gone :is(.sr-question, .sr-context) {
   color: var(--text-3);
   text-decoration: line-through;
 }
-.sr-row.on .sr-answer {
-  min-height: 44px;
-  padding-block: var(--sp-2);
-}
-.sr-row.on .sr-answer .sr-label {
-  font-size: var(--fs-xl);
-}
-.sr-row.on > :last-child:not(.sr-line) {
-  margin-bottom: var(--sp-4);
-}
 .sr-send {
   display: flex;
-  flex: none;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: var(--sp-2) var(--sp-4);
-  padding-block: var(--sp-4);
+  padding-block: var(--sp-3);
 }
-.sr-send .sr-hint {
+.sr-send .sr-hint,
+.sr-confirm {
   flex: 1 0 100%;
   margin: 0;
 }
-.sr-send .sr-link {
-  margin-left: calc(-1 * var(--sp-2));
+/* What cannot be undone, named before it leaves. */
+.sr-confirm {
+  max-height: 30vh;
+  overflow-y: auto;
+  color: var(--warn);
+  font-size: var(--fs-lg);
+  line-height: var(--lh-base);
+}
+.sr-confirm p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sr-confirm .sr-confirm-title {
+  color: var(--text);
+  font-weight: 600;
 }
 .sr-primary {
   min-height: 44px;
@@ -9456,6 +9427,11 @@ button.sr-line:hover .sr-line-title {
 }
 .sr-primary:hover {
   background: var(--accent-fill-hover);
+}
+/* Enter presses it. */
+.sr-primary.on {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .sr-primary:disabled {
   background: var(--btn);
@@ -9500,35 +9476,46 @@ button.sr-line:hover .sr-line-title {
 .sr-asks .sr-link {
   color: var(--accent-text);
 }
+/* Narrow (a worker open beside): the topic over the question, the answers under it. */
+@container (max-width: 760px) {
+  .sr-cols {
+    display: none;
+  }
+  .sr-stage {
+    scroll-padding-top: 0;
+  }
+  .sr-main {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .sr-topic {
+    font-size: var(--fs-sm);
+    line-height: 18px;
+    -webkit-line-clamp: 1;
+  }
+  .sr-topic:empty {
+    display: none;
+  }
+  .sr-answers {
+    margin-top: var(--sp-1);
+  }
+  .sr-words,
+  .sr-detail {
+    margin-left: 0;
+  }
+}
 @container (max-width: 520px) {
   .sr-top,
   .sr-stage,
   .sr-send,
   .sr-asks {
-    padding-inline: var(--sp-4);
-  }
-  .sr-question {
-    font-size: var(--fs-3xl);
-  }
-  .sr-stage {
     --edge: var(--sp-4);
-    padding-right: calc(var(--edge) - 10px);
-    padding-left: var(--edge);
   }
-  .sr-question.long {
-    font-size: 18px;
-  }
-  .sr-answers {
-    gap: var(--sp-2);
-  }
-  .sr-answer {
-    padding-inline: var(--sp-3);
+  .sr-count {
+    font-size: var(--fs-md);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .sr-ask.entering {
-    animation: none;
-  }
   .sr-answer {
     transition: none;
   }

@@ -1,10 +1,10 @@
-# Mode speedrun : une question à la fois
+# Mode speedrun : toutes les questions dans un tableau
 
 Le maître travaille en continu avec ses workers ; l'utilisateur, lui, n'a qu'une chose à faire : trancher. Le mode
-speedrun remplace la conversation du maître par les questions qui l'attendent, une seule à la fois, en grand : **Oui**,
-**Non** ou **Autre**. Rien ne part en cours de route. À la fin, un récapitulatif d'une ligne par question, un bouton, et
-le maître reçoit **un seul message** avec toutes les réponses. Il ne s'arrête jamais pour attendre : il continue avec les
-autres workers.
+speedrun remplace la conversation du maître par un tableau des questions qui l'attendent : une ligne chacune, avec ses
+réponses dans la ligne, **Oui**, **Non** ou **Autre**. Rien ne part en cours de route : un seul bouton envoie les réponses
+prêtes, et le maître reçoit **un seul message**. Il ne s'arrête jamais pour attendre : il continue avec les autres
+workers.
 
 ## La vue
 
@@ -12,26 +12,38 @@ L'interrupteur est dans l'en-tête du maître (`aria-pressed`), avec le nombre d
 la conversation, le composer et la colonne des sujets sont masqués ; le panneau d'un worker s'ouvre toujours à côté.
 
 ```
-3/11                                                          Conversation [M]
+5 questions                                                                 Conversation [M]
 
-                 Fusionner la branche de recherche dans main ?
-              Tout est vert ; la fusion déclenche le déploiement.
+Sujet        Question                                             Réponse
+Recherche    Fusionner la branche de recherche dans main ?        [Oui O] [Non N] [Autre A]
+             Tout est vert ; la fusion déclenche le déploiement.
+             Conseillé : Oui   Détail [D]
+Entretien    Effacer les anciens journaux du serveur ?            [Oui]   [Non]   [Autre]
+             Conseillé : Oui   définitif   Détail
 
-              [   Oui  O   ]   [   Non  N   ]   [   Autre  A   ]
-
-                  Retour [←]      Détail [D]      Passer [→]
+2 réponses sur 5                                                         [Envoyer au maître ↵]
 ```
 
-- **Rien d'autre par défaut** : ni recommandation, ni numéro, ni worker, ni dépôt, ni étiquette de risque. Une ligne de
-  contexte au plus. Le reste est dans le détail (D), qui se referme : texte long, avis du maître et sa raison,
-  `git diff --stat` ou commit, rapport du worker, numéro de la carte.
-- **Répondre passe à la question suivante sans réponse.** ← et → vont d'une question à l'autre, répondue ou non ; la
-  réponse donnée est remplie et se change d'une touche. Passer une question la laisse dans la file : rien n'est envoyé
-  pour elle.
-- **Autre** ouvre un champ court, au clavier ou au micro, avec au-dessus les choix de la carte qui ne sont ni oui ni non.
-- **Récapitulatif** : une ligne par question avec sa réponse, qui se rouvre sur place ; « définitif » sur une ligne qui
-  engage quelque chose d'irréversible, l'envoi valant confirmation. Puis un seul bouton, « Envoyer au maître ».
+- **Une ligne** : le sujet, la question, une ligne de contexte au plus, le choix conseillé, et toutes les réponses de la
+  carte, choix nommés compris. La réponse donnée est remplie et se change d'un clic ; les mots de l'utilisateur sont
+  écrits en entier dans la ligne. Étroite (un worker ouvert à côté), la ligne s'empile : sujet, question, réponses.
+- **Détail** s'ouvre sous sa ligne, autant à la fois qu'on veut : texte long, raison du conseil, `git diff --stat` ou
+  commit, lien vers le rapport du worker, numéro de la carte.
+- **Autre** ouvre un champ sous la question, au clavier ou au micro.
+- **La ligne en cours** porte les touches. Répondre au clavier passe à la question suivante sans réponse, puis au bouton
+  d'envoi ; répondre à la souris laisse la ligne où elle est. Une question sans réponse reste dans la file.
+- **Définitif** : dit dans la ligne dès que la réponse engage quelque chose d'irréversible. « Envoyer » rappelle alors ces
+  questions et demande une confirmation ; changer une réponse entre-temps l'annule.
 - **M** montre la vraie conversation du maître, avec son composer, sans quitter le mode ; M de nouveau revient.
+
+### Rien ne bouge sous la main
+
+- Une nouvelle question arrive en dernière ligne.
+- Une question retirée garde sa ligne et sa hauteur, barrée, avec la raison. Elle s'en va avec « Compris », au prochain
+  envoi, ou quand l'utilisateur quitte la fenêtre ou la vue. Tant qu'elle porte des mots de l'utilisateur, elle reste.
+- Seule la ligne qui change est redessinée : le champ ouvert n'est jamais sorti de la page (curseur, accent en cours de
+  composition et dictée intacts), même quand sa propre question est retirée. La ligne en cours reste à la même hauteur
+  de l'écran quand ce qui est au-dessus change.
 
 ### Ce que valent Oui et Non
 
@@ -39,10 +51,10 @@ la conversation, le composer et la colonne des sujets sont masqués ; le panneau
 
 | Forme | Quand | Ce qui s'affiche |
 | --- | --- | --- |
-| `yes-no` | oui/non du maître ; choix nommés dont un seul refuse et un accepte en clair (« Oui… », « Toutes », ou le verbe qui ouvre la question : « Fusionner… ? », « Fusionner ») ; s'ils sont plusieurs à accepter, le recommandé | Oui, Non, Autre ; le choix derrière Oui et Non écrit dessous, le reste sous Autre |
+| `yes-no` | oui/non du maître ; choix nommés dont un seul refuse et un accepte en clair (« Oui… », « Toutes », ou le verbe qui ouvre la question : « Fusionner… ? », « Fusionner ») ; s'ils sont plusieurs à accepter, le recommandé | Oui, Non, Autre ; le choix derrière Oui et Non écrit dessous, les autres choix en toutes lettres à côté |
 | `choices` | choix nommés qui ne se réduisent pas à oui/non (« Quel nom… ? », « A ou B ? ») | les choix tels quels (1 à 4), et Autre |
 | `todo` | sujet en attente dont le texte ne pose pas de question : une action à faire | C'est fait, Autre |
-| `open` | sujet en attente auquel seuls des mots répondent, ou dont la question a été coupée | le champ, déjà ouvert |
+| `open` | sujet en attente auquel seuls des mots répondent, ou dont la question a été coupée | « Écrire une réponse », qui ouvre le champ |
 
 Dans le doute, les choix sont montrés tels quels : jamais de Oui dont le sens serait deviné (un « Attendre demain »
 recommandé n'est pas un oui).
@@ -56,17 +68,16 @@ pareils), chiffres par position.
 | --- | --- |
 | O, N | Oui (ou C'est fait), Non |
 | A | Autre : ouvre le champ ; Entrée valide, Échap referme |
-| 1 à 4 | le choix de ce rang, quand la carte montre ses choix |
+| 1 à 4 | le choix nommé de ce rang |
 | V | Autre, micro allumé ; maintenue, V est un talkie-walkie |
-| ← → | question précédente, suivante (passer) |
-| ↑ ↓ | lignes du récapitulatif ; défilement du détail ; choix au-dessus du champ d'Autre |
-| D | détail |
-| Entrée | récapitulatif : envoyer ; question déjà répondue : suivante. Sans réponse, rien : Entrée ne dit jamais oui |
+| ↑ ↓ | ligne précédente, suivante ; après la dernière, le bouton d'envoi |
+| D | détail de la ligne |
+| Entrée | va au bouton d'envoi, puis envoie (et confirme). Elle ne répond jamais à une question |
 | M | conversation du maître, et retour |
-| Échap | referme le champ, puis le détail, puis la ligne du récapitulatif |
+| Échap | referme la confirmation, puis le champ, puis le détail de la ligne |
 
-Une touche tenue enfoncée ne répond qu'à une question, et ce qui vient d'apparaître n'accepte de réponse qu'après
-300 ms : un second appui, ou un double clic, visait ce qui était là avant.
+Une touche tenue enfoncée ne répond qu'une fois. Ce qui vient de bouger (un champ refermé, le bouton d'envoi atteint, la
+confirmation) n'accepte de clic ou d'Entrée qu'après 300 ms : un second appui visait ce qui était là avant.
 
 ### Dictée
 
@@ -80,22 +91,19 @@ Elles vivent dans le `localStorage` de la fenêtre (`speedrunDrafts`), avec les 
 fermer l'app ou la voir planter ne perd rien. Chaque réponse garde **la question à laquelle elle a été donnée**
 (`askedOf` : date de création, texte, choix). Si la carte est retirée ou change :
 
-- la question en vue reste affichée et le dit, sans se remplacer sous les yeux ;
-- une réponse déjà donnée apparaît « retirée » au récapitulatif, avec la raison, et n'est jamais envoyée ;
-- une question à laquelle une autre réponse a été donnée depuis le téléphone apparaît « déjà répondue » ;
-- les mots de l'utilisateur, validés ou en cours de frappe, restent affichés à côté, pour être repris ailleurs.
+- sa ligne le dit, « retirée » ou « déjà répondue » (depuis le téléphone), et sa réponse n'est jamais envoyée ;
+- les mots de l'utilisateur, validés ou en cours de frappe, y restent affichés, pour être repris ailleurs.
 
-Des mots écrits au récapitulatif sans être validés ne partent pas au premier « Envoyer » : ils rejoignent leur ligne, et
-la vue le dit. Ce qui part est toujours ce qui s'y lisait.
-
-Une nouvelle carte arrive à la fin de la file, sans déplacer celle qu'on lit.
+Aller répondre ailleurs valide les mots du champ ouvert, qui se lisent alors dans leur ligne ; Échap les abandonne sans
+toucher à la réponse d'avant. Des mots pas encore validés ne partent pas au premier « Envoyer » : ils rejoignent leur
+ligne, et la vue le dit. Ce qui part est toujours ce qui s'y lisait.
 
 ## L'envoi
 
 `decisions:submit` porte toutes les réponses d'un coup. `DecisionDesk` (`src/main/decisionDesk.ts`) les vérifie une par
 une (carte ouverte, même question, réponse possible, pas une permission) et c'est **tout ou rien** :
 
-- une seule a changé entre-temps : rien ne part (`changed`), le récapitulatif se met à jour et on relit ;
+- une seule a changé entre-temps : rien ne part (`changed`), le tableau se met à jour et on relit ;
 - le maître est arrêté ou l'envoi échoue : rien ne part (`failed`), rien n'est marqué tranché, les réponses restent ;
 - un double clic : la vue n'envoie qu'une fois, et un second envoi trouverait les cartes déjà tranchées.
 
@@ -153,7 +161,7 @@ Une permission ne survit pas au programme qui l'attend : au démarrage, ses cart
 - `src/shared/decisions.test.ts` : ce que l'outil accepte, la forme des cartes, les touches, les réponses gardées.
 - `src/main/decisions.test.ts`, `src/main/decisionDesk.test.ts` : base, message unique, tout ou rien, mémoire, sujets.
 - `src/renderer/speedrun.test.ts` : l'app construite, isolée, au clavier et à la souris : un seul envoi, double clic,
-  échec, carte retirée, reprise après fermeture.
+  échec, carte définitive, carte qui arrive ou s'en va pendant la saisie, reprise après fermeture.
 
 À l'œil, dans l'instance isolée, sur un dossier de données d'essai (questions de chaque forme) :
 
