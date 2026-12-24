@@ -146,7 +146,7 @@ try {
     window.__uiSnap = null;
     let known = new Map();
     window.hub.onSnapshot((s) => {
-      // A session that did not change travels as its id, the services as null (src/shared/snapshotWire.ts).
+      // A session that did not change travels as its id, the services only when one did (src/shared/snapshotWire.ts).
       const sessions = s.sessions.map((x) => (typeof x === 'string' ? known.get(x) : x));
       known = new Map(sessions.map((x) => [x.id, x]));
       window.__uiSnap = { ...s, sessions, services: s.services ?? window.__uiSnap?.services ?? [] };

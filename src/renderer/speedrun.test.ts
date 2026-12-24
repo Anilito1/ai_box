@@ -475,6 +475,9 @@ test('details open under their own row, the other questions still there; each ki
     const [win] = BrowserWindow.getAllWindows();
     win.setMinimumSize(1, 1);
     win.setContentSize(640, 760);
+    // Off every screen, as here, Windows gives the page 16 px more than asked: that much less is asked.
+    const over = win.getContentSize()[0] - 640;
+    if (over > 0) win.setContentSize(640 - over, 760);
   });
   await page.waitForFunction(() => window.innerWidth <= 640);
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.sr-stage, .sr-send, .sr-answer')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className)), []);
