@@ -16,7 +16,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 - Services : un nouveau panneau montre la charge de l'ordinateur (processeur, mémoire, carte graphique) et tout ce que les workers font tourner en fond, avec son lien, son journal et un bouton Arrêter.
 - Les tâches lourdes des workers passent une à la fois et attendent qu'il reste assez de mémoire, en priorité basse. Le bouton « Lancer maintenant » du panneau Services les démarre sans attendre.
-- Une tâche longue continue quand tu fermes l'app et, tant que l'app est ouverte, empêche l'ordinateur de se mettre en veille.
+- Une tâche longue continue quand tu fermes l'app ; à la réouverture, le worker apprend comment elle a fini. Tant que l'app est ouverte, elle empêche l'ordinateur de se mettre en veille.
 
 ### Modifié
 

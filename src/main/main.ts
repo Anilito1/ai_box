@@ -1334,10 +1334,10 @@ class Hub {
       return c.repo.act(c.path, parsed);
     });
     handle('services:stop', async (id) => {
-      if (isStr(id)) await mgr.stopService(id).catch(() => undefined);
+      if (isStr(id)) await mgr.stopService(id);
     });
     handle('services:now', async (id) => {
-      if (isStr(id)) await mgr.startServiceNow(id).catch(() => undefined);
+      if (isStr(id)) await mgr.startServiceNow(id);
     });
     handle('services:detail', (id) => (isStr(id) ? mgr.serviceDetail(id) : null));
     const gauges = new MachineWatch(mgr.machine, (m) => send('hub:machine', m));

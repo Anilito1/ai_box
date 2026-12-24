@@ -2192,6 +2192,13 @@ kbd,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Why a Stop or a Start now was refused, under its row (the panel's, the sidebar's). */
+.svc-error {
+  padding: 2px var(--sp-2);
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
 .svc-logbox {
   display: flex;
   flex-direction: column;

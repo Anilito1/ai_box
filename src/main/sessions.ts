@@ -823,7 +823,10 @@ export class SessionManager extends EventEmitter {
       dir: join(opts.dataDir, 'services'),
       env: () => this.toolEnv(),
       machine: this.machine,
-      changed: () => this.changed(),
+      changed: () => {
+        this.changed();
+        this.retireServed();
+      },
       ended: (v, output) => this.serviceEnded(v, output),
       started: (v, waitedMs) => this.serviceStarted(v, waitedMs),
       keepAwake: (on) => opts.keepAwake?.(on),
@@ -927,6 +930,7 @@ export class SessionManager extends EventEmitter {
     this.pruneAttachments();
     // One after the other: two git commands on the same repo fight over its locks.
     void this.retireLeftovers(unfinished).then(() => this.tellUncommitted(cut));
+    void this.tellEndedAway();
   }
 
   /** The workers the restart stopped that left uncommitted work: the master hears it, in one message. */
@@ -4688,7 +4692,7 @@ export class SessionManager extends EventEmitter {
     return this.services.active().some((v) => samePath(realPath(v.cwd), root) || realPath(v.cwd).startsWith(`${root}${sep}`));
   }
 
-  /** A service ended: a closed worker's worktree kept for it is looked at again. */
+  /** The services changed: a closed worker's worktree kept for one that ended, or left the queue, is looked at again. */
   private retireServed(): void {
     for (const s of this.sessions.values())
       if (!s.inbox && !this.quitting && this.sessionTrees(s).some((tree) => tree.state === 'kept' && tree.kept.includes('service') && !this.servedTree(tree))) void this.retire(s);
@@ -4855,7 +4859,7 @@ export class SessionManager extends EventEmitter {
         (a) => run(() => this.serviceStart(s, a as ServiceArgs)),
       ),
       tool('list_services', t('tool.listServices'), { all: z.boolean().nullish().describe(t('tool.listServices.all')) }, (a) => run(() => this.serviceList(!!a.all))),
-      tool('stop_service', t('tool.stopService'), { service: byService }, ({ service }) => run(() => this.stopService(String(service)))),
+      tool('stop_service', t('tool.stopService'), { service: byService }, ({ service }) => run(() => this.stopService(String(service), s.name))),
       tool(
         'service_logs',
         t('tool.serviceLogs'),
@@ -6234,10 +6238,18 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     }
   }
 
-  /** Stops a service by its id, its port or its name (a queued one leaves the queue): stop_service, and the window's Stop. */
-  async stopService(ref: string): Promise<string> {
+  /**
+   * Stops a service by its id, its port or its name (a queued one leaves the queue): stop_service (`by`: the session that
+   * asks), and the window's Stop. A job waited for by its owner: told, when another one stopped it.
+   */
+  async stopService(ref: string, by = ''): Promise<string> {
     try {
       const v = await this.services.stop(ref);
+      const owner = v.kind === 'job' && v.owner !== by && this.ownerOpen(v.owner) ? [...this.sessions.values()].find((s) => s.name === v.owner) : undefined;
+      if (owner && !this.quitting) {
+        const shown = t('hub.serviceStopped', { id: v.id, name: v.name, by: by || t('hub.serviceStopped.user') });
+        this.deliver(owner, { text: `${tags().hub} ${shown}`, images: [], from: 'hub', shown });
+      }
       return t(v.end?.why === 'cancelled' ? 'service.cancelled' : 'service.stopped', { id: v.id, name: v.name });
     } catch (err) {
       throw this.serviceError(err);
@@ -6283,13 +6295,13 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
   }
 
   /** A service ended: a job that ended on its own wakes its owner with its code; a server, a notice in its conversation. */
-  private serviceEnded(v: ServiceView, output: string): void {
-    this.retireServed();
+  private serviceEnded(v: ServiceView, output: string, away = false): void {
     const why = v.end?.why ?? 'exited';
     // Stopped on request: whoever asked knows.
     if (why === 'stopped' || why === 'cancelled' || this.quitting) return;
     const owner = [...this.sessions.values()].find((s) => s.name === v.owner);
-    const facts = { id: v.id, name: v.name, url: v.url ?? '', code: v.end?.code ?? '?' };
+    const code = v.end?.code ?? '?';
+    const facts = { id: v.id, name: v.name, url: v.url ?? '', code, how: t(why === 'lost' ? 'service.how.lost' : away ? 'service.how.away' : 'service.how.now', { code }) };
     if (v.kind === 'server') {
       if (owner) this.notice(owner, t(why === 'expired' ? 'notice.serviceExpired' : 'notice.serviceEnded', facts), why === 'expired' ? 'info' : 'error', output);
       return;
@@ -6298,6 +6310,12 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     const note = t('hub.serviceEnded.note', { output: inside(output || t('hub.noText')) });
     if (owner && this.ownerOpen(v.owner)) this.deliver(owner, { text: `${tags().hub} ${shown}\n<hub-note>\n${note}\n</hub-note>`, images: [], from: 'hub', shown });
     else this.notifyMaster(t('service.endedMaster', { ...facts, owner: v.owner }), note);
+  }
+
+  /** Those that ended while the app was closed: said once the sessions are up again. */
+  private async tellEndedAway(): Promise<void> {
+    await this.services.ready;
+    for (const { service, output } of this.services.endedAway()) this.serviceEnded(service, output, true);
   }
 
   /** A queued job started: a notice in its owner's conversation (its end is what wakes it). */

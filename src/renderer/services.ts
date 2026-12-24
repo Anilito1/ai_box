@@ -47,6 +47,23 @@ export function serviceOwner(v: ServiceView): string {
   return v.ownerClosed ? t('svc.ownerClosed', { owner: v.owner }) : v.owner;
 }
 
+const remoteError = (err: unknown) => (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+/** What a row's button asks the hub; refused, the button works again and the reason shows under the row. */
+function ask(b: HTMLButtonElement, run: () => Promise<void>): void {
+  b.disabled = true;
+  const row = b.closest('.svc-row, .serve-row');
+  if (row?.nextElementSibling?.matches('.svc-error')) row.nextElementSibling.remove();
+  void run().catch((err: unknown) => {
+    b.disabled = false;
+    // The list was built again meanwhile: what it shows now is newer than this answer.
+    if (!row?.isConnected) return;
+    const why = h('div', 'svc-error', remoteError(err));
+    why.setAttribute('role', 'alert');
+    row.after(why);
+  });
+}
+
 /** Stops a running service, or takes a queued one out of the queue. */
 export function stopButton(v: ServiceView, hub: HubApi, cls = 'btn ghost small'): HTMLButtonElement {
   const queued = v.state === 'queued';
@@ -54,10 +71,7 @@ export function stopButton(v: ServiceView, hub: HubApi, cls = 'btn ghost small')
   b.type = 'button';
   b.dataset.key = `stop:${v.id}`;
   b.setAttribute('aria-label', t(queued ? 'svc.cancel.label' : 'svc.stop.label', { name: v.name }));
-  b.addEventListener('click', () => {
-    b.disabled = true;
-    void hub.stopService(v.id).catch(() => (b.disabled = false));
-  });
+  b.addEventListener('click', () => ask(b, () => hub.stopService(v.id)));
   return b;
 }
 
@@ -68,10 +82,7 @@ function nowButton(v: ServiceView, hub: HubApi): HTMLButtonElement {
   b.dataset.key = `now:${v.id}`;
   b.title = t('svc.now.title');
   b.setAttribute('aria-label', t('svc.now.label', { name: v.name }));
-  b.addEventListener('click', () => {
-    b.disabled = true;
-    void hub.startServiceNow(v.id).catch(() => (b.disabled = false));
-  });
+  b.addEventListener('click', () => ask(b, () => hub.startServiceNow(v.id)));
   return b;
 }
 
@@ -82,17 +93,23 @@ export class ServicesView {
   private readonly list = h('div', 'caps-list svc-list');
   private services: ServiceView[] = [];
   private machine: MachineView | null = null;
-  /** The service whose log is unfolded, and what was read of it. */
+  /** The service whose log is unfolded. Its block stays the same element while it is: a selection, the focus and the scroll hold. */
   private logOf: string | null = null;
-  private detail: ServiceDetail | null = null;
+  private readonly logBox = h('div', 'svc-logbox');
+  private readonly log = h('pre', 'svc-log');
+  private readonly logFacts = h('div', 'svc-logfacts');
   private logTimer = 0;
   private listKey = '';
+  private listMinute = 0;
   private returnFocus: HTMLElement | null = null;
 
   constructor(private readonly hub: HubApi) {
     this.root.setAttribute('role', 'dialog');
     this.root.setAttribute('aria-modal', 'true');
     this.root.setAttribute('aria-labelledby', 'services-title');
+    this.log.tabIndex = 0;
+    this.log.dataset.key = 'log-text';
+    this.logBox.append(this.log, this.logFacts);
     this.root.addEventListener('click', (e) => {
       if (e.target === this.root) this.close();
     });
@@ -201,11 +218,15 @@ export class ServicesView {
   /** Built again only when something shown changed (the minute included); the focused button keeps the focus. */
   private renderList(): void {
     const now = Date.now();
-    const key = [this.logOf, Math.floor(now / 60_000), ...this.services.map((v) => `${v.id}\t${v.state}\t${v.waiting?.detail ?? ''}\t${v.end?.at ?? ''}\t${v.ownerClosed ?? ''}`)].join('\n');
-    if (key === this.listKey) return;
+    const minute = Math.floor(now / 60_000);
+    const key = [this.logOf, ...this.services.map((v) => `${v.id}\t${v.state}\t${v.waiting?.detail ?? ''}\t${v.end?.at ?? ''}\t${v.ownerClosed ?? ''}`)].join('\n');
+    // The minutes alone moved: not under a selection being made in the log, which moving its block would lose.
+    if (key === this.listKey && (minute === this.listMinute || this.selecting())) return;
     this.listKey = key;
+    this.listMinute = minute;
     const focused = (document.activeElement as HTMLElement | null)?.dataset?.key;
     const scroll = this.list.scrollTop;
+    const [logScroll, logEnd] = [this.log.scrollTop, this.logAtEnd()];
     const active = this.services.filter((v) => v.state !== 'ended');
     const ended = this.services.filter((v) => v.state === 'ended').sort((a, b) => (b.end?.at ?? 0) - (a.end?.at ?? 0));
     const group = (label: string, n: number) => {
@@ -223,6 +244,8 @@ export class ServicesView {
     if (ended.length) rows.push(group(t('svc.ended'), ended.length), ...ended.map((v) => this.row(v, now)));
     this.list.replaceChildren(...rows);
     this.list.scrollTop = scroll;
+    // Taken out of the page and put back, it is at its top.
+    if (this.logOf) this.log.scrollTop = logEnd ? this.log.scrollHeight : logScroll;
     if (focused) this.list.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();
   }
 
@@ -257,34 +280,44 @@ export class ServicesView {
     const sub = h('div', 'svc-sub', [serviceOwner(v), serviceState(v, now), v.cwd].filter(Boolean).join(' · '));
     sub.title = v.cwd;
     row.append(top, sub);
-    if (unfolded) row.append(this.logBlock());
+    if (unfolded) row.append(this.logBox);
     return row;
   }
 
-  private logBlock(): HTMLElement {
-    const box = h('div', 'svc-logbox');
-    const d = this.detail;
-    const pre = h('pre', 'svc-log', d ? d.lines.join('\n') || t('svc.logEmpty') : '…');
-    pre.tabIndex = 0;
-    box.append(pre);
-    if (d) {
-      const facts = [d.pids && d.pids.length ? t('svc.pids', { list: d.pids.join(', ') }) : '', t('svc.logFile', { file: d.file })].filter(Boolean);
-      box.append(h('div', 'svc-logfacts', facts.join(' · ')));
+  private logAtEnd(): boolean {
+    return this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 8;
+  }
+
+  /** Text of the log is selected: it is being copied. */
+  private selecting(): boolean {
+    const sel = document.getSelection();
+    return !!sel && !sel.isCollapsed && this.log.isConnected && sel.containsNode(this.log, true);
+  }
+
+  /** Written again only when it changed, and never under a selection: it goes on once that one is let go. */
+  private showLog(d: ServiceDetail | null): void {
+    if (!d || this.selecting()) return;
+    const text = d.lines.join('\n') || t('svc.logEmpty');
+    if (this.log.textContent !== text) {
+      const end = this.logAtEnd();
+      const top = this.log.scrollTop;
+      this.log.textContent = text;
+      this.log.scrollTop = end ? this.log.scrollHeight : top;
     }
-    queueMicrotask(() => (pre.scrollTop = pre.scrollHeight));
-    return box;
+    const facts = [d.pids && d.pids.length ? t('svc.pids', { list: d.pids.join(', ') }) : '', t('svc.logFile', { file: d.file })].filter(Boolean).join(' · ');
+    if (this.logFacts.textContent !== facts) this.logFacts.textContent = facts;
   }
 
   private unfold(id: string): void {
     this.logOf = id;
-    this.detail = null;
+    this.log.textContent = '…';
+    this.logFacts.textContent = '';
     this.renderList();
     this.readLog();
   }
 
   private fold(): void {
     this.logOf = null;
-    this.detail = null;
     window.clearTimeout(this.logTimer);
     if (this.isOpen) this.renderList();
   }
@@ -296,20 +329,9 @@ export class ServicesView {
     if (!id || !this.isOpen) return;
     void this.hub.serviceDetail(id).then((d) => {
       if (this.logOf !== id || !this.isOpen) return;
-      this.detail = d;
-      const pre = this.list.querySelector<HTMLPreElement>('.svc-log');
-      const atEnd = !pre || pre.scrollHeight - pre.scrollTop - pre.clientHeight < 8;
-      const box = this.list.querySelector('.svc-logbox');
-      if (box) {
-        const fresh = this.logBlock();
-        const next = fresh.querySelector<HTMLPreElement>('.svc-log');
-        if (pre && next && !atEnd) {
-          const top = pre.scrollTop;
-          queueMicrotask(() => (next.scrollTop = top));
-        }
-        box.replaceWith(fresh);
-      }
-      if (this.services.find((v) => v.id === id)?.state !== 'ended') this.logTimer = window.setTimeout(() => this.readLog(), LOG_EVERY_MS);
+      this.showLog(d);
+      // Ended, it is read once more; under a selection too, for its last lines.
+      if (this.selecting() || this.services.find((v) => v.id === id)?.state !== 'ended') this.logTimer = window.setTimeout(() => this.readLog(), LOG_EVERY_MS);
     });
   }
 

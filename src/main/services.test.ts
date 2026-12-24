@@ -288,6 +288,102 @@ test('a program that got the PID of a runner of an earlier run is neither taken 
   }
 });
 
+test('Windows: a server its shell left behind ends too: at a stop, with its runner killed, at the start after the app closed', { skip: process.platform !== 'win32' }, async () => {
+  const dir = folder();
+  writeFileSync(join(dir, 'srv.js'), "require('http').createServer((q,r)=>r.end('demo')).listen(process.env.PORT);setTimeout(()=>process.exit(),60000)");
+  const first = services(dir);
+  let last = first;
+  try {
+    const left = async () => {
+      const port = await freePort();
+      // The shell ends at once: node has no living parent, and still holds the port.
+      const { outcome, service } = await first.s.start({ command: 'start /b node srv.js', cwd: dir, owner: 'hub-a', port });
+      assert.equal(outcome, 'listening');
+      return { port, service };
+    };
+    const [a, b, c] = [await left(), await left(), await left()];
+    assert.ok(((await first.s.tree(a.service.id)) ?? []).length > 1, 'its runner, and what it left');
+    await first.s.stop(a.service.id);
+    assert.equal(await portAnswers(a.port), false);
+
+    process.kill(b.service.pid as number);
+    await until(() => first.ended.some((v) => v.id === b.service.id));
+    await until(async () => !(await portAnswers(b.port)));
+
+    // The app closes: nothing can wait for it there, the next start ends what is left.
+    first.s.close('servers');
+    await until(() => !alive(c.service.pid as number));
+    last = services(dir);
+    await last.s.attach();
+    await until(async () => !(await portAnswers(c.port)));
+  } finally {
+    for (const v of last.s.active()) await last.s.stop(v.id).catch(() => undefined);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+  }
+});
+
+test('a stop that leaves the port answered says so', async () => {
+  const dir = folder();
+  const { s } = services(dir, { readyMs: 200 });
+  const other = createServer();
+  try {
+    const port = await freePort();
+    const { service } = await s.start({ command: sleeper(60_000), cwd: dir, owner: 'hub-a', port });
+    // Another program takes the port its server never opened.
+    await new Promise<void>((ok) => other.listen(port, '127.0.0.1', () => ok()));
+    assert.equal(await problemOf(s.stop(service.id)), 'left');
+    assert.equal(s.list()[0].end?.why, 'stopped');
+  } finally {
+    await new Promise<void>((ok) => other.close(() => ok()));
+    for (const v of s.active()) await s.stop(v.id);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+  }
+});
+
+test('one name for two services: the queued one is started, no other is guessed, the last one over is read', async () => {
+  const dir = folder();
+  const { s } = services(dir);
+  try {
+    const heavy = () => s.start({ command: sleeper(60_000), cwd: dir, owner: 'hub-a', name: 'train', heavy: 'gpu' });
+    const [runs, waits] = [await heavy(), await heavy()];
+    assert.deepEqual([runs.outcome, waits.outcome], ['running', 'queued']);
+    assert.equal(await problemOf(s.stop('train')), 'ambiguous');
+    assert.equal((await s.startNow('train')).id, waits.service.id);
+    await s.stop(runs.service.id);
+    await s.stop('train');
+    assert.deepEqual([s.active().length, s.logs('train').service.id], [0, waits.service.id]);
+    assert.equal(await problemOf(s.stop('train')), 'over');
+  } finally {
+    for (const v of s.active()) await s.stop(v.id);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+  }
+});
+
+test('a job that ends while the hub is closed is told once at the next start; a broken registry is set aside', async () => {
+  const dir = folder();
+  const before = services(dir);
+  try {
+    const { service } = await before.s.start({ command: `${node} -e "setTimeout(()=>{console.log('scan done');process.exit(3)},1800)"`, cwd: dir, owner: 'hub-a' });
+    before.s.close('servers');
+    await until(() => existsSync(join(dir, `${service.id}.exit`)));
+    const after = services(dir);
+    await after.s.attach();
+    assert.deepEqual(after.s.endedAway().map((e) => [e.service.id, e.service.end?.why, e.service.end?.code, e.output]), [[service.id, 'exited', 3, 'scan done']]);
+    assert.deepEqual(after.s.endedAway(), []);
+    after.s.close('servers');
+
+    writeFileSync(join(dir, 'registry.json'), '{"version":1,"services":[{"id":"abc');
+    const broken = services(dir);
+    // Closed before anything is read: what is on the disk stays there.
+    void broken.s.attach();
+    assert.equal(broken.s.list().length, 0);
+    assert.match(readFileSync(join(dir, 'registry.json.corrupt'), 'utf8'), /"id":"abc$/);
+  } finally {
+    for (const v of before.s.active()) await before.s.stop(v.id).catch(() => undefined);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+  }
+});
+
 test('two starts at once: one heavy job takes the lock and the other waits, one server takes the port', async () => {
   const dir = folder();
   const { s } = services(dir);
@@ -529,7 +625,8 @@ test('a session starts services with the tool; a restart of the hub keeps them, 
     const id = /\(id (\w+)\)/.exec(await inner.serviceStart(s, { command: sleeper(60_000), heavy: 'cpu', ram_gb: 4096 }))?.[1] as string;
     assert.match(inner.teamStatus(), new RegExp(`- ${id} · .* · queued for \\d+ min, waits for \\d+\\.\\d GB of free RAM`));
     assert.match(await inner.serviceStart(s, { service: id }), /^Started at once: /);
-    assert.match(await m.stopService(id), /^Stopped: /);
+    assert.match(await m.stopService(id, 'hub-front'), /^Stopped: /);
+    await assert.rejects(m.stopService(id, 'hub-front'), /had already ended/);
 
     m.killAll(true);
     assert.ok(await portAnswers(first), 'the server outlives a restart of the hub');

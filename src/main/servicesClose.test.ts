@@ -49,7 +49,7 @@ async function hub() {
   // Idle for twenty minutes, its handoff note written, its program up.
   Object.assign(s, { tree: primary.tree, started: true, status: 'idle', owesReport: false, handoffDone: true, query: q, inbox: new Inbox(), exit: Promise.resolve(), activeAt: Date.now() - 20 * MIN });
   const done = async () => {
-    for (const v of m.services.active()) await m.stopService(v.id);
+    for (const v of m.services.active()) await m.stopService(v.id, 'hub-w');
     await s.retiring;
     m.killAll();
     rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
@@ -74,6 +74,45 @@ test('a closed worker keeps its worktree while its service runs there; the maste
     await m.stopService('long-job');
     await until(() => tree.state === 'removed');
     assert.equal(existsSync(join(tree.path, 'kept.txt')), false);
+  } finally {
+    await done();
+  }
+});
+
+test('a job taken out of the queue lets go of the closed worker\'s worktree', async () => {
+  const { m, s, tree, done } = await hub();
+  try {
+    // More memory than any computer has: it waits.
+    await m.serviceStart(s, { command: job, name: 'train', heavy: 'cpu', ram_gb: 4096 });
+    m.stop(s.id);
+    await until(() => tree.state === 'kept');
+    assert.deepEqual(tree.kept, ['service']);
+    await m.stopService('train');
+    await until(() => tree.state === 'removed');
+  } finally {
+    await done();
+  }
+});
+
+test('a job\'s owner hears that the user stopped it, not its own stop; and what ended while the app was closed', async () => {
+  const { m, s, told, done } = await hub();
+  const heard: string[] = [];
+  m.deliver = (to: { name: string }, p: { shown: string }) => void heard.push(`${to.name}: ${p.shown}`);
+  try {
+    await m.serviceStart(s, { command: job, name: 'scan' });
+    await m.stopService('scan', 'hub-w');
+    assert.deepEqual(heard, []);
+    await m.serviceStart(s, { command: job, name: 'train' });
+    await m.stopService('train');
+    assert.equal(heard.length, 1);
+    assert.match(heard[0], /^hub-w: Your job train \(id \w+\) was stopped by the user/);
+
+    const end = { why: 'exited', code: 0, at: Date.now() };
+    const service = { id: 'a1', name: 'night-scan', owner: 'hub-w', kind: 'job', url: null, end };
+    m.services.endedAway = () => [{ service, output: 'ok' }, { service: { ...service, id: 'b2', owner: 'hub-gone', end: { ...end, why: 'lost', code: null } }, output: '' }];
+    await m.tellEndedAway();
+    assert.match(heard[1], /^hub-w: Your job night-scan \(id a1\) ended while AI Box was closed, code 0\.$/);
+    assert.match(told[0], /^Job night-scan \(id b2\) of hub-gone, closed, was cut while AI Box was closed/);
   } finally {
     await done();
   }
