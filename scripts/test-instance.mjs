@@ -1,8 +1,9 @@
 // A test AI Box the user drives by hand, beside the real one (docs/test-instance.md): its own data folder, its master
 // in an empty sandbox, the speedrun cards and the plugin rules of the fixtures, "TEST" in its title and window, open on
 // screen (the second screen when there is one) without taking the focus, and detached from whoever launched it.
-//   node scripts/test-instance.mjs [--data <dir>] [--sandbox <dir>] [--label TEST] [--screen secondary|main] [--reset] [--dictation] [--real-agents] [--dry-run]
-// Without --reset an existing data folder is reopened as it is (cards answered, rules changed). --dictation carries the
+//   node scripts/test-instance.mjs [--data <dir>] [--sandbox <dir>] [--label TEST] [--screen secondary|main] [--reset] [--services] [--dictation] [--real-agents] [--dry-run]
+// Without --reset an existing data folder is reopened as it is (cards answered, rules changed). --services fills the
+// Services panel (scripts/ui-fixtures/services-seed.mjs). --dictation carries the
 // real AI Box's dictation over: its settings and its key, still encrypted (scripts/testInstanceDictation.mjs). Its agents
 // are stand-ins that answer one fixed line; --real-agents starts the real ones, on the user's account. Run from
 // the checkout to test: the instance runs its dist/, built here first when the sources changed. --dry-run prepares the
@@ -69,6 +70,12 @@ if (args.includes('--reset') || !existsSync(join(data, 'config.json'))) {
   writeFileSync(join(data, 'config.json'), JSON.stringify(config, null, 2));
   console.log(`data: ${data} (9 cards, rules for ${Object.keys(rules).join(', ')})`);
 } else console.log(`data: ${data} (kept)`);
+
+if (args.includes('--services')) {
+  const seeded = spawnSync(process.execPath, [join(root, 'scripts', 'ui-fixtures', 'services-seed.mjs'), data, sandbox], { cwd: root, encoding: 'utf8' });
+  if (seeded.status !== 0) fail(`--services: ${seeded.stderr || seeded.stdout}`);
+  console.log(seeded.stdout.trim());
+}
 
 if (args.includes('--dictation')) {
   try {
