@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { askedOf, type DecisionAnswer } from '../shared/decisions';
 import { TopicTracker, type ReplayStep } from '../shared/topics';
+import { loadConfig } from './config';
+import type { CostLog } from './costLog';
 import { DecisionDesk, type DeskHost } from './decisionDesk';
 import { DecisionQueue, DecisionStore } from './decisions';
 import { setLang } from './i18n';
+import type { McpHub } from './mcpHub';
+import { SessionManager } from './sessions';
 import { answersBlock, frameSteps, replayInput, topicBlock } from './topics';
 
 // A question to the user stays until they answer it or the master withdraws it: the topic tool, the topics and the
@@ -236,6 +240,56 @@ test('a restart keeps the cards that wait, and never opens again what was answer
     assert.equal(blank.tracker.get('menu')?.awaiting, false);
   } finally {
     h.store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the hub itself: the topic tool gives the number of the card that waits, withdraw_decision takes it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'open-questions-hub-'));
+  const work = join(dir, 'work');
+  mkdirSync(work);
+  const cfg = loadConfig(dir, 'fr');
+  cfg.workspaces = [work];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const m: any = new SessionManager({
+    cfg, dataDir: dir, executable: () => '', codexExecutable: () => '', geminiExecutable: () => '', mcpHub: {} as McpHub,
+    sessionEnv: () => ({ set: {}, unset: [] }), persist: () => undefined, costLog: { today: () => 0, append: () => undefined } as unknown as CostLog, capabilities: async () => '',
+  });
+  try {
+    const master = m.sessions.get('master') ?? m.create('master', 'master', 'hub-maitre', '', work, '', null);
+    const use = async (name: string, args: unknown) => (await m.hubTools(master).find((x: { name: string }) => x.name === name).handler(args, {})).content[0].text as string;
+    /** The master calls the topic tool: its answer, whether the hub files the call before it or after. */
+    const topic = async (input: Call, filedFirst: boolean) => {
+      const file = () => m.fileFrame([{ type: 'tool_use', id: 't', name: 'mcp__hub__topic', input }], []);
+      if (filedFirst) file();
+      const text = await use('topic', input);
+      if (!filedFirst) file();
+      m.topics.end();
+      m.decisions.syncTopics();
+      return text;
+    };
+    const cards = () => m.decisions.list().map((c: { id: number; title: string }) => [c.id, c.title]);
+    await topic({ id: 'disque', title: 'Disque', awaiting_user: true, question: QUESTION }, false);
+    for (const filedFirst of [true, false]) {
+      for (const input of [{ id: 'disque' }, { id: 'disque', awaiting_user: false }]) {
+        assert.match(await topic(input, filedFirst), /« Je lance la sauvegarde \? » attend toujours .*carte #1\./);
+      }
+    }
+    // A command typed in the topic is no answer.
+    m.pushUser(master, { text: '/context', images: [], command: true, topic: 'disque' });
+    m.decisions.syncTopics();
+    assert.deepEqual(cards(), [[1, QUESTION]]);
+    assert.equal(await use('withdraw_decision', { id: 1, reason: 'fait' }), 'Carte #1 retirée.');
+    assert.equal(await topic({ id: 'disque' }, true), 'Sujet « Disque » (disque).');
+    assert.deepEqual(cards(), []);
+    // Written in the topic, words are one.
+    await topic({ id: 'disque', awaiting_user: true, question: QUESTION }, true);
+    assert.deepEqual(cards(), [[2, QUESTION]]);
+    m.pushUser(master, { text: 'Oui', images: [], topic: 'disque' });
+    m.decisions.syncTopics();
+    assert.deepEqual(cards(), []);
+  } finally {
+    m.killAll();
     rmSync(dir, { recursive: true, force: true });
   }
 });
