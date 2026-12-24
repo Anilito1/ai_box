@@ -40,6 +40,9 @@ test('parseTopicCall keeps a clean id, one line of title and question, and worke
   assert.equal(parseTopicCall({ id: 'x', title: 'y'.repeat(200) })?.title.length, 60);
   // A question only counts while the master waits.
   assert.equal(parseTopicCall({ id: 'x', question: 'ignored' })?.question, '');
+  // Saying nothing of a wait is not saying that there is none.
+  assert.equal(parseTopicCall({ id: 'x', awaiting_user: false })?.awaiting, false);
+  for (const awaiting_user of [undefined, null, 'true']) assert.ok(!('awaiting' in (parseTopicCall({ id: 'x', awaiting_user }) ?? {})));
 });
 
 test('isTopicId accepts slugs and worker topics only', () => {
@@ -84,6 +87,38 @@ test('the badge stays until the user answers on that topic', () => {
   assert.equal(tracker.shown('u2', { user: true, topic: 'pay' }, true), 'pay');
   assert.equal(tracker.get('pay')?.awaiting, false);
   assert.equal(tracker.get('pay')?.question, '');
+});
+
+test('what a call leaves waiting is the same before it is filed and after', () => {
+  const { tracker } = setup();
+  const both = (c: TopicCall) => {
+    const before = tracker.waits(c);
+    tracker.declare(c);
+    assert.deepEqual(tracker.waits(c), before);
+    return before;
+  };
+  const silent = { id: 'pay', title: '', question: '', workers: [] };
+  assert.deepEqual(both(call('pay', { title: 'Pay', awaiting: true, question: 'Go ?' })), { awaiting: true, question: 'Go ?', replaced: '' });
+  tracker.end();
+  assert.deepEqual(both(silent), { awaiting: true, question: 'Go ?', replaced: '' });
+  assert.deepEqual(both(call('pay')), { awaiting: true, question: 'Go ?', replaced: '' });
+  assert.deepEqual(both(call('pay', { awaiting: true })), { awaiting: true, question: 'Go ?', replaced: '' });
+  assert.deepEqual(both(call('pay', { awaiting: true, question: 'Tonight ?' })), { awaiting: true, question: 'Tonight ?', replaced: 'Go ?' });
+  tracker.end();
+  // The user writes in "All", and the reply says that it was the answer.
+  tracker.shown('u1', { user: true }, false);
+  assert.deepEqual(both(silent), { awaiting: true, question: 'Tonight ?', replaced: '' });
+  assert.deepEqual(both(call('pay')), { awaiting: false, question: '', replaced: '' });
+});
+
+test('a command and the answers to cards leave the badge of the topic they are filed under', () => {
+  const { tracker } = setup();
+  tracker.declare(call('pay', { title: 'Pay', awaiting: true, question: 'Go ?' }));
+  tracker.end();
+  assert.equal(tracker.shown('u1', { user: true, aside: true, topic: 'pay' }, false), 'pay');
+  assert.equal(tracker.get('pay')?.awaiting, true);
+  tracker.shown('u2', { user: true, aside: true, topic: 'pay', answers: ['pay'] }, false);
+  assert.equal(tracker.get('pay')?.awaiting, false);
 });
 
 test('answers sent together clear the badge of each topic they answer, and of no other', () => {

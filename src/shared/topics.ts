@@ -38,7 +38,8 @@ export interface TopicCall {
   id: string;
   /** Empty: the topic keeps its title (a new one needs one). */
   title: string;
-  awaiting: boolean;
+  /** Left out: the call says nothing of a wait, and a question already asked stays. */
+  awaiting?: boolean;
   question: string;
   workers: string[];
 }
@@ -78,11 +79,11 @@ export function parseTopicCall(raw: unknown): TopicCall | null {
   const id = typeof o.id === 'string' ? slug(o.id, TOPIC_LIMITS.id) : '';
   if (!id) return null;
   const names = Array.isArray(o.workers) ? o.workers.slice(0, TOPIC_LIMITS.workers).map((w) => (typeof w === 'string' ? workerName(w) : '')) : [];
-  const awaiting = o.awaiting_user === true;
+  const awaiting = typeof o.awaiting_user === 'boolean' ? o.awaiting_user : undefined;
   return {
     id,
     title: oneLineText(o.title, TOPIC_LIMITS.title),
-    awaiting,
+    ...(awaiting === undefined ? {} : { awaiting }),
     question: awaiting ? oneLineText(o.question, TOPIC_LIMITS.question) : '',
     workers: [...new Set(names.filter(Boolean))].slice(0, TOPIC_LIMITS.workers),
   };
@@ -98,6 +99,19 @@ export interface TopicInput {
   user?: boolean;
   /** The topics it answers when there are several (decisions sent together): their badges go, the reply files it. */
   answers?: string[];
+  /**
+   * The user's, but no word on the questions that wait: a command, or answers to cards, which name the topics they
+   * answer (`answers`). The badge of the topic it is filed under stays.
+   */
+  aside?: boolean;
+}
+
+/** What waits for the user on a topic once a call of the master is filed. */
+export interface TopicWait {
+  awaiting: boolean;
+  question: string;
+  /** The question still open that this reply put another one in the place of ("": none). */
+  replaced: string;
 }
 
 interface Input {
@@ -105,6 +119,7 @@ interface Input {
   topic: string | null;
   worker: string | null;
   user: boolean;
+  aside: boolean;
   /** Filed under a worker's own topic: the topic the master names for this turn takes it over. */
   soft: boolean;
   /** Filed by the reply that took it (not by the user's choice nor a worker's topic). */
@@ -132,6 +147,8 @@ interface Turn {
   workerTopics: Map<string, string>;
   /** Topics this reply created. */
   created: Set<string>;
+  /** Topics whose open question this reply changed, with the one it was. */
+  replaced: Map<string, string>;
   /** Topic of the reply's last tool call: an approval it asks for belongs there. */
   lastTool: string | null;
   replied: boolean;
@@ -173,6 +190,7 @@ const newTurn = (): Turn => ({
   workers: [],
   workerTopics: new Map(),
   created: new Set(),
+  replaced: new Map(),
   lastTool: null,
   replied: false,
 });
@@ -242,8 +260,17 @@ export class TopicTracker {
     return [...this.topics.values()].sort((a, b) => b.at - a.at);
   }
 
-  /** A new conversation: nothing of the last one applies. */
+  /**
+   * A new conversation (cleared, renewed, moved): nothing of the last one applies, but what the user has not answered
+   * yet. The topics that wait stay, with their question and their workers.
+   */
   reset(): void {
+    const waiting = [...this.topics.values()].filter((t) => t.awaiting);
+    this.forget();
+    for (const topic of waiting) this.topics.set(topic.id, topic);
+  }
+
+  private forget(): void {
     this.topics.clear();
     this.links.clear();
     this.expected.clear();
@@ -386,11 +413,39 @@ export class TopicTracker {
       else this.link(w, call.id);
       turn.workerTopics.set(w, call.id);
     }
-    topic.awaiting = call.awaiting;
-    topic.question = call.question;
+    const { awaiting, question, replaced } = this.waits(call);
+    if (replaced) turn.replaced.set(call.id, replaced);
+    Object.assign(topic, { awaiting, question });
     topic.at = Math.max(topic.at, at);
     this.prune();
     return topic;
+  }
+
+  /**
+   * What a call of the reply under way leaves waiting on its topic: the same before the call is filed and after. A
+   * question stays open until the user answers it or the master withdraws it. A call that says nothing of it changes
+   * nothing, nor does a `false` out of habit: that one closes it only when the reply answers words of the user that may
+   * be their answer.
+   */
+  waits(call: TopicCall): TopicWait {
+    const topic = this.topics.get(call.id);
+    const open = topic?.awaiting ? topic.question : '';
+    if (call.awaiting) {
+      const question = call.question || open;
+      return { awaiting: true, question, replaced: open && open !== question ? open : (this.ctx.turn.replaced.get(call.id) ?? '') };
+    }
+    const awaiting = !!topic?.awaiting && !(call.awaiting === false && this.userSpoke(call.id));
+    return { awaiting, question: awaiting ? open : '', replaced: '' };
+  }
+
+  /** The reply answers a message the user wrote on this topic, or in none: it is the reply that files that one. */
+  private userSpoke(id: string): boolean {
+    return this.ctx.turn.inputs.some((i) => i.user && !i.aside && (i.topic === id || !i.topic || i.soft || i.byReply));
+  }
+
+  /** The master withdrew the question it asked on this topic. */
+  withdraw(id: string): void {
+    this.answered(id);
   }
 
   /** The first assignment can follow the reply. A later message is not a reassignment. */
@@ -454,7 +509,6 @@ export class TopicTracker {
       if (input.topic) continue;
       input.topic = topic;
       ids.push(input.id);
-      if (input.user) this.answered(topic);
     }
     for (const w of turn.workers) if (!this.linkOf(w)) this.link(w, topic);
     ids.push(...turn.items);
@@ -476,6 +530,8 @@ export class TopicTracker {
     };
     const live = this.ctx;
     const kept = this.links;
+    // What waits is as it was saved: the transcript does not hold a card's withdrawal, nor how older versions read it.
+    const waits = [...this.topics.values()].map(({ id, awaiting, question }) => ({ id, awaiting, question }));
     let tick = 0;
     this.links = new Map();
     this.liveLinks = kept;
@@ -498,6 +554,7 @@ export class TopicTracker {
       // A partial transcript can predate the current mission. Filing old messages
       // must not replace the live assignments already restored from the journal.
       for (const [w, topic] of kept) if (this.topics.has(topic)) this.links.set(w, topic);
+      for (const { id, awaiting, question } of waits) Object.assign(this.topics.get(id) ?? {}, { awaiting, question });
       this.ctx = live;
       this.liveLinks = undefined;
     }
@@ -524,7 +581,7 @@ export class TopicTracker {
 
   /** Topics saved with this conversation; anything malformed is dropped. */
   restore(raw: unknown, conversation: string): void {
-    this.reset();
+    this.forget();
     const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof TopicState, unknown>>;
     if (s.conversation !== conversation || !Array.isArray(s.topics)) return;
     for (const t of s.topics.slice(0, TOPIC_LIMITS.topics) as Partial<Topic>[]) {
@@ -567,10 +624,10 @@ export class TopicTracker {
     const worker = meta.worker || null;
     const given = meta.topic && this.topics.has(meta.topic) ? meta.topic : null;
     const topic = given ?? (worker ? (this.linkOf(worker) ?? null) : null);
-    const input: Input = { id, topic, worker, user: !!meta.user, soft: !!topic && isImplicit(topic), byReply: false, also: [], key };
+    const input: Input = { id, topic, worker, user: !!meta.user, aside: !!meta.aside, soft: !!topic && isImplicit(topic), byReply: false, also: [], key };
     if (topic) {
       this.touch(topic);
-      if (input.user) this.answered(topic);
+      if (input.user && !input.aside) this.answered(topic);
     }
     if (input.user) this.answer(meta.answers ?? []);
     return input;

@@ -147,7 +147,7 @@ import {
   visibleText,
   orderOf,
 } from './transcript';
-import { answeredTopics, answersBlock, frameSteps, replayInput, spawnedName, TOPIC_TOOL, topicAnswer, topicBlock, topicErrors, topicToolSpec } from './topics';
+import { answersBlock, frameSteps, replayInput, spawnedName, TOPIC_TOOL, topicAnswer, topicBlock, topicErrors, topicToolSpec, userInput } from './topics';
 import { teamStatus, type WorkerState } from './teamStatus';
 import { AutonomyRounds } from './autonomy';
 import { scheduledTexts } from './scheduledTasks';
@@ -1657,6 +1657,7 @@ export class SessionManager extends EventEmitter {
       topics: () => this.topics.list(),
       topicOf: (name) => this.topics.linkOf(name) ?? '',
       currentTopic: () => this.memoryTopic ?? '',
+      withdrawn: (topic) => this.topics.withdraw(topic),
       repoOf: (cwd) => this.repoOfDir(cwd) ?? '',
       note: (text) => {
         const master = this.sessions.get(MASTER_ID);
@@ -4179,7 +4180,7 @@ export class SessionManager extends EventEmitter {
     });
   }
 
-  private pushUser(s: Session, { text, images, from, shown, handoff, topic, files }: Prompt): void {
+  private pushUser(s: Session, { text, images, from, shown, handoff, topic, files, command }: Prompt): void {
     const content =
       images.length === 0
         ? text
@@ -4192,7 +4193,7 @@ export class SessionManager extends EventEmitter {
     else Object.assign(s, { noteFresh: false, handoffDone: false, handoffStale: s.handoff });
     const id = `${from ? 'peer' : 'user'}-${randomUUID()}`;
     // In the master's conversation: filed now if its topic is known, part of the turn that takes it.
-    const input: TopicInput = { topic: topic ?? null, worker: from && from !== 'hub' ? from : null, user: !from, ...(from ? {} : { answers: answeredTopics(text) }) };
+    const input: TopicInput = from ? { topic: topic ?? null, worker: from !== 'hub' ? from : null } : userInput(text, topic ?? null, command);
     const filed = s.id === MASTER_ID ? this.topics.shown(id, input, true, text) : null;
     const tag = filed ? { topic: filed } : {};
     if (from) {
@@ -5169,8 +5170,10 @@ export class SessionManager extends EventEmitter {
     if (this.contextMemory.status.mode === 'sqlite') {
       try { this.contextMemory.ensure(call.id, { actor: masterName(), source: 'topic', anonymized: true }); } catch { /* an id the memory refuses keeps its topic */ }
     }
-    const shown ={ ...(topic ?? { id: call.id, workers: call.workers, at: 0 }), title: call.title || (topic?.title ?? ''), awaiting: call.awaiting, question: call.question };
-    return topicAnswer(shown, !topic || this.topics.createdNow(call.id), this.topics.list().filter((o) => o.id !== call.id));
+    const { awaiting, question, replaced } = this.topics.waits(call);
+    const shown = { ...(topic ?? { id: call.id, workers: call.workers, at: 0 }), title: call.title || (topic?.title ?? ''), awaiting, question };
+    const wait = { asked: call.awaiting === true, replaced, card: awaiting ? this.decisions.cardOf(call.id) : 0 };
+    return topicAnswer(shown, !topic || this.topics.createdNow(call.id), this.topics.list().filter((o) => o.id !== call.id), wait);
   }
 
   /** A frame of the master's reply: its topic calls and the workers it writes to, then the topics of its items. */

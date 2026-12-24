@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { askedOf, type DecisionAnswer } from '../shared/decisions';
+import { TopicTracker, type ReplayStep } from '../shared/topics';
+import { DecisionDesk, type DeskHost } from './decisionDesk';
+import { DecisionQueue, DecisionStore } from './decisions';
+import { setLang } from './i18n';
+import { answersBlock, frameSteps, replayInput, topicBlock } from './topics';
+
+// A question to the user stays until they answer it or the master withdraws it: the topic tool, the topics and the
+// queue of cards together, as sessions.ts wires them.
+
+setLang('fr');
+
+type Call = { id: string; title?: string; awaiting_user?: boolean | null; question?: string };
+
+function hub(path: string | null = null, saved?: { state: unknown; steps: ReplayStep[] }) {
+  const tracker = new TopicTracker(() => {});
+  const steps: ReplayStep[] = [...(saved?.steps ?? [])];
+  if (saved) {
+    tracker.restore(saved.state && JSON.parse(JSON.stringify(saved.state)), 'conv');
+    tracker.replay(steps);
+  }
+  const store = new DecisionStore(path);
+  const queue = new DecisionQueue(store);
+  let n = steps.length;
+  const input = (step: Extract<ReplayStep, { kind: 'input' }>) => {
+    steps.push(step);
+    tracker.shown(step.id, step.input, false);
+  };
+  /** The user writes, in a topic or in "All". */
+  const user = (text: string, topic?: string) => {
+    const at = topic ? tracker.get(topic) : undefined;
+    input({ kind: 'input', id: `u${++n}`, input: replayInput('user', '', at ? `${text}\n${topicBlock(at, 'user')}` : text) });
+  };
+  const report = (worker: string) => input({ kind: 'input', id: `p${++n}`, input: replayInput('peer', worker, 'Rapport') });
+  const host: DeskHost = {
+    masterDown: () => '',
+    tellMaster: (text, topics, only) => {
+      if (only) user(text, topics[0]);
+      else input({ kind: 'input', id: `u${++n}`, input: replayInput('user', '', topics.length > 0 ? `${text}\n${answersBlock(topics.flatMap((id) => tracker.get(id) ?? []))}` : text) });
+      tracker.answer(topics);
+    },
+    worker: () => null,
+    answerPermission: () => false,
+    topics: () => tracker.list(),
+    topicOf: () => '',
+    currentTopic: () => '',
+    withdrawn: (topic) => tracker.withdraw(topic),
+    repoOf: () => '',
+    note: () => {},
+    speedrun: () => true,
+    remember: () => {},
+    git: async () => '',
+  };
+  const desk = new DecisionDesk(queue, host);
+  /** The master's reply: its topic calls, then the end of its turn and what the hub does at every change. */
+  const reply = (...calls: Call[]) => {
+    for (const step of frameSteps(calls.map((c, i) => ({ type: 'tool_use', id: `t${n}-${i}`, name: 'mcp__hub__topic', input: c })), [])) {
+      steps.push(step);
+      if (step.kind === 'topic') tracker.declare(step.call);
+    }
+    tracker.end();
+    desk.syncTopics();
+  };
+  const open = () => desk.list().map((c) => [c.id, c.title]);
+  const answer = (id: number, given: DecisionAnswer) => desk.submit([{ id, asked: askedOf(queue.get(id)!), answer: given }]);
+  return { tracker, desk, queue, store, steps, user, report, reply, open, answer };
+}
+
+const QUESTION = 'Je lance la sauvegarde ?';
+/** A hub whose card #1 asks QUESTION on the topic "disque". */
+function asked(path: string | null = null) {
+  const h = hub(path);
+  h.user('Regarde le disque');
+  h.reply({ id: 'disque', title: 'Disque', awaiting_user: true, question: QUESTION });
+  assert.deepEqual(h.open(), [[1, QUESTION]]);
+  return h;
+}
+const card = (more: Record<string, unknown> = {}) => ({ kind: 'validation', title: 'Fusionner la branche ?', recommended: 1, reason: 'Tout est vérifié.', ...more });
+
+test('the topic named again without awaiting_user leaves its question and its card as they are', () => {
+  const h = asked();
+  for (const awaiting_user of [undefined, null]) {
+    h.report('hub-disque');
+    h.reply({ id: 'disque', awaiting_user });
+    assert.deepEqual(h.open(), [[1, QUESTION]]);
+    assert.deepEqual([h.tracker.get('disque')?.awaiting, h.tracker.get('disque')?.question], [true, QUESTION]);
+  }
+  // Nor does a message of the user in "All" that the reply files there: only the master can tell it was the answer.
+  h.user('Et la température ?');
+  h.reply({ id: 'disque' });
+  assert.deepEqual(h.open(), [[1, QUESTION]]);
+});
+
+test('awaiting_user: false closes nothing the user said nothing about', () => {
+  const h = asked();
+  h.report('hub-disque');
+  h.reply({ id: 'disque', awaiting_user: false });
+  assert.deepEqual(h.open(), [[1, QUESTION]], 'a report opened the turn');
+  h.reply({ id: 'site', title: 'Site', awaiting_user: true, question: 'Je publie le site ?' });
+  h.user('Change la couleur', 'site');
+  h.reply({ id: 'site', awaiting_user: false }, { id: 'disque', awaiting_user: false });
+  assert.deepEqual(h.open(), [[1, QUESTION]], 'the user wrote in another topic');
+});
+
+test('answering a card closes no other question, whatever the master says of their topics then', () => {
+  const h = asked();
+  h.reply({ id: 'site', title: 'Site', awaiting_user: true, question: 'Je publie le site ?' });
+  h.desk.ask(card({ topic: 'disque' }));
+  // The site's own question, then a card of the disk's topic whose own question is passed over.
+  h.answer(2, { kind: 'choose', option: 'yes' });
+  h.reply({ id: 'site', awaiting_user: false }, { id: 'disque', awaiting_user: false });
+  assert.deepEqual(h.open(), [[1, QUESTION], [3, 'Fusionner la branche ?']]);
+  h.answer(3, { kind: 'choose', option: 'yes' });
+  h.reply({ id: 'disque', awaiting_user: false });
+  assert.deepEqual(h.open(), [[1, QUESTION]]);
+  h.answer(1, { kind: 'choose', option: 'yes' });
+  h.reply({ id: 'disque' });
+  assert.deepEqual(h.open(), []);
+  assert.equal(h.queue.get(1)?.status, 'decided');
+});
+
+test('the user answers in the conversation: in the topic at once, in "All" when the master says so', () => {
+  let h = asked();
+  h.user('Oui, vas-y', 'disque');
+  h.desk.syncTopics();
+  assert.deepEqual(h.open(), []);
+  h = asked();
+  h.user('Oui, vas-y');
+  h.reply({ id: 'disque', awaiting_user: false });
+  assert.deepEqual(h.open(), []);
+  assert.deepEqual(h.desk.closed().map((c) => c.status), ['expired']);
+});
+
+test('a reply that names no topic closes no question', () => {
+  const h = asked();
+  h.tracker.wrote('hub-disque');
+  h.reply({ id: 'disque' });
+  h.user('Dis-lui aussi de vérifier la température');
+  h.tracker.wrote('hub-disque');
+  h.reply();
+  assert.deepEqual(h.open(), [[1, QUESTION]]);
+});
+
+test('withdraw_decision takes back the question of a topic, and it does not come back', () => {
+  const h = asked();
+  assert.equal(h.desk.withdraw(1, 'déjà sauvegardé'), 'Carte #1 retirée.');
+  h.desk.syncTopics();
+  h.report('hub-disque');
+  h.reply({ id: 'disque' });
+  assert.deepEqual(h.open(), []);
+  assert.equal(h.tracker.get('disque')?.awaiting, false);
+  assert.match(h.queue.get(1)?.note ?? '', /déjà sauvegardé/);
+  // Asked again later, it is a new card.
+  h.reply({ id: 'disque', awaiting_user: true, question: QUESTION });
+  assert.deepEqual(h.open(), [[2, QUESTION]]);
+});
+
+test('the same question asked again keeps its card, a new one takes its place', () => {
+  const h = asked();
+  h.report('hub-disque');
+  h.reply({ id: 'disque', awaiting_user: true, question: QUESTION });
+  h.reply({ id: 'disque', awaiting_user: true });
+  assert.deepEqual(h.open(), [[1, QUESTION]], 'left out, the question is the one already asked');
+  h.reply({ id: 'disque', awaiting_user: true, question: 'Je change le disque ?' });
+  assert.deepEqual(h.open(), [[2, 'Je change le disque ?']]);
+  assert.equal(h.queue.get(1)?.note, 'La question a changé.');
+});
+
+test('a card of ask_decision stays through anything but its answer or its withdrawal', () => {
+  const h = hub();
+  h.user('Regarde le disque');
+  h.reply({ id: 'disque', title: 'Disque' });
+  h.desk.ask(card({ topic: 'disque' }));
+  const still = (why: string) => {
+    h.desk.syncTopics();
+    assert.deepEqual(h.open(), [[1, 'Fusionner la branche ?']], why);
+  };
+  h.report('hub-disque');
+  h.reply({ id: 'disque', awaiting_user: false });
+  still('the topic named again');
+  h.user('Autre chose', 'disque');
+  h.reply({ id: 'disque', awaiting_user: false });
+  still('a message in its topic');
+  h.tracker.remove('disque', []);
+  still('its topic deleted');
+  h.tracker.reset();
+  still('a new conversation');
+  h.desk.withdraw(1, '');
+  assert.deepEqual(h.open(), []);
+});
+
+test('a new conversation of the master keeps the questions that wait, and nothing else', () => {
+  const h = asked();
+  h.reply({ id: 'site', title: 'Site' });
+  h.tracker.reset();
+  h.desk.syncTopics();
+  assert.deepEqual(h.tracker.list().map((o) => o.id), ['disque']);
+  assert.deepEqual(h.open(), [[1, QUESTION]]);
+  h.reply({ id: 'disque' });
+  assert.deepEqual(h.open(), [[1, QUESTION]]);
+  h.answer(1, { kind: 'choose', option: 'yes' });
+  h.tracker.reset();
+  assert.deepEqual(h.tracker.list(), []);
+});
+
+test('a restart keeps the cards that wait, and never opens again what was answered or withdrawn', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'open-questions-'));
+  const path = join(dir, 'memory.sqlite');
+  let h = asked(path);
+  try {
+    h.reply({ id: 'site', title: 'Site', awaiting_user: true, question: 'Je publie le site ?' });
+    h.reply({ id: 'menu', title: 'Menu', awaiting_user: true, question: 'Je refais le menu ?' });
+    h.desk.ask(card({ topic: 'disque' }));
+    h.report('hub-disque');
+    h.reply({ id: 'disque', awaiting_user: false });
+    h.desk.withdraw(2, '');
+    h.user('Oui', 'menu');
+    h.desk.syncTopics();
+    const waiting = [[1, QUESTION], [4, 'Fusionner la branche ?']];
+    assert.deepEqual(h.open(), waiting);
+    for (let start = 0; start < 2; start++) {
+      const saved = { state: h.tracker.state('conv'), steps: h.steps };
+      h.store.close();
+      h = hub(path, saved);
+      h.desk.syncTopics();
+      assert.deepEqual(h.open(), waiting);
+    }
+    // Without a saved state the transcript alone says what waits.
+    const blank = hub(null, { state: undefined, steps: h.steps });
+    assert.equal(blank.tracker.get('disque')?.awaiting, true);
+    assert.equal(blank.tracker.get('menu')?.awaiting, false);
+  } finally {
+    h.store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

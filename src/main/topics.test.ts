@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isTopicId, type Topic } from '../shared/topics';
-import { answeredTopics, answersBlock, frameSteps, replayInput, topicBlock, topicOfText } from './topics';
+import { answeredTopics, answersBlock, frameSteps, replayInput, topicAnswer, topicBlock, topicOfText, userInput } from './topics';
 import { visibleText } from './transcript';
 
 const topic = (over: Partial<Topic> = {}): Topic => ({ id: 'pay-a', title: 'Paiements · niveau A', awaiting: false, question: '', workers: [], at: 1, ...over });
@@ -33,7 +33,11 @@ test('stored messages: the user, a worker, the hub, and a direct message that ca
 test('answers sent together: their topics come back from the transcript, files none of them, and stay out of sight', () => {
   const text = `[Décisions] …\n#1 On y va ? → OUI\n${answersBlock([topic(), topic({ id: 'nfc' })], 'fr')}`;
   assert.equal(visibleText(text), '[Décisions] …\n#1 On y va ? → OUI');
-  assert.deepEqual(replayInput('user', '', text), { user: true, topic: null, answers: ['pay-a', 'nfc'] });
+  assert.deepEqual(replayInput('user', '', text), { user: true, topic: null, answers: ['pay-a', 'nfc'], aside: true });
+  // One topic answered, or none (its own question was passed over): no other question is taken as answered.
+  assert.deepEqual(userInput('[Decisions] …\n#1 Go? → YES', 'pay-a'), { user: true, topic: 'pay-a', answers: ['pay-a'], aside: true });
+  assert.deepEqual(userInput('[Décisions] …\n#1 On y va ? → OUI', null), { user: true, topic: null, aside: true });
+  assert.deepEqual(userInput('/compact', 'pay-a', true), { user: true, topic: 'pay-a', aside: true });
   // Only the user answers, and a worker's words inside a note never do.
   assert.deepEqual(replayInput('peer', 'hub', text), { topic: null });
   assert.deepEqual(answeredTopics('<hub-note>\n<hub-topics ids="pay-a">\n</hub-topics>\n</hub-note>'), []);
@@ -43,6 +47,16 @@ test('answers about as many topics as there can be all come back from the transc
   const ids = Array.from({ length: 80 }, (_, i) => `worker:hub-un-chantier-au-nom-vraiment-tres-tres-long-numero-${i}`);
   assert.ok(ids.every(isTopicId), ids[0]);
   assert.deepEqual(answeredTopics(answersBlock(ids.map((id) => topic({ id })))), ids);
+});
+
+test('the topic tool says what still waits, how to close it, and which question a new one replaces', () => {
+  const waiting = topic({ awaiting: true, question: 'Go ?' });
+  assert.equal(topicAnswer(topic(), false, [], { asked: false, replaced: '', card: 0 }, 'fr'), 'Sujet « Paiements · niveau A » (pay-a).');
+  assert.match(topicAnswer(waiting, false, [], { asked: true, replaced: '', card: 0 }, 'fr'), /Badge affiché jusqu'à la réponse de l'utilisateur\.$/);
+  assert.match(topicAnswer(waiting, false, [], { asked: true, replaced: 'Quand ?', card: 0 }, 'fr'), /remplace « Quand \? » .*`ask_decision`/);
+  assert.match(topicAnswer(waiting, false, [], { asked: false, replaced: '', card: 7 }, 'fr'), /« Go \? » attend toujours .*`awaiting_user: false`.*`withdraw_decision`, carte #7\.$/);
+  assert.match(topicAnswer(waiting, false, [], { asked: false, replaced: '', card: 7 }, 'en'), /"Go \?" still waits .*`withdraw_decision`, card #7\.$/);
+  assert.doesNotMatch(topicAnswer(waiting, false, [], { asked: false, replaced: '', card: 0 }, 'en'), /withdraw_decision/);
 });
 
 test('a frame of the master: text first, then its calls in order, workers named as the hub names them', () => {
@@ -57,7 +71,7 @@ test('a frame of the master: text first, then its calls in order, workers named 
   ];
   assert.deepEqual(frameSteps(blocks, [{ id: 'm:0', kind: 'assistant' }]), [
     { kind: 'item', id: 'm:0', text: true },
-    { kind: 'topic', call: { id: 'alpha-job', title: 'Alpha', awaiting: false, question: '', workers: ['hub-alpha'] } },
+    { kind: 'topic', call: { id: 'alpha-job', title: 'Alpha', question: '', workers: ['hub-alpha'] } },
     { kind: 'wrote', worker: 'hub-alpha', spawn: true },
     { kind: 'item', id: 't2', tool: true, worker: 'hub-alpha' },
     { kind: 'wrote', worker: 'hub-backend-agenda-api', spawn: true },

@@ -42,6 +42,7 @@ function hub(over: Partial<DeskHost> = {}) {
     topics: () => state.topics,
     topicOf: (name) => (name === 'hub-search' ? 't1' : ''),
     currentTopic: () => state.current,
+    withdrawn: (id) => void (state.topics = state.topics.map((o) => (o.id === id ? { ...o, awaiting: false, question: '' } : o))),
     repoOf: (cwd) => (cwd.startsWith('A:/repo') ? 'A:/repo' : ''),
     note: (text) => void log.notes.push(text),
     speedrun: () => state.speedrun,

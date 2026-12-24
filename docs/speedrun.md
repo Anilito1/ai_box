@@ -137,7 +137,7 @@ Le maître reçoit un message de l'utilisateur :
 | Source | Carte | Dans la vue |
 | --- | --- | --- |
 | `master` | `ask_decision` du maître | oui |
-| `topic` | sujet en `awaiting_user`, tant que son badge est allumé et qu'aucune carte du maître n'est ouverte dessus | oui |
+| `topic` | sujet en `awaiting_user`, tant que sa question attend et qu'aucune carte du maître n'est ouverte dessus | oui |
 | `permission` | demande de permission d'une session | non : une ligne dit qu'elle attend et y mène ; elle se tranche dans sa conversation, ou depuis le téléphone (`pending_confirmations`) |
 
 `ask_decision` refuse, avec la raison, ce qui ne se lit pas d'un coup d'œil : titre de 80 caractères au plus, une seule
@@ -145,6 +145,19 @@ question, à laquelle oui ou non répond (sinon des choix), une ligne de context
 `detail`. `final` dit qu'un oui ne se rattrape pas. Un doublon rend « carte #N déjà ouverte » : c'est la
 seule protection, le nombre de cartes ouvertes n'est pas limité. `withdraw_decision` retire une carte devenue sans objet. Les cartes plus anciennes, écrites avant ces
 limites, restent lisibles : leur question longue est écrite plus petit, leur contexte entier est dans le détail.
+
+Une question ouverte le reste : ni le temps, ni un redémarrage, ni une nouvelle conversation du maître ne la ferme. Celle
+d'un sujet (`TopicTracker.waits`, `src/shared/topics.ts`) attend jusqu'à l'un de ces cas :
+
+- l'utilisateur répond à la carte, ou écrit dans le sujet (une commande `/…` ou la réponse à une autre carte ne compte pas) ;
+- il répond dans « Tout », et le maître le dit dans sa réponse à ce message : `awaiting_user: false`. Sans message de
+  l'utilisateur à traiter, ce `false` ne change rien ; omis, `awaiting_user` ne change jamais rien ;
+- le maître la retire (`withdraw_decision`, comme pour ses cartes) ou en pose une autre sur le même sujet : l'outil lui
+  rappelle alors celle qu'elle remplace ;
+- l'utilisateur supprime le sujet.
+
+Tant qu'elle attend, chaque appel de `topic` le redit au maître, avec le numéro de la carte. Au démarrage, l'état
+sauvegardé fait foi : la relecture de la conversation ne rouvre pas une question close.
 
 Le maître connaît le mode par son prompt de lancement (`src/main/decisionPrompt.ts`) et par une note du hub quand
 l'utilisateur l'allume ou l'éteint. `ask_decision` lui est donné dans les deux cas ; mode éteint, une carte créée laisse
@@ -166,6 +179,8 @@ Une permission ne survit pas au programme qui l'attend : au démarrage, ses cart
 
 ## Vérification
 
+- `src/main/openQuestions.test.ts` : ce qui ferme une question et ce qui ne la ferme pas, l'outil, les sujets et la file
+  ensemble, redémarrage compris.
 - `src/shared/decisions.test.ts` : ce que l'outil accepte, la forme des cartes, les touches, les réponses gardées.
 - `src/main/decisions.test.ts`, `src/main/decisionDesk.test.ts` : base, message unique, tout ou rien, mémoire, sujets.
 - `src/renderer/speedrun.test.ts` : l'app construite, isolée, au clavier et à la souris : un seul envoi, double clic,

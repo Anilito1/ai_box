@@ -55,6 +55,16 @@ export function topicOfText(text: string): string | null {
 /** The topics a message of the user answers at once, from the hub's own block. */
 export const answeredTopics = (text: string): string[] => (ANSWERS_BLOCK.exec(text.replace(NOTE_BLOCK, ''))?.[1] ?? '').split(' ').filter(isTopicId);
 
+/** The head of the answers to cards (`decision.msg.head`), in either language: a transcript can hold both. */
+const CARD_ANSWERS = /^\s*\[(?:Décisions|Decisions)\] /;
+
+/** A message of the user as the topics take it: `raw` is what the model is sent, `command` one that Claude Code runs. */
+export function userInput(raw: string, topic: string | null, command = false): TopicInput {
+  const cards = CARD_ANSWERS.test(raw);
+  const answers = cards && topic ? [topic] : answeredTopics(raw);
+  return { user: true, topic, ...(answers.length > 0 ? { answers } : {}), ...(cards || command ? { aside: true } : {}) };
+}
+
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 
 /** The session a spawn_worker call makes, named as spawnWorker() names it (a name taken twice gets "-2" there). */
@@ -93,10 +103,7 @@ export function frameSteps(blocks: Record<string, unknown>[], items: { id: strin
  */
 export function replayInput(kind: 'user' | 'peer', from: string, raw: string): TopicInput {
   const topic = /<cross-session-message\b/.test(raw) ? null : topicOfText(raw);
-  if (kind === 'user') {
-    const answers = answeredTopics(raw);
-    return { user: true, topic, ...(answers.length > 0 ? { answers } : {}) };
-  }
+  if (kind === 'user') return userInput(raw, topic);
   return from === 'hub' ? { topic } : { worker: workerName(from) || null, topic };
 }
 
@@ -115,8 +122,8 @@ export function topicToolSpec(l: Lang = lang()) {
         ? `Titre court, 3 à 6 mots, ${TOPIC_LIMITS.title} caractères au plus (ex. « Paiements · niveau A »). Obligatoire pour un nouveau sujet.`
         : `Short title, 3 to 6 words, ${TOPIC_LIMITS.title} characters at most (e.g. "Payments · level A"). Required for a new topic.`,
       awaiting_user: fr
-        ? "true quand ta réponse pose une question à l'utilisateur ou attend son go, son avis ou une validation ; sinon false."
-        : 'true when your reply asks the user a question or waits for their go-ahead, opinion or approval; otherwise false.',
+        ? "true quand ta réponse pose une question à l'utilisateur ou attend son go, son avis ou une validation. Sinon, ne le donne pas : une question déjà posée attend toujours. false seulement quand il vient d'y répondre dans la conversation."
+        : 'true when your reply asks the user a question or waits for their go-ahead, opinion or approval. Otherwise leave it out: a question already asked still waits. false only when they have just answered it in the conversation.',
       question: fr
         ? "Une seule question, 80 caractères au plus, à laquelle on répond par oui ou non, finie par « ? ». Une action que tu attends de lui : à l'infinitif, sans « ? » (« Envoyer le fichier à Julie. »)."
         : 'One question, 80 characters at most, answered by yes or no, ending with "?". Something you wait for them to do: as an instruction, without "?" ("Send Julie the file.").',
@@ -130,15 +137,28 @@ export const topicErrors = (l: Lang = lang()) =>
     ? { id: 'id invalide : des lettres et des chiffres, en minuscules avec tirets.', title: 'Nouveau sujet : donne aussi un `title` court.' }
     : { id: 'Invalid id: letters and digits, lowercase with dashes.', title: 'New topic: give a short `title` too.' };
 
-/** The tool's answer: short, with the other topics when one is created (so the next replies reuse their ids). */
-export function topicAnswer(topic: Topic, created: boolean, others: Topic[], l: Lang = lang()): string {
+/**
+ * The tool's answer: short, with the other topics when one is created (so the next replies reuse their ids). What waits
+ * for the user is said again as long as it does: `asked` by this very call, else with the number of its card (0: none).
+ */
+export function topicAnswer(topic: Topic, created: boolean, others: Topic[], wait: { asked: boolean; replaced: string; card: number }, l: Lang = lang()): string {
   const fr = l === 'fr';
   const head = fr ? `Sujet « ${topic.title} » (${topic.id})${created ? ' créé' : ''}.` : `Topic "${topic.title}" (${topic.id})${created ? ' created' : ''}.`;
-  const badge = topic.awaiting ? (fr ? " Badge affiché jusqu'à la réponse de l'utilisateur." : ' Badge shown until the user answers.') : '';
+  const badge = !topic.awaiting ? '' : wait.asked ? askedLine(wait.replaced, fr) : stillWaits(topic.question || topic.title, wait.card, fr);
   const named = others.filter((o) => !isImplicit(o.id)).slice(0, 12);
   const list = created && named.length > 0 ? `\n${fr ? 'Autres sujets' : 'Other topics'} : ${named.map((o) => `${o.id} « ${o.title} »`).join(' · ')}` : '';
   return `${head}${badge}${list}`;
 }
+
+const askedLine = (replaced: string, fr: boolean) =>
+  fr
+    ? ` Badge affiché jusqu'à la réponse de l'utilisateur.${replaced ? ` Cette question remplace « ${replaced} » : si celle-là attend encore une réponse, dépose-la avec \`ask_decision\`.` : ''}`
+    : ` Badge shown until the user answers.${replaced ? ` This question replaces "${replaced}": if that one still needs an answer, file it with \`ask_decision\`.` : ''}`;
+
+const stillWaits = (question: string, card: number, fr: boolean) =>
+  fr
+    ? ` La question « ${question} » attend toujours l'utilisateur. S'il vient d'y répondre dans la conversation : \`awaiting_user: false\`.${card ? ` Si elle ne se pose plus : \`withdraw_decision\`, carte #${card}.` : ''}`
+    : ` The question "${question}" still waits for the user. If they have just answered it in the conversation: \`awaiting_user: false\`.${card ? ` If it no longer stands: \`withdraw_decision\`, card #${card}.` : ''}`;
 
 /** The master's rules for topics, in its system prompt. */
 export function topicsSection(l: Lang = lang()): string {
@@ -148,7 +168,7 @@ L'utilisateur suit plusieurs chantiers à la fois dans ta conversation ; le hub 
 - Un sujet = un chantier (une demande et ses suites), jamais plusieurs chantiers regroupés. Plusieurs workers peuvent partager un sujet s'ils travaillent au même chantier.
 - Dans chaque réponse qui porte sur un chantier, appelle \`topic\` en premier dans le même message que ton premier autre outil (appels groupés), jamais seul : un message qui ne contient que \`topic\` coûte une requête entière. Une réponse sans autre outil (une question à l'utilisateur) l'appelle seul, avec \`awaiting_user\` s'il le faut. \`id\` stable (réutilise celui du sujet existant), \`title\` court (« Paiements · niveau A »), \`workers\` de ce chantier seulement.
 - Réponse qui touche plusieurs chantiers (tu en lances plusieurs, un retour en concerne un autre) : un appel \`topic\` par chantier, chacun juste avant les outils de ce chantier ; le hub range chaque outil et chaque worker sous le dernier sujet nommé.
-- \`awaiting_user: true\`, avec \`question\`, sur le sujet où tu poses une question à l'utilisateur ou attends son go, son avis ou une validation ; sinon \`false\`. Si tu t'en aperçois en cours de réponse, rappelle \`topic\` pour ce sujet à la fin.
+- \`awaiting_user: true\`, avec \`question\`, sur le sujet où tu poses une question à l'utilisateur ou attends son go, son avis ou une validation ; sinon, ne le donne pas : une question déjà posée reste affichée. \`false\` seulement quand l'utilisateur vient d'y répondre dans la conversation ; \`withdraw_decision\` quand elle ne se pose plus. Si tu t'en aperçois en cours de réponse, rappelle \`topic\` pour ce sujet à la fin.
 - Un message général (point sur tout, question sans chantier) : pas de \`topic\`, il reste dans « Tout ».
 - Un bloc <hub-topic> dans un message de l'utilisateur ou du hub te dit à quel sujet il se rattache : réponds dans ce sujet.`;
   }
@@ -157,7 +177,7 @@ The user follows several jobs at once in your conversation; the hub sorts it by 
 - A topic = one job (a request and its follow-ups), never several jobs together. Several workers may share a topic when they work on the same job.
 - In every reply about a job, call \`topic\` first in the same message as your first other tool (grouped calls), never alone: a message holding only \`topic\` costs a whole request. A reply with no other tool (a question to the user) calls it alone, with \`awaiting_user\` when needed. A stable \`id\` (reuse the existing topic's), a short \`title\` ("Payments · level A"), the \`workers\` of that job only.
 - A reply about several jobs (you start several, a report concerns another one): one \`topic\` call per job, each right before that job's tools; the hub files each tool and each worker under the topic named last.
-- \`awaiting_user: true\`, with \`question\`, on the topic where you ask the user a question or wait for their go-ahead, opinion or approval; otherwise \`false\`. If you notice it during your reply, call \`topic\` again for that topic at the end.
+- \`awaiting_user: true\`, with \`question\`, on the topic where you ask the user a question or wait for their go-ahead, opinion or approval; otherwise leave it out: a question already asked stays shown. \`false\` only when the user has just answered it in the conversation; \`withdraw_decision\` when it no longer stands. If you notice it during your reply, call \`topic\` again for that topic at the end.
 - A general message (an overview, a question about no job): no \`topic\`, it stays in "All".
 - A <hub-topic> block in a message of the user or the hub tells you which topic it belongs to: answer in that topic.`;
 }

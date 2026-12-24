@@ -39,6 +39,8 @@ export interface DeskHost {
   topicOf(worker: string): string;
   /** The topic the master is on ("" : none). */
   currentTopic(): string;
+  /** The question a topic asked was withdrawn: it waits for the user no more. */
+  withdrawn(topic: string): void;
   /** Main folder of the repo a folder belongs to ("" : none). */
   repoOf(cwd: string): string;
   /** A line in the master's conversation. */
@@ -216,11 +218,19 @@ export class DecisionDesk {
     return t('decision.created', { id: String(card.id), open: String(this.queue.active('master').length) });
   }
 
-  /** `withdraw_decision`: the master takes back a card nobody answered yet. */
+  /** `withdraw_decision`: the master takes back a card nobody answered yet, its own or the question of a topic. */
   withdraw(id: number, reason: string): string {
+    const card = this.queue.get(id);
     const note = reason.trim() ? t('decision.note.byMaster', { reason: clip(reason, DECISION_LIMITS.reason) }) : t('decision.note.byMasterPlain');
-    if (this.queue.expire((c) => c.id === id && c.source === 'master', note) === 0) throw new Error(t('decision.notYours', { id: String(id) }));
+    if (this.queue.expire((c) => c.id === id && c.source !== 'permission', note) === 0) throw new Error(t('decision.notYours', { id: String(id) }));
+    // Its topic waits no more either, or it would file the question again.
+    if (card?.source === 'topic') this.host.withdrawn(card.ref);
     return t('decision.withdrawn', { id: String(id) });
+  }
+
+  /** The number of the card that asks a topic's own question, 0 without one (a card of the master's stands for it). */
+  cardOf(topic: string): number {
+    return this.queue.active('topic').find((c) => c.ref === topic)?.id ?? 0;
   }
 
   /** A permission request waits: its card joins the queue. */
@@ -254,7 +264,10 @@ export class DecisionDesk {
     else this.queue.settle(mine, decision.behavior === 'deny' ? 'no' : decision.behavior === 'always' ? 'always' : 'yes', t('decision.note.elsewhere'));
   }
 
-  /** Topics that wait for the user have their card, unless the master already filed one; the others lose theirs. */
+  /**
+   * Topics that wait for the user have their card, unless the master already filed one; the others lose theirs. A topic
+   * waits until its question is answered or withdrawn (TopicTracker.waits), so a card never goes because time passed.
+   */
   syncTopics(): void {
     const topics = this.host.topics();
     const waiting = new Map(topics.filter((o) => o.awaiting).map((o) => [o.id, o]));
