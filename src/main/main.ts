@@ -117,7 +117,7 @@ import { ReleaseNotes } from './releaseNotes';
 import { buildIfStale } from './selfBuild';
 import { installRunning, Updater } from './updater';
 import { winJobs } from './winJobs';
-import { appUserModelId, markWindow, windowOptions, windowTitle } from './testInstance';
+import { appUserModelId, markWindow, temporary, windowOptions, windowTitle } from './testInstance';
 import { quitNeedsConfirm } from './updateLogic';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -485,6 +485,7 @@ class Hub {
       sessionEnv: (account, model) => this.sessionEnv(account, model),
       persist: () => this.save(),
       keepAwake: (on) => keepAwake(on),
+      temporary,
       costLog: this.costLog,
       // The desktop widget's file is the installed app's alone: an instance on a data folder of its own (a test) leaves it.
       quotaFile: process.platform === 'linux' && !app.commandLine.hasSwitch('user-data-dir') ? new QuotaFile() : undefined,

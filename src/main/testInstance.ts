@@ -14,6 +14,9 @@ export const instanceLabel = setting('label').replace(/[^\w .-]/g, '').trim().sl
 // Its agents are stand-ins, unless it was opened to try the real ones (--aibox-real-agents).
 if (instanceLabel && !app.commandLine.hasSwitch('aibox-real-agents')) process.env.AI_BOX_STAND_IN = join(app.getAppPath(), 'scripts', 'stand-in-claude.mjs');
 
+/** Opened to try something (here, or by `npm run ui`), its folder dropped afterwards: nothing it started outlives it. */
+export const temporary = !!instanceLabel || !!process.env.AI_BOX_STAND_IN || process.env.AI_BOX_REAL_AGENTS === '1';
+
 export const windowTitle = () => (instanceLabel ? `${APP_NAME} · ${instanceLabel}` : APP_NAME);
 
 /** Its own taskbar button, not grouped under the real instance's. */

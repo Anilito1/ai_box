@@ -26,15 +26,18 @@ export function serviceLink(v: ServiceView, onOpen: (url: string) => void): HTML
   return a;
 }
 
-/** One line on where a service stands: queued and why, running since when (and until when), or how it ended. */
-export function serviceState(v: ServiceView, now = Date.now()): string {
+/** One line on where a service stands: queued and why, running since when (a server: until when), or how it ended.
+ * `brief`: of a running server, its end alone. */
+export function serviceState(v: ServiceView, now = Date.now(), brief = false): string {
   if (v.state === 'queued' && v.waiting) return t('svc.queued', { why: t(`svc.wait.${v.waiting.why}` as Key, { detail: v.waiting.detail }) });
   if (v.state === 'ended' && v.end) {
     const why = v.end.why === 'exited' ? t('svc.end.exited', { code: v.end.code ?? '?' }) : t(`svc.end.${v.end.why}` as Key);
     return `${why} · ${ago(v.end.at)}`;
   }
   const since = v.startedAt === null ? '' : t('svc.since', { min: minutes(now - v.startedAt) });
-  return v.endsAt === null ? since : `${since} · ${t('svc.left', { min: minutes(v.endsAt - now) })}`;
+  if (v.kind === 'job') return since;
+  const until = v.endsAt === null ? t('svc.noEnd') : t('svc.until', { time: new Date(v.endsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+  return brief ? until : `${since} · ${until}`;
 }
 
 export function serviceOwner(v: ServiceView): string {

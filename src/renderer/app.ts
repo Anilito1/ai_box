@@ -507,7 +507,7 @@ function renderServices(): void {
       const row = h('div', 'serve-row');
       row.title = `${v.command}\n${v.cwd}\n${serviceOwner(v)}`;
       const head = (v.state === 'running' && serviceLink(v, (url) => hub.openExternal(url))) || h('span', 'serve-name', v.name);
-      row.append(head, h('span', 'serve-what', `${serviceState(v, now)} · ${serviceOwner(v)}`), stopButton(v, hub));
+      row.append(head, h('span', 'serve-what', `${serviceState(v, now, true)} · ${serviceOwner(v)}`), stopButton(v, hub));
       return row;
     }),
   );

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { join } from 'node:path';
-import { admit, heavyThreads, nameOf, portOfUrl, threadEnv, type HeavyKind, type MachineView, type Room, type ServiceLife, type ServiceView } from '../shared/services';
+import { admit, heavyThreads, isLocalUrl, nameOf, portOfUrl, threadEnv, type HeavyKind, type MachineView, type Room, type ServiceLife, type ServiceView } from '../shared/services';
 import { leftBehind, listProcs } from './procTree';
 import { alive } from './updateExec';
 
@@ -17,8 +17,9 @@ import { alive } from './updateExec';
 // command it starts gets one without a window, which everything under it shares: no window ever opens.
 
 export const SERVICE_LIFE_MS: Record<ServiceLife, number | null> = { '30m': 30 * 60_000, '2h': 2 * 3_600_000, stop: null };
-/** Services queued or running at once. */
-export const SERVICES_MAX = 16;
+/** Servers running at once, and jobs queued or running: a pile of jobs never keeps a server from starting. */
+export const SERVERS_MAX = 12;
+export const JOBS_MAX = 16;
 /** Ended ones kept, with their logs, for this long and up to this many. */
 const KEPT_MS = 3 * 24 * 3_600_000;
 const KEPT_MAX = 30;
@@ -31,10 +32,12 @@ const LOG_MAX = 4 * 1024 * 1024;
 /** How often a service of an earlier run of the hub (no child to hear from) is looked at, and the queue tried. */
 const POLL_MS = 5_000;
 const KILL_AFTER_MS = 3_000;
+/** The hub ends a server at the end of its life; its runner does, this much later, when the hub is closed. */
+const LIFE_GRACE_MS = 15_000;
 /** The hub stamps a runner when spawn() returns, a moment after the system created it. */
 const STAMP_SLACK_MS = 5_000;
 
-export type ServiceProblem = 'port' | 'dir' | 'url' | 'ours' | 'busy' | 'full' | 'exited' | 'unknown' | 'refused' | 'runtime';
+export type ServiceProblem = 'port' | 'dir' | 'url' | 'ours' | 'busy' | 'full' | 'fullJobs' | 'exited' | 'unknown' | 'refused' | 'runtime';
 export class ServiceError extends Error {
   constructor(readonly problem: ServiceProblem, readonly detail = '') {
     super(detail ? `${problem}: ${detail}` : problem);
@@ -110,10 +113,13 @@ const write = (chunk) => {
   try { fs.writeSync(fd, chunk); size += chunk.length; } catch (e) {}
 };
 let done = false;
+const leave = (code, signal, why) => {
+  try { fs.writeFileSync(spec.exit, JSON.stringify({ code: typeof code === 'number' ? code : null, signal: signal || null, why: why, at: Date.now() })); } catch (e) {}
+};
 const finish = (code, signal) => {
   if (done) return;
   done = true;
-  try { fs.writeFileSync(spec.exit, JSON.stringify({ code: typeof code === 'number' ? code : null, signal: signal || null, at: Date.now() })); } catch (e) {}
+  leave(code, signal, 'exited');
   process.exit(typeof code === 'number' ? code : 1);
 };
 const child = spawn(spec.command, { cwd: spec.cwd, env: env, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -121,6 +127,21 @@ child.stdout.on('data', write);
 child.stderr.on('data', write);
 child.on('error', (err) => { write(Buffer.from('\\n' + err.message + '\\n')); finish(null, null); });
 child.on('close', finish);
+// The hub ends a server at the end of its life; closed, it cannot: the runner does, a moment later.
+if (spec.life) setTimeout(() => {
+  if (done) return;
+  done = true;
+  leave(null, null, 'expired');
+  if (process.platform === 'win32') {
+    const kill = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    kill.on('error', () => process.exit(1));
+    kill.on('close', () => process.exit(1));
+    return;
+  }
+  const group = (sig) => { try { process.kill(-process.pid, sig); } catch (e) {} };
+  setTimeout(() => group('SIGKILL'), 3000);
+  group('SIGTERM');
+}, spec.life);
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { try { child.kill(sig); } catch (e) {} });
 `;
 
@@ -208,6 +229,10 @@ export class Services {
   private poll: NodeJS.Timeout | null = null;
   private awake = false;
   private runtime: Promise<Runtime> | null = null;
+  /** The services of the last run taken up: a start or a stop waits for it. */
+  private attached: Promise<void> = Promise.resolve();
+  /** Starts not answered yet: a service that ends meanwhile is told by the start itself, once. */
+  private readonly starting = new Set<string>();
   private readonly registry: string;
 
   constructor(
@@ -230,6 +255,8 @@ export class Services {
       room?: Room;
       readyMs?: number;
       lives?: Record<ServiceLife, number | null>;
+      lifeGraceMs?: number;
+      serversMax?: number;
       pollMs?: number;
     },
   ) {
@@ -250,7 +277,11 @@ export class Services {
   }
 
   /** The services left running by the hub's last run: still running ones are taken up again, the others are told ended. */
-  async attach(): Promise<void> {
+  attach(): Promise<void> {
+    return (this.attached = this.takeUp());
+  }
+
+  private async takeUp(): Promise<void> {
     let saved: Rec[] = [];
     try {
       const raw = JSON.parse(readFileSync(this.registry, 'utf8')) as { services?: Rec[] };
@@ -265,7 +296,7 @@ export class Services {
       if (!held) {
         const exit = this.exitOf(r);
         r.state = 'ended';
-        r.end = { why: r.stopping ?? (exit ? 'exited' : 'lost'), code: exit?.code ?? null, at: exit?.at ?? Date.now() };
+        r.end = { why: r.stopping ?? exit?.why ?? 'lost', code: exit?.code ?? null, at: exit?.at ?? Date.now() };
         continue;
       }
       this.live.set(r.id, { timer: null, child: false });
@@ -298,22 +329,24 @@ export class Services {
   }
 
   async start(req: StartRequest): Promise<StartResult> {
+    await this.attached;
     const command = req.command.trim();
     const { cwd, owner } = req;
     if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new ServiceError('dir', cwd);
     const url = req.url?.trim() || null;
     if (url && portOfUrl(url) === null) throw new ServiceError('url', url);
-    const port = req.port ?? (url ? portOfUrl(url) : null);
-    if (req.port != null && (!Number.isInteger(port) || (port as number) < 1024 || (port as number) > 65535)) throw new ServiceError('port', String(req.port));
+    const port = req.port ?? (url && isLocalUrl(url) ? portOfUrl(url) : null);
+    if (port !== null && (!Number.isInteger(port) || port < 1024 || port > 65535)) throw new ServiceError('port', String(port));
     const active = this.recs.filter((r) => r.state !== 'ended');
     if (port !== null) {
       const ours = active.find((r) => r.port === port);
       if (ours) throw new ServiceError('ours', `${ours.name} (${ours.owner})`);
     }
-    if (active.length >= SERVICES_MAX) throw new ServiceError('full', String(SERVICES_MAX));
-    if (req.port != null && port !== null && (await portBusy(port))) throw new ServiceError('busy', String(port));
-
     const kind = port !== null || url ? 'server' : 'job';
+    const max = kind === 'server' ? (this.opts.serversMax ?? SERVERS_MAX) : JOBS_MAX;
+    if (active.filter((r) => r.kind === kind).length >= max) throw new ServiceError(kind === 'server' ? 'full' : 'fullJobs', String(max));
+    if (port !== null && (await portBusy(port))) throw new ServiceError('busy', String(port));
+
     const heavy = req.heavy ?? null;
     const m = heavy ? await this.opts.machine.sample() : null;
     const life = kind === 'server' ? (req.life ?? '2h') : null;
@@ -354,14 +387,23 @@ export class Services {
       }
     }
     this.recs.push(r);
+    this.starting.add(r.id);
     try {
-      await this.launch(r);
-    } catch (err) {
-      this.recs = this.recs.filter((x) => x !== r);
-      this.save();
-      this.opts.changed();
-      throw err;
+      await this.launch(r).catch((err: unknown) => {
+        this.recs = this.recs.filter((x) => x !== r);
+        this.save();
+        this.opts.changed();
+        throw err;
+      });
+      return await this.settled(r);
+    } finally {
+      this.starting.delete(r.id);
     }
+  }
+
+  /** What a start answers: a server once its port does (or after a while), a job once it had time to fail at once. */
+  private async settled(r: Rec): Promise<StartResult> {
+    const { kind, port } = r;
     if (kind === 'server' && port !== null) {
       const until = Date.now() + (this.opts.readyMs ?? READY_MS);
       while (r.state === 'running' && Date.now() < until) {
@@ -380,10 +422,10 @@ export class Services {
     return join(this.opts.dir, `${r.id}.${ext}`);
   }
 
-  private exitOf(r: Rec): { code: number | null; at: number } | null {
+  private exitOf(r: Rec): { why: 'exited' | 'expired'; code: number | null; at: number } | null {
     try {
-      const raw = JSON.parse(readFileSync(this.file(r, 'exit'), 'utf8')) as { code?: unknown; at?: unknown };
-      return { code: typeof raw.code === 'number' ? raw.code : null, at: typeof raw.at === 'number' ? raw.at : Date.now() };
+      const raw = JSON.parse(readFileSync(this.file(r, 'exit'), 'utf8')) as { why?: unknown; code?: unknown; at?: unknown };
+      return { why: raw.why === 'expired' ? 'expired' : 'exited', code: typeof raw.code === 'number' ? raw.code : null, at: typeof raw.at === 'number' ? raw.at : Date.now() };
     } catch {
       return null;
     }
@@ -399,8 +441,9 @@ export class Services {
     const rt = await this.runtime;
     const runner = join(this.opts.dir, 'runner.cjs');
     if (!existsSync(runner) || readFileSync(runner, 'utf8') !== RUNNER) writeFileSync(runner, RUNNER);
+    const ms = r.life ? (this.opts.lives ?? SERVICE_LIFE_MS)[r.life] : null;
     // The spec holds no environment: the variables (tokens among them) stay out of the files.
-    writeFileSync(this.file(r, 'json'), JSON.stringify({ command: r.command, cwd: r.cwd, log: this.file(r, 'log'), exit: this.file(r, 'exit'), low: r.low, maxLog: LOG_MAX, unset: Object.keys(rt.env) }));
+    writeFileSync(this.file(r, 'json'), JSON.stringify({ command: r.command, cwd: r.cwd, log: this.file(r, 'log'), exit: this.file(r, 'exit'), low: r.low, maxLog: LOG_MAX, life: ms === null ? 0 : ms + (this.opts.lifeGraceMs ?? LIFE_GRACE_MS), unset: Object.keys(rt.env) }));
     rmSync(this.file(r, 'exit'), { force: true });
     const env = { ...this.opts.env(), ...(r.threads ? threadEnv(r.threads) : {}), ...(r.port !== null ? { PORT: String(r.port) } : {}), AIBOX_SERVICE: r.id, ...rt.env };
     const child = spawn(rt.file, [runner, this.file(r, 'json')], { cwd: r.cwd, env, detached: true, stdio: 'ignore', windowsHide: true });
@@ -414,7 +457,6 @@ export class Services {
     r.startedAt = Date.now();
     r.state = 'running';
     delete r.waiting;
-    const ms = r.life ? (this.opts.lives ?? SERVICE_LIFE_MS)[r.life] : null;
     r.endsAt = ms === null ? null : r.startedAt + ms;
     this.live.set(r.id, { timer: null, child: true });
     child.once('exit', (code) => this.finish(r, code));
@@ -441,17 +483,19 @@ export class Services {
     this.live.delete(r.id);
     const exit = this.exitOf(r);
     r.state = 'ended';
-    r.end = { why: r.stopping ?? 'exited', code: exit?.code ?? (r.stopping ? null : (code ?? null)), at: Date.now() };
+    const why = r.stopping ?? exit?.why ?? 'exited';
+    r.end = { why, code: exit?.code ?? (why === 'exited' ? (code ?? null) : null), at: Date.now() };
     this.prune();
     this.save();
     this.awakeNow();
     this.opts.changed();
-    this.opts.ended?.(view(r), this.output(r));
+    if (!this.starting.has(r.id)) this.opts.ended?.(view(r), this.output(r));
     void this.pump();
   }
 
   /** Stops a service named by its id, its port or its name: a queued one leaves the queue; a running one ends, its whole tree. */
   async stop(ref: string): Promise<ServiceView> {
+    await this.attached;
     const r = this.find(ref);
     if (!r) throw new ServiceError('unknown', ref);
     if (r.state === 'queued') {
@@ -518,8 +562,17 @@ export class Services {
     return found.map((r) => ({ ...view(r), ownerClosed: true }));
   }
 
-  /** The hub quits: the services go on, under their runners; the registry says where they are. */
-  close(): void {
+  /**
+   * The hub quits: the services go on, under their runners; the registry says where they are. `endAll`: they end with
+   * it (a test instance, whose folder nobody opens again); nothing waits at a quit, the signal is all it can leave.
+   */
+  close(endAll = false): void {
+    if (endAll)
+      for (const r of this.recs) {
+        if (r.state !== 'running' || r.pid === null) continue;
+        r.stopping = 'stopped';
+        endNow(r.pid);
+      }
     if (this.poll) clearInterval(this.poll);
     this.poll = null;
     for (const live of this.live.values()) if (live.timer) clearTimeout(live.timer);
@@ -616,6 +669,19 @@ export class Services {
     } catch (err) {
       console.warn(`services: registry not saved: ${err instanceof Error ? err.message : String(err)}`);
     }
+  }
+}
+
+/** Ends a runner and what is under it, without waiting nor insisting. */
+function endNow(pid: number): void {
+  if (process.platform === 'win32') {
+    execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => undefined);
+    return;
+  }
+  try {
+    process.kill(-pid, 'SIGTERM');
+  } catch {
+    // Already gone.
   }
 }
 

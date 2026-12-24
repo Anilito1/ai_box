@@ -498,6 +498,8 @@ export interface ManagerOptions {
   persist(): void;
   /** The computer must stay awake (a service marked long runs), or may sleep again. */
   keepAwake?(on: boolean): void;
+  /** A test instance: its services end with it. */
+  temporary?: boolean;
   /** Where each turn's cost goes. */
   costLog: CostLog;
   /** The plan quotas file a desktop widget reads; none on an instance that must not touch it. */
@@ -1240,9 +1242,9 @@ export class SessionManager extends EventEmitter {
     if (this.masterRestartTimer) clearTimeout(this.masterRestartTimer);
     this.autonomy.stop();
     this.net?.stop();
-    // The services go on under their runners: the next start takes them up (services.ts).
+    // The services go on under their runners: the next start takes them up (services.ts). A test instance's end with it.
     if (this.orphanTimer) clearInterval(this.orphanTimer);
-    this.services.close();
+    this.services.close(this.opts.temporary);
     try {
       this.save();
     } catch {
@@ -6150,7 +6152,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       v.state === 'queued'
         ? t('service.state.queued', { why: v.waiting ? t(`service.wait.${v.waiting.why}`, { detail: v.waiting.detail }) : '?', min: min(Date.now() - v.createdAt) })
         : v.state === 'running'
-          ? t('service.state.running', { min: min(Date.now() - (v.startedAt ?? Date.now())), pid: v.pid ?? '?' }) + (v.endsAt !== null ? ` · ${t('serve.left', { min: min(v.endsAt - Date.now()) })}` : '')
+          ? t('service.state.running', { min: min(Date.now() - (v.startedAt ?? Date.now())), pid: v.pid ?? '?' }) + (v.kind === 'job' ? '' : ` · ${v.endsAt === null ? t('serve.noEnd') : t('serve.left', { min: min(v.endsAt - Date.now()) })}`)
           : t(`service.end.${v.end?.why ?? 'exited'}`, { code: v.end?.code ?? '?', min: min(Date.now() - (v.end?.at ?? Date.now())) });
     const owner = v.ownerClosed ? t('service.ownerClosed', { owner: v.owner }) : v.owner;
     return `- ${v.id} · ${v.name}${v.url ? ` · ${v.url}` : ''} · ${state} · ${owner} · ${traits.join(', ')} · ${oneLine(v.command, 80)} · ${v.cwd}`;
