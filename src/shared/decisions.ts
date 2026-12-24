@@ -183,7 +183,8 @@ export function optionsOf(labels: string[], yes: string, no: string): DecisionOp
   return labels.map((label, i) => ({ id: `o${i + 1}`, label }));
 }
 
-const normalize = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** The words of a question, whatever their case, accents and punctuation. */
+export const normalize = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 /**
  * What makes two cards the same decision: the object they mirror when they have one, else their kind, topic, worker

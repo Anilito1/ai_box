@@ -40,10 +40,12 @@ function hub(path: string | null = null, saved?: { state: unknown; steps: Replay
     const at = topic ? tracker.get(topic) : undefined;
     input({ kind: 'input', id: `u${++n}`, input: replayInput('user', '', at ? `${text}\n${topicBlock(at, 'user')}` : text) });
   };
+  const files: string[] = [];
   const report = (worker: string) => input({ kind: 'input', id: `p${++n}`, input: replayInput('peer', worker, 'Rapport') });
   const host: DeskHost = {
     masterDown: () => '',
-    tellMaster: (text, topics, only) => {
+    tellMaster: (text, topics, only, file) => {
+      if (file) files.push(file.text);
       if (only) user(text, topics[0]);
       else input({ kind: 'input', id: `u${++n}`, input: replayInput('user', '', topics.length > 0 ? `${text}\n${answersBlock(topics.flatMap((id) => tracker.get(id) ?? []))}` : text) });
       tracker.answer(topics);
@@ -72,7 +74,9 @@ function hub(path: string | null = null, saved?: { state: unknown; steps: Replay
   };
   const open = () => desk.list().map((c) => [c.id, c.title]);
   const answer = (id: number, given: DecisionAnswer) => desk.submit([{ id, asked: askedOf(queue.get(id)!), answer: given }]);
-  return { tracker, desk, queue, store, steps, user, report, reply, open, answer };
+  /** Several answers sent at once, as the speedrun's table does. */
+  const send = (ids: number[], given: (id: number) => DecisionAnswer) => desk.submit(ids.map((id) => ({ id, asked: askedOf(queue.get(id)!), answer: given(id) })));
+  return { tracker, desk, queue, store, steps, files, user, report, reply, open, answer, send };
 }
 
 const QUESTION = 'Je lance la sauvegarde ?';
@@ -126,6 +130,41 @@ test('answering a card closes no other question, whatever the master says of the
   h.reply({ id: 'disque' });
   assert.deepEqual(h.open(), []);
   assert.equal(h.queue.get(1)?.status, 'decided');
+});
+
+test('answers sent together, however many and however long, close the questions they answer and no other', () => {
+  const h = hub();
+  const jobs = Array.from({ length: 100 }, (_, i) => `job-${i + 1}`);
+  h.reply(...jobs.map((id) => ({ id, title: id, awaiting_user: true, question: `Je lance ${id} ?` })));
+  assert.equal(h.open().length, 100);
+  const quiet = () => h.reply(...jobs.map((id) => ({ id, awaiting_user: false })));
+  const left = () => h.open().map(([id]) => id as number);
+  const from = (first: number) => Array.from({ length: 101 - first }, (_, i) => first + i);
+  // One message, then one whose long replies go in an attached file.
+  assert.deepEqual(h.send(from(1).slice(0, 40), () => ({ kind: 'choose', option: 'yes' })), { ok: true });
+  quiet();
+  assert.deepEqual([left(), h.files.length], [from(41), 0]);
+  h.send(from(41).slice(0, 10), () => ({ kind: 'reply', text: 'mot '.repeat(4000) }));
+  quiet();
+  assert.deepEqual([left(), h.files.length], [from(51), 1]);
+  // Card 101 is on a topic whose own question is passed over: the topic goes on waiting.
+  h.desk.ask(card({ topic: 'job-51' }));
+  assert.deepEqual(h.send([52, 101], () => ({ kind: 'reply', text: 'Plus tard.' })), { ok: true });
+  quiet();
+  assert.deepEqual(left(), from(51).filter((id) => id !== 52));
+  assert.ok(from(1).slice(0, 50).every((id) => h.queue.get(id)?.status === 'decided'));
+});
+
+test('a question of a topic filed as a card too, in the same words, is answered once', () => {
+  const h = asked();
+  assert.match(h.desk.ask(card({ topic: 'disque', title: QUESTION })), /^Carte #2 créée/);
+  // The same words again give the card already open, from either tool.
+  assert.match(h.desk.ask(card({ topic: 'disque', title: QUESTION })), /^Déjà dans la file : carte #2/);
+  h.reply({ id: 'disque', awaiting_user: true, question: QUESTION });
+  assert.deepEqual(h.open(), [[1, QUESTION], [2, QUESTION]]);
+  h.answer(2, { kind: 'choose', option: 'yes' });
+  h.reply({ id: 'disque' });
+  assert.deepEqual(h.open(), []);
 });
 
 test('the user answers in the conversation: in the topic at once, in "All" when the master says so', () => {
@@ -242,6 +281,20 @@ test('a restart keeps the cards that wait, and never opens again what was answer
     h.store.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a hundred topics may wait: a new conversation then a restart lose none, nor does a new topic have to go', () => {
+  const h = hub();
+  const jobs = Array.from({ length: 100 }, (_, i) => `job-${i + 1}`);
+  h.reply(...jobs.map((id) => ({ id, title: id, awaiting_user: true, question: `Je lance ${id} ?` })));
+  h.reply({ id: 'site', title: 'Site' });
+  assert.ok(h.tracker.get('site'), 'a topic that asks nothing has its own place');
+  h.tracker.reset();
+  // The transcript of the new conversation holds none of them.
+  const again = hub(null, { state: h.tracker.state('conv'), steps: [] });
+  again.desk.syncTopics();
+  assert.equal(again.open().length, 100);
+  assert.deepEqual(again.tracker.list().map((o) => o.id).sort(), [...jobs].sort());
 });
 
 test('the hub itself: the topic tool gives the number of the card that waits, withdraw_decision takes it', async () => {

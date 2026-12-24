@@ -159,6 +159,10 @@ d'un sujet (`TopicTracker.waits`, `src/shared/topics.ts`) attend jusqu'à l'un d
 Tant qu'elle attend, chaque appel de `topic` le redit au maître, avec le numéro de la carte. Au démarrage, l'état
 sauvegardé fait foi : la relecture de la conversation ne rouvre pas une question close.
 
+Un envoi ne ferme que les questions répondues, quel que soit leur nombre. Posée aussi par `ask_decision` avec les mêmes
+mots, la question d'un sujet se ferme avec la réponse à cette carte. Le hub garde 80 sujets au plus
+(`TOPIC_LIMITS.topics`), sans compter ceux qui attendent l'utilisateur : aucun d'eux ne part, même après un redémarrage.
+
 Le maître connaît le mode par son prompt de lancement (`src/main/decisionPrompt.ts`) et par une note du hub quand
 l'utilisateur l'allume ou l'éteint. `ask_decision` lui est donné dans les deux cas ; mode éteint, une carte créée laisse
 une ligne dans la conversation.

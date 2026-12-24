@@ -10,6 +10,7 @@ import { GROUP_LIMITS } from './topicGroups';
 
 /** `worker`: longest session name slug a worker can have ("<post>-<job>" of 48, plus "-2"…). */
 /** `links`: workers whose topic is remembered; `also`: how many topics a reply may name and still be filed under each. */
+/** `topics`: those kept that wait for nothing; one that waits for the user has its place besides, however many do. */
 /** `removed`: topics the user deleted that are remembered, `removedItems`: the items each one took away. */
 export const TOPIC_LIMITS = { id: 48, title: 60, question: 200, workers: 200, topics: 80, worker: 64, links: 400, also: 12, removed: 40, removedItems: 1500 } as const;
 
@@ -584,7 +585,7 @@ export class TopicTracker {
     this.forget();
     const s = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof TopicState, unknown>>;
     if (s.conversation !== conversation || !Array.isArray(s.topics)) return;
-    for (const t of s.topics.slice(0, TOPIC_LIMITS.topics) as Partial<Topic>[]) {
+    for (const t of s.topics as Partial<Topic>[]) {
       if (!t || !isTopicId(t.id) || typeof t.at !== 'number' || !Number.isFinite(t.at)) continue;
       const workers = Array.isArray(t.workers) ? t.workers.filter(isWorker) : [];
       this.topics.set(t.id, {
@@ -598,6 +599,7 @@ export class TopicTracker {
         ...(typeof t.moved === 'string' && t.moved.length <= GROUP_LIMITS.key ? { moved: t.moved } : {}),
       });
     }
+    this.prune();
     if (Array.isArray(s.links)) {
       for (const pair of s.links) {
         if (Array.isArray(pair) && isWorker(pair[0]) && typeof pair[1] === 'string' && this.topics.has(pair[1])) this.links.set(pair[0], pair[1]);
@@ -691,11 +693,11 @@ export class TopicTracker {
     return id;
   }
 
-  /** Oldest topics go first, never one that waits for the user. */
+  /** Oldest topics go first, never one that waits for the user; those that wait push no other out. */
   private prune(): void {
     if (this.liveLinks || this.topics.size <= TOPIC_LIMITS.topics) return;
     const old = [...this.topics.values()].filter((t) => !t.awaiting).sort((a, b) => a.at - b.at);
-    for (const t of old.slice(0, this.topics.size - TOPIC_LIMITS.topics)) this.drop(t.id);
+    for (const t of old.slice(0, Math.max(0, old.length - TOPIC_LIMITS.topics))) this.drop(t.id);
   }
 
   private drop(id: string): void {

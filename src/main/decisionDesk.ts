@@ -4,6 +4,7 @@ import {
   DECISION_KINDS,
   DECISION_LIMITS,
   isActive,
+  normalize,
   optionsOf,
   parseAsk,
   parseGiven,
@@ -407,8 +408,10 @@ export class DecisionDesk {
     const down = this.host.masterDown();
     if (down) throw new Error(down);
     const answered = new Set(answers.map(({ card }) => card.id));
-    // A topic whose own question was passed over still waits.
-    const asking = new Set(this.queue.active('topic').flatMap((c) => (answered.has(c.id) ? [] : [c.ref])));
+    // A topic whose own question was passed over still waits, unless a card answered here asks the same thing.
+    const words = (topic: string, title: string) => `${topic}|${normalize(title)}`;
+    const settled = new Set(answers.map(({ card }) => words(card.topic, card.title)));
+    const asking = new Set(this.queue.active('topic').flatMap((c) => (answered.has(c.id) || settled.has(words(c.ref, c.title)) ? [] : [c.ref])));
     const known = new Set(this.host.topics().map((o) => o.id));
     const topics = [...new Set(answers.map(({ card }) => card.topic))].filter((id) => known.has(id) && !asking.has(id));
     const only = topics.length === 1 && answers.every(({ card }) => card.topic === topics[0]);
