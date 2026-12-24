@@ -225,6 +225,8 @@ test('the master renewed at 90% of its window hears in the same message of the r
     const master = inner.sessions.get('master');
     inner.setReminders(master, [once('a', '13 17 22 12 *', 'Look at the CI')], true);
     master.metrics = { contextPct: 92, contextTokens: 900_000 };
+    // The one replaced holds its database open: Windows would refuse to remove the folder.
+    inner.contextMemory.close();
     inner.contextMemory = { status: { mode: 'sqlite' }, get: () => null, hasFreshSummary: () => true, close: () => undefined };
     inner.deliver(master, { text: 'Hello', images: [], topic: 'site' });
     assert.match(launches.at(-1)!.prompt, /lost with your previous conversation[\s\S]*- 22\/12 17:13: Look at the CI[\s\S]*Hello$/);

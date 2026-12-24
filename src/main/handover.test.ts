@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import type { ChatItem, TeamRole } from '../shared/types';
 import { loadConfig } from './config';
@@ -327,12 +327,13 @@ test('the files a summary quotes are not those of the message it goes with', () 
 
 test('a path on a drive that no longer answers ends the search instead of holding the session', async () => {
   const asked: string[] = [];
+  const [app, nas] = [resolve('/srv/app'), resolve('/mnt/nas')];
   const there = (path: string) => {
     asked.push(path);
-    return path.startsWith('/mnt/nas') ? new Promise<boolean>(() => undefined) : Promise.resolve(path === '/srv/app/.git');
+    return path.startsWith(nas) ? new Promise<boolean>(() => undefined) : Promise.resolve(path === join(app, '.git'));
   };
-  assert.deepEqual(await checkoutsOf(['/srv/app/src', '/mnt/nas/a', '/mnt/nas/b', '/srv/app'], there, 20), ['/srv/app']);
-  assert.equal(asked.filter((p) => p.startsWith('/mnt/nas')).length, 1);
+  assert.deepEqual(await checkoutsOf(['/srv/app/src', '/mnt/nas/a', '/mnt/nas/b', '/srv/app'], there, 20), [app]);
+  assert.equal(asked.filter((p) => p.startsWith(nas)).length, 1);
 });
 
 test('the paths its commands name: absolute or from home, most named first, not the relative ones nor the URLs', () => {
@@ -340,7 +341,7 @@ test('the paths its commands name: absolute or from home, most named first, not 
   const paths = namedPaths([tool('cd /srv/app && cat src/main.ts https://example.com/a/b'), tool('git -C /srv/app status'), tool('ls ~/dotfiles')]);
   assert.equal(paths[0], '/srv/app');
   assert.equal(paths.length, 2);
-  assert.match(paths[1], /^\/.*\/dotfiles$/);
+  assert.equal(paths[1], `${homedir()}/dotfiles`);
 });
 
 test('moved again before it read the first summary: the reminders lost then, and its own note, still reach it', async () => {

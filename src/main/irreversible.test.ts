@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { irreversible } from './irreversible';
 
-const home = '/home/me';
+// On Windows, `/home/me` is on the current drive: the home folder is given as the system writes it.
+const home = resolve('/home/me');
+/** A path as a bash line writes it on Windows too: unquoted, a backslash would be an escape. */
+const sh = (path: string) => path.replaceAll('\\', '/');
 const at = (command: string, cwd = '/home/me/Desktop/app') => irreversible(command, { cwd, home });
 
 test('the root, the home folder and the Desktop are never deleted whole', () => {
@@ -68,11 +71,11 @@ test('a whole repo or its .git is kept; its folders, a worktree and a throwaway 
   assert.equal(run('rm -rf group/*'), 'repo');
   assert.equal(run('rm -rf "$PWD"', repo), 'repo');
   assert.equal(run('rm -rf link/'), 'repo');
-  assert.equal(run(`cd ${repo} && rm -rf * .git`), 'git');
-  for (const c of [`rm -rf ${repo}/src`, `rm -rf ${repo}/.git/rebase-merge`, 'rm -rf tree', 'rm -rf tree/.git', 'rm -rf link', `rm -rf ${clone}`, 'rm -rf missing', 'rm -f group/app/.git/index.lock']) assert.equal(run(c), null, c);
+  assert.equal(run(`cd ${sh(repo)} && rm -rf * .git`), 'git');
+  for (const c of [`rm -rf ${sh(repo)}/src`, `rm -rf ${sh(repo)}/.git/rebase-merge`, 'rm -rf tree', 'rm -rf tree/.git', 'rm -rf link', `rm -rf ${sh(clone)}`, 'rm -rf missing', 'rm -f group/app/.git/index.lock']) assert.equal(run(c), null, c);
 });
 
 test('the home folder is the real one by default', () => {
   assert.equal(irreversible('rm -rf ~', { cwd: '/' }), 'home');
-  assert.equal(irreversible(`rm -rf ${homedir()}`, { cwd: '/' }), 'home');
+  assert.equal(irreversible(`rm -rf ${sh(homedir())}`, { cwd: '/' }), 'home');
 });

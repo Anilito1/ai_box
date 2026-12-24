@@ -104,7 +104,8 @@ test('a scratch that cannot be moved keeps the worktree, whole', () =>
     assert.deepEqual([r.removed, r.why, r.scratch], [false, ['scratch'], []]);
     assert.equal(readFileSync(root, 'utf8'), 'ROOT');
     assert.equal(readFileSync(sub, 'utf8'), 'SUB');
-    assert.ok(run(repo, 'worktree', 'list').includes(tree.path));
+    // Git writes its paths with slashes, on Windows too.
+    assert.ok(run(repo, 'worktree', 'list').includes(tree.path.replaceAll('\\', '/')));
   }));
 
 test('the second of two scratch folders cannot move: the first goes back', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () =>
