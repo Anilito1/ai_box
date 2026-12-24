@@ -26,6 +26,7 @@ export function check(value: unknown, provenance: Provenance): void {
 /** Local, topic-scoped short memory. No transcript ingestion, no network, no renderer dependency. */
 export class TopicMemory {
   private db: DatabaseSync | null = null;
+  private wal = false;
   readonly limits: MemoryLimits;
   readonly status: { mode: 'sqlite' | 'unavailable'; reason?: string };
   constructor(path: string, limits: Partial<MemoryLimits> = {}, load: () => typeof import('node:sqlite') = () => createRequire(import.meta.url)('node:sqlite')) {
@@ -37,6 +38,11 @@ export class TopicMemory {
       this.db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=2000;');
       const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version);
       if (version > 2) throw new Error('Unsupported memory schema');
+      // Every reply of every session counts an event here, on the main thread: with SQLite's default journal each count
+      // waited for the disk several times, a quarter of the hub's time with a dozen sessions at work. In WAL a commit is an
+      // append; only what is worth the wait asks for the disk (transaction). A disk that cannot do it keeps its journal.
+      try { this.wal = this.db.prepare('PRAGMA journal_mode=WAL').get()?.journal_mode === 'wal'; } catch { /* locked for now */ }
+      if (this.wal) this.db.exec('PRAGMA synchronous=NORMAL');
       this.db.exec(`BEGIN;
         CREATE TABLE IF NOT EXISTS states(topic TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(topic,version));
         CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY, topic TEXT NOT NULL, body TEXT NOT NULL);
@@ -53,15 +59,20 @@ export class TopicMemory {
   }
   close(): void { this.db?.close(); this.db = null; }
   protected database(): DatabaseSync { if (!this.db) throw new Error(this.status.reason ?? 'Memory closed'); return this.db; }
+  /** States, decisions and notes are on the disk when it returns, even through a power cut. */
   private transaction<T>(fn: () => T): T {
-    const db = this.database(); db.exec('BEGIN IMMEDIATE');
-    try { const out = fn(); db.exec('COMMIT'); return out; } catch (err) { db.exec('ROLLBACK'); throw err; }
+    const db = this.database();
+    if (this.wal) db.exec('PRAGMA synchronous=FULL');
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      try { const out = fn(); db.exec('COMMIT'); return out; } catch (err) { db.exec('ROLLBACK'); throw err; }
+    } finally { if (this.wal) db.exec('PRAGMA synchronous=NORMAL'); }
   }
   get(topic: string): TopicState | null {
     const row = this.database().prepare('SELECT body FROM states WHERE topic=? ORDER BY version DESC LIMIT 1').get(cleanId(topic));
     return row ? JSON.parse(String(row.body)) : null;
   }
-  /** A monotonic watermark, without storing the event's contents. */
+  /** A monotonic watermark, without storing the event's contents. A power cut may lose the last counts, a crash none. */
   lastEvent(topic: string): number {
     return Number(this.database().prepare('SELECT seq FROM events WHERE topic=?').get(cleanId(topic))?.seq ?? 0);
   }

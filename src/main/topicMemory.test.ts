@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { TopicTracker, parseTopicCall } from '../shared/topics';
 import { frameSteps } from './topics';
 import { estimateTokens, memoryTopicOf, stateDelta, TopicMemory, type Provenance } from './topicMemory';
@@ -139,3 +140,36 @@ test('of many notes stored since, the last ones are told', () => {
     assert.deepEqual(memory.notesSince('a', 0, 'WORKER_001'), []);
   } finally { memory.close(); }
 });
+
+test('counting an event does not wait for the disk, a state does, and nothing is lost when the app dies', () => fixture(path => {
+  const m = new TopicMemory(path);
+  const level = () => Number((m as unknown as { db: DatabaseSync }).db.prepare('PRAGMA synchronous').get()?.synchronous);
+  m.trackEvent('topic-a'); m.trackEvent('topic-a');
+  assert.equal(level(), 1, 'every reply of every session would block the hub on the disk');
+  const db = (m as unknown as { db: DatabaseSync }).db, levels: number[] = [];
+  const exec = db.exec.bind(db);
+  db.exec = (sql: string) => { if (sql === 'COMMIT') levels.push(level()); exec(sql); };
+  m.update('topic-a', { objective: 'Anonymized goal' }, p, 0);
+  assert.deepEqual(levels, [2]);
+  assert.equal(level(), 1);
+  // Not closed: the files as a killed app leaves them.
+  const dead = mkdtempSync(join(tmpdir(), 'context-memory-dead-'));
+  try {
+    for (const end of ['', '-wal']) copyFileSync(path + end, join(dead, `memory.sqlite${end}`));
+    const next = new TopicMemory(join(dead, 'memory.sqlite'));
+    assert.equal(next.lastEvent('topic-a'), m.lastEvent('topic-a'));
+    assert.equal(next.get('topic-a')?.objective, 'Anonymized goal');
+    next.close();
+  } finally { rmSync(dead, { recursive: true, force: true }); }
+  m.close();
+}));
+
+test('a memory whose journal cannot change stays usable', () => fixture(path => {
+  const m = new TopicMemory(path, {}, () => ({ DatabaseSync: class extends DatabaseSync {
+    prepare(sql: string) { if (sql.includes('WAL')) throw new Error('database is locked'); return super.prepare(sql); }
+  } }) as unknown as typeof import('node:sqlite'));
+  assert.equal(m.status.mode, 'sqlite');
+  m.update('topic-a', { objective: 'Anonymized goal' }, p, 0);
+  assert.equal(m.get('topic-a')?.objective, 'Anonymized goal');
+  m.close();
+}));

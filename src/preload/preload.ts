@@ -1,14 +1,14 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AlertKind } from '../shared/alerts';
 import type { DictationEvent } from '../shared/dictation';
-import type { ChatItem, HubApi, HubEventKind, HubSnapshot, RepoStatus, SessionPulse, TeamRole } from '../shared/types';
+import type { ChatItem, HubApi, HubEventKind, RepoStatus, SessionPulse, SnapshotWire, TeamRole } from '../shared/types';
 import type { NewsToast } from '../shared/news';
 import type { CliRun } from '../shared/cliUpdate';
 import type { UpdateState } from '../shared/update';
 
 const api: HubApi = {
   onSnapshot: (cb) => {
-    ipcRenderer.on('hub:snapshot', (_e, snapshot: HubSnapshot) => cb(snapshot));
+    ipcRenderer.on('hub:snapshot', (_e, snapshot: SnapshotWire) => cb(snapshot));
   },
   onItems: (cb) => {
     ipcRenderer.on('hub:items', (_e, id: string, items: ChatItem[], reset: boolean) => cb(id, items, reset));

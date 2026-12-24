@@ -93,3 +93,12 @@ test('a save that fails leaves the previous file whole, and the next one still w
   await writer.idle();
   assert.equal(readFileSync(path, 'utf8'), 'lost');
 }));
+
+test('a hub with nothing to save still moves the date the next start reads', withDir(async (path) => {
+  const writer = new StateWriter(path);
+  writer.writeSync('same');
+  utimesSync(path, new Date(2020, 0, 1), new Date(2020, 0, 1));
+  writer.seen();
+  while (statSync(path).mtimeMs < new Date(2021, 0, 1).getTime()) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(readFileSync(path, 'utf8'), 'same');
+}));

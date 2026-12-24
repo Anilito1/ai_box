@@ -648,6 +648,9 @@ export interface HubSnapshot {
   servers: ServerView[];
 }
 
+/** A snapshot on its way to the window: a session none of whose fields changed since the one before is its id alone. */
+export type SnapshotWire = Omit<HubSnapshot, 'sessions'> & { sessions: (SessionView | string)[] };
+
 /** How long a demo server lives: half an hour, two hours, or until it is stopped. */
 export type ServeLife = '30m' | '2h' | 'stop';
 
@@ -1018,7 +1021,7 @@ export interface SketchPicture {
 }
 
 export interface HubApi {
-  onSnapshot(cb: (snapshot: HubSnapshot) => void): void;
+  onSnapshot(cb: (snapshot: SnapshotWire) => void): void;
   onItems(cb: (sessionId: string, items: ChatItem[], reset: boolean) => void): void;
   onPulse(cb: (pulses: [string, SessionPulse][]) => void): void;
   onRepo(cb: (status: RepoStatus) => void): void;

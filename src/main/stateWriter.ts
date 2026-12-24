@@ -28,6 +28,11 @@ export class StateWriter {
     this.run = this.drain();
   }
 
+  /** The hub still runs, with nothing worth a save: the date alone moves (see above). */
+  seen(): void {
+    if (!this.busy) void touch(this.path);
+  }
+
   writeSync(text: string): void {
     this.next = null;
     if (text !== this.onDisk || !touchSync(this.path)) {

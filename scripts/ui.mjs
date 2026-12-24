@@ -142,11 +142,18 @@ try {
   }, !opts.show && !display);
   if (opts.dark || opts.light) await page.emulateMedia({ colorScheme: opts.dark ? 'dark' : 'light' });
   // The real snapshot, kept by the page to merge a fake state into it.
-  await page.evaluate(() => {
+  const keepSnapshot = () => {
     window.__uiSnap = null;
-    window.hub.onSnapshot((s) => (window.__uiSnap = s));
+    let known = new Map();
+    window.hub.onSnapshot((s) => {
+      // A session that did not change travels as its id (src/shared/snapshotWire.ts).
+      const sessions = s.sessions.map((x) => (typeof x === 'string' ? known.get(x) : x));
+      known = new Map(sessions.map((x) => [x.id, x]));
+      window.__uiSnap = { ...s, sessions };
+    });
     window.hub.ready();
-  });
+  };
+  await page.evaluate(keepSnapshot);
   say(`ready ${secs()}s`);
 
   const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -303,10 +310,7 @@ try {
     async reload() {
       await page.reload();
       await page.waitForSelector(READY, { timeout: 20_000 }).catch(() => {});
-      await page.evaluate(() => {
-        window.__uiSnap = null;
-        window.hub.onSnapshot((s) => (window.__uiSnap = s));
-      });
+      await page.evaluate(keepSnapshot);
       return 'ok';
     },
   };

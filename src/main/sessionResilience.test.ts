@@ -386,3 +386,45 @@ test('legacy restart accepts recent interrupted work but never a queue or a miss
     assert.equal(boot.reports[0].split('\n').length, 4);
   } finally { next?.killAll(); done(); }
 });
+
+test('figures alone are saved every ten seconds, anything else at the next save', () => {
+  const { inner, s, done } = fixture();
+  try {
+    const saves: Internal[] = [];
+    const idle: string[] = [];
+    inner.stateWriter.write = (text: string) => saves.push(JSON.parse(text).sessions.find((entry: Internal) => entry.id === s.id));
+    inner.stateWriter.seen = () => idle.push('seen');
+    const due = () => { clearTimeout(inner.saveTimer); inner.saveChanges(); };
+    due();
+    assert.equal(saves.length, 1);
+    s.lastMessage = 'a new line'; s.activeAt += 5000;
+    due();
+    assert.equal(saves.length, 1, 'a moving message rewrites the whole file');
+    assert.deepEqual(idle, ['seen'], 'the next start must still read when the hub last ran');
+    assert.ok(inner.saveTimer, 'the figure would never reach the disk');
+    s.status = 'busy'; s.turnConfirmed = true; s.turnOver = false;
+    due();
+    assert.equal(saves.length, 2, 'a turn that starts waits');
+    assert.equal(saves[1].restart, 'turn');
+    assert.equal(saves[1].lastMessage, 'a new line');
+    s.lastMessage = 'another';
+    inner.savedAt -= 10_000;
+    due();
+    assert.equal(saves[2].lastMessage, 'another');
+  } finally { done(); }
+});
+
+test('a turn ended after an immediate save is saved at the next one', () => {
+  const { inner, s, done } = fixture();
+  try {
+    const saves: string[] = [];
+    inner.stateWriter.write = (text: string) => saves.push(text);
+    const due = () => { clearTimeout(inner.saveTimer); inner.saveChanges(); };
+    due();
+    s.status = 'busy'; s.turnConfirmed = true; s.turnOver = false;
+    inner.save();
+    s.status = 'idle'; s.turnOver = true;
+    due();
+    assert.equal(saves.length, 2, 'the disk still says the turn runs: a crash would run it again');
+  } finally { done(); }
+});

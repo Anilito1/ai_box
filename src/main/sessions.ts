@@ -391,6 +391,16 @@ const FAILED_KEPT_MS = 72 * 3_600_000;
 
 type Restart = 'turn' | 'background' | 'idle' | 'closed' | 'failed' | 'folder' | 'stale' | 'pending' | 'approval';
 
+/** A change is on the disk within this. */
+const SAVE_MS = 1000;
+/** Figures alone: the transcripts and the turn log have them too. */
+const FIGURES_SAVE_MS = 10_000;
+
+/** What sessions at work change all the time, and nothing at a start depends on to the second. */
+function withoutFigures({ lastMessage, metrics, activeAt, warmAt, pings, ...lasting }: Persisted): unknown {
+  return lasting;
+}
+
 type Persisted = {
   restart?: Restart;
   /** Older states only distinguished a pending mission from interrupted work. */
@@ -714,6 +724,9 @@ export class SessionManager extends EventEmitter {
   private readonly pendingItems = new Map<string, Map<string, ChatItem>>();
   private emitTimer: NodeJS.Timeout | null = null;
   private saveTimer: NodeJS.Timeout | null = null;
+  /** The last timed save, without the figures, and when it was. */
+  private savedLasting = '';
+  private savedAt = 0;
   private itemsTimer: NodeJS.Timeout | null = null;
   private readonly pulsed = new Set<Session>();
   /** The last analysis of each worker's silence, by its session id: shown under its working line until the next one. */
@@ -6748,15 +6761,32 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       this.remoteSweep();
       this.emit('changed');
     }, 80);
-    this.saveTimer ??= setTimeout(() => {
-      this.saveTimer = null;
-      // killAll() saved which sessions were working; the teardowns that follow must not overwrite it.
-      if (!this.quitting) this.stateWriter.write(this.stateText());
-    }, 1000);
+    this.saveTimer ??= setTimeout(() => this.saveChanges(), SAVE_MS);
+  }
+
+  /**
+   * The state goes to the disk whole (over a megabyte with a hundred sessions known): within a second for what a crash
+   * must not lose, every ten when only figures moved (the last message, the cost), which sessions at work do all the time.
+   */
+  private saveChanges(): void {
+    this.saveTimer = null;
+    // killAll() saved which sessions were working; the teardowns that follow must not overwrite it.
+    if (this.quitting) return;
+    const sessions = this.persisted();
+    const lasting = this.stateOf(sessions.map(withoutFigures));
+    if (lasting === this.savedLasting && Date.now() - this.savedAt < FIGURES_SAVE_MS) {
+      this.stateWriter.seen();
+      this.saveTimer = setTimeout(() => this.saveChanges(), SAVE_MS);
+      return;
+    }
+    this.savedLasting = lasting;
+    this.savedAt = Date.now();
+    this.stateWriter.write(this.stateOf(sessions));
   }
 
   /** On disk when it returns: for the moments a crash or a quit must not lose (the timer's saves are asynchronous). */
   private save(): void {
+    this.savedLasting = '';
     this.stateWriter.writeSync(this.stateText());
   }
 
@@ -6780,8 +6810,8 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     return saved;
   }
 
-  private stateText(): string {
-    const sessions: Persisted[] = [...this.sessions.values()].map((s) => ({
+  private persisted(): Persisted[] {
+    return [...this.sessions.values()].map((s) => ({
       id: s.id,
       role: s.role,
       name: s.name,
@@ -6835,6 +6865,13 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       ...(s.userOpened ? { userOpened: true } : {}),
       ...(s.role === 'worker' ? { restart: this.restartState(s) } : {}),
     }));
+  }
+
+  private stateText(): string {
+    return this.stateOf(this.persisted());
+  }
+
+  private stateOf(sessions: unknown[]): string {
     const master = this.sessions.get(MASTER_ID);
     const topics = master ? this.topics.state(master.sessionId) : undefined;
     // Compact: about a seventh smaller than indented, for a file rewritten every few seconds.

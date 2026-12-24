@@ -68,6 +68,7 @@ import {
   type SettingsView,
   type TeamRole,
 } from '../shared/types';
+import { SnapshotSender } from '../shared/snapshotWire';
 import { tokenPlanCliAccount } from '../shared/tokenPlan';
 import { isTopicId } from '../shared/topics';
 import { UPDATE_CHOICES, type UpdateChoice } from '../shared/update';
@@ -151,6 +152,9 @@ let rendererReady = false;
 const send = (channel: string, ...args: unknown[]) => {
   if (win && !win.isDestroyed() && rendererReady) win.webContents.send(channel, ...args);
 };
+
+/** What the page has of the sessions: it asks for all of them when it loads (hub:ready). */
+const snapshots = new SnapshotSender();
 
 /** The background colour of the settings ("#rrggbb"), empty for the system's appearance. */
 let background = '';
@@ -1237,7 +1241,7 @@ class Hub {
     on('hub:ready', () => {
       const sender = win?.webContents;
       if (!sender) return;
-      sender.send('hub:snapshot', mgr.snapshot());
+      sender.send('hub:snapshot', snapshots.full(mgr.snapshot()));
       for (const [id, items] of mgr.allItems()) sender.send('hub:items', id, items, true);
       sender.send('hub:repos', repoWatchers.map((r) => r.path));
       for (const repo of repoWatchers) sender.send('hub:repo', repo.status);
@@ -1716,7 +1720,7 @@ async function start(): Promise<void> {
   manager = mgr;
   bridge = hub.bridge;
   mcpHubRef = hub.mcpHub;
-  mgr.on('changed', () => send('hub:snapshot', mgr.snapshot()));
+  mgr.on('changed', () => send('hub:snapshot', snapshots.changed(mgr.snapshot())));
   mgr.on('items', (id: string, items: ChatItem[], reset: boolean) => send('hub:items', id, items, reset));
   mgr.on('pulse', (pulses: [string, SessionPulse][]) => send('hub:pulse', pulses));
   // The master's answer is worth a sound; the workers' turns end too often for one.

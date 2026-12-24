@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { SnapshotReceiver, SnapshotSender } from './snapshotWire';
+import type { HubSnapshot, SessionView } from './types';
+
+const session = (id: string, extra: object = {}) => ({ id, name: id, status: 'idle', background: [], ...extra }) as unknown as SessionView;
+const snapshot = (...sessions: SessionView[]) => ({ sessions, topics: [] }) as unknown as HubSnapshot;
+
+test('only the sessions that changed travel, and the page ends with the whole hub', () => {
+  const sender = new SnapshotSender(), receiver = new SnapshotReceiver();
+  const first = receiver.take(sender.full(snapshot(session('a'), session('b'))))!;
+  const wire = sender.changed(snapshot(session('a'), session('b', { status: 'busy' }), session('c')));
+  assert.deepEqual(wire.sessions.map((s) => (typeof s === 'string' ? s : s.id + '!')), ['a', 'b!', 'c!']);
+  const next = receiver.take(structuredClone(wire))!;
+  assert.deepEqual(next.sessions.map((s) => [s.id, s.status]), [['a', 'idle'], ['b', 'busy'], ['c', 'idle']]);
+  assert.equal(next.sessions[0], first.sessions[0], 'an untouched session is the very same object');
+});
+
+test('a list the hub changed in place travels', () => {
+  const sender = new SnapshotSender();
+  const background: unknown[] = [];
+  sender.full(snapshot(session('a', { background })));
+  background.push({ id: 'job' });
+  assert.equal(typeof sender.changed(snapshot(session('a', { background }))).sessions[0], 'object');
+});
+
+test('a value that went away travels, a session that left is forgotten, an order that changed is kept', () => {
+  const sender = new SnapshotSender(), receiver = new SnapshotReceiver();
+  receiver.take(sender.full(snapshot(session('a', { error: 'x' }), session('b'))));
+  const next = receiver.take(sender.changed(snapshot(session('b'), session('a'))))!;
+  assert.deepEqual(next.sessions.map((s) => [s.id, 'error' in s]), [['b', false], ['a', false]]);
+  receiver.take(sender.changed(snapshot(session('b'))));
+  assert.equal(typeof sender.changed(snapshot(session('b'), session('a'))).sessions[1], 'object');
+});
+
+test('a page that just loaded gets everything, and says when it is missing a session', () => {
+  const sender = new SnapshotSender();
+  sender.full(snapshot(session('a')));
+  const fresh = new SnapshotReceiver();
+  assert.equal(fresh.take(sender.changed(snapshot(session('a')))), null);
+  assert.equal(fresh.take(sender.full(snapshot(session('a'))))?.sessions[0].id, 'a');
+});

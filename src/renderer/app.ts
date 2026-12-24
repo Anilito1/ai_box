@@ -35,6 +35,7 @@ import { newConversationOpen, openNewConversation } from './newConversation';
 import { openSubagent, refreshSubagent, renderSubagentRows, setSubagentSource } from './subagents';
 import { onPresence, presence, sinceActed } from './presence';
 import { Unshown } from './unshown';
+import { SnapshotReceiver } from '../shared/snapshotWire';
 import { splitBackground } from '../shared/subagentList';
 import { readViewState, viewStateKeeper } from './viewState';
 
@@ -820,7 +821,10 @@ function renderNow(): void {
 }
 
 // Sessions at work send a snapshot up to 12 times a second: they show on the beat the mascots move on (beat.ts).
-hub.onSnapshot((next) => {
+const received = new SnapshotReceiver();
+hub.onSnapshot((wire) => {
+  const next = received.take(wire);
+  if (!next) return hub.ready(); // Never expected: all of it again rather than a sidebar with holes.
   snapshot = next;
   known = true;
   if (pendingTopic) topicsView.restore(pendingTopic);
