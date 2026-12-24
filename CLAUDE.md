@@ -43,7 +43,8 @@ npm run ui -- --help                      # every step
 - Selectors: look in `src/renderer/*.ts` (`h('div', 'composer-box')`) rather than dumping the DOM.
 - On Linux the window opens in a private X server (Xvfb): never on the user's screen, never their focus; it renders,
   animates and is captured, without the GPU. `--show` puts it on the real screen and takes the user's focus: not while
-  they work. CPU or frame rate with the GPU and nobody's screen: a virtual compositor,
-  `dbus-run-session -- kwin_wayland --virtual --socket aibox-bench --width 1400 --height 900 --no-lockscreen &`, then
+  they work. CPU or frame rate with the GPU and nobody's screen: a virtual compositor (no core files: what its bus
+  starts crashes when it stops),
+  `(ulimit -c 0; dbus-run-session -- kwin_wayland --virtual --socket aibox-bench --width 1400 --height 900 --no-lockscreen) &`, then
   `WAYLAND_DISPLAY=aibox-bench npm run ui -- --show ...` (60 Hz; each image costs more than on a real screen: compare
   variants, interleaved). `npm run cpu -- 60` reads the installed app's CPU from /proc, in front and behind, untouched.
