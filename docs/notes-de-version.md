@@ -14,6 +14,8 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Modifié
 
+- L'app demande moins au processeur quand plusieurs sessions travaillent, et écrit beaucoup moins sur le disque. Les mascottes bougent comme avant.
+- Speedrun : une longue réponse dictée part en entier, sans être coupée. Si elle est vraiment trop longue, l'app le dit et garde ton texte.
 - Speedrun : toutes les questions sont maintenant visibles d'un coup, dans un tableau, avec les réponses dans chaque ligne. Réponds dans l'ordre que tu veux, puis envoie tout avec un seul bouton. Au clavier : ↑ ↓ pour changer de ligne, Entrée pour aller à l'envoi puis envoyer.
 - Speedrun : avant de partir, une réponse définitive est rappelée et demande une confirmation.
 

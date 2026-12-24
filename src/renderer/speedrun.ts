@@ -597,7 +597,12 @@ export class SpeedrunView {
   /** Every answer, in one message. Nothing is forgotten before the hub says the master has it. */
   private async send(): Promise<void> {
     if (this.sending || this.speechEnded()) return;
-    if (this.open !== null && this.field && this.isLive(this.field) && tooLong(this.input.value)) return this.sayTooLong(this.field);
+    // Words too long to be an answer would go with the question they were written for.
+    const long = this.questions.find((c) => (this.open === c.id || this.answerOf(c)) && tooLong(draftOf(this.drafts, c)?.text ?? ''));
+    if (long) {
+      this.openWords(long);
+      return this.sayTooLong(long);
+    }
     this.go('send');
     this.error = '';
     // Words written in the open field and not confirmed: they join the answers first, so that what leaves was read there.

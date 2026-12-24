@@ -528,6 +528,12 @@ test('a dictated answer leaves whole, however long; one too long stays in its fi
   await shows('Trop long');
   await page.click(send);
   assert.deepEqual([await here(), (await words()).length, (await fake()).sent], [B.title, DECISION_LIMITS.reply + 1, []]);
+  // Nor do they go with a shorter answer given over them: Send comes back to them.
+  await page.keyboard.press('Escape');
+  await until(async () => (await table())[1] === `${B.title} | Les deux visibles`, () => pick(B, 'Les deux visibles'));
+  await until(writing, () => page.click(send));
+  await shows('Trop long');
+  assert.deepEqual([await here(), (await words()).length, (await fake()).sent], [B.title, DECISION_LIMITS.reply + 1, []]);
   await page.locator('.sr-reply-input').fill('Non');
   await page.keyboard.press('Enter');
   await sending(() => page.click(send));
