@@ -1,12 +1,13 @@
 // A test AI Box the user drives by hand, beside the real one (docs/test-instance.md): its own data folder, its master
 // in an empty sandbox, the speedrun cards and the plugin rules of the fixtures, "TEST" in its title and window, open on
 // screen (the second screen when there is one) without taking the focus, and detached from whoever launched it.
-//   node scripts/test-instance.mjs [--data <dir>] [--sandbox <dir>] [--label TEST] [--screen secondary|main] [--reset] [--services] [--dictation] [--real-agents] [--dry-run]
+//   node scripts/test-instance.mjs [--data <dir>] [--sandbox <dir>] [--label TEST] [--screen secondary|main] [--reset] [--services] [--dictation] [--real-agents] [--debug-port <n>] [--dry-run]
 // Without --reset an existing data folder is reopened as it is (cards answered, rules changed). --services fills the
 // Services panel (scripts/ui-fixtures/services-seed.mjs). --dictation carries the
 // real AI Box's dictation over: its settings and its key, still encrypted (scripts/testInstanceDictation.mjs). Its agents
 // are stand-ins that answer one fixed line; --real-agents starts the real ones, on the user's account. Run from
-// the checkout to test: the instance runs its dist/, built here first when the sources changed. --dry-run prepares the
+// the checkout to test: the instance runs its dist/, built here first when the sources changed. --debug-port opens
+// Chromium's debugging port, on this computer only, for a script to drive and capture the window. --dry-run prepares the
 // folder and prints the command, without opening anything.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -27,6 +28,7 @@ const data = resolve(opt('data', join(homedir(), 'aibox-test-data')));
 const sandbox = resolve(opt('sandbox', join(homedir(), 'aibox-test-sandbox')));
 const label = opt('label', 'TEST').replace(/[^\w.-]/g, '').slice(0, 24) || 'TEST';
 const screen = opt('screen', 'secondary') === 'main' ? 'main' : 'secondary';
+const debugPort = Number(opt('debug-port', '0'));
 const dryRun = args.includes('--dry-run');
 const fail = (m) => {
   console.error(`test-instance: ${m}`);
@@ -88,7 +90,7 @@ if (args.includes('--dictation')) {
 // Started like the real instance (`electron <checkout>`), the settings as switches: nothing to pass through the
 // environment, so no shell and no console window in between.
 const electron = createRequire(join(root, 'package.json'))('electron');
-const argv = [root, `--user-data-dir=${data}`, `--aibox-label=${label}`, `--aibox-screen=${screen}`, ...(args.includes('--real-agents') ? ['--aibox-real-agents'] : [])];
+const argv = [root, `--user-data-dir=${data}`, `--aibox-label=${label}`, `--aibox-screen=${screen}`, ...(args.includes('--real-agents') ? ['--aibox-real-agents'] : []), ...(debugPort > 0 ? [`--remote-debugging-port=${debugPort}`] : [])];
 const quote = (a) => (/[\s"]/.test(a) ? `"${a}"` : a);
 const line = [electron, ...argv].map(quote).join(' ');
 

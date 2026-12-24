@@ -10,6 +10,7 @@ node scripts/test-instance.mjs --dry-run   # prépare les données et affiche la
 node scripts/test-instance.mjs             # --data <dossier> --sandbox <dossier> --label TEST --screen secondary|main --reset
 node scripts/test-instance.mjs --services  # en plus : le panneau Services rempli
 node scripts/test-instance.mjs --dictation # en plus : la dictée de la vraie AI Box (réglages et clé), voir plus bas
+node scripts/test-instance.mjs --debug-port 47399 # un script peut piloter la fenêtre (port de débogage de Chromium, local)
 node scripts/test-instance.mjs --real-agents # avec les vrais agents, sur le compte de l'utilisateur
 ```
 
@@ -47,7 +48,8 @@ node scripts/test-instance.mjs --real-agents # avec les vrais agents, sur le com
   la fenêtre de test est ouverte (elle réécrirait sa clé en se fermant), sans dictée ou sans clé dans la vraie instance.
   À relancer après un changement de clé dans la vraie. Code : `scripts/testInstanceDictation.mjs`.
 - **Agents** : un faux programme par défaut (`scripts/stand-in-claude.mjs`), qui répond une phrase fixe : ni compte, ni
-  abonnement, ni conversation écrite ; Codex et Gemini n'y démarrent pas. `--real-agents` lance les vrais, avec
+  abonnement, ni conversation écrite ; Codex et Gemini n'y démarrent pas. `!topic {"id":"disque","awaiting_user":true,"question":"…"}`
+  dans un message au maître lui fait poser la question, comme avec l'outil `topic`. `--real-agents` lance les vrais, avec
   `~/.claude` (compte, plugins installés) partagé avec la vraie instance : le maître de test consomme alors l'abonnement.
 
 Fermer : la croix de la fenêtre (elle demande confirmation si une session travaille). Supprimer : les dossiers de
