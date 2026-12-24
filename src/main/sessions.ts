@@ -42,6 +42,7 @@ import { Subagents } from './subagents';
 import { StateWriter } from './stateWriter';
 import { memoryTopicOf, stateDelta, TopicMemory, type Provenance, type TopicState } from './topicMemory';
 import { contentOnRemote, git } from './git';
+import { uncommittedIn, uncommittedKey, uncommittedText } from './uncommitted';
 import { repoStates } from './handoverGit';
 import { DecisionQueue, DecisionStore } from './decisions';
 import { DecisionDesk, type DeskHost } from './decisionDesk';
@@ -282,6 +283,10 @@ interface Session extends Omit<SessionView, 'idleSince' | 'post' | 'instance' | 
   reportTo: string | null;
   /** The master closed it mid-turn: it closes once the turn and its background tasks are over. */
   closeWhenDone: boolean;
+  /** The uncommitted work the master was last told keeps it open (uncommittedKey); '' when none. */
+  dirtyTold: string;
+  /** Its folders are being looked at before a close the hub decided. */
+  dirtyChecking: boolean;
   /** Last message, turn or prompt: the idle timer runs from here. */
   activeAt: number;
   /**
@@ -550,6 +555,8 @@ const NET_SETTLE_MS = 2_000;
 const NET_SPREAD_MS = 1_000;
 /** A connection cut due while the computer is offline is looked at again after this; the network's return comes first. */
 const OFFLINE_RECHECK_MS = 30_000;
+/** The sweep runs every minute: one that comes this late means the computer slept, its timers with it. */
+const SLEPT_MS = 3 * 60_000;
 /** A diagnosis reads processes and files and writes a short report: a fast model is enough. */
 const DIAG_MODEL = 'sonnet';
 const DIAG_EFFORT: Effort = 'medium';
@@ -735,6 +742,8 @@ export class SessionManager extends EventEmitter {
   private readonly diagnoses = new Map<string, DiagnosisView>();
   private pulseTimer: NodeJS.Timeout | null = null;
   private sweepTimer: NodeJS.Timeout | null = null;
+  /** The computer's sleeps the sweep noticed (`at`: back, `ms`: how long): nobody's idleness. The last few. */
+  private slept: { at: number; ms: number }[] = [];
   /** Autonomy check rounds: one round to the master every N minutes while the setting is on (autonomy.ts). */
   private readonly autonomy: AutonomyRounds;
   /** The master's turn under way was started by one of its own scheduled tasks. */
@@ -841,6 +850,8 @@ export class SessionManager extends EventEmitter {
     const report: string[] = [];
     const reminders: string[] = [];
     const unfinished = new Set<Session>();
+    // Stopped by the restart and not resumed: their folders are looked at for work nobody committed.
+    const cut: Session[] = [];
     const cite = (s: Session, asleep: boolean) => {
       const { lines, full } = this.missedReminders(s, asleep);
       report.push(...lines);
@@ -858,6 +869,7 @@ export class SessionManager extends EventEmitter {
       if (failed ? Date.now() - s.activeAt < FAILED_KEPT_MS : why !== 'closed' && why !== 'idle') unfinished.add(s);
       cite(s, !resumed);
       if (!resumed) {
+        if (why !== 'closed') cut.push(s);
         // Preserve the journal for diagnosis, but never feed an old instruction to
         // a new conversation, even when the next message wakes this worker.
         this.dropWaiting(s);
@@ -877,7 +889,11 @@ export class SessionManager extends EventEmitter {
     this.resumeOnStart.clear();
     const note = reminders.length > 0 ? `${t('restart.note')}\n\n${t('restart.missed.note')}\n${inside(reminders.join('\n'))}` : t('restart.note');
     if (report.length) this.notifyMaster(report.join('\n'), note);
+    let sweptAt = Date.now();
     this.sweepTimer = setInterval(() => {
+      const now = Date.now();
+      if (now - sweptAt > SLEPT_MS) this.wokeUp(now, now - sweptAt - 60_000);
+      sweptAt = now;
       this.closeIdle();
       this.returnIdle();
       this.keepWarm();
@@ -888,7 +904,34 @@ export class SessionManager extends EventEmitter {
     this.autonomy.sync();
     if (this.contextMemory.status.mode === 'unavailable') this.notice(master, this.contextMemory.status.reason!, 'error');
     this.pruneAttachments();
-    void this.retireLeftovers(unfinished);
+    // One after the other: two git commands on the same repo fight over its locks.
+    void this.retireLeftovers(unfinished).then(() => this.tellUncommitted(cut));
+  }
+
+  /** The workers the restart stopped that left uncommitted work: the master hears it, in one message. */
+  private async tellUncommitted(cut: Session[]): Promise<void> {
+    const lines: string[] = [];
+    for (const s of cut) {
+      const found = await uncommittedIn(this.checkoutsOf(s));
+      if (found.length > 0) lines.push(`- ${displayName(s)}\n${uncommittedText(found)}`);
+    }
+    if (lines.length > 0 && !this.quitting) this.notifyMaster(t('hub.uncommittedRestart'), t('hub.uncommittedRestart.note', { list: lines.join('\n') }));
+  }
+
+  /**
+   * Back from the computer's sleep: the time it slept counts as nobody's idleness (idleMs), and the turns under way are
+   * watched as after a network change, their connections may be dead (powerMonitor says it too, when it hears it).
+   */
+  private wokeUp(at: number, ms: number): void {
+    this.slept = [...this.slept, { at, ms }].slice(-20);
+    this.networkChanged();
+  }
+
+  /** How long a session has been idle while the computer was awake. */
+  private idleMs(s: Session, now = Date.now()): number {
+    let asleep = 0;
+    for (const { at, ms } of this.slept) if (at > s.activeAt) asleep += Math.min(ms, at - s.activeAt);
+    return now - s.activeAt - asleep;
   }
 
   /**
@@ -4413,14 +4456,19 @@ export class SessionManager extends EventEmitter {
       setTimeout(() => this.closeIfDone(s, q), SILENCE_MS);
       return;
     }
-    if (s.roleId) {
-      this.sleep(s);
-      return;
-    }
-    this.stop(s.id);
-    // A note is only asked of a worker closed for idleness: one the master closes has ended its job.
-    this.notice(s, s.diagOf ? t('notice.diagClosed') : s.handoffDone ? t('notice.closedIdle', { min: this.opts.cfg.lifecycle.closeMin }) : t('notice.closedByMaster'), 'info');
-    this.tellKept(s);
+    // Held for uncommitted work, the close is off: the master is told, the idle sweep looks again later.
+    this.closeWhenClean(s, () => {
+      if (s.roleId) {
+        this.sleep(s);
+        return;
+      }
+      this.stop(s.id);
+      // A note is only asked of a worker closed for idleness: one the master closes has ended its job.
+      this.notice(s, s.diagOf ? t('notice.diagClosed') : s.handoffDone ? t('notice.closedIdle', { min: this.opts.cfg.lifecycle.closeMin }) : t('notice.closedByMaster'), 'info');
+      this.tellKept(s);
+    }, () => {
+      s.closeWhenDone = false;
+    });
   }
 
   /**
@@ -4502,24 +4550,25 @@ export class SessionManager extends EventEmitter {
       // A forgotten background task or a Remote Control nobody drives keeps a worker awake forever otherwise: past
       // `staleHours` without any message it sleeps anyway, told. Its tasks end with the process; the next
       // message resumes the conversation. A turn under way is never cut — only what keeps it from settling.
-      const stale = Date.now() - s.activeAt >= life.staleHours * 3_600_000 && !this.turnUnderWay(s);
+      const stale = this.idleMs(s) >= life.staleHours * 3_600_000 && !this.turnUnderWay(s);
       if (!stale && !this.settled(s)) continue;
       // Driven from claude.ai or the Claude app: the user may be away from the hub, not from the session — unless
       // nobody has written for hours.
       if (s.remote && !stale) continue;
-      if (!stale && Date.now() - s.activeAt < (s.roleId ? sleepMin : life.closeMin) * 60_000) continue;
+      if (!stale && this.idleMs(s) < (s.roleId ? sleepMin : life.closeMin) * 60_000) continue;
       if (stale) {
-        this.notice(s, t('notice.staleSleep', { hours: life.staleHours }), 'info');
-        if (s.roleId) this.sleep(s, sleepMin);
-        else if (!s.userOpened && this.askHandoff(s)) continue;
-        else {
-          this.event(s, 'idle_closed');
-          this.stop(s.id);
-        }
+        this.closeWhenClean(s, () => {
+          this.notice(s, t('notice.staleSleep', { hours: life.staleHours }), 'info');
+          if (s.roleId) this.sleep(s, sleepMin);
+          else if (s.userOpened || !this.askHandoff(s)) {
+            this.event(s, 'idle_closed');
+            this.stop(s.id);
+          }
+        });
         continue;
       }
       if (s.roleId) {
-        this.sleep(s, sleepMin);
+        this.closeWhenClean(s, () => this.sleep(s, sleepMin));
         continue;
       }
       // The user's own conversation falls asleep as it is: no handoff note (its next message goes on with the whole
@@ -4530,12 +4579,49 @@ export class SessionManager extends EventEmitter {
         this.notice(s, t('notice.asleepIdle', { min: this.opts.cfg.lifecycle.closeMin }), 'info');
         continue;
       }
-      if (this.askHandoff(s)) continue;
-      this.event(s, 'idle_closed');
-      this.stop(s.id);
-      this.notice(s, t('notice.closedIdle', { min: this.opts.cfg.lifecycle.closeMin }), 'info');
-      this.tellKept(s);
+      this.closeWhenClean(s, () => {
+        if (this.askHandoff(s)) return;
+        this.event(s, 'idle_closed');
+        this.stop(s.id);
+        this.notice(s, t('notice.closedIdle', { min: this.opts.cfg.lifecycle.closeMin }), 'info');
+        this.tellKept(s);
+      });
     }
+  }
+
+  /** The checkouts a worker writes in: its folder's and its worktrees'. None for one that only reads, nor for the user's own conversation. */
+  private checkoutsOf(s: Session): string[] {
+    if (s.role !== 'worker' || s.readOnly || s.userOpened) return [];
+    const dirs = [s.cwd, ...this.sessionTrees(s).filter((tree) => tree.state !== 'removed').map((tree) => tree.path), ...(s.isolatedDirs ?? [])];
+    return [...new Set(dirs.map((dir) => repoOf(dir)?.checkout).filter((dir): dir is string => !!dir))];
+  }
+
+  /**
+   * A close the hub decided (idle, asleep, end of its turn) happens once the worker's checkouts hold no uncommitted
+   * work. Otherwise it stays open, so that its folder stays its own (a new worker there gets a worktree), the master
+   * hears it once for each state of those files, and `held` undoes what waited on the close; a later sweep looks again.
+   * A message meanwhile cancels the close. Outside git, nothing to look at: the close happens now.
+   */
+  private closeWhenClean(s: Session, close: () => void, held?: () => void): void {
+    const checkouts = this.checkoutsOf(s);
+    if (checkouts.length === 0) return close();
+    if (s.dirtyChecking) return;
+    s.dirtyChecking = true;
+    const { query, activeAt } = s;
+    void uncommittedIn(checkouts).then((found) => {
+      s.dirtyChecking = false;
+      if (!query || s.query !== query || s.activeAt !== activeAt || this.quitting) return;
+      if (found.length === 0) {
+        s.dirtyTold = '';
+        return close();
+      }
+      held?.();
+      const key = uncommittedKey(found);
+      if (s.dirtyTold === key) return;
+      s.dirtyTold = key;
+      this.notice(s, t('notice.uncommittedHeld'), 'info');
+      this.notifyMaster(t('hub.uncommitted', { name: displayName(s) }), t('hub.uncommitted.note', { name: s.name, list: uncommittedText(found) }), s);
+    });
   }
 
   // ---------- worktrees ----------
@@ -4898,14 +4984,18 @@ export class SessionManager extends EventEmitter {
                 const what = s.background.length > 0 ? t('close.tasks', { list: s.background.join(' ; ') }) : t('close.turn');
                 return t('close.later', { name: s.name, what });
               }
+              // Work no commit has: never closed in silence. Without force it stays open; with it, the answer says what stays.
+              const found = await uncommittedIn(this.checkoutsOf(s));
+              if (found.length > 0 && !force) return t('close.uncommitted', { name: s.name, list: uncommittedText(found) });
+              const left = found.length > 0 ? `\n${t('close.uncommittedLeft', { list: uncommittedText(found) })}` : '';
               // Said in this answer, not in a message of its own.
               const silent = this.silentReminders(s).map((r) => `\n${this.reminderLine(r, 'restart.asleep')}`).join('');
               if (s.roleId && !force) return t(this.sleep(s) ? 'close.asleep' : 'close.note', { name: s.name }) + silent;
               this.stop(s.id);
-              if (s.roleId) return t('close.asleep', { name: s.name }) + silent;
+              if (s.roleId) return t('close.asleep', { name: s.name }) + left + silent;
               // Its worktree's outcome replaces "restarts with its conversation": a removed one ends the job.
               const tree = s.retiring ? await s.retiring : '';
-              return (tree || t('close.done', { name: s.name })) + silent;
+              return (tree || t('close.done', { name: s.name })) + left + silent;
             }),
         ),
         tool('list_roles', t('tool.listRoles'), {}, () => run(() => this.listRoles())),
@@ -6639,6 +6729,8 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       turnConfirmed: false,
       userWroteAt: 0,
       closeWhenDone: false,
+      dirtyTold: '',
+      dirtyChecking: false,
       activeAt: Date.now(),
       warmSpec: null,
       warmProgram: '',

@@ -18,6 +18,10 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Linux : les programmes lancés par les workers ne laissent plus de gros fichiers quand ils plantent. Pour analyser un plantage : Réglages › Sessions, « Garder les fichiers de plantage des workers ».
 - L'app demande moins au processeur quand plusieurs sessions travaillent, et écrit beaucoup moins sur le disque. Les mascottes bougent comme avant.
 - Speedrun : une longue réponse dictée part en entier, sans être coupée. Si elle est vraiment trop longue, l'app le dit et garde ton texte.
+- Un worker qui laisse du travail non commité n'est plus fermé ni endormi en silence : il reste ouvert et le maître est prévenu avec la liste des fichiers. Pour le fermer quand même, le maître doit forcer.
+- Après un redémarrage, le maître apprend quels workers arrêtés ont laissé du travail non commité.
+- La veille de l'ordinateur ne compte plus comme de l'inactivité : les workers ne sont plus fermés ni endormis au réveil.
+- La mémoire des sujets enregistre les passations et les décisions même quand d'autres workers y écrivent en même temps.
 - Speedrun : toutes les questions sont maintenant visibles d'un coup, dans un tableau, avec les réponses dans chaque ligne. Réponds dans l'ordre que tu veux, puis envoie tout avec un seul bouton. Au clavier : ↑ ↓ pour changer de ligne, Entrée pour aller à l'envoi puis envoyer.
 - Speedrun : avant de partir, une réponse définitive est rappelée et demande une confirmation.
 

@@ -10,7 +10,12 @@ la requête en cours d'une session. AI Box reprend le tour coupé tout seul :
 - un programme resté accroché à l'ancienne connexion est relancé sur la même conversation : si le modèle ne répond
   plus 90 s après le changement, ou à la deuxième coupure de suite ;
 - si l'utilitaire Power Box tourne, sa note de bascule (`%LOCALAPPDATA%\Power Box\network-state.json`) compte aussi
-  comme un changement. Il n'est pas nécessaire.
+  comme un changement. Il n'est pas nécessaire ;
+- le temps passé en veille ne compte pas comme de l'inactivité : un worker inactif 10 min avant une nuit de veille
+  n'est pas fermé au réveil, et un worker qui attend une tâche de fond n'est pas endormi d'office (le seuil de 4 h ne
+  compte que le temps où l'ordinateur était éveillé). AI Box repère la veille au retard de sa vérification de chaque
+  minute, même si Windows ne signale pas le réveil, et surveille alors les tours en cours comme après un changement de
+  réseau.
 
 ## Tester en réel sur un portable
 
