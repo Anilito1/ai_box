@@ -110,6 +110,7 @@ Your password may be asked once (git, or the security sandbox on Ubuntu 23.10+).
 | Restart | Sessions, pending messages and interrupted workers come back after a restart; a stopped master restarts with its chat. |
 | Clean stop | Closing a session ends what it started (servers, browsers, background commands), on every OS. |
 | Memory caps | On Linux, each session has its own memory cap: a greedy worker is slowed, then stopped alone. |
+| Crash files | On Linux, what a worker runs leaves no crash file (they pile up by the gigabyte). To study a crash: Settings › Sessions, *Keep the crash files of the workers*. |
 | Safe update | An update waits for running jobs; the close dialog counts the sessions it would interrupt. |
 
 **Comfort**

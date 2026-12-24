@@ -1082,7 +1082,7 @@ export class SetupView {
     area.addEventListener('change', () => void this.flush(false));
     f.append(area);
     this.instructionFile(f, area);
-    el.append(f, this.clientDataField(s), this.workersNotionField(s), this.chromeField(s));
+    el.append(f, this.clientDataField(s), this.workersNotionField(s), this.chromeField(s), ...(/linux/i.test(navigator.platform) ? [this.coreFilesField(s)] : []));
   }
 
   /** When idle workers sleep or close, and how long a paused conversation's prompt cache is kept warm. */
@@ -1158,6 +1158,22 @@ export class SetupView {
     box.addEventListener('change', () => void this.save({ workersNotion: box.checked }));
     const text = h('span', 'setup-choice-text');
     text.append(h('span', 'setup-choice-title', t('setup.sessions.workersNotion')), h('span', 'setup-choice-hint', t('setup.sessions.workersNotion.hint')));
+    on.append(box, text);
+    f.append(on);
+    return f;
+  }
+
+  /** The files a crash leaves, to study it: off by default for the workers' programs, whose tests may crash all night. */
+  private coreFilesField(s: HubSettings): HTMLElement {
+    const f = h('div', 'setup-field');
+    const on = h('label', 'setup-toggle');
+    const box = h('input');
+    box.type = 'checkbox';
+    box.id = 'worker-core-files';
+    box.checked = s.workerCoreFiles;
+    box.addEventListener('change', () => void this.save({ workerCoreFiles: box.checked }));
+    const text = h('span', 'setup-choice-text');
+    text.append(h('span', 'setup-choice-title', t('setup.sessions.coreFiles')), h('span', 'setup-choice-hint', t('setup.sessions.coreFiles.hint')));
     on.append(box, text);
     f.append(on);
     return f;

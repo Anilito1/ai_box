@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { inScope, isMemoryCaps, MEMORY_CAPS_DEFAULTS, scopeArgs, scopeName, SESSIONS_SLICE, sliceArgs, WORKER_OOM_SCORE, yieldMemory } from './scopes';
+import { applyPatch, loadConfig } from './config';
+import { inScope, isMemoryCaps, MEMORY_CAPS_DEFAULTS, noCoreFiles, scopeArgs, scopeName, SESSIONS_SLICE, sliceArgs, WORKER_OOM_SCORE, yieldMemory } from './scopes';
 
 const GB = 1024 ** 3;
 
@@ -64,4 +67,38 @@ test('a worker goes before the page when memory runs out; a process that is gone
     child.kill();
   }
   assert.doesNotThrow(() => yieldMemory(1, '/proc/0/oom_score_adj'));
+});
+
+test("what a worker's program starts leaves no crash file, and can still ask for one", { skip: process.platform !== 'linux' }, async () => {
+  // The program waits for the limit, as an agent has started nothing yet, then starts another that reads its own; so
+  // does one that raises it for itself.
+  const child = spawn('sh', ['-c', `ulimit -S -c "$(ulimit -H -c)"; echo ready; read _; sh -c 'ulimit -S -c'; sh -c 'ulimit -S -c "$(ulimit -H -c)"; ulimit -S -c'; ulimit -H -c`], { stdio: ['pipe', 'pipe', 'ignore'] });
+  try {
+    let out = '';
+    child.stdout.on('data', (d: Buffer) => (out += d.toString()));
+    await once(child.stdout, 'data');
+    assert.equal(await noCoreFiles(child.pid as number), true);
+    child.stdin.end('\n');
+    await once(child, 'close');
+    const [, inherited, raised, hard] = out.trim().split('\n');
+    assert.equal(inherited, '0');
+    assert.equal(raised, hard, 'the hard limit is as it was');
+  } finally {
+    child.kill();
+  }
+  assert.equal(await noCoreFiles(child.pid as number), false, 'a program that has ended is no error');
+});
+
+test('crash files are left alone elsewhere than on Linux', async () => {
+  for (const platform of ['darwin', 'win32'] as const) assert.equal(await noCoreFiles(process.pid, platform), false);
+});
+
+test('the workers leave no crash file unless the user asks for them', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-core-cfg-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = loadConfig(dir, 'en');
+  assert.equal(cfg.workerCoreFiles, false);
+  assert.equal(applyPatch(cfg, { workerCoreFiles: 'yes' } as never), 'workerCoreFiles');
+  assert.equal(applyPatch(cfg, { workerCoreFiles: true }), null);
+  assert.equal(cfg.workerCoreFiles, true);
 });

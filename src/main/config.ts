@@ -70,6 +70,7 @@ function defaults(lang: Lang): HubConfig {
     masterInstructions: '',
     masterRemote: false,
     workersNotion: false,
+    workerCoreFiles: false,
     speedrun: false,
     autonomy: autonomyDefaults(lang),
     clientDataRule: true,
@@ -133,6 +134,7 @@ function merge(cfg: HubConfig, raw: Raw): string | null {
   take('permissionMode', raw.permissionMode, (v): v is Mode | '' => v === '' || MODES.includes(v as Mode), (v) => (cfg.permissionMode = v));
   take('masterInstructions', raw.masterInstructions, (v): v is string => isStr(v, 20_000), (v) => (cfg.masterInstructions = v));
   take('masterRemote', raw.masterRemote, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.masterRemote = v));
+  take('workerCoreFiles', raw.workerCoreFiles, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.workerCoreFiles = v));
   take('workersNotion', raw.workersNotion, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.workersNotion = v));
   take('speedrun', raw.speedrun, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.speedrun = v));
   if (raw.autonomy !== undefined) {

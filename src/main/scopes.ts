@@ -49,6 +49,17 @@ export function yieldMemory(pid: number, file = `/proc/${pid}/oom_score_adj`): v
 }
 
 /**
+ * Linux: a crash of this program, or of anything it starts from now on, leaves no file (a night of a worker's browser
+ * tests left 1 GB of them); the system still lists it. Only the soft limit goes down, as `ulimit -S -c 0` does: a
+ * command that studies a crash can raise it for itself. False when nothing was changed.
+ */
+export const noCoreFiles = (pid: number, platform: NodeJS.Platform = process.platform) =>
+  new Promise<boolean>((resolve) => {
+    if (platform !== 'linux') return resolve(false);
+    execFile('prlimit', ['--pid', String(pid), '--core=0:'], { timeout: TIMEOUT_MS }, (err) => resolve(!err));
+  });
+
+/**
  * busctl's arguments: a running process moved into a new scope of the sessions' slice, capped, forgotten once it ends.
  * `survive`: one of its processes ended for lack of memory leaves the others running (systemd 253 and later; by default
  * it stops them all).

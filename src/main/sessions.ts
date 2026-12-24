@@ -157,7 +157,7 @@ import { claudeLimit } from './providers/claude/events';
 import { Inbox, type InboxEntry } from './providers/inbox';
 import { builtinRate, priceTurn, type Rate } from './providers/pricing';
 import { cgroupOf, detachedBusy, detachedProcs, endJobs, EXIT_WAIT_MS, JOB_ENV, leftBehind, listProcs, markedProcs, reapTrees, uptimeMs, type CliProc, type Sample } from './procTree';
-import { contain, scopeName, yieldMemory } from './scopes';
+import { contain, noCoreFiles, scopeName, yieldMemory } from './scopes';
 import { winJobs } from './winJobs';
 import { explore, type ExploreHost } from './providers/claude/explore';
 import { textModels } from '../shared/video';
@@ -2668,6 +2668,7 @@ export class SessionManager extends EventEmitter {
         this.changed();
         if (process.platform === 'linux') {
           if (!isMaster) yieldMemory(pid);
+          if (!isMaster && !this.opts.cfg.workerCoreFiles) void noCoreFiles(pid);
           // Named before the move, and kept whatever busctl answers (it may move it after giving up): a process is found
           // in either control group.
           proc.scope = scopeName(pid, proc.startedAt);
