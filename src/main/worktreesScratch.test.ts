@@ -320,6 +320,8 @@ for (const [saved, ageH, kept] of [
       let done: Promise<void> | undefined;
       after.launch = async () => undefined;
       after.retireLeftovers = (unfinished: unknown) => (done = pass(unfinished));
+      // Its git status would still hold the folder the test removes.
+      after.tellUncommitted = async () => undefined;
       try {
         after.startMaster();
         await done;
