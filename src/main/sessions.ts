@@ -4316,7 +4316,8 @@ export class SessionManager extends EventEmitter {
   }
 
   private async readHistory(s: Session): Promise<void> {
-    const conversation = s.sessionId, generation = s.generation;
+    // Its process may be replaced meanwhile: only another conversation makes this reading useless.
+    const conversation = s.sessionId;
     const history = new Map<string, ChatItem>();
     const master = s.id === MASTER_ID;
     // The master's conversation is filed by topic again, from its own calls (shared/topics.ts).
@@ -4325,8 +4326,8 @@ export class SessionManager extends EventEmitter {
       // The program that holds it, not the one it moves to.
       const { account, harness } = s.convOn ?? this.holder(this.accountOf(s));
       const ctx = { executable: this.executableOf(harness), env: this.environment(account) };
-      const messages = (await adapterFor(harness).history(s.sessionId, s.cwd, ctx)).slice(-HISTORY_MAX);
-      if (s.sessionId !== conversation || s.generation !== generation) return;
+      const messages = (await adapterFor(harness).history(s.sessionId, s.cwd, ctx, HISTORY_MAX)).slice(-HISTORY_MAX);
+      if (s.sessionId !== conversation) return;
       for (const m of messages) {
         const { blocks } = m;
         if (m.role === 'assistant') {
@@ -4351,7 +4352,7 @@ export class SessionManager extends EventEmitter {
         }
       }
     } catch {
-      if (s.sessionId === conversation && s.generation === generation) s.historyLoad = null; // Unreadable transcript (locked, missing): the view stays as is until the next try.
+      if (s.sessionId === conversation) s.historyLoad = null; // Unreadable transcript (locked, missing): the view stays as is until the next try.
       return;
     }
     if (master) {

@@ -24,6 +24,7 @@ import { blocksOf } from '../blocks';
 import { policyOf, PROVIDER_CAPABILITIES, refusedPolicy, type EffectivePolicy, type PolicySpec } from '../capabilities';
 import type { AgentEvent, AgentModel, AgentProcess, HistoryMessage, KeepAliveResult, LaunchSpec, ProviderAdapter } from '../types';
 import { toCommands, translate } from './events';
+import { lastMessages } from './historyTail';
 
 /** The largest autoCompactWindow the CLI accepts: the master and the user's own conversations compact only at the model's own limit. */
 const FULL_WINDOW = 1_000_000;
@@ -434,9 +435,9 @@ export const claudeAdapter: ProviderAdapter = {
   // An unreadable check keeps the id rather than dropping the link to the conversation.
   hasConversation: (id, cwd) => getSessionInfo(id, { dir: cwd }).then(Boolean).catch(() => true),
 
-  async history(id, cwd): Promise<HistoryMessage[]> {
+  async history(id, cwd, _ctx, last): Promise<HistoryMessage[]> {
     const out: HistoryMessage[] = [];
-    for (const m of await getSessionMessages(id, { dir: cwd })) {
+    for (const m of (last ? await lastMessages(id, cwd, last).catch(() => null) : null) ?? (await getSessionMessages(id, { dir: cwd }))) {
       if (m.parent_tool_use_id || (m.type !== 'user' && m.type !== 'assistant')) continue;
       // Claude Code stores an API error as a "<synthetic>" reply with its own wording: not shown again on reload.
       const synthetic = (m.message as { model?: unknown } | null)?.model === '<synthetic>';

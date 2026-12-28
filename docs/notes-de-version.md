@@ -22,6 +22,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Changer l'effort du maître dans les réglages ne remplace plus le modèle choisi dans sa conversation.
 - Une conversation vidée avec /clear pendant un passage sur un autre compte ne réapparaît plus au retour sur son compte.
 - Coûts : le maintien du cache comptait parfois une conversation entière une seconde fois. C'est corrigé, et les anciennes lignes fausses ne sont plus additionnées : tes totaux passés baissent.
+- Au lancement, le maître et les longues conversations s'ouvrent beaucoup plus vite, avec bien moins de mémoire.
 
 ## 2026-12-24
 

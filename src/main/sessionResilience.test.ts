@@ -8,6 +8,7 @@ import type { CostLog } from './costLog';
 import type { McpHub } from './mcpHub';
 import { SessionManager } from './sessions';
 import { policyOf, refusedPolicy } from './providers/capabilities';
+import { claudeAdapter } from './providers/claude/adapter';
 
 // Access internal lifecycle operations without starting an installed provider or using personal data.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -447,4 +448,26 @@ test('stopped before it moved to another account, a session can still move at it
     inner.onLimit(s, next, { kind: 'quota', resetsAt: null });
     assert.deepEqual(moves, ['a-other001']);
   } finally { done(); }
+});
+
+test('a process replaced while the history is read: the conversation still shows it', async () => {
+  const { inner, s, done } = fixture();
+  const real = claudeAdapter.history;
+  let finish!: () => void;
+  try {
+    claudeAdapter.history = () => new Promise((resolve) => { finish = () => resolve([{ role: 'user', id: 'u1', blocks: [{ type: 'text', text: 'EARLIER' }] }]); });
+    const reading = inner.loadHistory(s);
+    s.generation++;
+    finish();
+    await reading;
+    assert.deepEqual([...s.items.values()].map((i: Internal) => i.text), ['EARLIER']);
+
+    // Another conversation meanwhile: the old one does not come into it.
+    s.items.clear(); s.historyLoad = null;
+    const late = inner.loadHistory(s);
+    s.sessionId = 'another';
+    finish();
+    await late;
+    assert.equal(s.items.size, 0);
+  } finally { claudeAdapter.history = real; done(); }
 });

@@ -289,8 +289,8 @@ export interface ProviderAdapter {
   keepAlive?(spec: LaunchSpec, signal: AbortSignal): Promise<KeepAliveResult>;
   /** The conversation is still stored (can be resumed); an unreadable check says yes rather than lose the link. */
   hasConversation(id: string, cwd: string, ctx: AdapterContext): Promise<boolean>;
-  /** The stored conversation, oldest first; throws when it cannot be read. */
-  history(id: string, cwd: string, ctx: AdapterContext): Promise<HistoryMessage[]>;
+  /** The stored conversation, oldest first; throws when it cannot be read. `last`: its last messages are enough, that many at least. */
+  history(id: string, cwd: string, ctx: AdapterContext, last?: number): Promise<HistoryMessage[]>;
   /** The permission mode the program would start in, before it says (from its own settings). */
   defaultMode(cwd: string): Promise<Mode | null>;
   /** The effort its settings give a model, when the program does not report it; undefined when they cannot be read. */
