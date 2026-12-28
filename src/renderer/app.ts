@@ -964,7 +964,8 @@ initSounds(hub);
 initCliUpdates(hub);
 hub.ready();
 // An unattended restart waits while a message is being written or the settings are open.
-initUpdates(hub, () => setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || servicesView.isOpen || paletteOpen() || newConversationOpen() || fileActionsOpen() || [...document.querySelectorAll('textarea')].some((el) => el.value.trim() !== ''), updateSlot);
+const windowOpen = () => setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || servicesView.isOpen || paletteOpen() || newConversationOpen() || fileActionsOpen();
+initUpdates(hub, () => (windowOpen() ? 'open' : [...document.querySelectorAll('textarea')].some((el) => el.value.trim() !== '') ? 'draft' : ''), updateSlot);
 masterView.focus();
 // A first run opens the setup; so does a language change made in the middle of it (the page reloads).
 if (!setup.resume()) {
@@ -973,4 +974,4 @@ if (!setup.resume()) {
   });
 }
 // What changed since the last start (none on a new install): over the window once.
-void showReleaseNotes(hub, () => setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || servicesView.isOpen || paletteOpen() || newConversationOpen() || fileActionsOpen());
+void showReleaseNotes(hub, windowOpen);

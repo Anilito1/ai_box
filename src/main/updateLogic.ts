@@ -1,6 +1,6 @@
 import { isAbsolute, resolve } from 'node:path';
 import type { SessionView } from '../shared/types';
-import type { UpdateBlock, UpdateKind, UpdateMode, UpdateResult } from '../shared/update';
+import type { UpdateAnswer, UpdateBlock, UpdateKind, UpdateMode, UpdateResult } from '../shared/update';
 
 // Pure logic of the updater, shared by the hub (updater.ts) and the helper that installs once the hub has closed
 // (updateHelper.ts): no electron, no i18n.
@@ -207,6 +207,12 @@ export function readyToInstall(m: Moment): boolean {
   if (m.waiting) return true;
   return m.mode === 'auto' && !m.postponed && m.quietFor >= QUIET_MS && m.awayFor >= AWAY_MS;
 }
+
+/**
+ * Whether an answer to the countdown leaves this version to the hub's close: only the user's own "later" does. An unsent
+ * message or an open window only holds it back for now, and with the sessions waited for, it is asked again anyway.
+ */
+export const putsOff = (answer: UpdateAnswer, waiting: boolean): boolean => answer === 'later' && !waiting;
 
 // ---------- the install job, handed to the helper ----------
 

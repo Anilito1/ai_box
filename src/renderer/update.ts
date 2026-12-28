@@ -1,6 +1,6 @@
 import { NOTE_SECTIONS } from '../shared/releaseNotes';
 import type { HubApi } from '../shared/types';
-import { UPDATE_MODES, type UpdateChoice, type UpdateMode, type UpdateOffer, type UpdateState } from '../shared/update';
+import { UPDATE_MODES, type UpdateChoice, type UpdateHold, type UpdateMode, type UpdateOffer, type UpdateState } from '../shared/update';
 import { ago, h, icon, ICONS, techDetails } from './dom';
 import { t, tn } from './i18n';
 
@@ -12,7 +12,7 @@ const DONE_MS = 12_000;
 const CHECKED_MS = 6_000;
 
 let hub: HubApi;
-let uiBusy: () => boolean = () => false;
+let holding: () => UpdateHold | '' = () => '';
 let state: UpdateState | null = null;
 /** What "close" put away until the next start or the next version: its topic and target. */
 let dismissed = '';
@@ -64,9 +64,9 @@ function message(s: UpdateState): string {
     case 'done':
       return t('update.done');
     case 'waiting':
-      return t('update.waiting');
+      return s.held ? t(`update.held.${s.held}`) : t('update.waiting');
     case 'available':
-      return t('update.available');
+      return s.held ? t(`update.held.${s.held}`) : t('update.available');
     case 'realign':
       return t('update.realignLead');
     case 'blocked':
@@ -341,7 +341,7 @@ function renderModal(): void {
   const words = k === 'available' ? t('update.modal.ask', { version: offer ? versionLabel(offer.toVersion, offer.to) : s.target }) : message(s);
   if (modalLead.textContent !== words) modalLead.textContent = words;
   // Before the click, once: after it the confirmation says the same in the lead.
-  const atWork = k === 'available' && s.atWork > 0 ? tn('update.modal.atWork', s.atWork) : '';
+  const atWork = k !== 'available' ? '' : [s.atWork > 0 && tn('update.modal.atWork', s.atWork), s.held && t(`update.held.${s.held}`)].filter(Boolean).join(' ');
   if (modalAtWork.textContent !== atWork) modalAtWork.textContent = atWork;
   modalAtWork.hidden = atWork === '';
   // The rest only when what it shows changed: the countdown redraws its text every second.
@@ -390,7 +390,7 @@ function notesOf(offer: UpdateOffer): HTMLElement[] {
 function answer(go: boolean, explicit = false): void {
   if (!state?.countdown || answered === state.countdown) return;
   answered = state.countdown;
-  hub.answerUpdate(go && (explicit || !uiBusy()));
+  hub.answerUpdate(!go ? 'later' : explicit ? 'go' : holding() || 'go');
 }
 
 /** Redraws the seconds left. */
@@ -507,10 +507,10 @@ export function updateSection(): HTMLElement {
 
 // ---------- start ----------
 
-/** `busy`: an unsent message or open settings, which an unattended restart would lose. `place`: where the badge goes. */
-export function initUpdates(api: HubApi, busy: () => boolean, place: HTMLElement): void {
+/** `hold`: an unsent message or an open window, which an unattended restart would lose. `place`: where the badge goes. */
+export function initUpdates(api: HubApi, hold: () => UpdateHold | '', place: HTMLElement): void {
   hub = api;
-  uiBusy = busy;
+  holding = hold;
   slot = place;
   slot.hidden = true;
   slot.append(chip, card);

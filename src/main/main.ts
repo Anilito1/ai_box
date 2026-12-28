@@ -72,7 +72,7 @@ import {
 import { SnapshotSender } from '../shared/snapshotWire';
 import { tokenPlanCliAccount } from '../shared/tokenPlan';
 import { isTopicId } from '../shared/topics';
-import { UPDATE_CHOICES, type UpdateChoice } from '../shared/update';
+import { isUpdateAnswer, UPDATE_CHOICES, type UpdateChoice } from '../shared/update';
 import { accountDir, accountEnv, checkAnthropicCompatible, checkCustom, checkOpenAI, claudeLogout, isOpenAIKey, prepareClaudeDir, prepareCodexDir, prepareGeminiDir, removeClaudeDir, removeCodexDir, removeGeminiDir, testChat, type ListedStatus } from './accounts';
 import { agentFiles } from './agents';
 import { CapabilityStore } from './capabilities';
@@ -1723,7 +1723,7 @@ class Hub {
     handle('update:state', () => this.updater.view());
     handle('update:check', () => this.updater.check(true));
     handle('update:install', (choice) => this.updater.install(UPDATE_CHOICES.includes(choice as UpdateChoice) ? (choice as UpdateChoice) : 'ask'));
-    on('update:answer', (go) => typeof go === 'boolean' && this.updater.answer(go));
+    on('update:answer', (answer) => isUpdateAnswer(answer) && this.updater.answer(answer));
     on('update:open-folder', () => this.updater.openFolder());
     handle('notes:pending', () => this.releaseNotes.notes());
     on('notes:seen', () => this.releaseNotes.seen());

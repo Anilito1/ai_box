@@ -15,6 +15,7 @@ import {
   parseJob,
   parseResult,
   parseStatus,
+  putsOff,
   readyToInstall,
   redact,
   repositoryOf,
@@ -245,6 +246,13 @@ test('readyToInstall: unattended only in auto, quiet for a while, the user away'
   assert.equal(readyToInstall(moment({ mode: 'next-start' })), false);
   assert.equal(readyToInstall(moment({ kind: 'blocked' })), false);
   assert.equal(readyToInstall(moment({ kind: 'realign' })), false);
+});
+
+test('only the user\'s own "later" puts an update off: a draft or an open window holds it back for now', () => {
+  assert.equal(putsOff('later', false), true);
+  assert.equal(putsOff('draft', false), false);
+  assert.equal(putsOff('open', false), false);
+  assert.equal(putsOff('later', true), false, 'asked again: the user waits for the sessions');
 });
 
 test('readyToInstall: asked by the user, as soon as the sessions are quiet', () => {

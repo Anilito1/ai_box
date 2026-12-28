@@ -51,6 +51,12 @@ export interface UpdateOffer {
   notes: Notes | null;
 }
 
+/** What the window holds that a restart nobody clicked for would cut: an unsent message, an open window of the app. */
+export type UpdateHold = 'draft' | 'open';
+/** The window's answer to a countdown. A hold is no choice of the user's: the update tries again later. */
+export type UpdateAnswer = 'go' | 'later' | UpdateHold;
+export const isUpdateAnswer = (v: unknown): v is UpdateAnswer => v === 'go' || v === 'later' || v === 'draft' || v === 'open';
+
 export interface UpdateState {
   kind: UpdateKind;
   mode: UpdateMode;
@@ -76,6 +82,8 @@ export interface UpdateState {
   waiting: boolean;
   /** Time (ms) of an unattended restart the window counts down to, else null. */
   countdown: number | null;
+  /** What held the last countdown back, until the next one. */
+  held: UpdateHold | '';
   /** The last install: after the restart that followed it, or right away when it failed and was undone. */
   last: UpdateResult | null;
   /**

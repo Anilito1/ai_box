@@ -1305,7 +1305,7 @@ export interface HubApi {
    */
   installUpdate(choice: UpdateChoice): Promise<UpdateState>;
   /** The answer to a countdown to an unattended restart. */
-  answerUpdate(go: boolean): void;
+  answerUpdate(answer: import('./update').UpdateAnswer): void;
   /** Opens the hub's own folder (local modifications to look at). */
   openUpdateFolder(): void;
   /** What changed since the last start (docs/notes-de-version.md), null for nothing to show. */

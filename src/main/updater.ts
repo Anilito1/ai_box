@@ -4,13 +4,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, dialog, powerMonitor, shell, type BrowserWindow } from 'electron';
 import type { HubSnapshot } from '../shared/types';
-import type { UpdateChoice, UpdateResult, UpdateState } from '../shared/update';
+import type { UpdateAnswer, UpdateChoice, UpdateResult, UpdateState } from '../shared/update';
 import type { HubConfig } from './config';
 import { git, GitError } from './git';
 import { t } from './i18n';
 import { inspect, type Inspection } from './updateCheck';
 import { cleanEnv, lockHeld, npmCli, run } from './updateExec';
-import { backupBranch, missingDependency, parseJob, parseResult, readyToInstall, redact, sessionsAtWork, sessionsQuiet, type UpdateJob } from './updateLogic';
+import { backupBranch, missingDependency, parseJob, parseResult, putsOff, readyToInstall, redact, sessionsAtWork, sessionsQuiet, type UpdateJob } from './updateLogic';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIRST_CHECK_MS = 20_000;
@@ -104,6 +104,7 @@ export class Updater {
       atWork: 0,
       waiting: false,
       countdown: null,
+      held: '',
       last: null,
       problem: '',
       detail: '',
@@ -196,7 +197,7 @@ export class Updater {
     if (r.fetched) Object.assign(s, { offline: !r.fetched.ok, detail: r.fetched.detail });
     this.pending = r.pending;
     this.remote = r.remote;
-    if (r.kind !== 'available') Object.assign(s, { confirm: 0, waiting: false, countdown: null });
+    if (r.kind !== 'available') Object.assign(s, { confirm: 0, waiting: false, countdown: null, held: '' });
     // Found ahead of time: the hub's close has no time to look for it.
     else void this.nodePath();
   }
@@ -229,7 +230,7 @@ export class Updater {
     this.awaySince = !win || win.isDestroyed() || !win.isFocused() ? (this.awaySince ?? now) : null;
     if (this.state.countdown !== null) {
       // The window never answered: left to the hub's close.
-      if (now > this.state.countdown + ANSWER_GRACE_MS) this.answer(false);
+      if (now > this.state.countdown + ANSWER_GRACE_MS) this.answer('later');
       return;
     }
     const ready = readyToInstall({
@@ -242,20 +243,24 @@ export class Updater {
     });
     if (!ready) return;
     // The window counts down and answers: it alone knows of an unsent message or open settings.
+    this.state.held = '';
     this.state.countdown = now + (this.state.waiting ? ASKED_MS : UNATTENDED_MS);
     this.emit();
   }
 
-  /** The window's answer to a countdown: go, or later (the user's choice, an unsent message, open settings). */
-  answer(go: boolean): void {
+  /**
+   * The window's answer to a countdown: go, later (the user's choice, kept until a newer version), or what holds it
+   * back for now, an unsent message or an open window: asked again once the sessions have been quiet for a while more.
+   */
+  answer(answer: UpdateAnswer): void {
     if (this.state.countdown === null || this.applying || this.launched) return;
     this.state.countdown = null;
-    if (go && this.quiet(true)) {
+    if (answer === 'go' && this.quiet(true)) {
       void this.apply('ff');
       return;
     }
-    // Refused while the user had asked to wait for the sessions (a message being written): asked again later.
-    if (!go && !this.state.waiting) this.postponed = this.pending?.to ?? '';
+    this.state.held = answer === 'draft' || answer === 'open' ? answer : '';
+    if (putsOff(answer, this.state.waiting)) this.postponed = this.pending?.to ?? '';
     this.quietSince = null;
     this.emit();
   }
@@ -267,7 +272,7 @@ export class Updater {
   install(choice: UpdateChoice): UpdateState {
     const s = this.state;
     if (choice === 'cancel') {
-      Object.assign(s, { confirm: 0, waiting: false, countdown: null, problem: '' });
+      Object.assign(s, { confirm: 0, waiting: false, countdown: null, held: '', problem: '' });
       this.emit();
       return this.view();
     }
@@ -359,7 +364,7 @@ export class Updater {
     if (this.applying || this.launched) return;
     this.applying = true;
     const s = this.state;
-    Object.assign(s, { confirm: 0, waiting: false, countdown: null, problem: '', last: null, progress: 'fetch' });
+    Object.assign(s, { confirm: 0, waiting: false, countdown: null, held: '', problem: '', last: null, progress: 'fetch' });
     this.emit();
     try {
       await this.read(true);

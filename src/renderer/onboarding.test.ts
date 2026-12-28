@@ -94,7 +94,7 @@ test('the text fields of the settings are drawn by the app, not by the browser',
   for (const s of style) assert.deepEqual({ ...s, paddingLeft: Number.parseFloat(s.paddingLeft) > 6, minHeight: Number.parseFloat(s.minHeight) >= 28 }, { minHeight: true, paddingLeft: true, borderTopWidth: '1px' });
 });
 
-const update = { kind: 'available', mode: 'ask', checking: false, checkedAt: 1, offline: false, target: 'e4f5a6b', offer: null, block: null, branch: 'main', files: [], progress: null, confirm: 2, waiting: false, countdown: null as number | null, last: null, problem: '', detail: '', atWork: 2 };
+const update = { kind: 'available', mode: 'ask', checking: false, checkedAt: 1, offline: false, target: 'e4f5a6b', offer: null, block: null, branch: 'main', files: [], progress: null, confirm: 2, waiting: false, countdown: null as number | null, held: '', last: null, problem: '', detail: '', atWork: 2 };
 
 test('an update that waits for the sessions leaves the app usable, and Escape does not drop it', async () => {
   const { page } = run;
@@ -122,4 +122,22 @@ test('an update that waits for the sessions leaves the app usable, and Escape do
   await page.locator('.update-chip').click();
   await page.locator('.update-card').getByText('Annuler').click();
   assert.deepEqual((await run.recorded('update:install')).at(-1), ['cancel']);
+});
+
+test('an unsent message holds a restart back for now, and the update says so', async () => {
+  const { page } = run;
+  await run.record('update:answer');
+  const input = page.locator('#pane-master .composer-input');
+  await input.fill('à finir');
+  await run.send('hub:update', { ...update, mode: 'auto', confirm: 0, countdown: Date.now() + 300 });
+  await page.waitForTimeout(700);
+  assert.deepEqual(await run.recorded('update:answer'), [['draft']]);
+  await run.send('hub:update', { ...update, mode: 'auto', confirm: 0, held: 'draft' });
+  if (!(await page.locator('.update-modal').count())) await page.locator('.update-chip').click();
+  await page.locator('.update-modal').getByText('un message n’est pas envoyé').waitFor();
+  await page.keyboard.press('Escape');
+  await input.fill('');
+  await run.send('hub:update', { ...update, mode: 'auto', confirm: 0, countdown: Date.now() + 301 });
+  await page.waitForTimeout(700);
+  assert.deepEqual((await run.recorded('update:answer')).at(-1), ['go']);
 });
