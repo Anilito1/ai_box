@@ -1,0 +1,107 @@
+# The app as its users run it, on Windows, macOS and Linux, where the team has no machine to try it: types, tests,
+# build, a first launch with stand-in agents, then a copy of main updated to this commit by the app's own updater
+# (scripts/ci-app.mjs). The captures and logs are kept as artifacts.
+name: App
+
+on:
+  pull_request:
+  push:
+    branches: [next]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: A screen and the sandbox (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb >/dev/null
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # The runners' screens are 1024 px wide: the tests drive a 1300 px window, as on a desktop.
+      - name: A larger screen (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+
+      - name: A larger screen (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cat > "$RUNNER_TEMP/screen.swift" <<'SWIFT'
+          import CoreGraphics
+          let display = CGMainDisplayID()
+          let all = CGDisplayCopyAllDisplayModes(display, nil) as! [CGDisplayMode]
+          guard let mode = all.filter({ $0.width >= 1440 && $0.height >= 900 }).min(by: { $0.width < $1.width }) else {
+            fatalError("no larger screen mode among \(all.map { "\($0.width)x\($0.height)" })")
+          }
+          var config: CGDisplayConfigRef?
+          CGBeginDisplayConfiguration(&config)
+          CGConfigureDisplayWithDisplayMode(config, display, mode, nil)
+          CGCompleteDisplayConfiguration(config, .permanently)
+          print("\(mode.width)x\(mode.height)")
+          SWIFT
+          swift "$RUNNER_TEMP/screen.swift"
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Types
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+
+      - name: Tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: npm test
+
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: npm run build
+
+      - name: First launch, a message, quit
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: |
+          [ "$RUNNER_OS" = Linux ] && screen="xvfb-run -a" || screen=
+          $screen node scripts/ci-app.mjs start . "$RUNNER_TEMP/out"
+
+      # From the last commit of main this one builds on: the update only goes forward.
+      - name: Update from main to this commit
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: |
+          from=$(git merge-base origin/main HEAD)
+          if [ "$from" = "$(git rev-parse HEAD)" ]; then echo "this commit is already on main"; exit 0; fi
+          [ "$RUNNER_OS" = Linux ] && screen="xvfb-run -a" || screen=
+          $screen node scripts/ci-app.mjs update . "$from" HEAD "$RUNNER_TEMP/out"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: app-${{ matrix.os }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
