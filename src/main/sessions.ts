@@ -992,19 +992,19 @@ export class SessionManager extends EventEmitter {
 
   /**
    * The master's settings changed: its model and effort apply now when given (else at its next launch, from
-   * settings.json), and a new folder starts a new conversation there (a conversation belongs to its folder).
+   * settings.json), and a new folder starts a new conversation there (a conversation belongs to its folder). Only what
+   * changed from `before`: a model picked from the composer survives a change of effort.
    */
-  updateMaster(): void {
+  updateMaster(before: { model: string; effort: Effort | '' }): void {
     const { cfg } = this.opts;
     const s = this.sessions.get(MASTER_ID);
     if (!s) return;
-    if (cfg.master.model !== s.fixedModel) {
+    if (cfg.master.model !== before.model) {
       if (cfg.master.model) this.setModel(s.id, cfg.master.model, false);
       else s.fixedModel = '';
     }
-    const effort = cfg.master.effort || null;
-    if (effort !== s.fixedEffort) {
-      if (effort) this.setEffort(s.id, effort, false);
+    if (cfg.master.effort !== before.effort) {
+      if (cfg.master.effort) this.setEffort(s.id, cfg.master.effort, false);
       else s.fixedEffort = null;
     }
     const cwd = masterCwd(cfg);

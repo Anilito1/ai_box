@@ -1376,6 +1376,7 @@ class Hub {
         lang: this.cfg.language,
         repos: this.cfg.mainRepos.join('\n'),
         master: JSON.stringify([this.cfg.master, this.cfg.workspaces[0]]),
+        masterRun: { model: this.cfg.master.model, effort: this.cfg.master.effort },
         allFolders: this.cfg.allowAllFolders,
         masterRemote: this.cfg.masterRemote,
         autonomy: this.cfg.autonomy,
@@ -1387,7 +1388,7 @@ class Hub {
       stayAwake.set({ setting: this.cfg.keepAwake });
       mgr.forgetRepos();
       if (before.repos !== this.cfg.mainRepos.join('\n')) this.setWatchers();
-      if (this.masterStarted && before.master !== JSON.stringify([this.cfg.master, this.cfg.workspaces[0]])) mgr.updateMaster();
+      if (this.masterStarted && before.master !== JSON.stringify([this.cfg.master, this.cfg.workspaces[0]])) mgr.updateMaster(before.masterRun);
       if (!before.allFolders && this.cfg.allowAllFolders) mgr.allowAskedFolders();
       if (before.masterRemote !== this.cfg.masterRemote) mgr.masterRemoteChanged();
       if (JSON.stringify(before.autonomy) !== JSON.stringify(this.cfg.autonomy)) mgr.autonomyChanged();

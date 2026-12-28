@@ -19,6 +19,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Après un clic sur un sujet, tu peux écrire tout de suite : le curseur est déjà dans la zone de message.
 - Un worker dont le poste a un modèle ou un effort réglé monte lui aussi d'un cran quand son travail est refusé ; il reprend le réglage du poste à la mission suivante.
 - L'exploration rapide du code ne s'arrête plus en route avec les modèles d'autres fournisseurs.
+- Changer l'effort du maître dans les réglages ne remplace plus le modèle choisi dans sa conversation.
 
 ## 2026-12-24
 
