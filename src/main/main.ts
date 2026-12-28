@@ -108,7 +108,6 @@ import { PageCrashes } from './pageCrashes';
 import { OldTrees } from './oldTrees';
 import { PurgeService } from './purge';
 import { Space } from './space';
-import { powerBoxSwitch } from './networkWatch';
 import { TranscriptIndex, transcriptRoots } from './purgeIndex';
 import { git } from './git';
 import { baseConfigDir } from './accounts';
@@ -525,8 +524,6 @@ class Hub {
       network: {
         interfaces: networkInterfaces,
         online: () => net.isOnline(),
-        // Power Box, a separate utility, notes each network switch there when it runs.
-        ...(process.env.LOCALAPPDATA ? { switchedAt: powerBoxSwitch(join(process.env.LOCALAPPDATA, 'Power Box', 'network-state.json')) } : {}),
       },
     });
     const transcripts = new TranscriptIndex(

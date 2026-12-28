@@ -1,4 +1,3 @@
-import { readFileSync, statSync } from 'node:fs';
 import type { NetworkInterfaceInfo } from 'node:os';
 
 // Sees the computer change network (a Wi-Fi that drops, a phone's hotspot, back from sleep) while work is under way:
@@ -9,8 +8,6 @@ export interface NetworkWatchDeps {
   interfaces(): NodeJS.Dict<NetworkInterfaceInfo[]>;
   /** Electron's net.isOnline(): false when no connection is up at all. */
   online(): boolean;
-  /** When the network last switched by another program's account (Power Box), else 0. Optional: never required. */
-  switchedAt?(): number;
 }
 
 /** Each look costs a system call (well under a millisecond), and only while a session works. */
@@ -31,7 +28,6 @@ export function networkSignature(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>
 export class NetworkWatch {
   private timer: NodeJS.Timeout | null = null;
   private signature = '';
-  private switched = 0;
 
   /** `active`: whether a session still works (else the watch stops); `onChange`: the network changed. */
   constructor(
@@ -45,7 +41,6 @@ export class NetworkWatch {
   wake(): void {
     if (this.timer) return;
     this.signature = this.read();
-    this.switched = this.switchedAt();
     this.timer = setInterval(() => this.tick(), this.periodMs);
     this.timer.unref?.();
   }
@@ -70,10 +65,8 @@ export class NetworkWatch {
   private tick(): void {
     if (!this.active()) return this.stop();
     const signature = this.read();
-    const switched = this.switchedAt();
-    if (signature === this.signature && switched <= this.switched) return;
+    if (signature === this.signature) return;
     this.signature = signature;
-    this.switched = Math.max(this.switched, switched);
     this.onChange();
   }
 
@@ -84,59 +77,4 @@ export class NetworkWatch {
       return this.signature;
     }
   }
-
-  private switchedAt(): number {
-    try {
-      return this.deps.switchedAt?.() ?? 0;
-    } catch {
-      return 0;
-    }
-  }
-}
-
-const timeOf = (v: unknown): number => {
-  const n = typeof v === 'string' ? Date.parse(v) : NaN;
-  return Number.isNaN(n) ? 0 : n;
-};
-
-/** Power Box's network-state.json, version 1: only what tells a switch. No network names are in it. */
-interface PowerBoxState {
-  updatedAt?: string;
-  /** null while it watches nothing. */
-  online?: boolean | null;
-  lastSwitch?: { at?: string } | null;
-}
-
-/**
- * Power Box (a separate utility) writes `%LOCALAPPDATA%\Power Box\network-state.json` whenever the connection changes:
- * a switch (`lastSwitch.at`), or the internet back (`online` true after false). Read only when the file changed. Its
- * `online` never holds a try back: the file is not rewritten when Power Box stops, so a false there may be stale.
- * Missing: 0. Unreadable or of another shape: the file's time. Never an error.
- */
-export function powerBoxSwitch(file: string): () => number {
-  let mtime = -1;
-  let at = 0;
-  let wasOnline: boolean | null = null;
-  return () => {
-    let m: number;
-    try {
-      m = statSync(file).mtimeMs;
-    } catch {
-      return 0;
-    }
-    if (m === mtime) return at;
-    mtime = m;
-    try {
-      const data = JSON.parse(readFileSync(file, 'utf8')) as PowerBoxState;
-      const online = typeof data?.online === 'boolean' ? data.online : null;
-      if (!data || typeof data !== 'object' || (online === null && !('lastSwitch' in data))) throw new Error('another shape');
-      // Back online after an outage it saw: when it wrote so.
-      const back = wasOnline === false && online === true ? timeOf(data.updatedAt) || m : 0;
-      if (online !== null) wasOnline = online;
-      at = Math.max(at, timeOf(data.lastSwitch?.at), back);
-    } catch {
-      at = m;
-    }
-    return at;
-  };
 }
