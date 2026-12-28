@@ -796,11 +796,12 @@ export interface CustomProviderResult extends ProviderResult {
 export type ChatItem = (
   /** `remote`: written from claude.ai or the Claude app (Remote Control), not in the hub. */
   | { kind: 'user'; id: string; text: string; images: string[]; files?: AttachedFile[]; remote?: boolean }
-  | { kind: 'peer'; id: string; from: string; text: string }
+  /** `auto`: no one wrote it, a check round (`at`: when it began, if known) or the end of a background task. */
+  | { kind: 'peer'; id: string; from: string; text: string; auto?: 'round' | 'task'; at?: number }
   | { kind: 'assistant'; id: string; text: string; live: boolean }
   | { kind: 'thinking'; id: string; text: string }
-  /** `images`: files main serves for the result's images (media:tool-image), shown only, never sent to the model. */
-  | { kind: 'tool'; id: string; name: string; summary: string; detail: string; diff: boolean; result: string | null; isError: boolean; images?: string[] }
+  /** `images`: files main serves for the result's images (media:tool-image), shown only, never sent to the model. `apart`: a plan or a question, never folded with other steps. */
+  | { kind: 'tool'; id: string; name: string; summary: string; detail: string; diff: boolean; result: string | null; isError: boolean; images?: string[]; apart?: true }
   | {
       kind: 'permission';
       id: string;

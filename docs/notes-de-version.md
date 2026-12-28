@@ -23,6 +23,9 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Longues conversations : l'app travaille bien moins au repos et répond plus vite quand tu écris.
 - En changeant de sujet ou de conversation, tu retrouves l'endroit où tu lisais.
 - Chaque sujet garde le message que tu es en train d'y écrire, avec ses fichiers.
+- Les étapes terminées se rangent sur une ligne (« 14 étapes ») : un clic les montre, une erreur reste toujours visible.
+- Les longs rapports des workers montrent leurs premières lignes ; ceux qui posent une question ou signalent un problème restent entiers.
+- Les rondes de contrôle tiennent sur une ligne et ne passent plus pour tes messages.
 - Les sujets et le bouton Speedrun affichent maintenant le même nombre de questions en attente.
 - Écrire dans un sujet n'efface plus sa question : elle reste affichée jusqu'à ce que le maître ait ta réponse.
 - Alertes : l'app te prévient quand le maître te pose une question, et seulement quand il répond à un de tes messages. Un clic ouvre le bon sujet.

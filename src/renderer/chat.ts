@@ -20,6 +20,7 @@ import {
 import { FILE_LIMITS, type FileInput } from '../shared/attachments';
 import { questionsOf, type DecisionCard } from '../shared/decisions';
 import type { AutonomyState } from '../shared/autonomy';
+import { chatRows, foldsReport, isRun, isStep, toolsOf, type ChatRow } from '../shared/chatRows';
 import { canSend } from '../shared/dictation';
 import { HistoryCursor, sentMessages, wantsHistory } from '../shared/inputHistory';
 import { effortsFor, splitRecent } from '../shared/models';
@@ -28,7 +29,7 @@ import { isProviderId } from '../shared/providers';
 import { asFile, fileChip, fileInput, toAttachment, type Attachment } from './attachments';
 import { Avatar } from './avatar';
 import { cliUpdateBox } from './cliUpdate';
-import { copyButton, displayName, failed, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, openLightbox, openMenu, setClass, setHidden, setText, setTitle, statusDot, statusLabel, techDetails } from './dom';
+import { clockText, copyButton, displayName, failed, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, openLightbox, openMenu, setClass, setHidden, setText, setTitle, statusDot, statusLabel, techDetails } from './dom';
 import { cancelDictation, createDictationUi, isDictating, stopDictation } from './dictation';
 import { openFileActions } from './fileActions';
 import { effortLabel, LANG, PLATFORM, t, tn } from './i18n';
@@ -38,7 +39,7 @@ import { shortcut } from './palette';
 import { openSketch } from './sketch';
 import { RemoteControl } from './remote';
 import { SlashMenu } from './slash';
-import { Stream, type Place, type Row } from './stream';
+import { Stream, type Place } from './stream';
 import { draftKeyOf, draftSession } from './viewState';
 import { activityOf, lastOf, WorkingLine } from './working';
 
@@ -128,7 +129,7 @@ function stableEnd(text: string): number {
 
 type Items = Map<string, ChatItem>;
 
-const isMessage = (item: ChatItem) => item.kind !== 'tool' && item.kind !== 'thinking';
+const isMessage = (item: ChatItem) => !isStep(item);
 
 /** Questions shown over the field; the table has them all. */
 const ASKS_SHOWN = 3;
@@ -186,6 +187,8 @@ export class ChatView {
   private live: { id: string; stable: HTMLElement; tail: HTMLElement; source: string } | null = null;
   /** Where the arrow keys are in the messages sent here (see inputHistory). */
   private readonly history = new HistoryCursor();
+  /** The steps, runs and long reports the user opened, by their id. */
+  private readonly opened = new Set<string>();
   private readonly drafts = new Map<string, { text: string; attachments: Attachment[] }>();
   private attachments: Attachment[] = [];
   /** Images still being decoded or re-encoded: sending waits for them so none is dropped. */
@@ -237,7 +240,9 @@ export class ChatView {
     }
 
     this.empty = h('div', 'chat-empty', emptyText);
-    this.stream = new Stream(this.empty, this.working.root, (row) => this.render(this.items?.get(row.key) as ChatItem), () => this.syncJump());
+    this.stream = new Stream(this.empty, this.working.root, (row) => this.renderRow(row), () => this.syncJump());
+    // The click rather than its "toggle" event, which comes later: the step may have been drawn again meanwhile.
+    this.stream.root.addEventListener('click', (e) => this.onToggle((e.target as HTMLElement).closest('summary')?.parentElement));
     this.stream.root.addEventListener('click', (e) => {
       const a = (e.target as HTMLElement).closest('a');
       if (!a) return;
@@ -642,12 +647,13 @@ export class ChatView {
   }
 
   /** What the stream shows of the conversation: the items of the topic in view. */
-  private rows(): Row[] {
-    return [...(this.items?.values() ?? [])].flatMap((item) => (this.shows(item) ? [{ key: item.id, ids: [item.id] }] : []));
+  private rows(): ChatRow[] {
+    return chatRows([...(this.items?.values() ?? [])].filter((item) => this.shows(item)));
   }
 
   upsert(items: ChatItem[]): void {
     let moved = false;
+    let folded = false;
     for (const item of items) {
       const shown = this.shows(item);
       if (shown !== this.stream.has(item.id)) {
@@ -657,9 +663,15 @@ export class ChatView {
         if (!shown && this.live?.id === item.id) this.live = null;
       } else if (!shown) continue;
       else if (item.kind === 'assistant' && item.live && this.live?.id === item.id) this.streamLive(item.text);
-      else this.stream.update(item.id);
+      else {
+        this.stream.update(item.id);
+        folded ||= isStep(item);
+      }
     }
-    if (moved) this.stream.set(this.rows(), true);
+    // Steps fold as others follow them, or come out of their run: what one reads higher up stays where it is.
+    if (this.stream.following) {
+      if (moved || folded) this.stream.set(this.rows(), true);
+    } else if (moved || folded) this.stream.hold(() => this.stream.set(this.rows(), true));
     setHidden(this.empty, this.stream.size > 0);
     this.syncWorking();
     this.syncJump();
@@ -1156,6 +1168,42 @@ export class ChatView {
 
   // ---------- stream ----------
 
+  private renderRow(row: ChatRow): HTMLElement {
+    const items = row.ids.map((id) => this.items?.get(id) as ChatItem);
+    return isRun(row.key) ? this.renderRun(row, items) : this.render(items[0]);
+  }
+
+  /** Finished steps on one line; they are drawn once it opens. */
+  private renderRun(row: ChatRow, items: ChatItem[]): HTMLElement {
+    const run = this.foldable(row.key, 'step run', [row.key, ...row.ids].some((id) => this.opened.has(id)), () => items.map((item) => this.render(item)));
+    run.firstElementChild?.append(h('span', 'step-name', tn('chat.steps', items.length)), h('span', 'step-summary', toolsOf(items)));
+    return run;
+  }
+
+  /** One line that opens on more, drawn then. It stays as the user left it when it is drawn again. */
+  private foldable(key: string, cls: string, open: boolean, content: () => (Node | string)[]): HTMLDetailsElement {
+    const el = h('details', cls);
+    const sum = h('summary');
+    sum.append(icon(ICONS.chevron, 'ico caret'));
+    const body = h('div', 'step-body');
+    el.append(sum, body);
+    el.dataset.key = key;
+    const draw = () => el.open && body.childNodes.length === 0 && body.append(...content());
+    el.addEventListener('toggle', draw);
+    el.open = open;
+    draw();
+    return el;
+  }
+
+  /** A step or a run opened or closed: remembered, for when it is drawn again or joins a run. */
+  private onToggle(el: HTMLElement | null | undefined): void {
+    const key = el?.dataset.key;
+    if (!key || !(el instanceof HTMLDetailsElement)) return;
+    if (!el.open) return void this.opened.add(key);
+    this.opened.delete(key);
+    if (isRun(key)) for (const step of el.querySelectorAll<HTMLElement>('[data-key]')) this.opened.delete(step.dataset.key as string);
+  }
+
   private render(item: ChatItem): HTMLElement {
     switch (item.kind) {
       case 'user': {
@@ -1195,6 +1243,14 @@ export class ChatView {
         return wrap;
       }
       case 'peer': {
+        if (item.auto) {
+          const text = () => [h('div', 'thinking-text', item.text)];
+          const line = this.foldable(item.id, 'step auto', this.opened.has(item.id), text);
+          const time = item.at === undefined ? '' : clockText(item.at);
+          const name = item.auto === 'task' ? t('chat.taskEnded') : time ? t('chat.roundAt', { time }) : t('chat.round');
+          line.firstElementChild?.append(h('span', 'step-name', name), h('span', 'step-summary', item.auto === 'task' ? item.text : ''));
+          return line;
+        }
         const wrap = h('div', 'msg msg-peer');
         const label = h('div', 'peer-head');
         label.append(h('span', '', t('chat.from')), h('b', '', item.from));
@@ -1204,7 +1260,9 @@ export class ChatView {
         decorateLocalFiles(body, this.session?.cwd ?? '', t('localFile.hint'), (path) => mediaType(path) !== null);
         decorateMedia(body, this.mediaHost());
         this.addCodeCopy(body);
-        wrap.append(label, body, this.actions(item.text));
+        wrap.append(label, body);
+        if (this.session?.role === 'master' && foldsReport(item.text)) wrap.append(this.moreButton(item.id, wrap, body));
+        wrap.append(this.actions(item.text));
         return wrap;
       }
       case 'assistant': {
@@ -1229,6 +1287,8 @@ export class ChatView {
       }
       case 'thinking': {
         const d = h('details', 'step thinking');
+        d.dataset.key = item.id;
+        d.open = this.opened.has(item.id);
         const sum = h('summary');
         sum.append(icon(ICONS.chevron, 'ico caret'), h('span', 'step-name', t('chat.thinking')));
         d.append(sum, h('div', 'step-body thinking-text', item.text));
@@ -1237,6 +1297,8 @@ export class ChatView {
       case 'tool': {
         const state = item.result === null ? 'running' : item.isError ? 'error' : 'done';
         const d = h('details', `step tool ${state}`);
+        d.dataset.key = item.id;
+        d.open = this.opened.has(item.id);
         const sum = h('summary');
         sum.append(h('span', 'step-dot'), h('span', 'step-name', item.name), h('span', 'step-summary', item.summary));
         const body = h('div', 'step-body');
@@ -1356,6 +1418,23 @@ export class ChatView {
       openExternal: (url) => this.hub.openExternal(url),
       error: (text) => this.attachError(text, 8000),
     };
+  }
+
+  /** A long report shows its first lines, the rest on demand (or when the keyboard goes into it). */
+  private moreButton(id: string, wrap: HTMLElement, body: HTMLElement): HTMLButtonElement {
+    const btn = h('button', 'btn small ghost peer-more');
+    btn.type = 'button';
+    const show = (open: boolean) => {
+      if (open) this.opened.add(id);
+      else this.opened.delete(id);
+      wrap.classList.toggle('folded', !open);
+      btn.textContent = t(open ? 'chat.less' : 'chat.more');
+      btn.setAttribute('aria-expanded', String(open));
+    };
+    btn.addEventListener('click', () => show(!this.opened.has(id)));
+    body.addEventListener('focusin', () => show(true));
+    show(this.opened.has(id));
+    return btn;
   }
 
   private actions(text: string): HTMLDivElement {

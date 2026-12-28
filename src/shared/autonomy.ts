@@ -41,5 +41,15 @@ export const autonomyDefaults = (lang: Lang): AutonomySettings => ({
 export const isAutonomyMinutes = (v: unknown): v is number =>
   Number.isInteger(v) && (v as number) >= AUTONOMY_MINUTES_LIMITS.min && (v as number) <= AUTONOMY_MINUTES_LIMITS.max;
 
+/** The master's own scheduled rounds start with this mark. */
+const OWN_ROUND = /^\[(?:Ronde autonome|Autonomous round)\]\s*/i;
+
+/** A message that is a check round, its mark aside; null for any other. `custom`: what the user has rounds say. */
+export function roundOf(text: string, custom = ''): string | null {
+  if (OWN_ROUND.test(text)) return text.replace(OWN_ROUND, '');
+  const known = [...Object.values(AUTONOMY_PROMPTS).map((prompt) => prompt.split(':')[0].trim()), custom.trim()];
+  return known.some((start) => start && text.startsWith(start)) ? text : null;
+}
+
 /** What a round delivers: the user's text, or the default one when they left it empty. */
 export const autonomyText = (a: AutonomySettings, lang: Lang): string => a.prompt.trim() || AUTONOMY_PROMPTS[lang];

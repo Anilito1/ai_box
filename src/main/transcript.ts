@@ -1,4 +1,5 @@
 import type { AttachedFile } from '../shared/attachments';
+import { roundOf } from '../shared/autonomy';
 import type { Order } from '../shared/passation';
 import { IMAGE_TYPES, type ChatItem } from '../shared/types';
 import { lang, t } from './i18n';
@@ -141,6 +142,8 @@ export function resultText(content: unknown): string {
   return clip(text, RESULT_MAX);
 }
 
+const APART = new Set(['ExitPlanMode', 'AskUserQuestion']);
+
 /** Items for the blocks of one assistant frame. `textId` lets a streamed preview keep its id. */
 export function assistantItems(blocks: Block[], baseId: string, textId?: string): ChatItem[] {
   const items: ChatItem[] = [];
@@ -163,6 +166,7 @@ export function assistantItems(blocks: Block[], baseId: string, textId?: string)
         ...toolDetail(name, input),
         result: null,
         isError: false,
+        ...(APART.has(name) ? { apart: true as const } : {}),
       });
     }
   });
@@ -246,8 +250,11 @@ function imagesOf(blocks: Block[]): string[] {
   });
 }
 
-/** Text and images the user, a peer session or the hub sent, from a stored transcript entry. */
-export function userTextItem(blocks: Block[], id: string): Extract<ChatItem, { kind: 'user' | 'peer' }> | null {
+/** What Claude Code tells the model by itself when a background task ends. */
+const TASK_ENDED = /^<task-notification>[\s\S]*?(?:<summary>([\s\S]*?)<\/summary>[\s\S]*)?$/;
+
+/** Text and images the user, a peer session or the hub sent, from a stored transcript entry. `round`: the check round the user wrote. */
+export function userTextItem(blocks: Block[], id: string, round = ''): Extract<ChatItem, { kind: 'user' | 'peer' }> | null {
   const text = blocks
     .filter((b) => b.type === 'text')
     .map((b) => str(b.text))
@@ -257,7 +264,11 @@ export function userTextItem(blocks: Block[], id: string): Extract<ChatItem, { k
   if ((!text && images.length === 0) || /^(<system-reminder>|<command-|<local-command|Caveat:)/.test(text)) return null;
   const peer = PEER.exec(text);
   if (peer) return { kind: 'peer', id, from: attr(peer[1], 'from-name') || attr(peer[1], 'from'), text: peer[2].trim() };
+  const task = TASK_ENDED.exec(text);
+  if (task) return { kind: 'peer', id, from: 'hub', text: task[1]?.trim() ?? '', auto: 'task' };
   const tagged = taggedSender(text);
+  const check = !tagged || tagged.from === 'hub' ? roundOf(tagged?.text ?? text, tagged ? round : '') : null;
+  if (check !== null) return { kind: 'peer', id, from: 'hub', text: check, auto: 'round' };
   if (tagged) return { kind: 'peer', id, ...tagged };
   const files = attachedFiles(text.replace(LEADING_BLOCKS, '')); // Not the ones a summary quotes.
   return { kind: 'user', id, text: visibleText(text), images, ...(files.length > 0 ? { files } : {}) };

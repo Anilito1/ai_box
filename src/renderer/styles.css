@@ -2719,6 +2719,16 @@ kbd,
   font-weight: 600;
 }
 
+/* A long report on its first lines. */
+.msg-peer.folded .md {
+  max-height: 132px;
+  overflow: hidden;
+  mask-image: linear-gradient(#000 60%, transparent);
+}
+.peer-more {
+  margin: var(--sp-1) 0 0 calc(-1 * var(--sp-2));
+}
+
 .md {
   overflow-wrap: anywhere;
 }
@@ -2893,14 +2903,14 @@ kbd,
 .tool.error .step-dot {
   background: var(--danger);
 }
-.thinking .caret {
+:is(.thinking, .run, .auto) .caret {
   transition: transform var(--dur-2) var(--ease-out);
   transform: rotate(-90deg);
 }
-.thinking[open] .caret {
+:is(.thinking, .run, .auto)[open] > summary .caret {
   transform: none;
 }
-.thinking .step-name {
+:is(.thinking, .run, .auto) > summary .step-name {
   color: var(--text-3);
   font-weight: 500;
   font-style: italic;

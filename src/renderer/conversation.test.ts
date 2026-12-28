@@ -245,3 +245,50 @@ test('each topic keeps what is being written in it, files too, through a reload;
   assert.equal(await field(), "Pour tous\n\nPour l'export");
   await ui.page.fill(input, '');
 });
+
+const tool = (id: string, over: object = {}) => ({ kind: 'tool', id, name: 'Lecture', summary: 'a.ts', detail: 'Lire a.ts', diff: false, result: 'ok', isError: false, ...over }) as ChatItem;
+const lines = () => ui.page.evaluate((s) => [...document.querySelectorAll(`${s}-inner > :is(.msg, .step)`)].map((el) => (el.querySelector('summary') ?? el).textContent), scroller);
+
+test('finished steps fold on one line as others follow, a failure keeps its own; what one opened stays open', async () => {
+  await ui.snapshot({ topics: [] });
+  await ui.items('master', [], true);
+  await ui.items('master', [tool('a'), tool('b'), tool('c')]);
+  assert.equal((await lines()).length, 3);
+  await ui.page.click(`${scroller} .step[data-key="b"] summary`);
+  await ui.items('master', [tool('d', { result: null })]);
+  assert.deepEqual(await lines(), ['3 étapesLecture ×3', 'Lecturea.ts']);
+  // One of its steps was open: so is the run, and that step in it.
+  assert.ok(await ui.page.locator(`${scroller} .run[open] .step[data-key="b"][open]`).isVisible());
+  await ui.items('master', [tool('d', { result: 'non', isError: true })]);
+  await ui.items('master', [tool('e'), said(1)]);
+  assert.deepEqual((await lines()).slice(0, 3), ['3 étapesLecture ×3', 'Lecturea.ts', 'Lecturea.ts']);
+  assert.equal(await ui.page.locator(`${scroller}-inner > .tool.error`).count(), 1);
+  await ui.page.click(`${scroller} .run > summary`);
+  await ui.items('master', [tool('a', { result: 'autre' })]);
+  await ui.page.waitForSelector(`${scroller} .run:not([open])`);
+  // From the keyboard: the run, then each of its steps, as they were alone.
+  await ui.page.focus(`${scroller} .run > summary`);
+  await ui.page.keyboard.press('Enter');
+  await ui.page.waitForSelector(`${scroller} .run[open] .step`);
+  assert.equal(await ui.page.locator(`${scroller} .run > .step-body > .step`).count(), 3);
+  await ui.page.keyboard.press('Tab');
+  await ui.page.keyboard.press('Enter');
+  assert.match((await ui.page.locator(`${scroller} .run .step[data-key="a"][open] .step-body`).textContent()) ?? '', /Lire a\.ts.*autre/s);
+  await ui.page.keyboard.press('Shift+Tab');
+  await ui.page.keyboard.press('Enter');
+  assert.equal(await ui.page.locator(`${scroller} .run[open]`).count(), 0);
+});
+
+test('a long report shows its first lines and opens; one that asks something is whole; a round takes one line', async () => {
+  const long = 'Export terminé.\n\n' + 'Le fichier est écrit et relu. '.repeat(60);
+  const report = (id: string, text: string) => ({ kind: 'peer', id, from: 'hub-export', text }) as ChatItem;
+  await ui.items('master', [], true);
+  await ui.items('master', [report('long', long), report('ask', `${long}\n\nJe publie ?`), { kind: 'peer', id: 'round', from: 'hub', text: 'Regarde les workers.', auto: 'round', at: Date.now() } as ChatItem]);
+  assert.equal(await ui.page.locator(`${scroller} .msg-peer.folded`).count(), 1);
+  const height = () => ui.page.evaluate((s) => (document.querySelector(`${s} .msg-peer`) as HTMLElement).offsetHeight, scroller);
+  const before = await height();
+  await ui.page.click(`${scroller} .peer-more`);
+  assert.ok((await height()) > before + 50);
+  assert.equal(await ui.page.getAttribute(`${scroller} .peer-more`, 'aria-expanded'), 'true');
+  assert.match((await lines()).at(-1) ?? '', /^Ronde de \d\d:\d\d$/);
+});

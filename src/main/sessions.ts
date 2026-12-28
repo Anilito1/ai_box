@@ -618,6 +618,8 @@ interface Prompt {
   shown?: string;
   /** The hub asking a permanent worker for its handoff note. */
   handoff?: boolean;
+  /** A check round of the hub. */
+  round?: boolean;
   /** A slash command: Claude Code reads the text as typed, so nothing (handoff note, news of the team) is added to it. */
   command?: boolean;
   /** For the master: the topic it is filed under (the one the user wrote in, the worker's a hub message is about). */
@@ -1633,7 +1635,7 @@ export class SessionManager extends EventEmitter {
     if (master.status !== 'exited' && (this.turnUnderWay(master) || !this.settled(master) || master.transitioning)) return false;
     const { cfg } = this.opts;
     const text = autonomyText(cfg.autonomy, lang());
-    this.deliver(master, { text: `${tags().hub} ${text}`, images: [], from: 'hub' });
+    this.deliver(master, { text: `${tags().hub} ${text}`, images: [], from: 'hub', round: true });
     return true;
   }
 
@@ -4296,7 +4298,7 @@ export class SessionManager extends EventEmitter {
     });
   }
 
-  private pushUser(s: Session, { text, images, from, shown, handoff, topic, files, command }: Prompt): void {
+  private pushUser(s: Session, { text, images, from, shown, handoff, topic, files, command, round }: Prompt): void {
     const content =
       images.length === 0
         ? text
@@ -4313,7 +4315,7 @@ export class SessionManager extends EventEmitter {
     const filed = s.id === MASTER_ID ? this.topics.shown(id, input, true, text) : null;
     const tag = filed ? { topic: filed } : {};
     if (from) {
-      this.upsert(s, { kind: 'peer', id, from, text: shown ?? taggedSender(text)?.text ?? visibleText(text), ...tag });
+      this.upsert(s, { kind: 'peer', id, from, text: shown ?? taggedSender(text)?.text ?? visibleText(text), ...(round ? { auto: 'round' as const, at: Date.now() } : {}), ...tag });
     } else {
       const urls = images.map((img) => `data:${img.mediaType};base64,${img.data}`);
       this.upsert(s, { kind: 'user', id, text: shown ?? text, images: urls, ...(files ? { files } : {}), ...tag });
@@ -4415,7 +4417,7 @@ export class SessionManager extends EventEmitter {
             const images = this.toolImages.paths(b.content, item.detail);
             history.set(item.id, { ...item, result: resultText(b.content), isError: b.is_error === true, ...(images ? { images } : {}) });
           }
-          const text = userTextItem(blocks, m.id);
+          const text = userTextItem(blocks, m.id, this.opts.cfg.autonomy.prompt);
           if (!text) continue;
           history.set(text.id, text);
           if (master) {

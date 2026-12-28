@@ -1,11 +1,5 @@
+import type { ChatRow as Row } from '../shared/chatRows';
 import { h } from './dom';
-
-/** What the stream shows as one block, in the order of the conversation. */
-export interface Row {
-  key: string;
-  /** The items it stands for. */
-  ids: string[];
-}
 
 /** Where one was reading: the first item in view, how far below the top of the view it starts, and what followed it. */
 export interface Place {
@@ -191,7 +185,8 @@ export class Stream {
       if (!box.drawn) return this.sized(box);
     }
     const node = this.render(row);
-    if (arriving) node.classList.add('enter');
+    // A run is made of steps already in view.
+    if (arriving && row.ids.length === 1) node.classList.add('enter');
     const before = after ? (this.nodes.get(after.key) as HTMLElement) : this.last;
     before.before(node);
     this.nodes.set(row.key, node);
