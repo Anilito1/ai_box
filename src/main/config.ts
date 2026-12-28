@@ -25,7 +25,7 @@ export type HubConfig = HubSettings;
 const VERSION = 3;
 const MODES: Mode[] = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions', 'dontAsk'];
 /** Usual homes of source checkouts, offered as working folders on a first run when they exist. */
-const USUAL_ROOTS = ['code', 'dev', 'projects', 'Projects', 'src', 'repos', 'workspace', join('Documents', 'GitHub'), 'Desktop'];
+const USUAL_ROOTS = ['code', 'dev', 'projects', 'Projects', 'src', 'repos', 'workspace', join('Documents', 'GitHub')];
 
 export const isDir = (p: string) => {
   try {
@@ -41,8 +41,8 @@ const MODEL = /^[\w.:[\]-]*$/;
 
 const DEFAULT_WORKER_MODELS = ['opus', 'sonnet'];
 
-function defaults(lang: Lang): HubConfig {
-  const found = USUAL_ROOTS.map((r) => join(homedir(), r)).filter(isDir);
+function defaults(lang: Lang, desktop: string): HubConfig {
+  const found = [...USUAL_ROOTS.map((r) => join(homedir(), r)), desktop].filter(isDir);
   return {
     language: lang,
     onboarded: false,
@@ -253,8 +253,9 @@ function fromLegacy(raw: Raw): Raw {
   };
 }
 
-export function loadConfig(dataDir: string, systemLang: Lang): HubConfig {
-  const cfg = defaults(systemLang);
+/** `desktop`: the system's own Desktop folder, whose name follows its language. */
+export function loadConfig(dataDir: string, systemLang: Lang, desktop = join(homedir(), 'Desktop')): HubConfig {
+  const cfg = defaults(systemLang, desktop);
   const file = join(dataDir, 'config.json');
   if (!existsSync(file)) return cfg;
   let raw: Raw;

@@ -90,7 +90,7 @@ servicesButton.title = t('svc.title');
 const updateSlot = h('div', 'ph-update');
 const headActions = h('div', 'ph-actions');
 headActions.append(updateSlot, forumButton, mcpButton, skillsButton, purgeButton, servicesButton, settingsButton);
-const masterView = new ChatView($('pane-master'), hub, `${t('master.empty')}\n${t('palette.hint', { key: shortcut('K') })}`, undefined, false, headActions);
+const masterView = new ChatView($('pane-master'), hub, `${t('master.empty')}\n${t('palette.hint', { key: shortcut('K') })}`, undefined, false, headActions, (['master.example.explain', 'master.example.fix', 'master.example.page'] as const).map((key) => t(key)));
 const workerView = new ChatView($('pane-worker'), hub, t('worker.empty'), () => openWorker(null), true);
 // The master's header is the window's top bar: it spans the open worker too, which opens under it.
 workspace.prepend($('pane-master').querySelector('.pane-head') as HTMLElement);
@@ -600,6 +600,13 @@ function spendItem(spend: AccountSpend): HTMLButtonElement {
 /** Changes every 30 s: a figure turns "unknown" on its own when its reading gets old, without waiting for a new snapshot. */
 const usageClock = () => Math.floor(Date.now() / 30_000);
 
+/** The first worker that waits for an approval, then the one after it at each click. */
+function openWaiting(): void {
+  const waiting = snapshot.sessions.filter((s) => s.role === 'worker' && s.status === 'attention');
+  const next = waiting[waiting.findIndex((s) => s.id === opened) + 1] ?? waiting[0];
+  if (next) openWorker(next.id);
+}
+
 let statusKey = '';
 
 function renderStatusbar(usage: UsageState | null): void {
@@ -625,12 +632,18 @@ function renderStatusbar(usage: UsageState | null): void {
   }
   left.push(h('span', 'sb-sep'), sbItem(t('sb.active'), String(workers.length)));
   if (running) left.push(sbItem(t('sb.running'), String(running)));
-  if (attention) left.push(sbItem(t('sb.toApprove'), String(attention), 'warn'));
+  if (attention) {
+    const item = h('button', 'sb-item sb-button');
+    item.title = t('sb.toApproveHint');
+    item.append(...sbItem(t('sb.toApprove'), String(attention), 'warn').childNodes);
+    item.addEventListener('click', openWaiting);
+    left.push(item);
+  }
   if (remote.length) left.push(sbItem(t('sb.remote'), String(remote.length), 'sb-remote', t('sb.remoteTip', { names: remote.join(', ') })));
   $('sb-left').replaceChildren(...left);
 
   // Today's cost; a click opens the cost by provider and by repo. Turns without a known price are not in it: "+?" says so.
-  const cost = h('button', 'sb-item sb-cost');
+  const cost = h('button', 'sb-item sb-button sb-cost');
   cost.title = [t('sb.costHint'), ...(unpriced > 0 ? [tn('sb.costUnpriced', unpriced, { n: unpriced })] : []), t('cost.open')].join('\n');
   cost.setAttribute('aria-haspopup', 'dialog');
   cost.append(h('span', '', t('sb.cost')), h('span', 'sb-num', fmtCost(today)));

@@ -52,7 +52,7 @@ type Row = { name: string; path: string; slug: string; detail: string; private: 
 
 // The first run connects the providers only: the team and the fallback start empty, nothing imposed.
 /** The first run: what a session needs to start, in that order; the rest waits in the settings. */
-const STEPS: Section[] = ['general', 'accounts', 'sessions', 'workspace', 'github', 'repos'];
+const STEPS: Section[] = ['general', 'accounts', 'workspace'];
 const SECTIONS: Section[] = ['general', 'accounts', 'github', 'workspace', 'repos', 'sessions', 'team', 'about'];
 const HUB_MODES: (Mode | '')[] = ['', 'default', 'acceptEdits', 'auto', 'bypassPermissions'];
 const MODEL_ALIASES = ['opus', 'sonnet', 'haiku'];
@@ -221,7 +221,8 @@ export class SetupView {
       // Storage unavailable: start over.
     }
     if (!saved) return false;
-    void this.open(saved.mode, saved.section);
+    // The page of an earlier version may have been on a step the first run no longer has.
+    void this.open(saved.mode, saved.mode === 'onboarding' && !STEPS.includes(saved.section) ? undefined : saved.section);
     return true;
   }
 
@@ -589,7 +590,7 @@ export class SetupView {
     if (this.mode !== 'onboarding') this.alertsBlock(el, v.settings.alerts);
     if (this.mode === 'onboarding') {
       const list = h('ul', 'setup-list');
-      for (const key of ['setup.welcome.p1', 'setup.welcome.p2', 'setup.welcome.p3'] as const) list.append(h('li', '', t(key)));
+      for (const key of ['setup.welcome.p1', 'setup.welcome.p2'] as const) list.append(h('li', '', t(key)));
       el.append(list, h('p', 'setup-fine', t('setup.welcome.later')));
     }
   }
@@ -907,8 +908,10 @@ export class SetupView {
   }
 
   private workspace(el: HTMLElement, s: HubSettings): void {
-    this.head(el, t('setup.workspace.title'), t('setup.workspace.lead'));
-    const f = this.field(t('setup.workspace.folders'), t('setup.workspace.folders.hint'));
+    const first = this.mode === 'onboarding';
+    this.head(el, t('setup.workspace.title'), t(first ? 'setup.workspace.lead.first' : 'setup.workspace.lead'));
+    const alone = first && s.workspaces.length < 2;
+    const f = this.field(t('setup.workspace.folders'), alone ? undefined : t('setup.workspace.folders.hint'));
     const list = h('div', 'setup-folders');
     const names = folderNames(s.workspaces);
     s.workspaces.forEach((dir, i) => {
@@ -916,8 +919,9 @@ export class SetupView {
       const name = h('span', 'setup-folder-path', names[i]);
       name.title = dir;
       row.append(name);
-      if (i === 0) row.append(h('span', 'setup-pill', t('setup.workspace.masterHere')));
-      else row.append(this.button(t('setup.workspace.makeFirst'), 'btn ghost small', () => void this.setFolders([dir, ...s.workspaces.filter((d) => d !== dir)])));
+      if (i === 0) {
+        if (!alone) row.append(h('span', 'setup-pill', t('setup.workspace.masterHere')));
+      } else row.append(this.button(t('setup.workspace.makeFirst'), 'btn ghost small', () => void this.setFolders([dir, ...s.workspaces.filter((d) => d !== dir)])));
       if (s.workspaces.length > 1) {
         const remove = h('button', 'icon-btn');
         remove.title = t('setup.remove');
@@ -935,7 +939,7 @@ export class SetupView {
       }),
     );
     el.append(f);
-    if (this.mode !== 'onboarding') el.append(this.allFoldersField(s));
+    el.append(first ? h('p', 'setup-fine', t('setup.workspace.later')) : this.allFoldersField(s));
   }
 
   /** Every folder open to the master, without the question it otherwise puts to the user for a folder outside these. */
@@ -1090,11 +1094,6 @@ export class SetupView {
       this.defaultField(t('setup.sessions.master'), t('setup.accounts.master.hint'), s.masterAccount, s.master, (account, v) => void this.save({ masterAccount: account, master: v })),
       this.defaultField(t('setup.sessions.worker'), t('setup.accounts.workers.hint'), s.workerAccount, s.worker, (account, v) => void this.save({ workerAccount: account, worker: v })),
     );
-    // The first run keeps to what a session needs to start; the finer choices wait in the settings.
-    if (this.mode === 'onboarding') {
-      el.append(h('p', 'setup-fine', t('setup.sessions.later')));
-      return;
-    }
     el.append(this.autoChoice(s), this.masterRemoteField(s), this.autonomyField(s), this.lifecycleField(s));
 
     const f = this.field(t('setup.sessions.instructions'), t('setup.sessions.instructions.hint'));

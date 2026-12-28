@@ -2659,6 +2659,13 @@ kbd,
 .chat-empty::first-line {
   color: var(--text-2);
 }
+.chat-examples {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: var(--sp-3);
+}
 
 .msg {
   position: relative;
@@ -4172,7 +4179,7 @@ kbd,
 }
 
 /* the cost of the status bar opens the panel */
-.sb-cost {
+.sb-button {
   height: 20px;
   margin: 0 -6px;
   padding: 0 6px;
@@ -4184,7 +4191,7 @@ kbd,
   cursor: pointer;
   transition: background-color var(--dur-2);
 }
-.sb-cost:hover {
+.sb-button:hover {
   background: var(--hover-strong);
 }
 /* Some of today's turns have no known price: not in the figure. */

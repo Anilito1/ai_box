@@ -14,13 +14,15 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Ajouté
 
+- Une nouvelle conversation propose trois exemples de demandes : un clic les écrit dans ta zone de message.
+- « À valider », en bas de l'app, est cliquable : il ouvre un par un les workers qui attendent ton accord.
+- Dans un sujet, chaque question du maître a son bouton « Répondre », juste au-dessus de la zone de message.
 - Quand tu lis plus haut, un bouton ramène à la fin et signale les nouveaux messages.
-- Dans un sujet, les questions du maître s'affichent au-dessus de la zone de message, avec un bouton « Répondre ».
-- Quand tu retires un worker, l'app dit la place que prend encore son brouillon et propose de le mettre à la corbeille. Rien ne part sans ton accord.
 - L'app te prévient quand il reste moins de 10 Go sur le disque.
-- Fichiers éphémères : « Dossiers de travail » liste les copies de projets laissées par des workers partis, avec leur taille et ce qui les retient. Elles sont revérifiées chaque jour, et celles des versions précédentes ne partent qu'avec ton accord, dans la corbeille.
+- Quand tu retires un worker, l'app dit la place que prend encore son brouillon et propose de le mettre à la corbeille. Rien ne part sans ton accord.
 - Réglages › Équipe, « Quel modèle pour quel travail » : écris ta règle en une phrase, le maître la suit pour chaque mission. Vide, rien ne change.
 - Le menu du modèle dit qui l'a choisi, ainsi que l'effort : toi, le poste, le maître ou tes réglages. Un clic revient au réglage habituel, aussi depuis Réglages › Équipe.
+- Fichiers éphémères : « Dossiers de travail » liste les copies de projets laissées par des workers partis, avec leur taille et ce qui les retient. Elles sont revérifiées chaque jour, et celles des versions précédentes ne partent qu'avec ton accord, dans la corbeille.
 
 ### Modifié
 
@@ -33,6 +35,9 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Les sujets et le bouton Speedrun affichent maintenant le même nombre de questions en attente.
 - Écrire dans un sujet n'efface plus sa question : elle reste affichée jusqu'à ce que le maître ait ta réponse.
 - Alertes : l'app te prévient quand le maître te pose une question, et seulement quand il répond à un de tes messages. Un clic ouvre le bon sujet.
+- Premier lancement en trois écrans : langue, fournisseurs et dossier de travail. Le reste t'attend dans Réglages. Le dossier proposé est ton vrai Bureau, quel que soit son nom.
+- « Quoi de neuf » montre les cinq nouveautés les plus récentes ; « Tout voir » affiche les autres.
+- Quand un programme n'a pas accès à ton compte, le message a un bouton qui ouvre la page Fournisseurs.
 - Fichiers éphémères : tu peux changer de projet pendant une analyse sans que l'écran reste bloqué, et l'analyse donne aussi le poids des dossiers qu'elle n'ouvre pas.
 - Fichiers éphémères : une règle comme « livraison/ » protège ce dossier où qu'il soit dans le projet, plus seulement à la racine.
 - Fichiers éphémères : après un redémarrage, l'analyse ne relit que les conversations qui ont changé.

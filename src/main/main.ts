@@ -442,7 +442,7 @@ class Hub {
   private masterStarted = false;
 
   constructor() {
-    this.cfg = loadConfig(this.dataDir, systemLang());
+    this.cfg = loadConfig(this.dataDir, systemLang(), app.getPath('desktop'));
     setToolsDir(join(this.dataDir, 'tools'));
     setLang(this.cfg.language);
     stayAwake.set({ setting: this.cfg.keepAwake });

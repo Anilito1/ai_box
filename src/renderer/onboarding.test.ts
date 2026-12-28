@@ -22,6 +22,19 @@ before(async () => {
 });
 after(() => run?.quit());
 
+test('three screens; a first run left at a step that is gone starts over', async () => {
+  const steps = () => run.page.locator('.setup-nav-item').allInnerTexts();
+  assert.deepEqual((await steps()).map((s) => s.replace(/\s+/g, ' ')), ['1 Général', '2 Fournisseurs', '3 Espace de travail']);
+  await run.page.evaluate(() => {
+    localStorage.setItem('setupStep', 'repos');
+    sessionStorage.setItem('setupResume', JSON.stringify({ mode: 'onboarding', section: 'repos' }));
+  });
+  await run.page.reload();
+  await run.page.waitForSelector('#setup .setup-card');
+  assert.match(await run.page.locator('.setup-nav-item.active').innerText(), /Général/);
+  await run.snapshot({ providers: badge(false) });
+});
+
 test('without an account, "Start" leads to the accounts with "Start anyway" at hand', async () => {
   await run.page.locator('.setup-nav-item').last().click();
   await foot().click();

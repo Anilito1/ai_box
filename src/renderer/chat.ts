@@ -217,6 +217,8 @@ export class ChatView {
     mascot = false,
     /** Takes the place of the folder chip at the end of the header; the folder moves to the name's tooltip. */
     private readonly action?: HTMLElement,
+    /** What one may ask, under the empty view's text: a click writes it in the composer. */
+    private readonly examples: string[] = [],
   ) {
     this.mascot = mascot ? new Avatar('stage') : null;
     const head = h('div', this.mascot ? 'pane-head portrait' : 'pane-head');
@@ -240,7 +242,8 @@ export class ChatView {
       head.append(close);
     }
 
-    this.empty = h('div', 'chat-empty', emptyText);
+    this.empty = h('div', 'chat-empty');
+    this.fillEmpty();
     this.stream = new Stream(this.empty, this.working.root, (row) => this.renderRow(row), () => this.syncJump());
     // The click rather than its "toggle" event, which comes later: the step may have been drawn again meanwhile.
     this.stream.root.addEventListener('click', (e) => this.onToggle((e.target as HTMLElement).closest('summary')?.parentElement));
@@ -477,8 +480,31 @@ export class ChatView {
     this.renderChrome();
     this.renderAsks();
     if (!changed) return;
-    this.empty.textContent = topic ? t('topics.empty', { title: topic.title }) : this.emptyText;
+    this.fillEmpty();
     this.open(this.items);
+  }
+
+  private fillEmpty(): void {
+    this.empty.textContent = this.topic ? t('topics.empty', { title: this.topic.title }) : this.emptyText;
+    if (this.topic || this.examples.length === 0) return;
+    const row = h('div', 'chat-examples');
+    for (const example of this.examples) {
+      const b = h('button', 'btn small', example);
+      b.addEventListener('click', () => this.useExample(example));
+      row.append(b);
+    }
+    this.empty.append(row);
+  }
+
+  /** Written, never sent; what is already being written stays. */
+  private useExample(example: string): void {
+    const text = example.replace('…', '');
+    if (!this.input.value.trim() || this.examples.some((other) => other.replace('…', '') === this.input.value)) {
+      this.input.value = text;
+      this.input.setSelectionRange(text.length, text.length);
+      this.input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    this.input.focus();
   }
 
   /** The hub's cards at each of its states: the very same list until one changes. */
