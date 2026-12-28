@@ -155,6 +155,34 @@ test('one finds the place one was reading again: another topic and back, whole c
   near(top, { n: 60, offset: await offset() });
 });
 
+test('one comes back to the middle of a long message, and what came meanwhile is still said', async () => {
+  await ui.snapshot({ topics: [topic('essai', 'Essai'), topic('autre', 'Autre')] });
+  const long = Array.from({ length: 60 }, (_, i) => `Paragraph ${i}.`).join('\n\n');
+  for (const [at, count] of [[95, 100], [20, 200]]) {
+    await ui.items('master', many(0, count, { topic: 'essai' }).map((item, i) => (i === at ? { ...item, text: long } : item)), true);
+    await ui.page.click('.topic[data-topic="essai"]');
+    await settled();
+    const middle = () => ui.page.evaluate((s) => {
+      const p = [...document.querySelectorAll(`${s} p`)].find((el) => el.textContent === 'Paragraph 40.');
+      return p ? Math.round(p.getBoundingClientRect().top - (document.querySelector(s) as HTMLElement).getBoundingClientRect().top) : null;
+    }, scroller);
+    await wheel(0);
+    await settled();
+    await ui.page.evaluate((s) => [...document.querySelectorAll(`${s} p`)].find((el) => el.textContent === 'Paragraph 40.')?.scrollIntoView(), scroller);
+    await settled();
+    await ui.items('master', [said(count, { topic: 'essai' })]);
+    assert.equal(await jump(), 'Nouveaux messages');
+    const before = await middle();
+    await ui.page.click('.topic[data-topic="autre"]');
+    await settled();
+    await ui.page.click('.topic[data-topic="essai"]');
+    await settled();
+    assert.ok(Math.abs((await middle() ?? 1e6) - (before ?? 0)) <= 1, `${before} then ${await middle()}`);
+    assert.equal(await jump(), 'Nouveaux messages');
+    await ui.page.click('.topic-all');
+  }
+});
+
 test('the button says when messages came while one reads higher up, not for steps, and leads to them', async () => {
   await ui.snapshot({ topics: [topic('compta', 'Compta'), topic('autre', 'Autre')] });
   await ui.items('master', many(0, 200, { topic: 'compta' }), true);

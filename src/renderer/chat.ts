@@ -178,7 +178,7 @@ export class ChatView {
   /** The session's Clawd, large, in the header of a panel that asks for one. */
   private readonly mascot: Avatar | null;
   /** Where one was reading, by conversation and topic; none: at its end. */
-  private readonly places = new Map<string, Place>();
+  private readonly places = new Map<string, Place & { unread: boolean }>();
   /** Goes to the end of the conversation; says when messages came there meanwhile. */
   private readonly jump = h('button', 'chat-jump');
   private unread = false;
@@ -654,7 +654,7 @@ export class ChatView {
   /** Remembers where one is reading, before the conversation, its topic or its panel leaves the screen. */
   keepPlace(): void {
     const place = this.session && this.stream.place();
-    if (place) this.places.set(this.placeKey(), place);
+    if (place) this.places.set(this.placeKey(), { ...place, unread: this.unread });
     else if (place === null) {
       this.places.delete(this.placeKey());
       this.older.letGo();
@@ -671,8 +671,8 @@ export class ChatView {
     this.syncEmpty();
     this.syncWorking();
     const place = this.places.get(this.placeKey());
-    this.unread = !!place && this.newsAfter(place.ids[place.ids.length - 1]);
-    if (!place || !this.stream.goTo(place)) this.stream.toEnd();
+    this.unread = !!place && (place.unread || this.newsAfter(place.ids[place.ids.length - 1]));
+    if (!place || !this.stream.goTo(place, true)) this.stream.toEnd();
     this.syncJump();
     this.older.watch();
   }

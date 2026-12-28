@@ -2692,6 +2692,11 @@ button.scm-file-label:focus-visible {
   content-visibility: auto;
   contain-intrinsic-size: auto 48px;
 }
+.chat-older.laid-out,
+.chat-inner.laid-out > .msg:not(.live) > .md,
+.chat-inner.laid-out > :is(.step, .perm-done) {
+  content-visibility: visible;
+}
 /* A message that just arrived settles in; the ones drawn when a conversation opens don't. */
 .chat-inner > .enter {
   animation: item-in var(--dur-3) var(--ease-out);

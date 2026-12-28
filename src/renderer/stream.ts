@@ -116,13 +116,21 @@ export class Stream {
     return { ids: this.rows.slice(at).map((row) => row.ids[0]), offset: node.getBoundingClientRect().top - top };
   }
 
-  /** Back where one was reading; false when nothing of it is left. */
-  goTo(place: Place): boolean {
+  /**
+   * Back where one was reading; false when nothing of it is left. `fresh`: the rows were just drawn. The ones around it
+   * are laid out at once, or the middle of a long message is looked for in one the browser still counts as a line.
+   */
+  goTo(place: Place, fresh = false): boolean {
     const row = place.ids.map((id) => this.rowOf.get(id)).find((r) => r !== undefined);
     if (!row) return false;
     const box = this.boxOf.get(row.key);
     if (box) this.draw(box);
     this.pin(false);
+    if (fresh) {
+      const around = box ? box.root : this.inner;
+      around.classList.add('laid-out');
+      requestAnimationFrame(() => requestAnimationFrame(() => around.classList.remove('laid-out')));
+    }
     const node = this.nodes.get(row.key) as HTMLElement;
     this.root.scrollTop += node.getBoundingClientRect().top - this.root.getBoundingClientRect().top - place.offset;
     return true;
