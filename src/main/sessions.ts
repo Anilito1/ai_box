@@ -188,7 +188,7 @@ import type {
   PermissionRequest,
 } from './providers/types';
 
-interface Session extends Omit<SessionView, 'idleSince' | 'post' | 'instance' | 'group' | 'leads' | 'tree' | 'account' | 'accountPending' | 'fallbackFrom' | 'ultracodeAccess' | 'remoteCapable' | 'tool' | 'pulse' | 'modelStreams' | 'subagents' | 'diagnosis' | 'diagFor' | 'busy'> {
+interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post' | 'instance' | 'group' | 'leads' | 'tree' | 'account' | 'accountPending' | 'fallbackFrom' | 'ultracodeAccess' | 'remoteCapable' | 'tool' | 'pulse' | 'modelStreams' | 'subagents' | 'diagnosis' | 'diagFor' | 'busy'> {
   sessionId: string;
   /** Account picked for it (by the user, or the master at its start); empty = its post's, else the usual one. */
   accountId: string;
@@ -229,6 +229,10 @@ interface Session extends Omit<SessionView, 'idleSince' | 'post' | 'instance' | 
   faults: number;
   /** The wait before the hub asks it to take up a turn the provider cut. */
   faultTimer: NodeJS.Timeout | null;
+  /** When that timer goes off; null while it only waits for the network. */
+  faultAt: number | null;
+  /** Its last turn ended on its account's quota: which account, and when it opens again (epoch ms, null: not said). */
+  quota: { account: string; at: number | null } | null;
   /** What cut the turn that waits: a connection cut is tried again as soon as the network is back. */
   cut: FaultKind | null;
   /** When its process started: one older than the last network change may hold connections of the old network. */
@@ -2505,6 +2509,7 @@ export class SessionManager extends EventEmitter {
         compacting: s.compacting,
         retrying: s.retrying || !!s.faultTimer,
         limit: s.limit,
+        wait: this.waitOf(s),
         tool: s.tools.values().next().value ?? null,
         approvedAt: s.approvedAt,
         pulse: pulseOf(s),
@@ -3208,6 +3213,7 @@ export class SessionManager extends EventEmitter {
         break;
       case 'turn': {
         s.liveId = null;
+        const { limit } = s;
         // A local command (/context, /usage…) is never replayed: the program's own count says what still waits.
         // A provider queue count is not a receipt for a particular durable input.
         if (ev.queued !== null && s.deliveries.length === 0) s.queued = Math.min(s.queued, ev.queued);
@@ -3229,6 +3235,8 @@ export class SessionManager extends EventEmitter {
         // A turn that ended on an error carries the program's error text, not a note.
         const ok = ev.subtype === 'success' && !ev.isError;
         s.turnFailed = !ok;
+        if (ok) s.quota = null;
+        else if (limit && !s.fallbackPending) s.quota = { account: this.canon(s.runAccount || this.accountOf(s)), at: limit.resetsAt === null ? null : limit.resetsAt * 1000 };
         s.turnError = !ok && s.fault ? { code: s.fault, text: s.faultText } : null;
         // A program that gave up on the turn (Codex, Gemini) has no answer for it: the one of the turn before would pass for it.
         if (ev.failed) s.lastMessage = '';
@@ -3314,8 +3322,22 @@ export class SessionManager extends EventEmitter {
     s.cut = kind;
     if (network) this.notice(s, t('notice.netRetry', { delay: wait < 60_000 ? `${Math.max(1, Math.round(wait / 1000))} s` : `${Math.round(wait / 60_000)} min` }), 'info');
     else this.notice(s, t('notice.faultRetry', { min: Math.max(1, Math.round(wait / 60_000)) }), 'info');
-    s.faultTimer = setTimeout(() => this.resumeAfterFault(s, q), wait);
+    this.waitForFault(s, q, wait);
     this.net?.wake();
+  }
+
+  private waitForFault(s: Session, q: AgentProcess, ms: number): void {
+    s.faultTimer = setTimeout(() => this.resumeAfterFault(s, q), ms);
+    s.faultAt = s.cut === 'network' && !this.online() ? null : Date.now() + ms;
+  }
+
+  /** What an idle session waits for before it can go on; null when it is ready. */
+  private waitOf(s: Session): SessionView['wait'] {
+    if (s.faultTimer && s.status === 'idle') return { why: s.cut ?? 'provider', at: s.faultAt };
+    if (!s.quota || (s.status !== 'idle' && s.status !== 'exited') || s.error) return null;
+    // Moved to another account since, or open again.
+    if (s.quota.account !== this.canon(this.accountOf(s)) || (s.quota.at !== null && s.quota.at <= Date.now())) return null;
+    return { why: 'quota', at: s.quota.at };
   }
 
   private resumeAfterFault(s: Session, q: AgentProcess): void {
@@ -3328,8 +3350,8 @@ export class SessionManager extends EventEmitter {
     const network = s.cut === 'network';
     // No network at all: a try would only fail and count. The network's return sets it off; this is the fallback.
     if (network && !this.online()) {
-      s.faultTimer = setTimeout(() => this.resumeAfterFault(s, q), OFFLINE_RECHECK_MS);
-      return;
+      this.waitForFault(s, q, OFFLINE_RECHECK_MS);
+      return this.changed();
     }
     const prompt: Prompt = { text: `${tags().hub} ${t(network ? 'hub.netResume' : 'hub.faultResume')}`, images: [], from: 'hub' };
     // Cut again by a process older than the last network change: its connections may still be the old network's
@@ -3364,7 +3386,7 @@ export class SessionManager extends EventEmitter {
       if (s.faultTimer && s.cut === 'network') {
         if (!online) continue;
         clearTimeout(s.faultTimer);
-        s.faultTimer = setTimeout(() => this.resumeAfterFault(s, q), at);
+        this.waitForFault(s, q, at);
         at += NET_SPREAD_MS;
       } else if (s.status === 'busy') this.watchStall(s, q, this.netChangedAt, STALL_MS);
     }
@@ -7001,6 +7023,8 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       faultText: '',
       faults: 0,
       faultTimer: null,
+      faultAt: null,
+      quota: null,
       cut: null,
       launchedAt: 0,
       heardAt: 0,

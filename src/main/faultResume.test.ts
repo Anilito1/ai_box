@@ -312,3 +312,33 @@ test('the app restarted after a worker the master closed during the wait: it sta
   s.closeWhenDone = true;
   assert.deepEqual(Object.keys(reopen().prompts), []);
 });
+
+test('between two tries the window is told what the session waits for, not that it is ready', (t) => {
+  const { manager, inner, s, cut } = fixture(t);
+  const view = () => manager.snapshot().sessions.find((x) => x.id === s.id)?.wait;
+  assert.equal(view(), null);
+  cut();
+  assert.equal(view()?.why, 'provider');
+  assert.ok(Math.abs((view()?.at ?? 0) - Date.now() - FAULT_WAITS_MS[0]) <= FAULT_WAITS_MS[0] / 4 + 1000);
+  t.mock.timers.tick(FAULT_WAITS_MS[0] * 1.25 + 1000);
+  inner.markBusy(s, true);
+  assert.equal(view(), null);
+});
+
+test('a turn ended on a quota: the window hears when it opens again, until then or until a turn goes through', (t) => {
+  const { manager, inner, s, q, cut } = fixture(t, { online: true });
+  const view = () => manager.snapshot().sessions.find((x) => x.id === s.id)?.wait;
+  const opens = Date.now() / 1000 + 3600;
+  inner.onLimit(s, q, { kind: 'quota', resetsAt: opens });
+  cut('rate_limit', 'Limit reached');
+  assert.deepEqual(view(), { why: 'quota', at: opens * 1000 });
+  t.mock.timers.tick(3_601_000);
+  assert.equal(view(), null, 'open again');
+});
+
+test('offline, no time is promised: the session waits for the network', (t) => {
+  const net = { online: false };
+  const { manager, s, cut } = fixture(t, net);
+  cut('unknown', 'Connection lost mid-response');
+  assert.deepEqual(manager.snapshot().sessions.find((x) => x.id === s.id)?.wait, { why: 'network', at: null });
+});

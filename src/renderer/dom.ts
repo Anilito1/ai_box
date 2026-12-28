@@ -1,5 +1,5 @@
 import type { SessionView } from '../shared/types';
-import { t } from './i18n';
+import { LANG, t } from './i18n';
 
 export const displayName = (s: SessionView) =>
   s.role === 'master' ? t('master') : s.instance?.post ? `${s.instance.post} · ${s.instance.topic}` : s.name.replace(/^hub-/, '');
@@ -11,11 +11,23 @@ export const failed = (s: SessionView) => s.status === 'exited' && s.error !== '
  * wakes it.
  */
 export const asleep = (s: SessionView) => (s.post !== null || (!!s.userOpened && s.tree?.state !== 'removed')) && s.status === 'exited' && s.error === '';
-/** The state's word, with "stopped on an error" for a failed session and "asleep" for a resting permanent one. */
+/** "15:00", with the day when it is not today. */
+export function clockText(at: number, now = Date.now()): string {
+  const day = new Date(at).toDateString() === new Date(now).toDateString() ? {} : ({ weekday: 'short' } as const);
+  return new Date(at).toLocaleString(LANG, { ...day, hour: '2-digit', minute: '2-digit' });
+}
+
+/** What a session between two turns waits for, '' when it is ready. */
+export function waitText({ wait }: SessionView): string {
+  if (!wait) return '';
+  if (wait.why === 'quota') return wait.at === null ? t('status.quota') : t('status.quotaUntil', { time: clockText(wait.at) });
+  return wait.at === null ? t('status.offline') : t('status.resumesAt', { time: clockText(wait.at) });
+}
+/** The state's word, with "stopped on an error" for a failed session, "asleep" for a resting permanent one, and what a waiting one waits for. */
 export const statusLabel = (s: SessionView) =>
-  (failed(s) ? t('status.failed') : asleep(s) ? t('status.asleep') : t(`status.${s.status}`));
+  (failed(s) ? t('status.failed') : waitText(s) || (asleep(s) ? t('status.asleep') : t(`status.${s.status}`)));
 /** Class of its status dot. */
-export const statusDot = (s: SessionView) => `dot s-${failed(s) ? 'failed' : s.status}`;
+export const statusDot = (s: SessionView) => `dot s-${failed(s) ? 'failed' : s.wait && s.status === 'idle' ? 'waiting' : s.status}`;
 
 export function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?: string): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);

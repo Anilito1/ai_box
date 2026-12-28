@@ -25,6 +25,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Au lancement, le maître et les longues conversations s'ouvrent beaucoup plus vite, avec bien moins de mémoire.
 - Si tu redémarres ou mets à jour l'app pendant qu'un worker attend le retour de son fournisseur, il reprend son travail au lancement au lieu de rester arrêté sur une erreur.
 - Si l'app s'arrête pendant une réponse du maître, il le sait au lancement suivant et vérifie où il en était avant de continuer.
+- Une session qui attend le retour de son fournisseur, du réseau ou de son quota l'affiche, avec l'heure prévue (« reprise à 7:34 », « quota, rouvre à 15:00 »), au lieu de « prêt ».
 
 ## 2026-12-24
 

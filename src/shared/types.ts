@@ -350,6 +350,11 @@ export interface SessionView {
   retrying: boolean;
   /** The provider refused the work for now; `resetsAt` (epoch seconds) when it says when it opens again. */
   limit: { resetsAt: number | null } | null;
+  /**
+   * Between two turns, what it waits for before it can go on: its provider's outage or the network (`at`, epoch ms: the
+   * next try; null: when the network is back), or its plan's quota (`at`: when it opens again, null: not said).
+   */
+  wait: { why: 'provider' | 'network' | 'quota'; at: number | null } | null;
   /** The tool running for the longest, while one runs. */
   tool: { name: string; summary: string; since: number } | null;
   /** When the user last answered an approval: until then, nothing was due from the process. */

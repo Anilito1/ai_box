@@ -5,7 +5,7 @@ import { pulseState, shortTokens } from '../shared/pulse';
 import type { ChatItem, SessionView } from '../shared/types';
 import { workView } from '../shared/workView';
 import { CALM_BEATS, onBeat } from './beat';
-import { h, oneLine, setHidden, setText } from './dom';
+import { clockText, h, oneLine, setHidden, setText } from './dom';
 import { LANG, t } from './i18n';
 import { onPresence, presence } from './presence';
 import { SubagentSection } from './subagents';
@@ -75,10 +75,7 @@ function fmtShort(ms: number): string {
 
 /** The hour a limit opens again, with the day when it is not today; empty when unknown or already past. */
 function reopening(resetsAt: number | null, now: number): string {
-  if (resetsAt === null || resetsAt * 1000 <= now) return '';
-  const at = new Date(resetsAt * 1000);
-  const today = at.toDateString() === new Date(now).toDateString();
-  return at.toLocaleString(LANG, { ...(today ? {} : { weekday: 'short' }), hour: '2-digit', minute: '2-digit' });
+  return resetsAt === null || resetsAt * 1000 <= now ? '' : clockText(resetsAt * 1000, now);
 }
 
 /**
