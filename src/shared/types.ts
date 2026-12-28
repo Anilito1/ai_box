@@ -323,6 +323,8 @@ export interface SessionView {
   model: string;
   modelLabel: string;
   effort: Effort | null;
+  /** Above its post's own settings since a failed delivery, until its next mission. */
+  raised?: boolean;
   mode: Mode | null;
   status: Status;
   lastMessage: string;

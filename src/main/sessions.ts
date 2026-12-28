@@ -352,6 +352,8 @@ interface Session extends Omit<SessionView, 'idleSince' | 'post' | 'instance' | 
   /** The user picked its model or effort by hand: the master's choices leave them alone. */
   userModel: boolean;
   userEffort: boolean;
+  /** A failed delivery took its post's worker above the post's own settings: its next mission returns to them. */
+  raised: boolean;
   /** The user chose its Ultracode by hand: the master's choices leave it alone. */
   userUltracode: boolean;
   /** Claude Code said its connection ended while it was being turned on: why, until that request is answered. */
@@ -446,6 +448,7 @@ type Persisted = {
   | 'noteSentTo'
   | 'userModel'
   | 'userEffort'
+  | 'raised'
   | 'userUltracode'
   | 'ultracode'
   | 'instanceOf'
@@ -2480,6 +2483,7 @@ export class SessionManager extends EventEmitter {
         model: s.model,
         modelLabel: s.modelLabel,
         effort: s.effort,
+        ...(s.raised ? { raised: true } : {}),
         mode: s.mode,
         status: s.status,
         lastMessage: s.lastMessage,
@@ -5478,18 +5482,22 @@ export class SessionManager extends EventEmitter {
       const over = this.overCap(s.instanceOf);
       if (over) throw new Error(over);
     }
-    // A failed delivery sent back: one step up by rule, unless the master names its own choice. The user's stands.
-    const step = args.retry && !args.model && !args.effort ? escalate({ model: s.fixedModel || s.model || '', effort: s.fixedEffort ?? s.effort ?? '' }, this.opts.cfg.workerModels, this.opts.cfg.workerMaxEffort) : null;
-    const choice = this.choose(s, step ? { model: step.switches ? step.model : null, effort: step.effort } : args, undefined, accountId ?? undefined);
+    // A failed delivery sent back: one step up by rule, unless the master names its own choice. A post's settings are
+    // where it starts from, for this mission only; what the user picked by hand on this worker stands.
+    const step = args.retry && !args.model && !args.effort ? escalate({ model: s.fixedModel || s.model || '', effort: s.fixedEffort ?? s.effort ?? '' }, this.claudeModels(), this.opts.cfg.workerMaxEffort) : null;
+    const choice = this.choose(s, step ? { model: step.switches ? step.model : null, effort: step.effort } : args, step ? null : undefined, accountId ?? undefined);
     const wasClosed = !s.inbox;
     const wasWorking = !wasClosed && this.isWorking(s);
     // A permanent worker handed work while it had none starts a new mission: its card and list_workers show it, and
     // the mission's first line gives it its name (it may be a fresh conversation).
     const newMission = !!s.roleId && !wasWorking && !s.owesReport;
     if (newMission) s.mission = message;
+    const post = s.instanceOf ? null : this.postOf(s);
+    if (newMission && !args.retry && s.raised) this.backToPost(s, post);
+    if (step && (choice.model || choice.effort) && (post?.model || post?.effort)) s.raised = true;
     if (choice.model && choice.model !== s.fixedModel) this.setModel(s.id, choice.model, false);
     if (choice.effort && choice.effort !== s.fixedEffort) this.setEffort(s.id, choice.effort, false);
-    this.openMission(s, newMission ? 'start' : 'follow', s.userModel ? 'user' : !s.instanceOf && this.postOf(s)?.model ? 'post' : choice.model ? 'master' : 'auto', !!args.retry);
+    this.openMission(s, newMission ? 'start' : 'follow', s.userModel ? 'user' : post?.model && !s.raised ? 'post' : choice.model ? 'master' : 'auto', !!args.retry);
     let ultracodeNote = '';
     if (args.ultracode != null && args.ultracode !== s.ultracode) {
       ultracodeNote = s.userUltracode ? t('ultracode.locked', { name: s.name }) : this.setUltracode(s.id, args.ultracode, false);
@@ -5521,6 +5529,13 @@ export class SessionManager extends EventEmitter {
     const top = args.retry && !args.model && !args.effort && !step ? [t('retry.top', { name: s.name })] : [];
     const mine = s.userOpened ? [t('message.userOpened', { name: s.name })] : [];
     return [state, ...mine, ...runs, ...top, ...(ultracodeNote ? [ultracodeNote] : []), ...(accountNote ? [accountNote] : []), ...this.choiceNotes(choice.notes)].join('\n');
+  }
+
+  /** The level a failed delivery gave it ends with that mission: the post's fixed values again, but for a pick of the user's. */
+  private backToPost(s: Session, post: TeamRole | null | undefined): void {
+    s.raised = false;
+    if (post?.model && !s.userModel && post.model !== s.fixedModel) this.setModel(s.id, post.model, false);
+    if (post?.effort && !s.userEffort && post.effort !== s.fixedEffort) this.setEffort(s.id, post.effort, false);
   }
 
   /**
@@ -7034,6 +7049,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       launchSeen: '',
       userModel: false,
       userEffort: false,
+      raised: false,
       userUltracode: false,
       ultracode: false,
       runUltracode: false,
@@ -7234,6 +7250,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       noteSentTo: s.noteSentTo,
       userModel: s.userModel,
       userEffort: s.userEffort,
+      raised: s.raised,
       userUltracode: s.userUltracode,
       ultracode: s.ultracode,
       instanceOf: s.instanceOf,

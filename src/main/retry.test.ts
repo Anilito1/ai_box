@@ -15,6 +15,7 @@ import { SessionManager } from './sessions';
 // model), keeps what the user fixed, and writes the retry in the register of missions.
 
 interface Fake {
+  id: string;
   model: string;
   fixedModel: string;
   effort: string | null;
@@ -22,6 +23,7 @@ interface Fake {
   userModel: boolean;
 }
 interface Inner {
+  setModel(id: string, model: string): void;
   sessions: Map<string, Fake>;
   createRole(args: Record<string, unknown>, signal: AbortSignal): Promise<string>;
   messageWorker(args: { name: string; message: string; retry?: boolean; model?: string; effort?: string }): Promise<string>;
@@ -116,6 +118,43 @@ test('an instance of a post with a fixed model follows the grid, the post itself
     const kept = await inner.messageWorker({ name: 'hub-dev', message: 'Routine change', model: 'sonnet', effort: 'medium' });
     assert.deepEqual([s.model, s.effort], ['opus', 'high']);
     assert.match(kept, /fixed it for this post/);
+  } finally {
+    done();
+  }
+});
+
+test('a post with fixed settings steps up on a failed delivery, and its next mission returns to them', async () => {
+  const { inner, s, role, done } = await hub();
+  try {
+    Object.assign(role, { model: 'opus', effort: 'medium' });
+    Object.assign(s, { model: 'opus', fixedModel: 'opus', effort: 'medium', fixedEffort: 'medium' });
+
+    const first = await inner.messageWorker({ name: 'hub-dev', message: 'Two tests are red', retry: true });
+    assert.deepEqual([s.model, s.effort], ['opus', 'high']);
+    assert.doesNotMatch(first, /fixed it for this post/);
+    await inner.messageWorker({ name: 'hub-dev', message: 'Still red', retry: true });
+    assert.deepEqual([s.model, s.effort], ['fable', 'high']);
+    await inner.messageWorker({ name: 'hub-dev', message: 'One more detail' });
+    assert.deepEqual([s.model, s.effort], ['fable', 'high'], 'the same mission keeps its level');
+
+    Object.assign(s, { status: 'idle', turnOver: true, owesReport: false, queued: 0, deliveries: [], inbox: new Inbox() });
+    await inner.messageWorker({ name: 'hub-dev', message: 'Another job' });
+    assert.deepEqual([s.model, s.effort], ['opus', 'medium']);
+  } finally {
+    done();
+  }
+});
+
+test('a post that stepped up keeps what the user picked by hand meanwhile', async () => {
+  const { inner, s, role, done } = await hub();
+  try {
+    Object.assign(role, { model: 'opus', effort: 'medium' });
+    Object.assign(s, { model: 'opus', fixedModel: 'opus', effort: 'medium', fixedEffort: 'medium' });
+    await inner.messageWorker({ name: 'hub-dev', message: 'Two tests are red', retry: true });
+    inner.setModel(s.id, 'sonnet');
+    Object.assign(s, { status: 'idle', turnOver: true, owesReport: false, queued: 0, deliveries: [], inbox: new Inbox() });
+    await inner.messageWorker({ name: 'hub-dev', message: 'Another job' });
+    assert.deepEqual([s.model, s.effort], ['sonnet', 'medium']);
   } finally {
     done();
   }
