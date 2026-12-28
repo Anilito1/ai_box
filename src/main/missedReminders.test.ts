@@ -81,7 +81,7 @@ test('the startup report gives the reminders whose time went by while the app wa
       'asleep — Reminder set for 22/12 21:00, which cannot ring while this session is closed: “Due tonight”',
       'busy — resuming an interrupted turn',
       'busy — Reminder missed while the app was stopped, set for 22/12 17:30: “Check the build”',
-      '1 × stopped, turn finished (`list_workers` names them)',
+      '1 × stopped, turn finished (`list_workers` with `all` names them)',
     ]);
     assert.match(note, /- 22\/12 17:13: Look at the CI/);
     assert.doesNotMatch(note, /<\/hub-note>/, 'a reminder cannot close the note it is quoted in');
@@ -267,7 +267,7 @@ test('the startup report counts the workers with nothing to resume, and names th
     const { reports } = f.start();
     const [report] = reports;
     assert.match(report.shown, /hub-cut|cut — /);
-    assert.match(report.shown, /^3 × stopped, turn finished \(`list_workers` names them\)$/m);
+    assert.match(report.shown, /^3 × stopped, turn finished \(`list_workers` with `all` names them\)$/m);
     assert.doesNotMatch(report.shown, /one|two|three/);
   } finally {
     f.done();

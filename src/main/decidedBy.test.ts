@@ -147,6 +147,7 @@ test('sessions saved before this: a model that is not the settings’ is kept as
   const first = hub(t);
   first.inner.create('w-1', 'worker', 'hub-y', 'Fix', first.dir, 'sonnet', 'high');
   first.inner.create('w-2', 'worker', 'hub-x', 'Fix', first.dir, 'opus', 'high');
+  first.inner.create('w-3', 'worker', 'hub-z', '', first.dir, 'opus', 'high'); // A post never given a mission.
   first.m.killAll();
   const file = first.inner.stateFile as string;
   const state = JSON.parse(readFileSync(file, 'utf8'));
@@ -160,4 +161,24 @@ test('sessions saved before this: a model that is not the settings’ is kept as
   const of = (id: string) => inner.sessions.get(id);
   assert.deepEqual([of('w-2').askedModel, of('w-2').askedEffort], ['opus', null]);
   assert.deepEqual([of('w-1').askedModel, of('w-1').askedEffort], ['', null]);
+  assert.equal(of('w-3').askedModel, '');
+});
+
+test('a model that is the account’s own is said as such, not as the post’s setting', (t) => {
+  const { post, by } = hub(t);
+  const s = post('opus', 'high');
+  s.fixedModel = ''; // Moved to an account that does not have it.
+  assert.deepEqual(by('w-1'), ['account', 'post']);
+  Object.assign(s, { fixedModel: 'opus', home: '', fallbackModel: 'sonnet' });
+  assert.deepEqual(by('w-1'), ['account', 'post']);
+});
+
+test('a post in Auto on another program is given no Claude model', (t) => {
+  const { cfg, inner, post } = hub(t);
+  const s = post('', '');
+  cfg.worker.model = 'opus';
+  cfg.accounts.push({ id: 'a-codex', name: 'Codex', kind: 'codex' } as Internal);
+  s.fixedModel = '';
+  inner.followSettings(s, 'a-codex');
+  assert.equal(s.fixedModel, '');
 });

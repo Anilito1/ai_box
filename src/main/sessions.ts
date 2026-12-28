@@ -769,7 +769,8 @@ const oneLine = (text: string, max: number): string => {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
-/** A worktree read back from state.json, as makeTree() makes them. */
+/** The mission a session is known by, as the first order it was given. */
+const firstOrder = (mission: string): Order[] => (mission ? [{ ids: [''], mission: true, from: masterName(), text: mission }] : []);
 interface SavedState {
   sessions: Persisted[];
   topics?: unknown;
@@ -816,6 +817,7 @@ const validQuota = (q: unknown): q is CutByQuota => {
   return isAccountRef(o.account) && (o.at === null || Number.isFinite(o.at)) && typeof o.line === 'string';
 };
 
+/** A worktree read back from state.json, as makeTree() makes them. */
 const validTree = (t: WorkTree): boolean =>
   [t.repo, t.source, t.path].every((p) => typeof p === 'string' && isAbsolute(p)) &&
   // Next to the repo's main folder, as makeTree() puts them.
@@ -1641,7 +1643,7 @@ export class SessionManager extends EventEmitter {
     const { worker } = this.opts.cfg;
     const raised = { model: s.raised && s.fixedModel !== (post?.model || s.askedModel || worker.model), effort: s.raised && s.fixedEffort !== (post?.effort || s.askedEffort || worker.effort || null) };
     return {
-      modelBy: decidedBy({ raised: raised.model, picked: s.userModel, post: !!post?.model, asked: !!s.askedModel && s.askedModel === s.fixedModel, instance }),
+      modelBy: decidedBy({ account: (s.home !== null && !!s.fallbackModel) || (!s.fixedModel && !!post?.model), raised: raised.model, picked: s.userModel, post: !!post?.model, asked: !!s.askedModel && s.askedModel === s.fixedModel, instance }),
       effortBy: decidedBy({ raised: raised.effort, picked: s.userEffort, post: !!post?.effort, asked: !!s.askedEffort && s.askedEffort === s.fixedEffort, instance }),
     };
   }
@@ -1652,7 +1654,7 @@ export class SessionManager extends EventEmitter {
     const { worker } = this.opts.cfg;
     const { modelBy, effortBy } = this.deciders(s);
     // One its account cannot run leaves the account's usual model, not a post that no longer starts.
-    const model = this.missingModel(s, account, worker.model) ? '' : worker.model;
+    const model = this.modelFits(account, worker.model) ? worker.model : '';
     if (modelBy === 'setting' && s.fixedModel !== model) Object.assign(s, { fixedModel: model, model, modelLabel: model ? this.labelFor(model, model) : '' });
     if (effortBy === 'setting' && s.fixedEffort !== (worker.effort || null)) Object.assign(s, { fixedEffort: worker.effort || null, effort: worker.effort || null, effortResolved: false });
   }
@@ -6218,18 +6220,26 @@ export class SessionManager extends EventEmitter {
     if (!message) throw new Error(t('message.empty'));
     const back = by ? null : await this.bringBack(args.name);
     const s = back ?? (by ? this.memberNamed(by, args.name) : this.findWorker(args.name));
-    const accountId = args.provider?.trim() ? this.providerRef(args.provider) : args.account?.trim() ? this.accountRef(args.account) : null;
-    if (s.retiring) await s.retiring;
-    if (this.ended(s)) throw new Error(t('instance.ended', { name: s.name }));
-    if (!s.inbox && this.orphan(s)) throw new Error(t('instance.orphan', { name: s.name }));
-    if (!s.inbox) {
-      const over = this.overCap(s.instanceOf);
-      if (over) throw new Error(over);
-    }
-    // A failed delivery sent back: one step up by rule, unless the master names its own choice. A post's settings are
-    // where it starts from, for this mission only; what the user picked by hand on this worker stands.
-    const step = args.retry && !args.model && !args.effort ? escalate({ model: s.fixedModel || s.model || '', effort: s.fixedEffort ?? s.effort ?? '' }, this.claudeModels(), this.opts.cfg.workerMaxEffort) : null;
-    const choice = this.choose(s, step ? { model: step.switches ? step.model : null, effort: step.effort } : args, step ? null : undefined, accountId ?? undefined);
+    const allowed = async () => {
+      const accountId = args.provider?.trim() ? this.providerRef(args.provider) : args.account?.trim() ? this.accountRef(args.account) : null;
+      if (s.retiring) await s.retiring;
+      if (this.ended(s)) throw new Error(t('instance.ended', { name: s.name }));
+      if (!s.inbox && this.orphan(s)) throw new Error(t('instance.orphan', { name: s.name }));
+      if (!s.inbox) {
+        const over = this.overCap(s.instanceOf);
+        if (over) throw new Error(over);
+      }
+      // A failed delivery sent back: one step up by rule, unless the master names its own choice. A post's settings are
+      // where it starts from, for this mission only; what the user picked by hand on this worker stands.
+      const step = args.retry && !args.model && !args.effort ? escalate({ model: s.fixedModel || s.model || '', effort: s.fixedEffort ?? s.effort ?? '' }, this.claudeModels(), this.opts.cfg.workerMaxEffort) : null;
+      const choice = this.choose(s, step ? { model: step.switches ? step.model : null, effort: step.effort } : args, step ? null : undefined, accountId ?? undefined);
+      return { accountId, step, choice };
+    };
+    const { accountId, step, choice } = await allowed().catch((err: unknown) => {
+      // Refused: one the user had cleared goes back where it was.
+      if (back) this.clearAgain(back);
+      throw err;
+    });
     const wasClosed = !s.inbox;
     const wasWorking = !wasClosed && this.isWorking(s);
     // A permanent worker handed work while it had none starts a new mission: its card and list_workers show it, and
@@ -7617,10 +7627,18 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     if (!saved) return null;
     if (saved.tree?.state === 'removed') throw new Error(t('instance.ended', { name: saved.name }));
     const s = this.create(saved.id, 'worker', saved.name, saved.mission, saved.cwd, saved.fixedModel, saved.fixedEffort);
-    Object.assign(s, saved, { status: 'exited', extraTrees: saved.extraTrees.filter(validTree), tree: saved.tree && validTree(saved.tree) ? saved.tree : null });
+    // Cleared before its orders were kept: its mission is what is known.
+    Object.assign(s, { orders: firstOrder(saved.mission) }, saved, { status: 'exited', extraTrees: saved.extraTrees.filter(validTree), tree: saved.tree && validTree(saved.tree) ? saved.tree : null });
     this.cleared.drop(saved.id);
     this.changed();
     return s;
+  }
+
+  /** Back out of the list: nothing was said to it. */
+  private clearAgain(s: Session): void {
+    this.cleared.add([s]);
+    this.sessions.delete(s.id);
+    this.changed();
   }
 
   /** "hub-<slug>", numbered when taken; the names of every post are taken, even a disabled one's. */
@@ -8005,15 +8023,16 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     s.userMode = ROLE_MODES.includes(s.userMode as Mode) ? s.userMode : null;
     if (s.userMode) s.mode = s.userMode;
     s.extraTrees = s.extraTrees.filter(validTree);
-    // Saved before the master's choice was kept: a value that is not the settings' counts as that choice.
-    if (p.askedModel === undefined && s.role === 'worker' && !s.userOpened) {
+    // Saved before the master's choice was kept: a value that is not the settings' counts as that choice, but not on a
+    // post it never gave a mission.
+    if (p.askedModel === undefined && s.role === 'worker' && !s.userOpened && s.mission) {
       const { worker } = this.opts.cfg;
       s.askedModel = s.userModel || s.fixedModel === worker.model ? '' : s.fixedModel;
       s.askedEffort = s.userEffort || s.fixedEffort === (worker.effort || null) ? null : s.fixedEffort;
     }
     // Saved before they were kept: its conversation is on the account it runs on, and its mission is what is known.
     if (!p.convOn && s.started) s.convOn = this.holder(this.accountOf(s));
-    if (!p.orders && s.role === 'worker' && !s.userOpened && s.mission) s.orders = [{ ids: [''], mission: true, from: masterName(), text: s.mission }];
+    if (!p.orders && s.role === 'worker' && !s.userOpened) s.orders = firstOrder(s.mission);
     // Programs of the hub's last run: last known to run when the state was saved (at its close, or before a crash).
     if (s.procs?.length) previous.set(s.id, s.procs.map((x) => ({ ...x, endedAt: x.endedAt ?? savedAt })));
     s.procs = [];

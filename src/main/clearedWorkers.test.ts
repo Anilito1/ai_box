@@ -121,3 +121,30 @@ test('one cleared while away on a fallback account comes back on its own', (t) =
   m.remove(['w-1']);
   assert.equal(inner.cleared.find('hub-login').accountId, 'own');
 });
+
+test('a cleared worker keeps the orders it was given; one cleared before they were kept has its mission', async (t) => {
+  const dir = folder(t);
+  const { m, inner } = hub(dir);
+  t.after(() => m.killAll());
+  inner.deliver = () => undefined;
+  const orders = [{ ids: ['d-1'], mission: true, from: 'hub-master', text: 'Fix the login. Never touch legacy.ts.' }];
+  closed(inner, dir, 'w-1', 'hub-login', { orders });
+  closed(inner, dir, 'w-2', 'hub-old', { orders });
+  m.remove(['w-1', 'w-2']);
+  delete inner.cleared.find('hub-old').orders;
+  await inner.messageWorker({ name: 'hub-login', message: 'Go on.' });
+  await inner.messageWorker({ name: 'hub-old', message: 'Go on.' });
+  assert.equal(inner.sessions.get('w-1').orders[0].text, orders[0].text);
+  assert.equal(inner.sessions.get('w-2').orders[0].text, 'Fix the login');
+});
+
+test('a message refused leaves a cleared worker cleared', async (t) => {
+  const dir = folder(t);
+  const { m, inner } = hub(dir);
+  t.after(() => m.killAll());
+  closed(inner, dir, 'w-1', 'hub-login');
+  m.remove(['w-1']);
+  await assert.rejects(inner.messageWorker({ name: 'hub-login', message: 'Go on.', account: 'no-such-account' }));
+  assert.equal(inner.sessions.has('w-1'), false);
+  assert.ok(inner.cleared.find('hub-login'));
+});
