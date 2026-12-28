@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { repoOf } from './repos';
 
 test('a worktree and a subfolder of a repo belong to the main folder of that repo', () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'hub-repos-')));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'hub-repos-')));
   try {
     const main = join(root, 'claude-hub');
     mkdirSync(join(main, '.git', 'worktrees', 'notif'), { recursive: true });

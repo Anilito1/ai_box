@@ -12,7 +12,7 @@ const PATHS_MAX = 24;
 const CHECKOUTS_MAX = 3;
 const TIMEOUT_MS = 5000;
 const ANSWER_MS = 1500;
-const PATH = /(?<![\w.~/\\-])(?:~|[A-Za-z]:)?(?:[\\/][\w.@+-]+)+/g;
+const PATH = /(?<![\w.~/\\-])(?:~|[A-Za-z]:)?(?:[\\/][\w.~@+-]+)+/g;
 
 /** The absolute paths its last tool calls name, most named first. */
 export function namedPaths(items: ChatItem[]): string[] {

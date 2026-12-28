@@ -135,10 +135,10 @@ export class PurgeService {
     return this.caseBlind ? k.toLowerCase() : k;
   }
 
-  /** The key of where a path really is: scans and logs hold real paths, callers may name one through a link. */
+  /** The key of where a path really is: scans and logs hold real paths, callers may name one through a link, or by the short name Windows gives (RUNNER~1; `native` alone spells it out). */
   private realKey(p: string): string {
     try {
-      return this.key(realpathSync(p));
+      return this.key(realpathSync.native(p));
     } catch {
       return this.key(p);
     }

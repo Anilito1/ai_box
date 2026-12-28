@@ -227,7 +227,7 @@ function protectedFolder(target: string, cwd: string, home: string): Irreversibl
 function temporary(): string[] {
   const dir = tmpdir();
   try {
-    return [dir, realpathSync(dir)];
+    return [dir, realpathSync.native(dir)];
   } catch {
     return [dir];
   }

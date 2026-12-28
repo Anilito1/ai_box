@@ -31,7 +31,7 @@ export const freeBytes = (path: string): Promise<number | null> =>
 
 const real = (path: string): string => {
   try {
-    return realpathSync(path);
+    return realpathSync.native(path);
   } catch {
     return '';
   }

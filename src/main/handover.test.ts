@@ -363,6 +363,8 @@ test('the paths its commands name: absolute or from home, most named first, not 
   assert.equal(paths[0], '/srv/app');
   assert.equal(paths.length, 2);
   assert.equal(paths[1], `${homedir()}/dotfiles`);
+  // The short name Windows gives a long folder name.
+  assert.deepEqual(namedPaths([tool('cd C:\\Users\\RUNNER~1\\copy && make')]), ['C:\\Users\\RUNNER~1\\copy']);
 });
 
 test('moved again before it read the first summary: the reminders lost then, and its own note, still reach it', async () => {

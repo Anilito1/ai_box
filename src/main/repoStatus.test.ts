@@ -29,7 +29,7 @@ test('a window coming back to the front reads the panel at once, a watcher just 
 });
 
 test('every read of the panel goes through the runner it is given, worktrees included', async () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'repo-status-')));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'repo-status-')));
   try {
     const root = join(dir, 'app');
     execFileSync('git', ['init', '-q', root]);
