@@ -696,9 +696,11 @@ function render(): void {
 // ---------- splitter (master | open worker) ----------
 
 const splitter = $('splitter');
+// The width is set on the only pane that uses it: a custom property on the workspace would restyle all that is in it.
+const workerPane = $('pane-worker');
 try {
   const saved = localStorage.getItem('dockWidth');
-  if (saved) workspace.style.setProperty('--dock-width', saved);
+  if (saved) workerPane.style.setProperty('--dock-width', saved);
 } catch {
   // Storage unavailable: default split.
 }
@@ -710,7 +712,7 @@ splitter.addEventListener('pointerdown', (e) => {
   const move = (ev: PointerEvent) => {
     // The master always keeps at least half of the workspace.
     const pct = Math.min(50, Math.max(28, ((rect.right - ev.clientX) / rect.width) * 100));
-    workspace.style.setProperty('--dock-width', `${pct.toFixed(1)}%`);
+    workerPane.style.setProperty('--dock-width', `${pct.toFixed(1)}%`);
   };
   const up = () => {
     splitter.classList.remove('dragging');
@@ -719,7 +721,7 @@ splitter.addEventListener('pointerdown', (e) => {
     splitter.removeEventListener('pointerup', up);
     splitter.removeEventListener('pointercancel', up);
     try {
-      localStorage.setItem('dockWidth', workspace.style.getPropertyValue('--dock-width'));
+      localStorage.setItem('dockWidth', workerPane.style.getPropertyValue('--dock-width'));
     } catch {
       // Not persisted: fine.
     }

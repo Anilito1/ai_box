@@ -282,7 +282,11 @@ export class TopicsView {
     if (waiting > 0) row.append(badge(waiting));
     row.setAttribute('aria-label', waiting > 0 ? `${title}, ${tn('topics.waiting', waiting)}` : title);
     row.title = tip;
-    row.addEventListener('click', () => this.select(id));
+    row.addEventListener('click', (e) => {
+      this.select(id);
+      // The mouse goes on to write in it; from the keyboard (no count) the focus stays in the list, for the arrows.
+      if (e.detail > 0) this.view.focus();
+    });
     return row;
   }
 
