@@ -9,6 +9,7 @@ import type { AlertKind, AlertSettings } from './alerts';
 import type { DictationEvent, DictationSettings, DictationSupport, SttPresetId } from './dictation';
 import type { ForumAction, ForumResult } from './forum';
 import type { Lang } from './i18n';
+import type { DecidedBy } from './team';
 import type { MachineView, ServiceView } from './services';
 import type { NewsToast, ProviderNews } from './news';
 import type { GovView, PluginRules } from './pluginGovernance';
@@ -374,6 +375,9 @@ export interface SessionView {
   accountPending: boolean;
   /** The user picked its account by hand: the master's choices leave it alone. */
   userAccount: boolean;
+  /** Who decided its model and its effort; picked by the user, they hold until resetChoice. */
+  modelBy: DecidedBy;
+  effortBy: DecidedBy;
   /** Ultracode (Claude Code's standing workflow mode) is asked for; it takes effect where the account's plan allows it. */
   ultracode: boolean;
   /** What its account's plan allows of Ultracode (see shared/ultracode.ts). */
@@ -1098,6 +1102,8 @@ export interface HubApi {
   interrupt(id: string): void;
   setModel(id: string, model: string): void;
   setEffort(id: string, effort: Effort): void;
+  /** Drops the model, effort and account the user picked by hand: its post's, the master's or the settings' apply again. */
+  resetChoice(id: string): void;
   /** Turns Ultracode on or off for a session (Claude Code, a plan that allows it). */
   setUltracode(id: string, on: boolean): void;
   setMode(id: string, mode: Mode): void;

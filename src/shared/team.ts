@@ -238,6 +238,20 @@ export function resolveChoice(i: {
   return { model, effort, notes };
 }
 
+/** Who a session's model or effort comes from: the user's hand, a raise after a failed delivery, its post, the master, or the settings. */
+export type DecidedBy = 'user' | 'raised' | 'post' | 'master' | 'setting';
+
+/**
+ * `post`: the value fixed on its post; `asked`: the master's last choice, when it still holds. A post's own worker
+ * takes its post's value first; an extra instance takes the master's.
+ */
+export function decidedBy(i: { picked: boolean; raised?: boolean; post: boolean; asked: boolean; instance: boolean }): DecidedBy {
+  if (i.picked) return 'user';
+  if (i.raised) return 'raised';
+  if (i.asked && (i.instance || !i.post)) return 'master';
+  return i.post ? 'post' : 'setting';
+}
+
 /** The kinds of mission the user's grid names, from the most demanding to the lightest. */
 export type Mission = 'code' | 'heavy' | 'critical' | 'unknown' | 'design' | 'analysis' | 'research' | 'tests' | 'writing' | 'mechanical';
 export interface GridRow {

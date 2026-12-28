@@ -30,6 +30,7 @@ import { asFile, fileChip, fileInput, toAttachment, type Attachment } from './at
 import { Avatar } from './avatar';
 import { cliUpdateBox } from './cliUpdate';
 import { clockText, copyButton, displayName, failed, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, openLightbox, openMenu, setClass, setHidden, setText, setTitle, statusDot, statusLabel, techDetails } from './dom';
+import { backHint, decidedText, pickedByHand } from './decided';
 import { cancelDictation, createDictationUi, isDictating, stopDictation } from './dictation';
 import { openFileActions } from './fileActions';
 import { effortLabel, LANG, PLATFORM, t, tn } from './i18n';
@@ -739,14 +740,17 @@ export class ChatView {
     const note = s.fallbackFrom ? t('chat.fallbackFrom', { name: this.accounts.find((a) => a.id === s.fallbackFrom)?.name ?? s.fallbackFrom }) : s.accountPending ? t('chat.accountPending') : '';
     const muted = [s.effort ? effortLabel(s.effort) : '', s.ultracode && s.ultracodeAccess === 'allowed' ? t('chat.ultracode') : '', note].filter(Boolean).join(' · ');
     const news = this.providers.some((p) => p.connected && p.news.unseen);
-    setButton(this.modelBtn, JSON.stringify([provider, shown, muted, news]), () => [
+    // Picked by hand on a worker: it holds against its post's settings and the master, so it shows without a hover.
+    const held = pickedByHand(s);
+    setButton(this.modelBtn, JSON.stringify([provider, shown, muted, news, held]), () => [
       ...(provider ? [h('span', 'cbtn-provider', provider)] : []),
       h('span', '', shown),
       h('span', 'cbtn-muted', muted),
+      ...(held ? [icon(ICONS.user, 'ico small cbtn-held')] : []),
       icon(ICONS.chevron, 'ico small'),
       ...(news ? [h('span', 'news-dot')] : []),
     ]);
-    setTitle(this.modelBtn, t('chat.modelTitle'));
+    setTitle(this.modelBtn, `${t('chat.modelTitle')}\n${decidedText(s)}`);
     this.modelBtn.classList.toggle('warn', s.fallbackFrom !== '');
 
     const m = s.metrics;
@@ -1136,13 +1140,21 @@ export class ChatView {
           });
           root.append(h('div', 'menu-sep'), row);
         }
-        if (s.userAccount) {
+        root.append(h('div', 'menu-sep'), h('div', 'menu-note decided', decidedText(s)));
+        if (s.modelBy === 'user' || s.effortBy === 'user') {
+          const back = this.menuRow(t('decided.back'), t(backHint(s)), false);
+          back.addEventListener('click', () => {
+            this.hub.resetChoice(s.id);
+            close();
+          });
+          root.append(back);
+        } else if (s.userAccount) {
           const back = this.menuRow(t('chat.accountUsual'), t('chat.accountUsual.hint'), false);
           back.addEventListener('click', () => {
             this.hub.setAccount(s.id, '');
             close();
           });
-          root.append(h('div', 'menu-sep'), back);
+          root.append(back);
         }
         if (this.providers.some((p) => !p.connected)) {
           const add = this.menuRow(t('chat.providerConnect'), t('chat.providerConnect.hint'), false);

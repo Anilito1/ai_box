@@ -31,9 +31,11 @@ import {
   type SettingsView,
   type TeamGroup,
   type TeamRole,
+  SessionView,
 } from '../shared/types';
 import type { AlertSettings } from '../shared/alerts';
 import { DICTATION_KEYS, DICTATION_LANGUAGES, engineOf, STT_ENGINES, STT_PRESET_IDS, STT_PRESETS, type SttPresetId } from '../shared/dictation';
+import { pickedByHand, pickedText } from './decided';
 import { keyLabel } from './dictation';
 import { copyButton, errorNote, folderName, h, icon, ICONS } from './dom';
 import { effortLabel, LANG, t, type Key } from './i18n';
@@ -138,6 +140,8 @@ export class SetupView {
   private olderModels = false;
   /** Post whose deletion waits for the confirmation shown in its row. */
   private confirmDelete = '';
+  /** Posts just sent back to their settings: their row stops saying otherwise before the hub's answer comes. */
+  private readonly sentBack = new Set<string>();
   /** Group being edited in the team list (a copy; empty id for a new one), its refused field and text. */
   private groupDraft: TeamGroup | null = null;
   private groupError: { field: string; text: string } | null = null;
@@ -163,6 +167,7 @@ export class SetupView {
     private readonly limitedUntil: (account: string) => number | null = () => null,
     /** The providers, connected or not, with the account behind each. */
     private readonly providerList: () => ProviderBadge[] = () => [],
+    private readonly sessionList: () => SessionView[] = () => [],
   ) {
     this.providers = new ProvidersPanel(hub, { rerender: () => this.render(), errorText: (code) => this.accountErrorText(code), visible: () => !this.root.hidden && this.section === 'accounts', badges: () => this.providerList() });
     this.root.setAttribute('role', 'dialog');
@@ -225,6 +230,7 @@ export class SetupView {
     // A first run interrupted by a restart picks up at the step it reached.
     this.section = section ?? (mode === 'onboarding' ? stepReached() : 'general');
     this.note = null;
+    this.sentBack.clear();
     this.view = await this.hub.getSettings();
     if (this.root.hidden) this.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     window.clearTimeout(this.clearTimer);
@@ -1957,6 +1963,19 @@ export class SetupView {
     const member = groups.find((g) => g.members.includes(role.id));
     if (member) tag(t('group.tag.member', { name: member.name }));
     text.append(title, h('div', 'team-row-desc', role.description), tags);
+    const worker = this.sentBack.has(role.id) ? undefined : this.sessionList().find((s) => s.post?.id === role.id);
+    if (worker && pickedByHand(worker)) {
+      const held = h('div', 'team-row-held');
+      held.append(
+        h('span', '', pickedText(worker)),
+        this.button(t('decided.back'), 'btn small', () => {
+          this.sentBack.add(role.id);
+          this.hub.resetChoice(worker.id);
+          this.render();
+        }),
+      );
+      text.append(held);
+    }
     row.append(text);
 
     const actions = h('div', 'team-row-actions');

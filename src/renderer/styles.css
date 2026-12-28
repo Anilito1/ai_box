@@ -2144,7 +2144,7 @@ kbd,
 }
 @container (max-width: 360px) {
   .composer-bar .ctx > span,
-  .composer-bar .cbtn .ico.small {
+  .composer-bar .cbtn .ico.small:not(.cbtn-held) {
     display: none;
   }
 }
@@ -6873,6 +6873,16 @@ kbd,
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-1);
+}
+/* The user's hand pick on this post's worker, and the way back to what the post says. */
+.team-row-held {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  margin-top: var(--sp-1);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
 }
 .team-row-actions {
   display: flex;

@@ -1300,6 +1300,7 @@ class Hub {
     on('session:interrupt', (id) => isStr(id) && mgr.interrupt(id));
     on('session:model', (id, model) => isStr(id) && isStr(model) && MODEL.test(model) && mgr.setModel(id, model));
     on('session:effort', (id, effort) => isStr(id) && EFFORTS.includes(effort as Effort) && mgr.setEffort(id, effort as Effort));
+    on('session:resetChoice', (id) => isStr(id) && mgr.resetChoice(id));
     on('session:ultracode', (id, on_) => isStr(id) && typeof on_ === 'boolean' && mgr.setUltracode(id, on_));
     on('session:mode', (id, mode) => isStr(id) && MODES.includes(mode as Mode) && mgr.setMode(id, mode as Mode));
     on('session:remote', (id, on_) => isStr(id) && typeof on_ === 'boolean' && mgr.setRemote(id, on_));

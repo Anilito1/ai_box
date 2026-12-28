@@ -56,6 +56,7 @@ import { requireAppliedPolicy } from './providers/capabilities';
 import { projectDirName, projectsRoot, SubagentTails } from './subagentTail';
 import { ultracodeAccess, type UltracodeAccess } from '../shared/ultracode';
 import {
+  decidedBy,
   capEffort,
   escalate,
   freshStartDue,
@@ -69,6 +70,7 @@ import {
   type ChoiceNote,
   type ContextBase,
   type RoleError,
+  type DecidedBy,
 } from '../shared/team';
 import {
   EFFORTS,
@@ -189,7 +191,7 @@ import type {
   PermissionRequest,
 } from './providers/types';
 
-export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post' | 'instance' | 'group' | 'leads' | 'tree' | 'account' | 'accountPending' | 'fallbackFrom' | 'ultracodeAccess' | 'remoteCapable' | 'tool' | 'pulse' | 'modelStreams' | 'subagents' | 'diagnosis' | 'diagFor' | 'busy'> {
+export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post' | 'instance' | 'group' | 'leads' | 'modelBy' | 'effortBy' | 'tree' | 'account' | 'accountPending' | 'fallbackFrom' | 'ultracodeAccess' | 'remoteCapable' | 'tool' | 'pulse' | 'modelStreams' | 'subagents' | 'diagnosis' | 'diagFor' | 'busy'> {
   sessionId: string;
   /** Account picked for it (by the user, or the master at its start); empty = its post's, else the usual one. */
   accountId: string;
@@ -203,6 +205,8 @@ export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post'
   switchPending: boolean;
   /** A worker asked for Ultracode during a turn: it restarts once the turn is over, to get the Workflow tool. */
   ultracodePending: boolean;
+  /** A hand pick was dropped and nothing else is set: it restarts for it once its turn is over. */
+  choicePending: boolean;
   pendingTo: string;
   /** Gone on another account because its own reached a limit: the account pick it left (may be empty), else null. */
   home: string | null;
@@ -359,6 +363,9 @@ export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post'
   userEffort: boolean;
   /** A failed delivery took its post's worker above the post's own settings: its next mission returns to them. */
   raised: boolean;
+  /** The master's last choice for it, '' and null when it made none: where a hand pick goes back to. */
+  askedModel: string;
+  askedEffort: Effort | null;
   /** The user chose its Ultracode by hand: the master's choices leave it alone. */
   userUltracode: boolean;
   /** Claude Code said its connection ended while it was being turned on: why, until that request is answered. */
@@ -456,6 +463,8 @@ type Persisted = {
   | 'userModel'
   | 'userEffort'
   | 'raised'
+  | 'askedModel'
+  | 'askedEffort'
   | 'userUltracode'
   | 'ultracode'
   | 'instanceOf'
@@ -1457,6 +1466,55 @@ export class SessionManager extends EventEmitter {
     this.changed();
   }
 
+  /** Who decided its model and its effort. The master's choice counts while it is the one in use. */
+  private deciders(s: Session): { modelBy: DecidedBy; effortBy: DecidedBy } {
+    const post = this.postOf(s);
+    const instance = !!s.instanceOf;
+    const { worker } = this.opts.cfg;
+    const raised = { model: s.raised && s.fixedModel !== (post?.model || s.askedModel || worker.model), effort: s.raised && s.fixedEffort !== (post?.effort || s.askedEffort || worker.effort || null) };
+    return {
+      modelBy: decidedBy({ raised: raised.model, picked: s.userModel, post: !!post?.model, asked: !!s.askedModel && s.askedModel === s.fixedModel, instance }),
+      effortBy: decidedBy({ raised: raised.effort, picked: s.userEffort, post: !!post?.effort, asked: !!s.askedEffort && s.askedEffort === s.fixedEffort, instance }),
+    };
+  }
+
+  /**
+   * What the user picked by hand for a session is dropped, its account included: its post's settings apply again, else
+   * the master's last choice, else the settings. A running session takes them now; one that needs a new process for it
+   * (another account, or nothing set: Claude Code's own default) restarts on its conversation once its turn is over.
+   */
+  resetChoice(id: string): void {
+    const s = this.sessions.get(id);
+    if (!s || !(s.userModel || s.userEffort || s.userAccount)) return;
+    const { cfg } = this.opts;
+    const account = this.accountOf(s, s.userAccount ? '' : s.accountId);
+    const post = this.postOf(s);
+    const own = s.role === 'master' ? cfg.master : cfg.worker;
+    const first = <T extends string>(set: T | '' | undefined, asked: T | '' | null) => (s.instanceOf ? [asked, set] : [set, asked]);
+    const model = s.userModel || s.userAccount ? ([...first(post?.model, s.askedModel), own.model].find((m) => m && this.modelFits(account, m)) ?? '') : s.fixedModel;
+    const effort = s.userEffort ? ([...first(post?.effort, s.askedEffort), own.effort].find((e) => !!e) || null) : s.fixedEffort;
+    const running = !!s.query && s.runAccount === account;
+    const unset = (!model && !!s.fixedModel) || (!effort && !!s.fixedEffort);
+    Object.assign(s, { userModel: false, userEffort: false, raised: false });
+    if (running && !unset) {
+      if (model !== s.fixedModel) this.setModel(id, model, false);
+      if (effort && effort !== s.fixedEffort) this.setEffort(id, effort, false);
+    } else {
+      Object.assign(s, { fixedModel: model, model, modelLabel: model ? this.labelFor(model, model) : '', fixedEffort: effort, effort, effortResolved: false });
+      if (s.warmSpec) s.warmSpec = null;
+    }
+    if (s.userAccount) this.setAccount(id, '');
+    if (running && unset) this.restartForChoice(s);
+    this.changed();
+  }
+
+  /** Nothing is set any more: only a new process takes Claude Code's own default back. */
+  private restartForChoice(s: Session): void {
+    if (this.settled(s)) return this.relaunch(s, 'notice.choiceRestarted');
+    s.choicePending = true;
+    if (s.query) this.switchIfDone(s, s.query);
+  }
+
   /**
    * Ultracode on or off (Claude Code's standing workflow mode). Refused where the account's plan does not allow it.
    * On a running process it applies now; a worker launched without the Workflow tool restarts on its conversation to
@@ -2097,13 +2155,15 @@ export class SessionManager extends EventEmitter {
 
   /** The turn that held a switch is over (with its background tasks): the session restarts on its new account. */
   private switchIfDone(s: Session, q: AgentProcess): void {
-    if (s.query !== q || !(s.switchPending || s.ultracodePending)) return;
+    if (s.query !== q || !(s.switchPending || s.ultracodePending || s.choicePending)) return;
     if (!this.settled(s) || Date.now() - s.activeAt < SILENCE_MS) {
       setTimeout(() => this.switchIfDone(s, q), SILENCE_MS);
       return;
     }
     if (s.runAccount !== this.accountOf(s)) this.relaunch(s);
     else if (s.ultracodePending && s.ultracode && !s.runUltracode) this.relaunch(s, 'notice.ultracodeRestarted');
+    else if (s.choicePending) this.relaunch(s, 'notice.choiceRestarted');
+    s.choicePending = false;
     s.switchPending = false;
     s.ultracodePending = false;
     this.changed();
@@ -2598,6 +2658,7 @@ export class SessionManager extends EventEmitter {
         fallbackFrom: s.home === null ? '' : this.accountOf(s, s.home),
         accountPending: s.switchPending,
         userAccount: s.userAccount,
+        ...this.deciders(s),
         ultracode: s.ultracode,
         ultracodeAccess: this.ultracodeAccessOf(s.runAccount || this.accountOf(s)),
         remoteCapable: this.remoteAllowed(s),
@@ -2770,6 +2831,7 @@ export class SessionManager extends EventEmitter {
     s.usageAccount = this.canon(account);
     s.switchPending = false;
     s.ultracodePending = false;
+    s.choicePending = false;
     // The master's and a post's prompts change between launches (team, post, handoff note): rendered at each launch,
     // never the copy recorded with the conversation. Changes made while they run come with their next message.
     s.seen = s.launchSeen = isMaster ? rosterKey(cfg) : post ? roleKey(post) : '';
@@ -2993,6 +3055,7 @@ export class SessionManager extends EventEmitter {
     s.switchPending = false;
     s.fallbackPending = null; // It moved this process: the next one picks its account at its launch.
     s.ultracodePending = false;
+    s.choicePending = false;
     // Remote Control lives in the process: it ends with it, and nothing turns it back on but the user.
     // The master kept reachable gets it back with its next process (keepReachable).
     // runAccount is cleared above: remoteAllowed reads the account its next process runs on (a fallback may leave claude.ai).
@@ -3360,7 +3423,7 @@ export class SessionManager extends EventEmitter {
           this.masterRang = false;
           this.autonomy.release();
         }
-        if (s.switchPending || s.ultracodePending) setTimeout(() => this.switchIfDone(s, q), SILENCE_MS);
+        if (s.switchPending || s.ultracodePending || s.choicePending) setTimeout(() => this.switchIfDone(s, q), SILENCE_MS);
         if (s.fallbackPending) setTimeout(() => this.fallbackIfDone(s, q), SILENCE_MS);
         void this.refreshContext(s, q);
         void this.refreshUsage(s, q);
@@ -5555,8 +5618,9 @@ export class SessionManager extends EventEmitter {
     const name = post ? this.uniqueName(`${post.name}-${topic || 'work'}`, 48) : this.uniqueName(args.name);
     const s = this.create(`w-${randomUUID().slice(0, 8)}`, 'worker', name, mission, cwd, model, effort);
     Object.assign(s, { instanceOf: post?.id ?? null, tree: made?.tree ?? null, extraTrees, isolatedDirs, readOnly, owesReport: !user, accountId });
+    if (!user) Object.assign(s, { askedModel: choice.model ?? '', askedEffort: choice.effort });
     // Picked by hand: the master's later choices leave them alone, as after a pick in the composer.
-    if (user) Object.assign(s, { userOpened: true, userModel: !!choice.model, userEffort: !!args.effort, userAccount: !!accountId });
+    else Object.assign(s, { userOpened: true, userModel: !!choice.model, userEffort: !!args.effort, userAccount: !!accountId });
     // Asked by the master or held by the post; refused (and said) where the account's plan does not have it.
     const ultracodeNote = args.ultracode ?? post?.ultracode ? this.startUltracode(s, args.ultracode === true) : '';
     if (!user) this.topics.alias(spawnedName(args), s.name);
@@ -5658,6 +5722,9 @@ export class SessionManager extends EventEmitter {
     if (step && (choice.model || choice.effort) && (post?.model || post?.effort)) s.raised = true;
     if (choice.model && choice.model !== s.fixedModel) this.setModel(s.id, choice.model, false);
     if (choice.effort && choice.effort !== s.fixedEffort) this.setEffort(s.id, choice.effort, false);
+    // A raise above a post's own settings is not a choice of the master: the next mission leaves it.
+    if (choice.model && !s.raised) s.askedModel = choice.model;
+    if (choice.effort && !s.raised) s.askedEffort = choice.effort;
     this.openMission(s, newMission ? 'start' : 'follow', s.userModel ? 'user' : post?.model && !s.raised ? 'post' : choice.model ? 'master' : 'auto', !!args.retry);
     let ultracodeNote = '';
     if (args.ultracode != null && args.ultracode !== s.ultracode) {
@@ -5863,7 +5930,7 @@ export class SessionManager extends EventEmitter {
       else {
         s.userModel = false;
         if (role.model) this.setModel(s.id, role.model, false);
-        else s.fixedModel = cfg.worker.model;
+        else Object.assign(s, { fixedModel: cfg.worker.model, askedModel: '' });
       }
     }
     if (role.effort !== before.effort) {
@@ -5871,7 +5938,7 @@ export class SessionManager extends EventEmitter {
       else {
         s.userEffort = false;
         if (role.effort) this.setEffort(s.id, role.effort, false);
-        else s.fixedEffort = cfg.worker.effort || null;
+        else Object.assign(s, { fixedEffort: cfg.worker.effort || null, askedEffort: null });
       }
     }
     if (role.ultracode !== before.ultracode) {
@@ -6333,12 +6400,17 @@ export class SessionManager extends EventEmitter {
     };
   }
 
+  /** " (picked by the user: model, effort)": the master cannot change those. */
+  private pickedText(s: Session): string {
+    const what = [s.userModel ? t('workers.userModel') : '', s.userEffort ? t('workers.userEffort') : ''].filter(Boolean);
+    return what.length ? ` (${t('workers.byUser', { what: what.join(', ') })})` : '';
+  }
+
   private workerLine(s: Session): string {
     const { status, since, model, ctx } = this.workerFacts(s);
     const cost = s.metrics ? `${s.metrics.costUsd.toFixed(2)}` : '$—';
-    const mine = [s.userModel ? t('workers.userModel') : '', s.userEffort ? t('workers.userEffort') : ''].filter(Boolean);
     const account = this.opts.cfg.accounts.length > 0 ? ` · ${t('workers.account', { name: this.accountName(s.runAccount || this.accountOf(s)) })}${s.userAccount ? ` (${t('workers.byUser', { what: t('workers.userAccount') })})` : ''}` : '';
-    return `${s.name} · ${status}${since} · ${model}${mine.length ? ` (${t('workers.byUser', { what: mine.join(', ') })})` : ''}${account} · ${ctx} · ${cost} · ${s.cwd}`;
+    return `${s.name} · ${status}${since} · ${model}${this.pickedText(s)}${account} · ${ctx} · ${cost} · ${s.cwd}`;
   }
 
   /**
@@ -6386,7 +6458,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     const { status, since, model, ctx } = this.workerFacts(s);
     const busy = s.background.length > 0 ? ` · ${t('workers.busyBackground', { n: s.background.length })}` : '';
     const mission = s.mission ? ` · ${oneLine(s.mission, 90)}` : '';
-    return `${s.instanceOf ? '  ↳ ' : '- '}${s.name} · ${status}${since} · ${model} · ${ctx}${busy}${mission}`;
+    return `${s.instanceOf ? '  ↳ ' : '- '}${s.name} · ${status}${since} · ${model}${this.pickedText(s)} · ${ctx}${busy}${mission}`;
   }
 
   /** Its worktree as the master reads it: branch, and what was kept at the last close, where its scratch files went. */
@@ -7236,6 +7308,8 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       userModel: false,
       userEffort: false,
       raised: false,
+      askedModel: '',
+      askedEffort: null,
       userUltracode: false,
       ultracode: false,
       runUltracode: false,
@@ -7262,6 +7336,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       usageAccount: '',
       switchPending: false,
       ultracodePending: false,
+      choicePending: false,
       pendingTo: '',
       mcpLease: null,
       home: null,
@@ -7312,6 +7387,12 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
         // Said once, for the inputs the last quit or crash left without receipt; a stop before said it then.
         if (deliveries.some(e => e.state === 'sent')) this.notice(s, t('notice.unconfirmed'), 'info');
         s.extraTrees = s.extraTrees.filter(validTree);
+        // Saved before the master's choice was kept: a value that is not the settings' counts as that choice.
+        if (p.askedModel === undefined && s.role === 'worker' && !s.userOpened) {
+          const { worker } = this.opts.cfg;
+          s.askedModel = s.userModel || s.fixedModel === worker.model ? '' : s.fixedModel;
+          s.askedEffort = s.userEffort || s.fixedEffort === (worker.effort || null) ? null : s.fixedEffort;
+        }
         // Saved before they were kept: its conversation is on the account it runs on, and its mission is what is known.
         if (!p.convOn && s.started) s.convOn = this.holder(this.accountOf(s));
         if (!p.orders && s.role === 'worker' && !s.userOpened && s.mission) s.orders = [{ ids: [''], mission: true, from: masterName(), text: s.mission }];
@@ -7441,6 +7522,8 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       userModel: s.userModel,
       userEffort: s.userEffort,
       raised: s.raised,
+      askedModel: s.askedModel,
+      askedEffort: s.askedEffort,
       userUltracode: s.userUltracode,
       ultracode: s.ultracode,
       instanceOf: s.instanceOf,

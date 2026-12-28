@@ -9,7 +9,7 @@ export const CLEARED_MAX = 300;
 
 const KEPT = [
   'id', 'name', 'mission', 'cwd', 'model', 'modelLabel', 'effort', 'lastMessage', 'metrics', 'createdAt', 'sessionId', 'started',
-  'fixedModel', 'fixedEffort', 'note', 'noteDue', 'contextBase', 'activeAt', 'noteSentTo', 'userModel', 'userEffort', 'userUltracode', 'ultracode',
+  'fixedModel', 'fixedEffort', 'note', 'noteDue', 'contextBase', 'activeAt', 'noteSentTo', 'userModel', 'userEffort', 'askedModel', 'askedEffort', 'userUltracode', 'ultracode',
   'instanceOf', 'tree', 'extraTrees', 'isolatedDirs', 'readOnly', 'accountId', 'userAccount', 'convs', 'convOn',
 ] as const satisfies (keyof Session)[];
 export type ClearedWorker = Pick<Session, (typeof KEPT)[number]>;

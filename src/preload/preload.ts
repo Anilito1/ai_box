@@ -60,6 +60,7 @@ const api: HubApi = {
   interrupt: (id) => ipcRenderer.send('session:interrupt', id),
   setModel: (id, model) => ipcRenderer.send('session:model', id, model),
   setEffort: (id, effort) => ipcRenderer.send('session:effort', id, effort),
+  resetChoice: (id) => ipcRenderer.send('session:resetChoice', id),
   setUltracode: (id, on) => ipcRenderer.send('session:ultracode', id, on),
   setMode: (id, mode) => ipcRenderer.send('session:mode', id, mode),
   setRemote: (id, on) => ipcRenderer.send('session:remote', id, on),
