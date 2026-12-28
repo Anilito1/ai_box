@@ -4,7 +4,7 @@ import type { HubApi } from '../shared/types';
 import { ago, h, icon, ICONS } from './dom';
 import { LANG, t, tn, type Key } from './i18n';
 
-// "Work folders" of the ephemeral files view: the worktrees whose worker is gone. Those that can go are ticked, the
+// "Project copies" of the ephemeral files view: the worktrees whose worker is gone. Those that can go are ticked, the
 // others say why they stay. An unticked one is left alone for good.
 
 const size = (bytes: number) => formatBytes(bytes, LANG === 'fr' ? 'fr' : 'en');

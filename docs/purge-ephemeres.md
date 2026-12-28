@@ -40,7 +40,7 @@ les caches ne comptent pas) ; le maître l'apprend une fois. Le dossier d'un wor
 trois jours, n'est pas examiné : son prochain message le reprend là. Ne pas lancer `git worktree remove` à la main : git
 y efface sans prévenir les fichiers ignorés, donc le brouillon.
 
-**Dossiers de travail** (`src/main/oldTrees.ts`, première entrée de la fenêtre). Quand un worker quitte la liste, ses
+**Copies de projets** (`src/main/oldTrees.ts`, première entrée de la fenêtre). Quand un worker quitte la liste, ses
 worktrees restants passent dans `<données de l'app>/old-worktrees.json` avec son nom. Une fois par jour, et au démarrage,
 le hub les examine un par un avec le même contrôle qu'à la fermeture d'un worker (`retireTree`, jamais forcé) et supprime
 ceux où rien ne se perd ; les autres restent affichés avec leur raison. En plus de ce contrôle, un worktree de la liste
