@@ -63,6 +63,7 @@ Your password may be asked once (git, or the security sandbox on Ubuntu 23.10+).
 | Instances | A post can run several instances at once for independent jobs. |
 | Worktrees | Each instance gets its own git worktree and branch, dependencies installed: no one steps on anyone. |
 | Push check | When a worker says it pushed, the hub checks the remote and warns the master if the commit is not there. |
+| Mission facts | When the hub saw a check fail, or files change after the last one, a line under the worker's report tells the master. It says nothing when it saw nothing. |
 | Auto escalation | A failed delivery goes back to the worker one step up: effort first, then a stronger model. |
 
 **Providers, models and effort**
@@ -76,6 +77,8 @@ Your password may be asked once (git, or the security sandbox on Ubuntu 23.10+).
 | Model menu | Provider, model and effort per session; switch mid-conversation without losing it. |
 | Favorites | Star models; Ctrl+Shift+M opens them across providers, type a few letters, Enter. |
 | Model grid | The master picks model and effort from the mission, within the models you allow and the effort you cap. |
+| Your own rule | Write in your words which model is for which work (Settings › Team): the master follows it instead of the grid below. |
+| Who decided | Each session says who picked its model and effort (you, the master, the post, a retry), with one click back to the post's setting. |
 | Usage bar | Today's API cost, your plan's limits that really apply, and a cost panel per provider, repo and mission. |
 | Video | Generate videos with Venice models from text or your images; price announced first. |
 | Attachments | Any file (PDF, Office, ZIP, audio, video, HEIC…); images read by a model appear as thumbnails. |
@@ -157,10 +160,11 @@ Measured on real use (anonymous totals of one heavy user's local log, 26 Oct –
 | Handoff note | A post writes one at the end of a mission; its next mission starts from it. |
 | Master | Starts afresh only at 90 % of its window, from a saved note. |
 | Restart | Sessions are restored, unconfirmed messages resent, interrupted workers relaunched. |
+| Context summary | When Claude Code summarizes a worker's context, the hub gives it back exact excerpts of its mission, prohibitions first. |
 
 ### Model and effort grid
 
-The master's minimum per mission. It can go up, never down; a model or effort you set on a post or a worker always wins.
+Used when you have written no rule of your own: the master's minimum per mission. It can go up, never down; a model or effort you set on a post or a worker always wins.
 
 | Mission | Model · effort |
 |---|---|
