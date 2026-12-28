@@ -154,7 +154,6 @@ test('the app restarted in the middle of an outage: every turn, kept message and
   for (const s of workers) { s.owesReport = true; first.deliver(s, { text: `MISSION ${s.name}`, images: [], from: 'hub-master' }); }
   first.send('master', 'FIRST_QUESTION');
   await pass(60);
-  while (!master.outage) await pass(1); // Not while it is the one that tries: that message would be with its program.
   first.messageMaster(workers[0], 'KEPT_REPORT');
   first.killAll();
   const m = open();

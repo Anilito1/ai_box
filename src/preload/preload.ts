@@ -74,6 +74,7 @@ const api: HubApi = {
   pastDecisions: () => ipcRenderer.invoke('decisions:past'),
   stop: (id) => ipcRenderer.send('session:stop', id),
   resume: (id) => ipcRenderer.send('session:resume', id),
+  act: (id, item) => ipcRenderer.send('session:act', id, item),
   remove: (ids) => ipcRenderer.send('session:remove', ids),
   sessionCommands: (id) => ipcRenderer.invoke('session:commands', id),
   compact: (id, instructions) => ipcRenderer.send('session:compact', id, instructions),

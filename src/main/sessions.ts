@@ -109,6 +109,7 @@ import {
   type TeamGroup,
   type TeamRole,
   type ServiceDetail,
+  isNoticeAct,
 } from '../shared/types';
 import { GB, type HeavyKind, type MachineView, type ServiceLife, type ServiceView } from '../shared/services';
 import { claudeModels, mainRepoPath, masterCwd, prepareGroup, prepareRole, type GroupCheck, type HubConfig } from './config';
@@ -455,6 +456,8 @@ const SAVE_MS = 1000;
 /** Figures alone: the transcripts and the turn log have them too. */
 const FIGURES_SAVE_MS = 10_000;
 /** A state that could not be written is tried again after this, and the user told again after that. */
+/** How many of its unconfirmed messages a stop quotes. */
+const UNCONFIRMED_SHOWN = 3;
 const UNSAVED_RETRY_MS = 15_000;
 const UNSAVED_TOLD_MS = 10 * 60_000;
 
@@ -1052,6 +1055,7 @@ export class SessionManager extends EventEmitter {
     // It hears of its own cut turn with whatever comes next (the startup report, the user's message), like its workers.
     if (this.masterCut) master.backNote = [master.backNote, `<hub-note>\n${t('hub.restartedMaster')}\n</hub-note>`].filter(Boolean).join('\n\n');
     this.masterCut = false;
+    this.redeliver(master);
     if (master.backNote && this.prefixQueued(master, master.backNote)) master.backNote = '';
     if (master.quota) this.quotaStands(master, 'idle');
     void this.launch(master, master.started);
@@ -1370,6 +1374,56 @@ export class SessionManager extends EventEmitter {
 
   private holder(account: string): NonNullable<Session['convOn']> {
     return { account, name: this.accountName(account), harness: harnessOf(this.kindOf(account)) };
+  }
+
+  /**
+   * Messages of the user handed to a program that stopped before it said it had them: their words, and a button that
+   * sends them again. Never by itself, the program may have read them. The others' come back alone (redeliver).
+   */
+  private tellUnconfirmed(s: Session, sent: InboxEntry<AgentInput>[]): void {
+    const lost = sent.filter((e) => e.id.startsWith('user-'));
+    if (lost.length === 0) return;
+    const words = lost.slice(-UNCONFIRMED_SHOWN).map((e) => t('notice.quote', { text: oneLine(visibleText(this.inputText(e.value)), 200) || t('notice.picture') }));
+    const more = lost.length - words.length;
+    this.upsert(s, { kind: 'notice', id: `notice-${randomUUID()}`, text: `${t(lost.length === 1 ? 'notice.unconfirmed' : 'notice.unconfirmedMany')} ${words.join(' ')}${more > 0 ? ` +${more}` : ''}`, tone: 'info', action: 'resend' });
+  }
+
+  /** The user's messages whose reception nobody confirmed, sent again as they were. */
+  private resend(s: Session): void {
+    const lost = s.deliveries.filter((e) => e.state === 'unknown' && e.id.startsWith('user-'));
+    for (const e of lost) s.deliveries.splice(s.deliveries.indexOf(e), 1);
+    for (const { value } of lost) {
+      const text = this.inputText(value);
+      const blocks = typeof value.content === 'string' ? [] : value.content;
+      const images = blocks.flatMap((b): ImageInput[] => {
+        const source = b.source as { media_type?: unknown; data?: unknown } | undefined;
+        return b.type === 'image' && typeof source?.data === 'string' ? [{ mediaType: source.media_type as ImageInput['mediaType'], data: source.data }] : [];
+      });
+      this.deliver(s, { text, images, shown: visibleText(text) });
+    }
+  }
+
+  /**
+   * What the workers, the master or the hub had sent to a program that stopped before it said it had them: nobody would
+   * send it again, so the next program on the conversation gets it, told that it may have read it. The hub's own words
+   * to a worker were about a turn that is over.
+   */
+  private redeliver(s: Session): void {
+    const recent = Date.now() - this.opts.cfg.lifecycle.staleHours * 3_600_000;
+    for (const e of s.deliveries) {
+      if (e.state !== 'unknown' || !e.id.startsWith('peer-') || !(e.updatedAt >= recent)) continue;
+      const text = this.inputText(e.value);
+      const seen = taggedSender(text);
+      if (s.role === 'worker' && seen?.from === 'hub') {
+        e.state = 'failed';
+        continue;
+      }
+      const note = `<hub-note>\n${t('hub.maybeRead')}\n</hub-note>`;
+      const { content } = e.value;
+      Object.assign(e, { state: 'queued', updatedAt: Date.now(), value: { ...e.value, content: typeof content === 'string' ? `${note}\n\n${content}` : [{ type: 'text', text: note }, ...content] } });
+      if (seen && !s.items.has(e.id)) this.upsert(s, { kind: 'peer', id: e.id, from: seen.from, text: seen.text });
+    }
+    s.queued = this.inFlight(s);
   }
 
   /** Its waiting messages will not go out. The notes the hub had put ahead of them (a summary, reminders) still do, with the next one. */
@@ -2957,6 +3011,7 @@ export class SessionManager extends EventEmitter {
     // Claimed synchronously: a send() or resume() during the awaits below queues into this inbox instead of launching twice.
     s.generation++;
     const inbox = this.deliveryInbox(s);
+    if (resume) this.redeliver(s);
     inbox.pause(); // No prompt is delivered before ready() acknowledges the provider's permission policy.
     s.inbox = inbox;
     s.status = 'starting';
@@ -3311,10 +3366,10 @@ export class SessionManager extends EventEmitter {
     s.generation++;
     // close() synchronously journals the session. It must already be stopped.
     s.status = 'exited';
-    const unconfirmed = s.inbox ? s.deliveries.some(e => e.state === 'sent') : false;
+    const unconfirmed = s.inbox ? s.deliveries.filter(e => e.state === 'sent') : [];
     s.inbox?.close();
     // Said now; at a quit the saved state still has them sent, and the next start says it.
-    if (unconfirmed && !this.quitting) this.notice(s, t('notice.unconfirmed'), 'info');
+    if (!this.quitting) this.tellUnconfirmed(s, unconfirmed);
     if (s.id === MASTER_ID && s.inbox) this.topics.end(true);
     s.query = null;
     s.inbox = null;
@@ -3923,6 +3978,17 @@ export class SessionManager extends EventEmitter {
   private needsNetwork(): boolean {
     for (const s of this.sessions.values()) if (s.query && (s.status === 'busy' || s.outage || s.stallTimer)) return true;
     return false;
+  }
+
+  /** The button of a notice: what it offers is done once, then it goes. */
+  act(id: string, itemId: string): void {
+    const s = this.sessions.get(id);
+    const item = s?.items.get(itemId);
+    if (!s || item?.kind !== 'notice' || !isNoticeAct(item.action) || this.ended(s) || this.orphan(s)) return;
+    const { action, ...said } = item;
+    this.upsert(s, said);
+    if (action === 'resend') this.resend(s);
+    this.changed();
   }
 
   /**
@@ -8017,7 +8083,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     s.deliveries = Inbox.recover(deliveries);
     s.queued = this.inFlight(s);
     // Said once, for the inputs the last quit or crash left without receipt; a stop before said it then.
-    if (deliveries.some(e => e.state === 'sent')) this.notice(s, t('notice.unconfirmed'), 'info');
+    this.tellUnconfirmed(s, deliveries.filter((e) => e.state === 'sent'));
     if (!validQuota(s.quota)) s.quota = null;
     // Asleep, it says the mode it wakes up in.
     s.userMode = ROLE_MODES.includes(s.userMode as Mode) ? s.userMode : null;

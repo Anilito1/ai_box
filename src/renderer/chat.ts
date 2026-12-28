@@ -16,6 +16,7 @@ import {
   type ModelOption,
   type ProviderBadge,
   type SessionView,
+  isNoticeAct,
 } from '../shared/types';
 import { FILE_LIMITS, fitsMessage, formatSize, type FileInput } from '../shared/attachments';
 import { questionsOf, type DecisionCard } from '../shared/decisions';
@@ -1468,6 +1469,15 @@ export class ChatView {
           const resume = h('button', 'btn small notice-action', t('notice.resume'));
           resume.addEventListener('click', () => id && this.hub.resume(id));
           el.append(resume);
+        }
+        if (isNoticeAct(item.action)) {
+          const id = this.session?.id ?? '';
+          const go = h('button', 'btn small notice-action', t(`notice.act.${item.action}`));
+          go.addEventListener('click', () => {
+            go.disabled = true;
+            if (id) this.hub.act(id, item.id);
+          });
+          el.append(go);
         }
         const card = item.card && this.cards.find((c) => c.id === item.card);
         if (card) {

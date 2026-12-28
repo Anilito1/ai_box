@@ -636,6 +636,11 @@ export type RepoErrorKind =
 /** A refused git action: the kind's sentence, a more precise one in `message` when the hub has it, git's words in `detail`. */
 export type RepoActionResult = { ok: true } | { ok: false; kind: RepoErrorKind; message: string; detail: string };
 
+export const NOTICE_ACTS = ['resend'] as const;
+/** What a notice offers and main does, once. */
+export type NoticeAct = (typeof NOTICE_ACTS)[number];
+export const isNoticeAct = (v: unknown): v is NoticeAct => NOTICE_ACTS.includes(v as NoticeAct);
+
 export interface HubSnapshot {
   sessions: SessionView[];
   /** What every session spent today (local day), from the turn log. */
@@ -834,8 +839,11 @@ export type ChatItem = (
       /** A short sentence for the user. */
       text: string;
       tone: 'info' | 'error';
-      /** A button that opens Settings › Claude, or resumes the session (its remote link was cut). */
-      action?: 'accounts-settings' | 'resume';
+      /**
+       * A button that opens Settings › Claude, resumes the session (its remote link was cut), or that main answers
+       * itself (HubApi.act): sends the lost messages again.
+       */
+      action?: 'accounts-settings' | 'resume' | NoticeAct;
       /** The raw message behind an error, shown folded under "Details". */
       detail?: string;
       /** The card of the decisions queue it speaks of: a button answers it while it waits. */
@@ -1139,6 +1147,8 @@ export interface HubApi {
   pastDecisions(): Promise<PastDecision[]>;
   stop(id: string): void;
   resume(id: string): void;
+  /** The button of a notice in a conversation, pressed: main knows what that notice offers. */
+  act(id: string, item: string): void;
   /** Closed ad-hoc workers or instances, one or the whole "Done" group at once. */
   remove(ids: string[]): void;
   /**

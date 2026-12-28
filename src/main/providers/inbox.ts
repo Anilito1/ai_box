@@ -17,9 +17,9 @@ export class Inbox<T> implements AsyncIterable<T> {
 
   constructor(readonly entries: InboxEntry<T>[] = [], private readonly changed: () => void = () => undefined) {}
 
-  /** A crash after send may have delivered the input: retain it, never replay it blindly. */
+  /** A crash after send may have delivered the input: retain it, with the time it was sent, never replay it blindly. */
   static recover<T>(entries: InboxEntry<T>[]): InboxEntry<T>[] {
-    return entries.map(entry => entry.state === 'sent' ? { ...entry, state: 'unknown', updatedAt: Date.now() } : entry);
+    return entries.map(entry => entry.state === 'sent' ? { ...entry, state: 'unknown' } : entry);
   }
 
   /** Inputs still on their way to this stream's process; an unknown one went to a process that is gone, nothing waits for it. */
