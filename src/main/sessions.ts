@@ -17,7 +17,7 @@ import { FILE_LIMITS, type AttachedFile, type FileInput } from '../shared/attach
 import { keepRemoteDue, KEEP_RETRY_MS, MASTER_RESTART_DELAY_MS, masterRestart, remoteAfter, remoteCapable, remoteEnds } from '../shared/remote';
 import { closedFigures, lastQuotaReset, quotaFigures } from '../shared/quotaFile';
 import { tokenPlanAccount, tokenPlanConsole } from '../shared/tokenPlan';
-import { canonAccount, DEFAULT_ACCOUNT, findAccount, firstAccount, harnessOf, isBuiltinAccount, isClaudeModel, modelStreams, OWN_ACCOUNT, pinsModel, runsClaude } from '../shared/accounts';
+import { isAccountRef, canonAccount, DEFAULT_ACCOUNT, findAccount, firstAccount, harnessOf, isBuiltinAccount, isClaudeModel, modelStreams, OWN_ACCOUNT, pinsModel, runsClaude } from '../shared/accounts';
 import { effortsFor, versionedName } from '../shared/models';
 import { NO_NEWS, type ProviderNews } from '../shared/news';
 import { connectionText, modelsText, type ProviderLine } from '../shared/favorites';
@@ -201,6 +201,15 @@ import type {
   PermissionRequest,
 } from './providers/types';
 
+/** A turn a limit of its account cut (`at`: when that one lifts, epoch ms, null: not said; `line`: what says it in the conversation). */
+interface CutByQuota {
+  account: string;
+  at: number | null;
+  /** Too many requests for now, not a quota used up. */
+  passing?: boolean;
+  line: string;
+}
+
 export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post' | 'instance' | 'group' | 'leads' | 'modelBy' | 'effortBy' | 'tree' | 'account' | 'accountPending' | 'fallbackFrom' | 'ultracodeAccess' | 'remoteCapable' | 'tool' | 'pulse' | 'modelStreams' | 'subagents' | 'diagnosis' | 'diagFor' | 'busy'> {
   sessionId: string;
   /** Account picked for it (by the user, or the master at its start); empty = its post's, else the usual one. */
@@ -250,8 +259,8 @@ export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post'
   resumedAt: number;
   /** The one line of its conversation that tells the outage. */
   cutLine: string | null;
-  /** Its last turn ended on its account's quota: which account, and when it opens again (epoch ms, null: not said). */
-  quota: { account: string; at: number | null } | null;
+  /** Its last turn was cut by a limit of its account: taken up again once that one lifts (resumeQuotas). */
+  quota: CutByQuota | null;
   /** When its process started: one older than the last network change may hold connections of the old network. */
   launchedAt: number;
   /** The model's last output, and the last time the turn handed it something to answer (a prompt, tool results). */
@@ -467,6 +476,7 @@ type Persisted = {
   | 'createdAt'
   | 'sessionId'
   | 'awaitsJobs'
+  | 'quota'
   | 'started'
   | 'fixedModel'
   | 'fixedEffort'
@@ -752,6 +762,11 @@ const oneLine = (text: string, max: number): string => {
 };
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 /** A worktree read back from state.json, as makeTree() makes them. */
+const validQuota = (q: unknown): q is CutByQuota => {
+  const o = (q && typeof q === 'object' ? q : {}) as Record<string, unknown>;
+  return isAccountRef(o.account) && (o.at === null || Number.isFinite(o.at)) && typeof o.line === 'string';
+};
+
 const validTree = (t: WorkTree): boolean =>
   [t.repo, t.source, t.path].every((p) => typeof p === 'string' && isAbsolute(p)) &&
   // Next to the repo's main folder, as makeTree() puts them.
@@ -814,6 +829,8 @@ export class SessionManager extends EventEmitter {
   private claudeVersion = '';
   /** Accounts that reached a limit, and until when. */
   private readonly cooldowns = new Cooldowns();
+  /** The accounts whose quota the master was told about, until one of their sessions gets an answer. */
+  private readonly quotaTold = new Set<string>();
   private reposCache: { at: number; text: string } | null = null;
   private readonly pendingItems = new Map<string, Map<string, ChatItem>>();
   private emitTimer: NodeJS.Timeout | null = null;
@@ -981,6 +998,7 @@ export class SessionManager extends EventEmitter {
     if (this.masterCut) master.backNote = [master.backNote, `<hub-note>\n${t('hub.restartedMaster')}\n</hub-note>`].filter(Boolean).join('\n\n');
     this.masterCut = false;
     if (master.backNote && this.prefixQueued(master, master.backNote)) master.backNote = '';
+    if (master.quota) this.quotaStands(master, 'idle');
     void this.launch(master, master.started);
     const report: string[] = [];
     const reminders: string[] = [];
@@ -998,6 +1016,13 @@ export class SessionManager extends EventEmitter {
     for (const [id, saved] of this.resumeOnStart) {
       const s = this.sessions.get(id);
       if (!s || s.inbox) continue;
+      if (s.quota && this.quotaStands(s, saved)) {
+        unfinished.add(s);
+        s.owesReport = !s.userOpened;
+        if (!s.userOpened) report.push(`${oneLine(displayName(s), 100)} — ${s.quota.at === null ? t('restart.quota') : t('restart.quotaUntil', { time: openingText(s.quota.at, Date.now(), lang()) })}`);
+        cite(s, true);
+        continue;
+      }
       const why = this.restartDecision(s, saved);
       if (!s.userOpened) {
         if (why === 'closed' || why === 'idle') atRest[why]++;
@@ -1042,6 +1067,7 @@ export class SessionManager extends EventEmitter {
       this.returnIdle();
       this.keepWarm();
       this.keepReachable();
+      this.resumeQuotas();
       // A round whose master became free without its turn ending (a failed launch, a stopped process) goes out here.
       this.autonomy.release();
       if (now - treesAt >= TREES_EVERY_MS) {
@@ -1098,7 +1124,7 @@ export class SessionManager extends EventEmitter {
     const told: string[] = [];
     const recent = Date.now() - this.opts.cfg.lifecycle.staleHours * 3_600_000;
     for (const s of [...this.sessions.values()]) {
-      if (unfinished.has(s) || s.awaitsJobs || !(s.activeAt < recent)) continue;
+      if (unfinished.has(s) || s.awaitsJobs || s.quota || !(s.activeAt < recent)) continue;
       const trees = this.sessionTrees(s).filter((tree) => tree.state !== 'removed');
       if (trees.length === 0 || s.inbox || s.userOpened || this.quitting) continue;
       const kept = trees.some((tree) => tree.state === 'kept');
@@ -1234,6 +1260,7 @@ export class SessionManager extends EventEmitter {
     if (!s) return;
     s.owesReport = false; // Stopped by the user on purpose: nothing for the master to chase.
     Object.assign(s, { faults: 0, ownFaults: 0 });
+    this.endQuota(s, 'notice.quotaStopped');
     // No turn runs while it waits for its provider: what was kept goes now, and is not what the user stopped.
     if (this.clearFault(s)) {
       this.endOutageLine(s, 'notice.faultStopped');
@@ -1246,10 +1273,12 @@ export class SessionManager extends EventEmitter {
    * Also works while the session is still launching: launch() sees its inbox gone and gives up. A worker with a
    * worktree of the hub's gets it checked, and removed if nothing would be lost (`retiring` holds the outcome). A
    * conversation the user opened only falls asleep: its worktree goes when the user removes it. `idle`: closed for lack
-   * of work, not on anyone's word: the end of a job of its own still wakes it, in its worktree.
+   * of work, not on anyone's word: the end of a job of its own still wakes it, in its worktree, and so does its
+   * account's quota when it opens again.
    */
   stop(id: string, idle = false): void {
     const s = this.sessions.get(id);
+    if (s && !idle && !this.quitting) this.endQuota(s, 'notice.quotaStopped');
     if (!s?.inbox) {
       if (s?.transitioning) { s.generation++; s.transitioning = false; s.transitionToken = null; }
       return;
@@ -1263,7 +1292,7 @@ export class SessionManager extends EventEmitter {
     this.reap(s, s.procs.splice(0));
     s.installing?.kill();
     this.changed();
-    if (s.tree && !s.userOpened && !s.awaitsJobs && !this.quitting) void this.retire(s);
+    if (s.tree && !s.userOpened && !s.awaitsJobs && !s.quota && !this.quitting) void this.retire(s);
     this.tellSilent(s, silent);
   }
 
@@ -1316,8 +1345,8 @@ export class SessionManager extends EventEmitter {
   }
 
   /** A new conversation that takes nothing over from the last one. */
-  private blank(): Pick<Session, 'sessionId' | 'started' | 'historyLoad' | 'convs' | 'fallbackMark' | 'convOn' | 'orders' | 'reminders' | 'backNote'> {
-    return { sessionId: randomUUID(), started: false, historyLoad: null, convs: {}, fallbackMark: 0, convOn: null, orders: [], reminders: [], backNote: '' };
+  private blank(): Pick<Session, 'sessionId' | 'started' | 'historyLoad' | 'convs' | 'fallbackMark' | 'convOn' | 'orders' | 'reminders' | 'backNote' | 'quota'> {
+    return { sessionId: randomUUID(), started: false, historyLoad: null, convs: {}, fallbackMark: 0, convOn: null, orders: [], reminders: [], backNote: '', quota: null };
   }
 
   /** A worker that wrote its handoff note: its next launch is a new conversation, seeded with the note. */
@@ -3488,7 +3517,9 @@ export class SessionManager extends EventEmitter {
           s.owesReport = false;
         }
         if (blocks.some((b) => b.type === 'tool_use' && OUTGOING.test(String(b.name)))) this.event(s, 'message_out');
-        if (ev.error && faultKind(ev.error, s.faultText)) this.outageLine(s, assistantError(ev.error), 'error', s.faultText || ev.error);
+        // Cut again by the same quota: the line that says so stays the only one.
+        if (ev.error === 'rate_limit') s.cutLine ??= s.quota?.line || null;
+        if (ev.error === 'rate_limit' || (ev.error && faultKind(ev.error, s.faultText))) this.outageLine(s, assistantError(ev.error), 'error', s.faultText || ev.error);
         else if (ev.error) this.notice(s, assistantError(ev.error), 'error', s.faultText || ev.error);
         // Claude Code says its limits by the error of a reply; Codex's come as limit events of their own.
         const limit = ev.error && this.adapterOf(s).harness === 'claude' ? claudeLimit(ev.error) : null;
@@ -3590,9 +3621,11 @@ export class SessionManager extends EventEmitter {
         // A turn that ended on an error carries the program's error text, not a note.
         const ok = ev.subtype === 'success' && !ev.isError;
         s.turnFailed = !ok;
-        if (ok) s.quota = null;
-        // A passing limit on the rate of requests says no time, and is no quota.
-        else if (limit && (limit.quota || limit.resetsAt !== null) && !s.fallbackPending) s.quota = { account: this.canon(s.runAccount || this.accountOf(s)), at: limit.resetsAt === null ? null : limit.resetsAt * 1000 };
+        if (!ok && limit && !handoff && !s.fallbackPending) this.quotaCut(s, limit);
+        else {
+          if (ok) this.quotaTold.delete(this.canon(s.runAccount || this.accountOf(s)));
+          this.endQuota(s, 'notice.quotaOver');
+        }
         s.turnError = !ok && s.fault ? { code: s.fault, text: s.faultText } : null;
         // A program that gave up on the turn (Codex, Gemini) has no answer for it: the one of the turn before would pass for it.
         if (ev.failed) s.lastMessage = '';
@@ -3730,9 +3763,63 @@ export class SessionManager extends EventEmitter {
     // No time to give while another session tries for it, or while the computer is offline.
     if (s.outage && s.status === 'idle') return { why: s.outage.kind === 'network' && (s.outage.at !== null || !this.online()) ? 'network' : 'provider', at: s.outage.at };
     if (!s.quota || (s.status !== 'idle' && s.status !== 'exited') || s.error) return null;
-    // Moved to another account since, or open again.
-    if (s.quota.account !== this.canon(this.accountOf(s)) || (s.quota.at !== null && s.quota.at <= Date.now())) return null;
-    return { why: 'quota', at: s.quota.at };
+    if (s.quota.account !== this.canon(this.accountOf(s))) return null; // Moved to another account since.
+    return { why: s.quota.passing ? 'provider' : 'quota', at: s.quota.at };
+  }
+
+  /** A turn cut by a limit of the account: said in one line, then taken up once it lifts. */
+  private quotaCut(s: Session, limit: NonNullable<Session['limit']>): void {
+    const account = this.canon(s.runAccount || this.accountOf(s));
+    const passing = !limit.quota && limit.resetsAt === null;
+    const at = passing ? this.cooldowns.limitedUntil(account, Date.now()) : limit.resetsAt === null ? null : limit.resetsAt * 1000;
+    const first = !s.quota;
+    const time = at === null ? '' : openingText(at, Date.now(), lang());
+    this.outageLine(s, at === null ? t('notice.quotaTry') : t(passing ? 'notice.rateWait' : 'notice.quotaWait', { time }), 'info', s.faultText);
+    s.quota = { account, at, ...(passing ? { passing } : {}), line: s.cutLine! };
+    s.cutLine = null;
+    const master = this.sessions.get(MASTER_ID);
+    // Once for all the workers of the account, to a master that can still read it.
+    if (!first || passing || s.role !== 'worker' || s.userOpened || !master || this.canon(this.accountOf(master)) === account || this.quotaTold.has(account)) return;
+    this.quotaTold.add(account);
+    this.notifyMaster(at === null ? t('hub.quota', { account: this.accountName(account) }) : t('hub.quotaUntil', { account: this.accountName(account), time }), t('hub.quota.note'));
+  }
+
+  private endQuota(s: Session, how: 'notice.quotaOver' | 'notice.quotaStopped'): void {
+    if (!s.quota) return;
+    const { line } = s.quota;
+    s.quota = null;
+    if (line) this.upsert(s, { kind: 'notice', id: line, text: t(how, { time: openingText(Date.now(), Date.now(), lang()) }), tone: 'info' });
+  }
+
+  /**
+   * The turns a limit cut go on once it lifts, in the sessions put to sleep meanwhile too: one a minute per account, so
+   * the new quota does not go all at once. The first one tells whether it did open: cut again, it closes the account
+   * for the others.
+   */
+  private resumeQuotas(): void {
+    if (this.quitting) return;
+    const now = Date.now();
+    const went = new Set<string>();
+    const cut = [...this.sessions.values()].filter((s) => s.quota).sort((a, b) => Number(b.role === 'master') - Number(a.role === 'master') || b.activeAt - a.activeAt);
+    for (const s of cut) {
+      const { account, at } = s.quota!;
+      // Moved to another account since, or its folder gone: it goes on when someone writes to it.
+      if (account !== this.canon(this.accountOf(s)) || this.ended(s)) {
+        s.quota = null;
+        continue;
+      }
+      if (went.has(account) || (at ?? 0) > now || this.cooldowns.limitedUntil(account, now) !== null) continue;
+      if (s.transitioning || s.closeWhenDone || s.outage || s.error || (s.status !== 'idle' && s.status !== 'exited')) continue;
+      went.add(account);
+      this.deliver(s, { text: `${tags().hub} ${t('hub.quotaResume')}`, images: [], from: 'hub', quiet: true });
+    }
+  }
+
+  /** After a restart: a turn its account's limit had cut still waits for it, unless it went on since or the limit lifted too long ago. */
+  private quotaStands(s: Session, saved: Restart): boolean {
+    const stands = saved !== 'turn' && saved !== 'background' && saved !== 'approval' && Date.now() - Math.max(s.activeAt, s.quota!.at ?? 0) < this.opts.cfg.lifecycle.staleHours * 3_600_000;
+    if (!stands) s.quota = null;
+    return stands;
   }
 
   /** Its turn to go on (outages.ts): asked to take the cut turn up, with the messages kept meanwhile. False when it needs nothing. */
@@ -4688,6 +4775,8 @@ export class SessionManager extends EventEmitter {
       try { this.contextMemory.trackEvent(memoryTopic); } catch { /* preserve the ordinary session */ }
     }
     s.activeAt = Date.now();
+    // What cuts the user's message is said below it.
+    if (!from && s.quota) s.quota.line = '';
     if (!held) {
       this.clearFault(s);
       this.markBusy(s);
@@ -4995,7 +5084,8 @@ export class SessionManager extends EventEmitter {
 
   /** A worker the master wrote to ended its turn without answering: the master hears it from the hub. */
   private chaseSilence(s: Session, q: AgentProcess): void {
-    if (s.query !== q || !s.owesReport || !this.settled(s)) return;
+    // Cut by its account's quota: it still owes its report, once that one opens again.
+    if (s.query !== q || !s.owesReport || !this.settled(s) || s.quota) return;
     if (Date.now() - s.activeAt < SILENCE_MS) {
       setTimeout(() => this.chaseSilence(s, q), SILENCE_MS); // Something moved meanwhile: look again once it is quiet.
       return;
@@ -5160,14 +5250,14 @@ export class SessionManager extends EventEmitter {
       // conversation) and its worktree stays (stop() leaves it).
       if (s.userOpened) {
         this.event(s, 'idle_closed');
-        this.stop(s.id);
+        this.stop(s.id, true);
         this.notice(s, t('notice.asleepIdle', { min: this.opts.cfg.lifecycle.closeMin }), 'info');
         continue;
       }
       this.closeWhenClean(s, () => {
         if (this.askHandoff(s)) return;
         this.event(s, 'idle_closed');
-        this.stop(s.id);
+        this.stop(s.id, true);
         this.notice(s, t('notice.closedIdle', { min: this.opts.cfg.lifecycle.closeMin }), 'info');
         this.tellKept(s);
       });
@@ -5382,7 +5472,8 @@ export class SessionManager extends EventEmitter {
 
   /** A worker closing after real work first writes its handoff note, then closes. True while it writes it. */
   private askHandoff(s: Session): boolean {
-    if (!s.query || s.handoffDone) return false;
+    // Cut by its account's quota: a note would be refused like its turn, and its conversation goes on when it opens.
+    if (!s.query || s.handoffDone || s.quota) return false;
     // Every mission worker after real work, permanent or one-off: the next mission starts afresh with the note.
     // The user's own conversation goes on with its whole history (closeIdle handles it apart).
     const due = freshStartDue({ working: !this.settled(s), worked: this.worked(s) });
@@ -5632,6 +5723,7 @@ export class SessionManager extends EventEmitter {
               const notNow = async () => {
                 if (!s.query) {
                   s.awaitsJobs = false; // Closed on the master's word: the end of its job no longer wakes it.
+                  this.endQuota(s, 'notice.quotaStopped');
                   const tree = s.retiring ? await s.retiring : '';
                   return tree || t(s.roleId ? 'close.alreadyAsleep' : this.ended(s) ? 'close.alreadyEnded' : 'close.already', { name: s.name });
                 }
@@ -7780,6 +7872,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
         s.queued = this.inFlight(s);
         // Said once, for the inputs the last quit or crash left without receipt; a stop before said it then.
         if (deliveries.some(e => e.state === 'sent')) this.notice(s, t('notice.unconfirmed'), 'info');
+        if (!validQuota(s.quota)) s.quota = null;
         s.extraTrees = s.extraTrees.filter(validTree);
         // Saved before the master's choice was kept: a value that is not the settings' counts as that choice.
         if (p.askedModel === undefined && s.role === 'worker' && !s.userOpened) {
@@ -7942,6 +8035,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       orders: s.orders,
       reminders: s.reminders,
       procs: s.procs,
+      quota: s.quota,
       reportTo: s.reportTo,
       deliveries: s.deliveries,
       isolatedDirs: s.isolatedDirs,

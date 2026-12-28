@@ -31,6 +31,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Ctrl+F cherche dans la conversation, y compris dans ce qui est replié et dans les messages anciens.
 - « Décisions passées » (Ctrl+K, ou en haut du mode Speedrun) : tes réponses des 90 derniers jours, avec une recherche.
 - Ctrl+K ouvre aussi un sujet, le mode Speedrun, un croquis ou la dictée.
+- Limite d'usage atteinte : le travail coupé reprend tout seul à la réouverture, même si l'app a redémarré entre-temps.
 
 ### Modifié
 

@@ -336,22 +336,23 @@ test('between two tries the window is told what the session waits for, not that 
   assert.equal(view(), null);
 });
 
-test('a turn ended on a quota: the window hears when it opens again, until then or until a turn goes through', (t) => {
+test('a turn ended on a quota: the window hears when it opens again, until it is taken up again', (t) => {
   const { manager, inner, s, q, cut } = fixture(t, { online: true });
   const view = () => manager.snapshot().sessions.find((x) => x.id === s.id)?.wait;
   const opens = Date.now() / 1000 + 3600;
   inner.onLimit(s, q, { kind: 'quota', resetsAt: opens });
   cut('rate_limit', 'Limit reached');
   assert.deepEqual(view(), { why: 'quota', at: opens * 1000 });
-  t.mock.timers.tick(3_601_000);
-  assert.equal(view(), null, 'open again');
+  t.mock.timers.tick(3_616_000);
+  inner.resumeQuotas();
+  assert.equal(view(), null, 'at work again');
 });
 
-test('a passing limit on the rate of requests, with no time given, is no quota', (t) => {
+test('a passing limit on the rate of requests, with no time given, is no quota: the provider is waited for', (t) => {
   const { manager, inner, s, q, cut } = fixture(t);
   inner.onLimit(s, q, { kind: 'rate', resetsAt: null });
   cut('rate_limit', 'API Error: 429 rate limited');
-  assert.equal(manager.snapshot().sessions.find((x) => x.id === s.id)?.wait, null);
+  assert.equal(manager.snapshot().sessions.find((x) => x.id === s.id)?.wait?.why, 'provider');
 });
 
 test('offline, no time is promised: the session waits for the network', (t) => {

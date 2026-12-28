@@ -20,7 +20,7 @@ const never = () => new Promise<never>(() => undefined);
 const real = setImmediate;
 const flush = async (n = 2) => { for (let i = 0; i < n; i++) await new Promise<void>((r) => real(r)); };
 
-interface World { down: boolean; code: string; text: string; turns: { name: string; from: number; ok: boolean; prompts: string[] }[] }
+interface World { limit?: { kind: 'quota' | 'rate'; resetsAt: number | null }; down: boolean; code: string; text: string; turns: { name: string; from: number; ok: boolean; prompts: string[] }[] }
 
 function hub(t: TestContext, code: string, text: string) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_800_000_000_000 });
@@ -68,21 +68,22 @@ function agent(m: Internal, s: Internal, world: World): void {
       if (closed) return;
       busy = false;
       const ok = !world.down;
+      if (!ok && world.limit) m.onEvent(s, q, { type: 'limit', signal: world.limit });
       const [text, error] = ok ? ['done', ''] : [world.text, world.code];
       world.turns.push({ name: s.name, from, ok, prompts });
       m.onEvent(s, q, { type: 'assistant', id: `f${n++}`, blocks: [{ type: 'text', text }], error, contextTokens: 0 });
       if (ok && s.role === 'worker' && s.owesReport) m.messageMaster(s, `report of ${s.name}`);
       m.onEvent(s, q, { type: 'turn', subtype: 'success', isError: !ok, result: text, queued: box.length, contextWindows: {}, usage: { cost: 0, models: {} } });
       run();
-    }, world.down ? RETRIES_MS : 20_000);
+    }, world.down && !world.limit ? RETRIES_MS : 20_000);
   };
   void (async () => { for await (const v of s.inbox) { box.push(String(v.content)); run(); } })();
 }
 
 const items = (s: Internal, kind: string): string[] => [...s.items.values()].filter((i: Internal) => i.kind === kind).map((i: Internal) => String(i.text));
 
-function team(m: Internal, work: string) {
-  const master = m.create('master', 'master', 'hub-master', '', work, '', null);
+function team(m: Internal, work: string, known?: Internal) {
+  const master = known ?? m.create('master', 'master', 'hub-master', '', work, '', null);
   const workers = [1, 2, 3, 4, 5].map((i) => m.create(`w${i}`, 'worker', `hub-w${i}`, 'M', work, '', null));
   return { master, workers };
 }
@@ -167,4 +168,85 @@ test('the app restarted in the middle of an outage: every turn, kept message and
   assert.match(all, /KEPT_REPORT/);
   assert.match(all, /your reply was cut before its end/);
   for (const s of workers) assert.match(said, new RegExp(`report of ${s.name}`));
+});
+
+const LIMIT = ['rate_limit', "You've hit your limit"] as const;
+
+for (const restarted of [false, true]) test(`a quota used up for 3 hours${restarted ? ', the app restarted meanwhile' : ''}: everyone goes on once it opens, one a minute`, async (t) => {
+  const { work, world, open, pass } = hub(t, ...LIMIT);
+  let m = open();
+  m.startMaster();
+  const master = m.sessions.get('master');
+  const { workers } = team(m, work, master);
+  for (const s of workers) agent(m, s, world);
+  const opens = Date.now() + 180 * MIN;
+  Object.assign(world, { down: true, limit: { kind: 'quota', resetsAt: opens / 1000 } });
+  for (const s of workers) { s.owesReport = true; m.deliver(s, { text: `MISSION ${s.name}`, images: [], from: 'hub-master' }); }
+  m.send('master', 'QUESTION');
+  await pass(2);
+  assert.deepEqual(items(workers[0], 'notice').length, 1, 'one line says it');
+  assert.match(items(workers[0], 'notice')[0], /goes on by itself at \d\d:\d\d/);
+  assert.equal(m.waitOf(workers[0]).at, opens);
+  const before = world.turns.length;
+  await pass(60);
+  assert.equal(workers[0].query, null, 'put to sleep, its program is no use meanwhile');
+  assert.equal(world.turns.length, before, 'nobody tries, nor writes a note, while the quota is used up');
+  assert.ok(m.waitOf(workers[0]), 'asleep, it still says what it waits for');
+  if (restarted) {
+    m.killAll();
+    await pass(1);
+    m = open();
+    m.startMaster();
+    await pass(2);
+    assert.match(items(m.sessions.get('master'), 'peer').join('\n'), /w1 — usage limit reached, goes on by itself at/);
+  }
+  await pass((opens - Date.now()) / MIN);
+  Object.assign(world, { down: false, limit: undefined });
+  await pass(15);
+  const good = world.turns.filter((x) => x.ok);
+  for (const name of ['hub-master', ...workers.map((s: Internal) => s.name)]) assert.ok(good.some((x) => x.name === name), `${name} went on`);
+  const starts = workers.map((s: Internal) => good.find((x) => x.name === s.name)!.from).sort((a: number, b: number) => a - b);
+  assert.ok(starts.every((at: number, i: number) => i === 0 || at - starts[i - 1] >= 0.9 * MIN), 'one a minute');
+  const s = m.sessions.get('w1');
+  assert.equal(s.quota, null);
+  assert.match(items(s, 'notice').join('\n'), /The limit is lifted/);
+  assert.deepEqual(items(m.sessions.get('master'), 'peer').filter((x) => /^report/.test(x)).sort(), workers.map((x: Internal) => `report of ${x.name}`));
+});
+
+test('a limit without a time is tried again, by one session at a time and in one line', async (t) => {
+  const { work, world, open, pass } = hub(t, ...LIMIT);
+  const m = open();
+  m.opts.cfg.lifecycle.closeMin = 600;
+  const { master, workers } = team(m, work);
+  for (const s of [master, ...workers]) agent(m, s, world);
+  Object.assign(world, { down: true, limit: { kind: 'quota', resetsAt: null } });
+  for (const s of workers) m.deliver(s, { text: `MISSION ${s.name}`, images: [], from: 'hub-master' });
+  const sweep = setInterval(() => m.resumeQuotas(), MIN);
+  await pass(120);
+  assert.ok(world.turns.length <= 5 + 4, `${world.turns.length} turns`);
+  for (const s of workers) assert.equal(items(s, 'notice').length, 1, items(s, 'notice').join(' | '));
+  Object.assign(world, { down: false, limit: undefined });
+  await pass(40);
+  for (const s of workers) assert.ok(world.turns.some((x) => x.name === s.name && x.ok));
+  clearInterval(sweep);
+});
+
+test('a session stopped, or moved to another account, while its quota is used up is left alone', async (t) => {
+  const { work, world, open, pass } = hub(t, ...LIMIT);
+  const m = open();
+  const { workers: [a, b] } = team(m, work);
+  for (const s of [a, b]) agent(m, s, world);
+  Object.assign(world, { down: true, limit: { kind: 'rate', resetsAt: null } });
+  for (const s of [a, b]) m.deliver(s, { text: 'MISSION', images: [], from: 'hub-master' });
+  await pass(1);
+  assert.equal(m.waitOf(a).why, 'provider', 'too many requests is no quota used up');
+  m.stop('w1');
+  assert.match(items(a, 'notice').join('\n'), /was stopped/);
+  b.quota.account = 'other'; // The one it was on when it was cut.
+  Object.assign(world, { down: false, limit: undefined });
+  await pass(10);
+  m.resumeQuotas();
+  await pass(2);
+  assert.equal(world.turns.filter((x) => x.ok).length, 0);
+  assert.deepEqual([a.quota, b.quota], [null, null]);
 });
