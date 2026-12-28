@@ -8,19 +8,23 @@
 //
 //   node scripts/routing-study/replay.mjs --verify                      free: each judge refuses the start and the bad endings
 //   node scripts/routing-study/replay.mjs --dry [--prompt hub]          free: the whole pass with a stand-in agent that does nothing
-//   node scripts/routing-study/replay.mjs --model claude-sonnet-5-6 --effort medium [--only T1,H1] [--runs 1] [--parallel 3]
+//   node scripts/routing-study/replay.mjs --paid --model claude-sonnet-5-6 --effort medium [--only T1,H1] [--runs 1] [--parallel 3]
 //     --prompt hub [--ref <commit>]     with the hub's worker instructions and tools, of this tree or of that commit
 //     --base-url <url> --token-env <NAME>   another server that speaks Anthropic's API; its key is read from that variable
 //     --max-usd 40                      starts no more run past this, at API prices (each run stops at --budget, $2.5)
 //
+// Without --paid, a pass that spends only says how many runs it makes and the most they cost, and stops.
 // Runs live under the scratch folder of this checkout, so they find its node_modules.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bundleHarness, dropBundle } from '../eval/bundle.mjs';
+import { agreed, checkOptions } from '../paid.mjs';
 import { refused } from './guard.mjs';
 import { baseline, layFiles, MISSIONS } from './missions.mjs';
+
+checkOptions(['verify', 'dry', 'paid', 'dir', 'only', 'model', 'effort', 'runs', 'parallel', 'budget', 'max-usd', 'prompt', 'ref', 'base-url', 'token-env']);
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const arg = (name, d) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : d);
@@ -136,6 +140,8 @@ if (process.argv.includes('--verify')) {
   }
   process.exit();
 }
+
+if (!dry) agreed({ runs: tasks.length * runs, most: Math.min(tasks.length * runs * budget, maxUsd) });
 
 // This checkout and the repo's other worktrees, whose trees and history hold the answers.
 const roots = [root, ...git(root, 'worktree', 'list', '--porcelain').stdout.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9))];

@@ -1,7 +1,7 @@
 // Prompt regression eval: the hub's master and worker instructions on fixed scenarios, each run several times on the
 // real Claude Code (no side effect: see harness.ts), scored on the tool calls, compared with another git ref (main).
 //
-//   npm run eval                        current tree vs origin/main, 3 runs per scenario
+//   npm run eval -- --paid              current tree vs origin/main, 3 runs per scenario
 //   npm run eval -- --runs 1 --only S1,S6 --ref none
 //   npm run eval -- --judge             adds a Sonnet reading of each worker brief (completeness, 0-5)
 //   npm run eval -- --baseline <file>   compares with the saved results of an earlier run instead of running the ref
@@ -10,22 +10,18 @@
 //   npm run eval -- --dry              the whole pass with a stand-in agent that does nothing: free, every run fails or is empty
 //   npm run eval -- --static            the launch settings only (static.mjs): no model runs, nothing is spent
 //
+// Without --paid, a pass that spends the plan only says how many runs it makes and what they cost, and stops.
 // Exit code 1 when a scenario passes fewer runs than on the reference. Costs a few dollars of plan usage per pass.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { agreed, checkOptions } from '../paid.mjs';
 import { bundleHarness, dropBundle } from './bundle.mjs';
 import { staticChecks } from './static.mjs';
 
-// A pass spends the user's plan: a mistyped option must not start one.
-const OPTIONS = ['runs', 'only', 'ref', 'parallel', 'max-usd', 'judge', 'baseline', 'dry', 'static', 'master-model', 'master-effort', 'out'];
-const unknown = process.argv.slice(2).filter((a) => a.startsWith('--') && !OPTIONS.includes(a.slice(2)));
-if (unknown.length > 0) {
-  console.error(`Unknown option: ${unknown.join(' ')}. Known: ${OPTIONS.map((o) => `--${o}`).join(' ')}. Nothing was run.`);
-  process.exit(2);
-}
+checkOptions(['runs', 'only', 'ref', 'parallel', 'max-usd', 'judge', 'baseline', 'dry', 'static', 'paid', 'master-model', 'master-effort', 'out']);
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const arg = (name, d) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : d);
@@ -139,6 +135,10 @@ if (process.argv.includes('--static')) {
   }
   process.exit();
 }
+
+// A run cost $0.2 to $0.3 on average with the default master, and stops at $1.
+const passes = scenarios.length * runs * (baselineFile || refName === 'none' ? 1 : 2);
+if (!executable) agreed({ runs: passes, each: 0.25, most: Math.min(passes, maxUsd) });
 
 let refRoot = '';
 try {

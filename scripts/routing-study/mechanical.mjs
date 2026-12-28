@@ -2,12 +2,15 @@
 // with an answer computed from the repo itself, run on a cheap and on a mid model: is the cheap one right as often?
 // Each run is a fresh read-only Claude Code session in this checkout that answers with a JSON array.
 //
-//   node scripts/routing-study/mechanical.mjs [--models claude-haiku-5-5:medium,claude-sonnet-5-6:low] [--runs 2] [--only M1,M2]
+//   node scripts/routing-study/mechanical.mjs --paid [--models claude-haiku-5-5:medium,claude-sonnet-5-6:low] [--runs 2] [--only M1,M2]
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import { agreed, checkOptions } from '../paid.mjs';
+
+checkOptions(['models', 'runs', 'only', 'paid']);
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const arg = (name, d) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : d);
@@ -97,6 +100,7 @@ async function run(task, model, effort) {
 }
 
 const jobs = TASKS.flatMap((task) => configs.flatMap(([model, effort]) => Array.from({ length: runs }, () => ({ task, model, effort }))));
+agreed({ runs: jobs.length, most: jobs.length }); // Each stops at $1.
 const results = [];
 let at = 0;
 await Promise.all(Array.from({ length: 4 }, async () => {

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { hubWorker } from '../../scripts/eval/harness';
 import { staticChecks } from '../../scripts/eval/static.mjs';
+import { passSize, unknownOptions } from '../../scripts/paid.mjs';
 import { refused } from '../../scripts/routing-study/guard.mjs';
 import { layFiles, MISSIONS } from '../../scripts/routing-study/missions.mjs';
 import * as team from '../shared/team';
@@ -110,3 +112,22 @@ interface Mission {
   judge(dir: string, told: object): string[];
   endings: { good(dir: string): object; bad: Record<string, (dir: string) => object> };
 }
+
+test('a pass that spends the plan starts with --paid only, its size said first; a mistyped option starts nothing', () => {
+  assert.equal(passSize({ runs: 222, each: 0.25, most: 60 }), "222 runs of real models, on the user's plan: about $56, $60 at most, at API prices.");
+  assert.match(passSize({ runs: 16, most: 40 }), /^16 runs .*: \$40 at most/);
+  assert.match(passSize({ runs: 8 }), /cost unknown/);
+  assert.match(unknownOptions(['--runs', '3', '--verify'], ['runs', 'paid']), /^Unknown option: --verify\./);
+  assert.equal(unknownOptions(['--runs', '3', '--paid'], ['runs', 'paid']), '');
+  // Nothing to run in each of these, should the guard ever fail: the test itself spends nothing.
+  for (const [script, ...nothing] of [['eval/run.mjs', '--only', 'none', '--max-usd', '0'], ['routing-study/replay.mjs', '--only', 'none', '--max-usd', '0'], ['routing-study/mechanical.mjs', '--only', 'none']]) {
+    const start = (...more: string[]) => spawnSync(process.execPath, [join('scripts', script), ...nothing, ...more], { encoding: 'utf8', timeout: 60_000 });
+    const bare = start();
+    assert.equal(bare.status, 2, `${script}: ${bare.stderr}`);
+    assert.match(bare.stdout, /^0 runs of real models/);
+    assert.match(bare.stderr, /add --paid\. Nothing was run/);
+    const mistyped = start('--paid', '--piad');
+    assert.equal(mistyped.status, 2, script);
+    assert.match(mistyped.stderr, /Unknown option: --piad\..* Nothing was run/);
+  }
+});

@@ -56,14 +56,15 @@ npm run ui -- --help                      # every step
 ## Checking the hub's prompts
 
 A change to `src/main/prompts.ts` acts on every session: judge it on a bench, not by eye. Both benches run the real Claude Code on the
-user's plan, so a paid pass needs the user's yes. The free checks come first (`npm test` runs part of them):
+user's plan, so a paid pass needs the user's yes: without `--paid`,
+it says its number of runs and its cost, and stops. The free checks come first (`npm test` runs part of them):
 
 ```
 npm run eval -- --static                                  # launch settings only
 npm run eval -- --dry --runs 1                            # whole pass with the stand-in agent
 node scripts/routing-study/replay.mjs --verify            # each judge refuses the start, takes the good ending
-npm run eval -- --runs 3 --ref origin/main --max-usd 60   # PAID: the 37 scenarios on both versions of the prompts
-node scripts/routing-study/replay.mjs --prompt hub --ref <commit> --max-usd 40   # PAID: 16 missions, one version
+npm run eval -- --paid --runs 3 --ref origin/main --max-usd 60   # PAID: the 37 scenarios on both versions of the prompts
+node scripts/routing-study/replay.mjs --paid --prompt hub --ref <commit> --max-usd 40   # PAID: 16 missions, one version
 ```
 
 One pass shows breakage only; a gain is claimed after repeated passes of both versions.
