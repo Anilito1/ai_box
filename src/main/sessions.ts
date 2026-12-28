@@ -958,6 +958,7 @@ export class SessionManager extends EventEmitter {
       this.autonomy.release();
       if (now - treesAt >= TREES_EVERY_MS) {
         treesAt = now;
+        this.pruneAttachments();
         void this.lookAtTrees(unfinished);
       }
     }, 60_000);
@@ -4379,7 +4380,7 @@ export class SessionManager extends EventEmitter {
   /** Only unfinished temporary copies expire. Published paths must survive transcript replay. */
   private pruneAttachments(): void {
     try { new AttachmentStore(this.attachDir).prune(); } catch { /* Admission will report storage errors. */ }
-    this.toolImages.prune();
+    void this.toolImages.prune();
   }
 
   /** Once per session: concurrent callers share the same read, and a failed read is retried next time. */

@@ -1,13 +1,17 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Block } from './providers/blocks';
 
 /** Image types a tool result shows, by their extension: the API's four. */
 export const TOOL_IMAGE_EXT = /\.(?:png|jpe?g|gif|webp)$/i;
 const EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
-/** A copy unread this long is removed at start; a conversation replayed later writes it again from its transcript. */
+/** A copy unread this long is removed; a conversation replayed later writes it again from its transcript. */
 const KEEP_MS = 7 * 24 * 3600_000;
+/** Past this, the oldest go first; never those of the last day, which a conversation on screen may show. */
+const MAX_BYTES = 500 * 1024 * 1024;
+const SPARED_MS = 24 * 3600_000;
 
 export type ToolImage = { data: string; ext: string } | { path: string };
 
@@ -60,12 +64,20 @@ export class ToolImageStore {
     return paths.length > 0 ? paths : undefined;
   }
 
-  prune(now = Date.now()): void {
-    try {
-      for (const name of readdirSync(this.dir)) {
-        const file = join(this.dir, name);
-        if (now - statSync(file).mtimeMs > KEEP_MS) rmSync(file, { force: true });
-      }
-    } catch { /* Missing folder: nothing to prune. */ }
+  async prune(now = Date.now(), maxBytes = MAX_BYTES): Promise<void> {
+    const kept: { file: string; at: number; bytes: number }[] = [];
+    // One at a time: thousands of files, and nobody waits for this.
+    for (const name of await readdir(this.dir).catch(() => [])) {
+      const file = join(this.dir, name);
+      const s = await stat(file).catch(() => null);
+      if (s?.isFile()) kept.push({ file, at: s.mtimeMs, bytes: s.size });
+    }
+    let total = kept.reduce((n, f) => n + f.bytes, 0);
+    for (const f of kept.sort((a, b) => a.at - b.at)) {
+      const age = now - f.at;
+      if (age <= KEEP_MS && (total <= maxBytes || age <= SPARED_MS)) break;
+      await rm(f.file, { force: true }).catch(() => undefined);
+      total -= f.bytes;
+    }
   }
 }
