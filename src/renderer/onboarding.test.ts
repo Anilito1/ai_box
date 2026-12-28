@@ -66,3 +66,16 @@ test('a sign-in longer than five minutes: read once more, then offered again', a
   await row().getByText('Déconnecter').waitFor();
   await later(-12 * 60_000);
 });
+
+test('the text fields of the settings are drawn by the app, not by the browser', async () => {
+  const style = await run.page.evaluate(() => {
+    const read = (cls: string) => {
+      const el = document.body.appendChild(Object.assign(document.createElement('input'), { className: cls }));
+      const { minHeight, paddingLeft, borderTopWidth } = getComputedStyle(el);
+      el.remove();
+      return { minHeight, paddingLeft, borderTopWidth };
+    };
+    return [read('setup-input'), read('setup-select'), read('setup-textarea')];
+  });
+  for (const s of style) assert.deepEqual({ ...s, paddingLeft: Number.parseFloat(s.paddingLeft) > 6, minHeight: Number.parseFloat(s.minHeight) >= 28 }, { minHeight: true, paddingLeft: true, borderTopWidth: '1px' });
+});

@@ -5669,11 +5669,11 @@ kbd,
   gap: var(--sp-2);
   width: 100%;
 }
-.setup-input,
-.setup-select,
 .setup-autonomy .setup-toggle {
   margin-bottom: var(--sp-3);
 }
+.setup-input,
+.setup-select,
 .setup-textarea {
   min-width: 0;
   min-height: var(--ctl-lg);
