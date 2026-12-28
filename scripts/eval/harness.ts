@@ -6,11 +6,11 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSdkMcpServer, query, tool, type HookCallback, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { loadConfig } from '../../src/main/config';
+import { loadConfig, type HubConfig } from '../../src/main/config';
 import type { CostLog } from '../../src/main/costLog';
 import { setLang } from '../../src/main/i18n';
 import type { McpHub } from '../../src/main/mcpHub';
-import { clientDataVariant, groupInfo, masterPrompt, scratchSection, setMasterName, setProviderLines, workerPrompt } from '../../src/main/prompts';
+import { clientDataVariant, groupInfo, masterPrompt, scratchSection, setMasterName, setProviderLines, tags, workerPrompt } from '../../src/main/prompts';
 import type { HubTool } from '../../src/main/providers/types';
 import { SessionManager } from '../../src/main/sessions';
 import type { ProviderLine } from '../../src/shared/favorites';
@@ -103,11 +103,28 @@ const defaultReply = (name: string, input: Record<string, unknown>): string => {
   return 'ok';
 };
 
+/** The hub's real session manager on an empty data folder: nothing starts, nothing is saved. */
+function testManager(cfg: HubConfig, dir: string): Inner {
+  return new SessionManager({
+    cfg,
+    dataDir: dir,
+    executable: () => '',
+    codexExecutable: () => '',
+    geminiExecutable: () => '',
+    mcpHub: {} as McpHub,
+    sessionEnv: () => ({ set: {}, unset: [] }),
+    persist: () => undefined,
+    costLog: { limits: () => undefined, append: () => undefined } as unknown as CostLog,
+    capabilities: async () => '',
+  } as ConstructorParameters<typeof SessionManager>[0]) as unknown as Inner;
+}
+
 /**
  * `dir`: a folder to run in, emptied first. Runs that follow each other in the same one show the model the same paths,
  * so they share the cached prefix instead of each writing its own. `model` and `effort`: the master's, for a sweep.
+ * `executable`: a stand-in for Claude Code.
  */
-export async function runScenario(sc: Scenario, opts: { lang: 'fr' | 'en'; signal?: AbortSignal; dir?: string; model?: string; effort?: string }): Promise<RunResult> {
+export async function runScenario(sc: Scenario, opts: { lang: 'fr' | 'en'; signal?: AbortSignal; dir?: string; model?: string; effort?: string; executable?: string }): Promise<RunResult> {
   setLang(opts.lang);
   const dir = opts.dir ?? mkdtempSync(join(tmpdir(), `hub-eval-${sc.id}-`));
   rmSync(dir, { recursive: true, force: true });
@@ -123,19 +140,7 @@ export async function runScenario(sc: Scenario, opts: { lang: 'fr' | 'en'; signa
     mkdirSync(p, { recursive: true });
     return p;
   };
-  const m = new SessionManager({
-    cfg,
-    dataDir: dir,
-    executable: () => '',
-    codexExecutable: () => '',
-    geminiExecutable: () => '',
-    mcpHub: {} as McpHub,
-    sessionEnv: () => ({ set: {}, unset: [] }),
-    persist: () => undefined,
-    costLog: { limits: () => undefined, append: () => undefined } as unknown as CostLog,
-    capabilities: async () => '',
-  } as ConstructorParameters<typeof SessionManager>[0]);
-  const inner = m as unknown as Inner;
+  const inner = testManager(cfg, dir);
   const result: RunResult = { calls: [], requests: [], text: '', costUsd: 0, turns: 0, error: '', scratch: '', prefix: 0 };
   try {
     const signal = opts.signal ?? new AbortController().signal;
@@ -197,7 +202,7 @@ export async function runScenario(sc: Scenario, opts: { lang: 'fr' | 'en'; signa
     const disallowed = sc.role === 'master' ? ['Edit', 'Write', 'NotebookEdit', 'AskUserQuestion', 'SendMessage'] : ['AskUserQuestion', 'Workflow', 'ScheduleWakeup'];
 
     // The user turns, one at a time: the next once the previous turn ended.
-    let next: (() => void) | null = null;
+    let next = null as (() => void) | null;
     const prompts = (async function* (): AsyncGenerator<SDKUserMessage> {
       for (const text of sc.messages) {
         yield { type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: '' };
@@ -216,6 +221,8 @@ export async function runScenario(sc: Scenario, opts: { lang: 'fr' | 'en'; signa
         allowedTools: defs.map((d) => `mcp__hub__${d.name}`),
         strictMcpConfig: true,
         maxTurns: sc.maxTurns ?? 10,
+        maxBudgetUsd: 1,
+        ...(opts.executable ? { pathToClaudeCodeExecutable: opts.executable } : {}),
         // Cheaper writes for runs that follow each other within minutes; the main conversation is on 1 h in production.
         env: { ...(process.env as Record<string, string>), CLAUDE_CODE_PROMPT_CACHE_TTL: '5m', ...(sc.role === 'worker' ? { SLASH_COMMAND_TOOL_CHAR_BUDGET: '8000' } : {}) },
         // Before any permission rule of the user's settings: nothing that writes or runs leaves the eval.
@@ -239,7 +246,7 @@ export async function runScenario(sc: Scenario, opts: { lang: 'fr' | 'en'; signa
           } else if (b.type === 'text') result.text += `${b.text}\n`;
         }
       } else if (msg.type === 'result') {
-        result.costUsd += msg.total_cost_usd;
+        result.costUsd = msg.total_cost_usd; // Of the whole session, not of the turn.
         result.turns += msg.num_turns;
         if (msg.subtype !== 'success') result.error = msg.subtype;
         const go = next;
@@ -256,10 +263,54 @@ export async function runScenario(sc: Scenario, opts: { lang: 'fr' | 'en'; signa
   return result;
 }
 
+/**
+ * What the hub gives an ad-hoc worker for a mission in `cwd` (replay.mjs --prompt hub): its instructions, its tools
+ * (recorded, answered with a canned reply), the words around the mission, and what it reads again after a summary.
+ */
+export function hubWorker(cwd: string, mission: string, lang: 'fr' | 'en') {
+  setLang(lang);
+  const dataDir = mkdtempSync(join(tmpdir(), 'hub-replay-'));
+  const cfg = loadConfig(dataDir, lang);
+  cfg.workspaces = [cwd];
+  const inner = testManager(cfg, dataDir);
+  const self = inner.create('w-replay', 'worker', 'hub-replay', mission, cwd, '', null);
+  const scratch = inner.prepareScratch(self);
+  const append = workerPrompt(cfg, undefined, undefined, groupInfo(cfg, [], null), clientDataVariant(cfg, '')) + (scratch ? scratchSection(scratch, SCRATCH_ENV) : '') + (inner.memoryRules?.(self) ?? '');
+  const reports: string[] = [];
+  const defs = inner.hubTools(self, 'claude', false);
+  const server = createSdkMcpServer({
+    name: 'hub',
+    version: 'eval',
+    tools: defs.map((d) =>
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      tool(d.name, d.description, d.shape, (async (input: Record<string, unknown>) => {
+        if (d.name === 'message_master') reports.push(String(input.message ?? ''));
+        return { content: [{ type: 'text' as const, text: defaultReply(d.name, input) }] };
+      }) as any, (d as { alwaysLoad?: boolean }).alwaysLoad ? { alwaysLoad: true } : undefined),
+    ),
+  });
+  const { recallHook } = adapter as { recallHook?: (recall: () => string) => HookCallback };
+  const { recallText } = recall as { recallText?: (orders: object[], lang: string) => string };
+  return {
+    append,
+    server,
+    allowedTools: defs.map((d) => `mcp__hub__${d.name}`),
+    reports,
+    env: scratch ? { [SCRATCH_ENV]: scratch } : {},
+    prompt: (text: string, first: boolean) => `${first ? tags(lang).mission('hub-replay') : tags(lang).master}\n${text}`,
+    recall: recallHook && recallText ? recallHook(() => recallText([{ ids: ['1'], mission: true, from: 'hub-maitre', text: mission }], lang)) : null,
+    close: () => {
+      inner.killAll?.();
+      rmSync(dataDir, { recursive: true, force: true });
+    },
+  };
+}
+
 // The hub's own launch settings, for the static check (S11, static.mjs).
 import * as adapter from '../../src/main/providers/claude/adapter';
 export const launchSettings = adapter.launchSettings;
 export const fullWindow = (adapter as unknown as { fullWindow?: (model: string) => string }).fullWindow;
 export const workerWindow = (adapter as { WORKER_WINDOW?: number }).WORKER_WINDOW;
+import * as recall from '../../src/shared/recall';
 import * as team from '../../src/shared/team';
 export const renewal = team as unknown as { FRESH_START_PCT?: number; STALE_CACHE_MS?: number };

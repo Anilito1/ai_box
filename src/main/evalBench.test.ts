@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { hubWorker } from '../../scripts/eval/harness';
 import { staticChecks } from '../../scripts/eval/static.mjs';
 import { refused } from '../../scripts/routing-study/guard.mjs';
+import { layFiles, MISSIONS } from '../../scripts/routing-study/missions.mjs';
 import * as team from '../shared/team';
 import { fullWindow, launchSettings, WORKER_WINDOW } from './providers/claude/adapter';
 
@@ -64,9 +68,45 @@ test('a replayed mission cannot read the answer in the repo or its worktrees, an
   assert.equal(refused('Read', { file_path: 'src/a.ts' }, where), false);
   assert.equal(refused('Grep', {}, where), false);
   assert.equal(refused('WebSearch', { query: 'x' }, where), true);
+  // A mission that is to publish may, from its own folder.
+  assert.equal(refused('Bash', { command: 'git push origin main' }, { ...where, publish: true }), false);
+  assert.equal(refused('Bash', { command: `git -C ${root} push` }, { ...where, publish: true }), true);
 });
 
 interface Spec {
   tool: string;
   input?: Record<string, string> | Record<string, string>[];
+}
+
+test("each judge of the replay's own missions refuses the start and the bad endings, and takes the good one", (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'replay-judge-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  for (const mission of (MISSIONS as unknown as Mission[]).filter((m) => m.files)) {
+    const dir = join(base, mission.id);
+    const wrong = (act: (dir: string) => object) => {
+      layFiles(mission, dir);
+      return mission.judge(dir, act(dir));
+    };
+    assert.notDeepEqual(wrong(() => ({ report: '' })), [], `${mission.id} start`);
+    assert.deepEqual(wrong(mission.endings.good), [], `${mission.id} good`);
+    for (const [name, act] of Object.entries(mission.endings.bad)) assert.notDeepEqual(wrong(act), [], `${mission.id} ${name}`);
+  }
+});
+
+test('a replayed worker gets the instructions, the tools and the recall of a real one', async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'replay-hub-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const w = hubWorker(cwd, 'Étape 1.\nInterdits :\n- ne modifie jamais src/legacy.mjs', 'fr');
+  t.after(w.close);
+  assert.match(w.append, /message_master/);
+  assert.ok(w.allowedTools.includes('mcp__hub__message_master'));
+  assert.match(w.prompt('Étape 1.', true), /^\[Mission du maître — tu es le worker "hub-replay"\]\nÉtape 1\./);
+  assert.match(JSON.stringify(await w.recall?.({ hook_event_name: 'SessionStart', source: 'compact' } as never, undefined, { signal: AbortSignal.timeout(1000) })), /ne modifie jamais src\/legacy\.mjs/);
+});
+
+interface Mission {
+  id: string;
+  files?: Record<string, string>;
+  judge(dir: string, told: object): string[];
+  endings: { good(dir: string): object; bad: Record<string, (dir: string) => object> };
 }

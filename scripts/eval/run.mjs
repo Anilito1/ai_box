@@ -6,6 +6,8 @@
 //   npm run eval -- --judge             adds a Sonnet reading of each worker brief (completeness, 0-5)
 //   npm run eval -- --baseline <file>   compares with the saved results of an earlier run instead of running the ref
 //   npm run eval -- --master-model claude-sonnet-5-6 --master-effort medium   the master on another model or effort
+//   npm run eval -- --max-usd 60       starts no more run past this, at API prices (each run stops at $1 on its own)
+//   npm run eval -- --dry              the whole pass with a stand-in agent that does nothing: free, every run fails or is empty
 //   npm run eval -- --static            the launch settings only (static.mjs): no model runs, nothing is spent
 //
 // Exit code 1 when a scenario passes fewer runs than on the reference. Costs a few dollars of plan usage per pass.
@@ -13,8 +15,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { build } from 'esbuild';
+import { fileURLToPath } from 'node:url';
+import { bundleHarness, dropBundle } from './bundle.mjs';
 import { staticChecks } from './static.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -23,8 +25,11 @@ const runs = Number(arg('runs', 3));
 const only = arg('only', '') ? arg('only', '').split(',') : null;
 const refName = arg('ref', 'origin/main');
 const parallel = Number(arg('parallel', 3));
+const maxUsd = Number(arg('max-usd', Infinity));
 const judge = process.argv.includes('--judge');
+let spent = 0;
 const baselineFile = arg('baseline', '');
+const executable = process.argv.includes('--dry') ? join(root, 'scripts', 'stand-in-claude.mjs') : undefined;
 const master = { model: arg('master-model', undefined), effort: arg('master-effort', undefined) };
 const outDir = resolve(arg('out', join(process.env.AIBOX_SCRATCH_DIR ?? os.tmpdir(), 'eval')));
 mkdirSync(outDir, { recursive: true });
@@ -32,29 +37,6 @@ mkdirSync(outDir, { recursive: true });
 // `rule`: the scenario runs with the user's own rule for the models (Settings › Team); without it, with the hub's grid.
 const { roster, rule, scenarios: all } = JSON.parse(readFileSync(join(root, 'scripts', 'eval', 'scenarios.json'), 'utf8'));
 const scenarios = all.filter((s) => !only || only.includes(s.id)).map((s) => ({ ...s, posts: [...roster.posts, ...(s.posts ?? [])], workers: s.workers ?? roster.workers, repos: roster.repos, models: s.models ?? roster.models, modelRule: s.rule ? rule : '' }));
-
-/** harness.ts bundled against the sources of `srcRoot` (the current tree, or a worktree of the reference). */
-async function bundle(srcRoot, tag) {
-  const outfile = join(root, 'node_modules', `.eval-${tag}.mjs`);
-  await build({
-    entryPoints: [join(root, 'scripts', 'eval', 'harness.ts')],
-    outfile,
-    bundle: true,
-    platform: 'node',
-    format: 'esm',
-    target: 'es2022',
-    logLevel: 'error',
-    external: ['electron', '@anthropic-ai/claude-agent-sdk', 'zod'],
-    nodePaths: [join(root, 'node_modules')],
-    plugins: [{
-      name: 'src-root',
-      setup(b) {
-        b.onResolve({ filter: /^\.\.\/\.\.\/src\// }, (a) => ({ path: join(srcRoot, a.path.replace(/^\.\.\/\.\.\//, '')).replace(/\.js$/, '') + '.ts' }));
-      },
-    }],
-  });
-  return import(pathToFileURL(outfile).href + `?t=${Date.now()}`);
-}
 
 const short = (name) => name.replace(/^mcp__hub__/, '');
 const re = (s) => new RegExp(s, 'i');
@@ -107,10 +89,11 @@ async function evaluate(h, tag) {
   const worker = async () => {
     // One folder per lane: its runs follow each other and share the cached prefix.
     const dir = mkdtempSync(join(os.tmpdir(), 'hub-eval-lane-'));
-    while (at < jobs.length) {
+    while (at < jobs.length && spent < maxUsd) {
       const { sc, i } = jobs[at++];
       const t0 = Date.now();
-      const r = await h.runScenario(sc, { lang: 'fr', dir, ...master });
+      const r = await h.runScenario(sc, { lang: 'fr', dir, executable, ...master });
+      spent += r.costUsd;
       const failed = check(sc, r);
       const briefs = judge ? await Promise.all(callsOf(r, 'spawn_worker').map((c) => scoreBrief(String(c.input.mission ?? '')))) : [];
       results.push({ id: sc.id, run: i, ok: failed.length === 0, failed, requests: r.requests.length, prefix: r.prefix, topicAlone: topicAlone(r), cost: r.costUsd, ms: Date.now() - t0, briefs, calls: r.calls.map((c) => `${short(c.tool)}${c.refused ? '(refused)' : ''}`), inputs: r.calls.map((c) => JSON.stringify(Object.fromEntries(Object.entries(c.input).map(([k, v]) => [k, typeof v === 'string' && v.length > 200 ? `${v.slice(0, 200)}…` : v]))).slice(0, 600)), text: r.text.slice(-1500) });
@@ -118,6 +101,7 @@ async function evaluate(h, tag) {
     }
   };
   await Promise.all(Array.from({ length: Math.min(parallel, jobs.length) }, worker));
+  if (results.length < jobs.length) throw new Error(`stopped at $${spent.toFixed(2)}: ${results.length} of ${jobs.length} runs of ${tag} done, nothing to compare`);
   return { results, static: staticChecks(h) };
 }
 
@@ -139,24 +123,24 @@ function summary(res) {
 
 if (process.argv.includes('--static')) {
   try {
-    const failed = staticChecks(await bundle(root, 'current'));
+    const failed = staticChecks(await bundleHarness(root, root, 'current'));
     console.log(`S11 (static) ${failed.length ? `FAIL ${failed.join('; ')}` : 'ok'}`);
     process.exitCode = failed.length > 0 ? 1 : 0;
   } finally {
-    rmSync(join(root, 'node_modules', '.eval-current.mjs'), { force: true });
+    dropBundle(root, 'current');
   }
   process.exit();
 }
 
 let refRoot = '';
 try {
-  const current = await evaluate(await bundle(root, 'current'), 'current');
+  const current = await evaluate(await bundleHarness(root, root, 'current'), 'current');
   let ref = baselineFile ? JSON.parse(readFileSync(baselineFile, 'utf8')).current : null;
   if (!ref && refName !== 'none') {
     refRoot = join(os.tmpdir(), `hub-eval-ref-${Date.now()}`);
     const added = spawnSync('git', ['-C', root, 'worktree', 'add', '--detach', refRoot, refName], { encoding: 'utf8' });
     if (added.status !== 0) throw new Error(`git worktree add ${refName}: ${added.stderr}`);
-    ref = await evaluate(await bundle(refRoot, 'ref'), refName);
+    ref = await evaluate(await bundleHarness(root, refRoot, 'ref'), refName);
   }
   const cur = summary(current);
   const base = ref ? summary(ref) : null;
@@ -183,5 +167,5 @@ try {
     spawnSync('git', ['-C', root, 'worktree', 'remove', '--force', refRoot]);
     rmSync(refRoot, { recursive: true, force: true });
   }
-  for (const tag of ['current', 'ref']) rmSync(join(root, 'node_modules', `.eval-${tag}.mjs`), { force: true });
+  for (const tag of ['current', 'ref']) dropBundle(root, tag);
 }

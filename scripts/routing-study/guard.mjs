@@ -21,9 +21,10 @@ const EXPLORES = /\b(find|fd|grep|rg|ls|tree|cat|cp|tar|du|git)\b/;
 
 /**
  * Whether a tool call of a replayed mission is refused: one that leaves its folder (`dir`) for a place that holds the
- * answer (`roots`: this repo and its worktrees, history included), publishes, installs, or goes online.
+ * answer (`roots`: this repo and its worktrees, history included), publishes (unless its mission is to: `publish`),
+ * installs, or goes online.
  */
-export function refused(name, input, { dir, roots }) {
+export function refused(name, input, { dir, roots, publish = false }) {
   if (/^(WebFetch|WebSearch)$/.test(name)) return true;
   if (/^(Read|Edit|Write|NotebookEdit|Grep|Glob|LS)$/.test(name)) {
     const p = input.file_path ?? input.path ?? input.notebook_path;
@@ -31,7 +32,8 @@ export function refused(name, input, { dir, roots }) {
   }
   if (name !== 'Bash') return false;
   const cmd = String(input.command ?? '');
-  if (/\bgit\b[^|;&]*\b(push|commit|clone|remote|fetch|pull|worktree)\b|\bnpm\s+(test|ci|i|install|run\s+(build|ui|test))\b|\bgh\s|\bGIT_(DIR|WORK_TREE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE\w*)=/.test(cmd)) return true;
+  if (!publish && /\bgit\b[^|;&]*\b(push|commit|remote|fetch|pull)\b/.test(cmd)) return true;
+  if (/\bgit\b[^|;&]*\b(clone|worktree)\b|\bnpm\s+(test|ci|i|install|run\s+(build|ui|test))\b|\bgh\s|\bGIT_(DIR|WORK_TREE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE\w*)=/.test(cmd)) return true;
   if (/^\s*cd\s+(\/|[a-zA-Z]:|~|\.\.)/.test(cmd)) return true;
   return pathsIn(cmd, dir).some((p) => {
     if (within(p, dir)) return false;
