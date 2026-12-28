@@ -336,6 +336,13 @@ test('a turn ended on a quota: the window hears when it opens again, until then 
   assert.equal(view(), null, 'open again');
 });
 
+test('a passing limit on the rate of requests, with no time given, is no quota', (t) => {
+  const { manager, inner, s, q, cut } = fixture(t);
+  inner.onLimit(s, q, { kind: 'rate', resetsAt: null });
+  cut('rate_limit', 'API Error: 429 rate limited');
+  assert.equal(manager.snapshot().sessions.find((x) => x.id === s.id)?.wait, null);
+});
+
 test('offline, no time is promised: the session waits for the network', (t) => {
   const net = { online: false };
   const { manager, s, cut } = fixture(t, net);

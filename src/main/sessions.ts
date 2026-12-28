@@ -937,6 +937,7 @@ export class SessionManager extends EventEmitter {
     // It hears of its own cut turn with whatever comes next (the startup report, the user's message), like its workers.
     if (this.masterCut) master.backNote = [master.backNote, `<hub-note>\n${t('hub.restartedMaster')}\n</hub-note>`].filter(Boolean).join('\n\n');
     this.masterCut = false;
+    if (master.backNote && this.prefixQueued(master, master.backNote)) master.backNote = '';
     void this.launch(master, master.started);
     const report: string[] = [];
     const reminders: string[] = [];
@@ -992,7 +993,8 @@ export class SessionManager extends EventEmitter {
       const now = Date.now();
       if (now - sweptAt > SLEPT_MS) this.wokeUp(now, now - sweptAt - 60_000);
       sweptAt = now;
-      this.memoryKills = memoryKills();
+      // Programs that just ended are compared with the count from before.
+      if (!this.stoppedTimer) this.memoryKills = memoryKills();
       this.closeIdle();
       this.returnIdle();
       this.keepWarm();
@@ -2314,7 +2316,7 @@ export class SessionManager extends EventEmitter {
   /** An account reached a limit: it rests until it opens again, and a session of it goes on with the chain's next account. */
   private onLimit(s: Session, q: AgentProcess, signal: LimitSignal): void {
     // A sign-in problem is no limit: nothing opens again by waiting.
-    s.limit = signal.kind === 'auth' ? null : { resetsAt: signal.resetsAt ?? s.limit?.resetsAt ?? null };
+    s.limit = signal.kind === 'auth' ? null : { resetsAt: signal.resetsAt ?? s.limit?.resetsAt ?? null, quota: signal.kind === 'quota' || !!s.limit?.quota };
     const account = s.runAccount || this.accountOf(s);
     this.cooldowns.set(this.canon(account), signal, Date.now());
     this.save();
@@ -2807,6 +2809,7 @@ export class SessionManager extends EventEmitter {
     this.resetActivity(s); // Tracked per CLI process: the new one reports its own.
     s.activeAt = Date.now();
     s.closeWhenDone = false;
+    s.awaitsJobs = false;
     s.queued = inbox.pending;
     // Journal the first input before any asynchronous launch operation.
     if (firstPrompt) this.pushUser(s, this.withNote(s, firstPrompt));
@@ -3016,6 +3019,8 @@ export class SessionManager extends EventEmitter {
     const cutNow = s.turnFailed && Date.now() - s.idleAt < 1000;
     const state = cutNow ? 'turn' : this.restartState(s);
     const { owesReport } = s;
+    // A job of its own still runs: its end wakes the session, however its program ended.
+    s.awaitsJobs = !s.closeWhenDone && this.jobOwners().has(s.name);
     this.teardown(s);
     if (!this.quitting) this.reap(s, s.procs.splice(0));
     if (outside && !this.quitting) {
@@ -3056,16 +3061,29 @@ export class SessionManager extends EventEmitter {
     const { end } = all[0]!;
     const cause = 'code' in end ? t('together.code', { code: end.code }) : end.signal !== 'SIGKILL' ? t('together.asked', { signal: end.signal }) : t(memory ? 'together.memory' : 'together.forced');
     const facts = { n: all.length, at: openingText(Date.now(), Date.now(), lang()), cause };
-    const names = all.filter(({ s }) => s.id !== MASTER_ID).map(({ s }) => s.name).join(', ');
+    // One that was closing has nothing to go on with: it says how it ended, as when it is alone.
+    const names = all.filter(({ s, state }) => s.id !== MASTER_ID && state !== 'closed').map(({ s }) => s.name).join(', ');
     const master = this.sessions.get(MASTER_ID);
     if (master && names) master.backNote = [master.backNote, `<hub-note>\n${t('hub.togetherMaster', { ...facts, names })}\n</hub-note>`].filter(Boolean).join('\n\n');
-    for (const { s, state, owesReport, failure } of left) {
+    for (const { s, state, owesReport, failure, harness } of all) {
+      if (this.sessions.get(s.id) !== s) continue;
+      if (state === 'closed') {
+        if (!s.inbox) this.failed(s, failure, false, harness);
+        continue;
+      }
       this.notice(s, t('notice.together', facts), 'info', failure);
-      // It was closing: it is closed.
-      if (state === 'closed') continue;
+      const told = `${tags().hub} ${t('hub.together', facts)}`;
+      const atWork = state !== 'idle' && state !== 'failed';
+      // A message came first and started it: it hears what cut its turn with that message, or the next one.
+      if (s.inbox) {
+        if (atWork && !this.prefixQueued(s, told)) s.backNote = [told, s.backNote].filter(Boolean).join('\n\n');
+        continue;
+      }
       s.owesReport = owesReport;
-      if (state === 'idle' || state === 'failed') void this.launch(s, s.started);
-      else this.deliver(s, { text: `${tags().hub} ${t('hub.together', facts)}`, images: [], from: 'hub' });
+      // Stopped before its conversation existed: what it had been sent goes again, to a new one.
+      if (!s.started) for (const e of s.deliveries) if (e.state === 'unknown') e.state = 'queued';
+      if (!atWork || !s.started) void this.launch(s, s.started);
+      else this.deliver(s, { text: told, images: [], from: 'hub' });
     }
     this.changed();
   }
@@ -3488,7 +3506,8 @@ export class SessionManager extends EventEmitter {
         const ok = ev.subtype === 'success' && !ev.isError;
         s.turnFailed = !ok;
         if (ok) s.quota = null;
-        else if (limit && !s.fallbackPending) s.quota = { account: this.canon(s.runAccount || this.accountOf(s)), at: limit.resetsAt === null ? null : limit.resetsAt * 1000 };
+        // A passing limit on the rate of requests says no time, and is no quota.
+        else if (limit && (limit.quota || limit.resetsAt !== null) && !s.fallbackPending) s.quota = { account: this.canon(s.runAccount || this.accountOf(s)), at: limit.resetsAt === null ? null : limit.resetsAt * 1000 };
         s.turnError = !ok && s.fault ? { code: s.fault, text: s.faultText } : null;
         // A program that gave up on the turn (Codex, Gemini) has no answer for it: the one of the turn before would pass for it.
         if (ev.failed) s.lastMessage = '';
@@ -5385,6 +5404,7 @@ export class SessionManager extends EventEmitter {
               // Nothing to close now: it is closed already, or closes at the end of its turn. '' when it can be closed.
               const notNow = async () => {
                 if (!s.query) {
+                  s.awaitsJobs = false; // Closed on the master's word: the end of its job no longer wakes it.
                   const tree = s.retiring ? await s.retiring : '';
                   return tree || t(s.roleId ? 'close.alreadyAsleep' : this.ended(s) ? 'close.alreadyEnded' : 'close.already', { name: s.name });
                 }

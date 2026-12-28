@@ -139,6 +139,42 @@ test('a message that came first starts its session: it is not started twice', as
   t.mock.timers.tick(TOGETHER_MS);
   assert.deepEqual(launches.map((l) => l.name), ['hub-a', 'hub-b']);
   assert.match(launches[0]!.text!, /NEW_MESSAGE/);
+  assert.match(both[0]!.s.deliveries.map((e: Internal) => e.value.content).join() + both[0]!.s.backNote, /your turn was cut/, 'it hears of the cut too');
+});
+
+test('a session that was closing is not said to start again: it says how it ended, alone', async (t) => {
+  const { session, launches, told, notices } = fixture(t);
+  const [going, closing] = [session('going', 'worker', true), session('closing', 'worker', true)];
+  closing.s.closeWhenDone = true;
+  const master = session('master', 'master', true);
+  for (const x of [going, closing, master]) await x.end(TERM);
+  t.mock.timers.tick(TOGETHER_MS);
+  assert.deepEqual(launches.map((l) => l.name), ['hub-going', 'hub-master']);
+  assert.doesNotMatch(launches[1]!.text!, /hub-closing/);
+  assert.ok(closing.s.error);
+  assert.ok(notices(closing.s).every((n) => !/start again/.test(n)));
+  assert.equal(told.length, 1, 'the master hears of that one');
+});
+
+test('stopped before its conversation existed: it gets its mission again', async (t) => {
+  const { m, session, launches } = fixture(t);
+  const [young, old] = [session('young', 'worker', true), session('old', 'worker', true)];
+  young.s.started = false;
+  m.pushUser(young.s, { text: 'MISSION_001', images: [], from: 'hub-master' });
+  for (const e of young.s.deliveries) e.state = 'sent';
+  for (const x of [young, old]) await x.end(TERM);
+  t.mock.timers.tick(TOGETHER_MS);
+  assert.equal(launches.find((l) => l.name === 'hub-young')!.resume, false);
+  assert.deepEqual(young.s.deliveries.map((e: Internal) => [e.state, e.value.content]), [['queued', 'MISSION_001']]);
+});
+
+test('its own job still runs when its program is stopped: the state says so, and the end of the job wakes it', async (t) => {
+  const { dir, m, session } = fixture(t);
+  m.services.active = () => [{ kind: 'job', owner: 'hub-a' }];
+  const a = session('a', 'worker', false);
+  await a.end(TERM);
+  m.killAll();
+  assert.equal(JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')).sessions[0].awaitsJobs, true);
 });
 
 test('the computer shutting down ends the programs, then the app: their turns are saved as cut, to be taken up', async (t) => {

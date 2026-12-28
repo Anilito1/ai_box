@@ -352,7 +352,7 @@ export interface SessionView {
   /** An API call failed (overloaded, rate limit) and is being retried. */
   retrying: boolean;
   /** The provider refused the work for now; `resetsAt` (epoch seconds) when it says when it opens again. */
-  limit: { resetsAt: number | null } | null;
+  limit: { resetsAt: number | null; quota?: boolean } | null;
   /**
    * Between two turns, what it waits for before it can go on: its provider's outage or the network (`at`, epoch ms: the
    * next try; null: when the network is back), or its plan's quota (`at`: when it opens again, null: not said).
