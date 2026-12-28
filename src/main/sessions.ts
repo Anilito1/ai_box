@@ -2902,6 +2902,7 @@ export class SessionManager extends EventEmitter {
     s.runAccount = '';
     s.usageAccount = '';
     s.switchPending = false;
+    s.fallbackPending = null; // It moved this process: the next one picks its account at its launch.
     s.ultracodePending = false;
     // Remote Control lives in the process: it ends with it, and nothing turns it back on but the user.
     // The master kept reachable gets it back with its next process (keepReachable).

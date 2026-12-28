@@ -428,3 +428,23 @@ test('a turn ended after an immediate save is saved at the next one', () => {
     assert.equal(saves.length, 2, 'the disk still says the turn runs: a crash would run it again');
   } finally { done(); }
 });
+
+test('stopped before it moved to another account, a session can still move at its next limit', () => {
+  const { inner, s, q, options, done } = fixture();
+  try {
+    options.cfg.fallback = { ...options.cfg.fallback, enabled: true };
+    inner.nextStep = () => ({ account: 'a-other001', model: '' });
+    const moves: string[] = [];
+    inner.runFallback = async (x: Internal) => { moves.push(x.fallbackPending.step.account); };
+    s.turnOver = false; s.status = 'busy';
+    inner.onLimit(s, q, { kind: 'quota', resetsAt: null });
+    assert.ok(s.fallbackPending);
+    inner.stop(s.id);
+    assert.equal(s.fallbackPending, null);
+
+    const next = processStub();
+    Object.assign(s, { status: 'idle', turnOver: true, query: next, inbox: inner.deliveryInbox(s) });
+    inner.onLimit(s, next, { kind: 'quota', resetsAt: null });
+    assert.deepEqual(moves, ['a-other001']);
+  } finally { done(); }
+});
