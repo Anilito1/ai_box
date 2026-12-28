@@ -47,16 +47,20 @@ function button(label: string, cls: string, onClick: (b: HTMLButtonElement) => v
 export function initSpace(hub: HubApi, openPurge: () => void): void {
   let low: HTMLElement | null = null;
   let unsaved: HTMLElement | null = null;
+  let full = false;
   hub.onSpace((n) => {
     if (n.kind === 'unsaved' || n.kind === 'saved') {
       unsaved?.remove();
       unsaved = null;
       if (n.kind === 'saved') return;
+      if (n.full) low?.remove(); // The same news, worse.
+      full = n.full;
       unsaved = card(t(n.full ? 'space.unsaved.full' : 'space.unsaved'), (done) => (n.full ? [button(t('space.low.see'), '', () => (done(), openPurge()))] : []), () => undefined);
       return stack().append(unsaved);
     }
     if (n.kind === 'low') {
       low?.remove();
+      if (full && unsaved?.isConnected) return;
       low = card(t('space.low', { free: size(n.free) }), (done) => [button(t('space.low.see'), '', () => (done(), openPurge()))], () => undefined);
       stack().append(low);
       return;

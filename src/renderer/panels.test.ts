@@ -4,6 +4,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import type { SpaceNotice } from '../shared/space';
 import { startApp, type TestApp } from './testApp';
 
 // The panels around the conversations (git, forum), in the built app.
@@ -108,4 +109,19 @@ test('a forum that answers with an error says so, with a way to try again', asyn
   await run.answer('forum', { ok: true, state: { ...state, listing: { posts: [], admin: false } } });
   await page.getByRole('button', { name: 'Réessayer' }).click();
   await page.locator('.forum-list .caps-empty').waitFor();
+});
+
+test('a disk that is full takes the place of the card that said it was nearly full', async () => {
+  const cards = async (notice: SpaceNotice) => {
+    await run.send('hub:space', notice);
+    await run.page.waitForTimeout(100);
+    return run.page.locator('.space-toast').count();
+  };
+  const low: SpaceNotice = { kind: 'low', free: 2e9 };
+  assert.equal(await cards(low), 1);
+  assert.equal(await cards({ kind: 'unsaved', full: true }), 1);
+  assert.equal(await cards(low), 1);
+  assert.equal(await cards({ kind: 'unsaved', full: false }), 1, 'a folder that refuses is other news');
+  assert.equal(await cards(low), 2);
+  assert.equal(await cards({ kind: 'saved' }), 1);
 });
