@@ -19,7 +19,8 @@ drafts them from the commits since the file last changed; `npm test` checks the 
 
 ## Checking the UI
 
-`npm test` also starts the built app, isolated, for the composer's keyboard path (`src/renderer/dictation.test.ts`).
+`npm test` also starts the built app, isolated, for the composer's keyboard path (`src/renderer/dictation.test.ts`) and for the first run, the
+settings and the updates (`src/renderer/onboarding.test.ts`, on the shared `startApp` of `src/renderer/testApp.ts`).
 
 Use `npm run ui`, never the installed app and never its data folder. It builds if needed, starts an isolated instance
 (Playwright's Electron support, temporary user-data-dir in /tmp, removed at the end), runs the steps, and quits.
