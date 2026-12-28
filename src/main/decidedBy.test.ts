@@ -111,6 +111,18 @@ test('a worker raised above its post says so, for what was raised only', (t) => 
   assert.deepEqual(by('w-1'), ['post', 'raised']);
 });
 
+test('a post in Auto wakes on the workers’ settings of now; a pick of the user or the master stays', (t) => {
+  const { cfg, inner, post } = hub(t);
+  const s = post('', '');
+  Object.assign(cfg.worker, { model: 'haiku', effort: 'low' });
+  inner.followSettings(s);
+  assert.deepEqual([s.fixedModel, s.fixedEffort], ['haiku', 'low']);
+  Object.assign(s, { askedModel: 'opus', fixedModel: 'opus', userEffort: true, fixedEffort: 'max' });
+  Object.assign(cfg.worker, { model: 'sonnet', effort: 'high' });
+  inner.followSettings(s);
+  assert.deepEqual([s.fixedModel, s.fixedEffort], ['opus', 'max']);
+});
+
 test('sessions saved before this: a model that is not the settings’ is kept as the master’s pick', (t) => {
   const first = hub(t);
   first.inner.create('w-1', 'worker', 'hub-y', 'Fix', first.dir, 'sonnet', 'high');

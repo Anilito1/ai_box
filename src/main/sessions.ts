@@ -1478,6 +1478,15 @@ export class SessionManager extends EventEmitter {
     };
   }
 
+  /** A post in Auto that neither the user nor the master picked for: the workers' settings of now, not of its creation. */
+  private followSettings(s: Session): void {
+    if (s.instanceOf || s.raised || s.home !== null) return;
+    const { worker } = this.opts.cfg;
+    const { modelBy, effortBy } = this.deciders(s);
+    if (modelBy === 'setting' && s.fixedModel !== worker.model) Object.assign(s, { fixedModel: worker.model, model: worker.model, modelLabel: worker.model ? this.labelFor(worker.model, worker.model) : '' });
+    if (effortBy === 'setting' && s.fixedEffort !== (worker.effort || null)) Object.assign(s, { fixedEffort: worker.effort || null, effort: worker.effort || null, effortResolved: false });
+  }
+
   /**
    * What the user picked by hand for a session is dropped, its account included: its post's settings apply again, else
    * the master's last choice, else the settings. A running session takes them now; one that needs a new process for it
@@ -2848,6 +2857,7 @@ export class SessionManager extends EventEmitter {
     const append = (harness === 'claude' ? base : base.replace(/SendMessage/g, 'send_message')) + scratchRules + memoryRules + (s.diagOf ? `\n${diagPrompt(lang())}\n` : '');
     // Its plugins and permanent skills, from the user's rules (pluginGovernance.ts).
     const governed = atLaunch(s, cfg.pluginRules, ruleSubject(s), harness === 'claude', resume);
+    if (post) this.followSettings(s);
     // What the session asked for, if its account has it (a fallback step's own model first).
     const picked = s.home !== null && s.fallbackModel ? s.fallbackModel : this.modelFits(account, s.fixedModel) ? s.fixedModel : '';
     // Claude Code's WebSearch is run by the server: where the account's does not run it, the hub's web_search stands in.

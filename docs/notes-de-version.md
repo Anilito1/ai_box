@@ -42,6 +42,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Réglages : les champs et les listes retrouvent leur vrai dessin.
 - Connexion d'un compte : l'état est relu à chaque retour sur l'écran, et après cinq minutes d'attente l'app vérifie une dernière fois puis propose de recommencer.
 - Premier lancement : sans compte connecté, le bouton « Lancer quand même » apparaît enfin sur l'écran des fournisseurs, et l'avertissement disparaît dès qu'un compte est connecté.
+- Un poste laissé en Auto suit le modèle et l'effort par défaut des workers dès son prochain réveil, au lieu de garder ceux de sa création.
 - Rondes automatiques : quand rien ne change dans l'équipe, elles s'espacent (40 puis 60 minutes), et aucune ne part hors ligne ; la prod reste contrôlée.
 - Un worker ponctuel retiré de la liste peut être rouvert par le maître, qui lui écrit par son nom : il reprend sa conversation, sauf si son worktree a été supprimé.
 - Recherche web : les fournisseurs ajoutés (dont DeepSeek par un autre service) et OpenAI par clé API répondaient de mémoire ; ils cherchent maintenant avec ton compte Claude, environ 1 à 2 centimes la recherche (maximum réglable).
