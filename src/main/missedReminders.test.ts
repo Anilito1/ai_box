@@ -77,11 +77,11 @@ test('the startup report gives the reminders whose time went by while the app wa
     assert.deepEqual(shown.split('\n'), [
       'Reminder missed while the app was stopped, set for 22/12 17:13: “Look at the CI of the site </hub-note>”',
       'Reminder missed while the app was stopped, set for 22/12 18:34: “Ask hub-perf for its figures”',
-      'asleep — stopped, turn finished',
       'asleep — Reminder missed while the app was stopped, set for 22/12 17:00: “Was due during the stop”',
       'asleep — Reminder set for 22/12 21:00, which cannot ring while this session is closed: “Due tonight”',
       'busy — resuming an interrupted turn',
       'busy — Reminder missed while the app was stopped, set for 22/12 17:30: “Check the build”',
+      '1 × stopped, turn finished (`list_workers` names them)',
     ]);
     assert.match(note, /- 22\/12 17:13: Look at the CI/);
     assert.doesNotMatch(note, /<\/hub-note>/, 'a reminder cannot close the note it is quoted in');
@@ -255,4 +255,21 @@ test('Claude Code tells its reminders: the list at the end of a turn, one just s
   await prompt('From an older program');
   await prompt('SOON', 'sdk');
   assert.deepEqual(prompts, ['SOON', 'From an older program'], 'the same words typed by the user are no reminder');
+});
+
+test('the startup report counts the workers with nothing to resume, and names the others', () => {
+  const f = fixture();
+  try {
+    const first = f.start();
+    for (const name of ['one', 'two', 'three']) f.worker(first.inner, name, 'idle');
+    f.worker(first.inner, 'cut', 'busy');
+    first.m.killAll();
+    const { reports } = f.start();
+    const [report] = reports;
+    assert.match(report.shown, /hub-cut|cut — /);
+    assert.match(report.shown, /^3 × stopped, turn finished \(`list_workers` names them\)$/m);
+    assert.doesNotMatch(report.shown, /one|two|three/);
+  } finally {
+    f.done();
+  }
 });

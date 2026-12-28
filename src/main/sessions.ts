@@ -926,6 +926,8 @@ export class SessionManager extends EventEmitter {
     void this.launch(master, master.started);
     const report: string[] = [];
     const reminders: string[] = [];
+    // Those with nothing to resume are counted: list_workers has their names.
+    const atRest = { closed: 0, idle: 0 };
     const unfinished = new Set<Session>();
     // Stopped by the restart and not resumed: their folders are looked at for work nobody committed.
     const cut: Session[] = [];
@@ -939,7 +941,10 @@ export class SessionManager extends EventEmitter {
       const s = this.sessions.get(id);
       if (!s || s.inbox) continue;
       const why = this.restartDecision(s, saved);
-      if (!s.userOpened) report.push(`${oneLine(displayName(s), 100)} — ${t(`restart.${why}`)}`);
+      if (!s.userOpened) {
+        if (why === 'closed' || why === 'idle') atRest[why]++;
+        else report.push(`${oneLine(displayName(s), 100)} — ${t(`restart.${why}`)}`);
+      }
       const resumed = why === 'turn' || why === 'background';
       const failed = why === 'failed' || why === 'folder';
       // A failure is on record at every start, unlike the other cuts: past FAILED_KEPT_MS, nobody is coming back to it.
@@ -964,6 +969,7 @@ export class SessionManager extends EventEmitter {
       else void this.launch(s, true, this.withBackNote(s, { text: `${tags().master}\n${t('hub.restarted')}`, images: [], from: masterName() }));
     }
     this.resumeOnStart.clear();
+    for (const why of ['idle', 'closed'] as const) if (atRest[why] > 0) report.push(t('restart.count', { n: atRest[why], state: t(`restart.${why}`) }));
     const note = reminders.length > 0 ? `${t('restart.note')}\n\n${t('restart.missed.note')}\n${inside(reminders.join('\n'))}` : t('restart.note');
     if (report.length) this.notifyMaster(report.join('\n'), note);
     let sweptAt = Date.now();
