@@ -13,6 +13,7 @@ import { busyShare, MachineWatch, parseNvidiaSmi } from './machine';
 import type { McpHub } from './mcpHub';
 import { logLines, portAnswers, SERVICE_LIFE_MS, ServiceError, Services } from './services';
 import { SessionManager } from './sessions';
+import { dropFolder } from './testFolder';
 import { alive } from './updateExec';
 
 // Services and jobs: real runners and real processes of this machine, in a folder of each test's own.
@@ -666,6 +667,6 @@ test('a session starts services with the tool; a restart of the hub keeps them, 
     for (const v of (next ?? m).snapshot().services.filter((v) => v.state !== 'ended')) await (next ?? m).stopService(v.id).catch(() => undefined);
     if (next) next.killAll();
     else m.killAll();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+    await dropFolder(dir); // Not at once: what the app closes ends a moment later, and a blocked test would never see it end.
   }
 });
