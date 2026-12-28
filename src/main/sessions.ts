@@ -145,6 +145,7 @@ import {
   capturedLine,
   fileLine,
   commandOutcome,
+  isCommand,
   resultText,
   taggedSender,
   toolDetail,
@@ -374,6 +375,8 @@ export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post'
   /** The master's last choice for it, '' and null when it made none: where a hand pick goes back to. */
   askedModel: string;
   askedEffort: Effort | null;
+  /** Its commands under way: an item only has the name shown ("Command"). */
+  shellSteps: Set<string>;
   /** The user chose its Ultracode by hand: the master's choices leave it alone. */
   userUltracode: boolean;
   /** Claude Code said its connection ended while it was being turned on: why, until that request is answered. */
@@ -3227,6 +3230,7 @@ export class SessionManager extends EventEmitter {
     s.turnConfirmed = false;
     s.echoAt = null;
     s.tools.clear();
+    s.shellSteps.clear();
     s.tokens.reset();
   }
 
@@ -3419,6 +3423,7 @@ export class SessionManager extends EventEmitter {
         s.subagents.calls(all);
         s.subagentTails.sync();
         for (const b of blocks) {
+          if (b.type === 'tool_use' && isCommand(b.name)) s.shellSteps.add(String(b.id));
           const run = b.type === 'tool_use' ? runOf(b.name, b.input) : null;
           if (run) s.bgRuns.set(String(b.id), { ...run, since: s.bgRuns.get(String(b.id))?.since ?? Date.now() });
         }
@@ -3492,7 +3497,7 @@ export class SessionManager extends EventEmitter {
           if (mission) mission.errors++;
           const images = this.toolImages.paths(b.content, item.detail);
           this.upsert(s, { ...item, result, isError, ...(images ? { images } : {}) });
-          const outcome = item.name === 'Bash' || item.name === 'PowerShell' ? commandOutcome(item.detail, isError, result) : null;
+          const outcome = s.shellSteps.delete(item.id) ? commandOutcome(item.detail, isError, result) : null;
           if (outcome) this.event(s, outcome);
           else if (isError) this.event(s, 'tool_error');
         }
@@ -7527,6 +7532,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       raised: false,
       askedModel: '',
       askedEffort: null,
+      shellSteps: new Set(),
       userUltracode: false,
       ultracode: false,
       runUltracode: false,

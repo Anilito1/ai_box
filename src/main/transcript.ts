@@ -118,6 +118,9 @@ const PUSH_CMD = /^git\s+(?:-C\s+\S+\s+)?push\b(?!.*--dry-run)/;
 const TESTS_FAILED = /\b[1-9]\d*\s+(?:failed|failing)\b|^\s*FAIL\b|^# fail [1-9]/m;
 const PUSH_REFUSED = /\[rejected\]|\berror:|\bfatal:|Everything up-to-date/i;
 
+/** The tools that run a command, by the program's own name. */
+export const isCommand = (tool: unknown) => tool === 'Bash' || tool === 'PowerShell';
+
 const commandsOf = (line: string) =>
   line
     .split(/&&|\|\||[;|\n]/)
