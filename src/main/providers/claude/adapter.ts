@@ -34,7 +34,7 @@ const FULL_WINDOW = 1_000_000;
  * The handoff note and short missions carry what a compaction drops. The master and the user's own conversations
  * keep the whole window: no cap under 1M on what the user reads.
  */
-const WORKER_WINDOW = 300_000;
+export const WORKER_WINDOW = 300_000;
 /**
  * Characters of skill descriptions a worker's skill list may take. Claude Code's own budget is 1% of the window: with
  * 1M, the list weighs about 8k tokens on every request of every worker. Each skill keeps its name and the start of its

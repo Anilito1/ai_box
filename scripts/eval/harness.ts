@@ -248,9 +248,10 @@ export async function runScenario(sc: Scenario, opts: { lang: 'fr' | 'en'; signa
   return result;
 }
 
-// The hub's own launch settings, for the static check (S11): no conversation brought under the model's window.
+// The hub's own launch settings, for the static check (S11, static.mjs).
 import * as adapter from '../../src/main/providers/claude/adapter';
 export const launchSettings = adapter.launchSettings;
 export const fullWindow = (adapter as unknown as { fullWindow?: (model: string) => string }).fullWindow;
+export const workerWindow = (adapter as { WORKER_WINDOW?: number }).WORKER_WINDOW;
 import * as team from '../../src/shared/team';
 export const renewal = team as unknown as { FRESH_START_PCT?: number; STALE_CACHE_MS?: number };

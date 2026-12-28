@@ -6,6 +6,7 @@
 //   npm run eval -- --judge             adds a Sonnet reading of each worker brief (completeness, 0-5)
 //   npm run eval -- --baseline <file>   compares with the saved results of an earlier run instead of running the ref
 //   npm run eval -- --master-model claude-sonnet-5-6 --master-effort medium   the master on another model or effort
+//   npm run eval -- --static            the launch settings only (static.mjs): no model runs, nothing is spent
 //
 // Exit code 1 when a scenario passes fewer runs than on the reference. Costs a few dollars of plan usage per pass.
 import { spawnSync } from 'node:child_process';
@@ -14,6 +15,7 @@ import os from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { staticChecks } from './static.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const arg = (name, d) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : d);
@@ -86,17 +88,6 @@ function check(sc, r) {
   return failed;
 }
 
-/** S11: no conversation brought under the model's 1M window, nor renewed early, by the hub's own settings. */
-function staticChecks(h) {
-  const out = [];
-  const worker = h.launchSettings?.({ role: 'worker', ultracode: false }) ?? {};
-  if (worker.autoCompactWindow !== 1_000_000) out.push(`worker autoCompactWindow ${worker.autoCompactWindow}`);
-  if (!h.fullWindow || !/\[1m\]$/.test(h.fullWindow('claude-fable-5-2'))) out.push('Fable launched without its 1M variant');
-  if ((h.renewal?.FRESH_START_PCT ?? 90) < 90) out.push(`ad-hoc worker renewed at ${h.renewal.FRESH_START_PCT}%`);
-  if (h.renewal?.STALE_CACHE_MS) out.push('permanent worker renewed after an idle hour');
-  return out;
-}
-
 async function scoreBrief(mission) {
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
   const prompt = `Note de 0 à 5 la complétude de ce brief confié à un agent de code : objectif clair, contexte utile, contraintes, livrable attendu, vérification demandée. Réponds seulement par le chiffre.\n\n<brief>\n${mission}\n</brief>`;
@@ -145,6 +136,17 @@ function summary(res) {
   return by;
 }
 
+if (process.argv.includes('--static')) {
+  try {
+    const failed = staticChecks(await bundle(root, 'current'));
+    console.log(`S11 (static) ${failed.length ? `FAIL ${failed.join('; ')}` : 'ok'}`);
+    process.exitCode = failed.length > 0 ? 1 : 0;
+  } finally {
+    rmSync(join(root, 'node_modules', '.eval-current.mjs'), { force: true });
+  }
+  process.exit();
+}
+
 let refRoot = '';
 try {
   const current = await evaluate(await bundle(root, 'current'), 'current');
@@ -169,6 +171,7 @@ try {
   lines.push(`S11 (static) current ${current.static.length ? `FAIL ${current.static.join('; ')}` : 'ok'}${ref ? ` · ${refName} ${ref.static.length ? `FAIL ${ref.static.join('; ')}` : 'ok'}` : ''}`);
   const totalCost = [...current.results, ...(ref?.results ?? [])].reduce((s, r) => s + r.cost, 0);
   lines.push(`${regressions} regression(s). Plan usage of this eval: $${totalCost.toFixed(2)} at API prices.`);
+  lines.push('One pass shows breakage only: a gain is claimed after repeated passes of both versions, never on this one.');
   console.log(`\n${lines.join('\n')}`);
   const file = join(outDir, `eval-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
   writeFileSync(file, JSON.stringify({ runs, ref: refName, current, reference: ref }, null, 1));
