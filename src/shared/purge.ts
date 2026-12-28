@@ -285,7 +285,8 @@ function blockOf(f: FileFacts, n: NameSignals, scratch: boolean): PurgeBlock | n
 export function globTest(pattern: string, caseBlind: boolean): ((rel: string) => boolean) | null {
   let p = pattern.trim().replace(/\\/g, '/');
   if (!p || p.startsWith('#')) return null;
-  const anchored = p.startsWith('/');
+  // Like .gitignore: a "/" at the start or in the middle ties the pattern to the project, one at the end does not.
+  const anchored = p.replace(/\/+$/, '').includes('/');
   p = p.replace(/^\/+/, '');
   if (p.endsWith('/')) p += '**';
   let re = '';
@@ -299,8 +300,7 @@ export function globTest(pattern: string, caseBlind: boolean): ((rel: string) =>
     else if (c === '?') re += '[^/]';
     else re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
   }
-  // A pattern without "/" matches a name at any depth, like .gitignore.
-  const prefix = anchored || p.includes('/') ? '^' : '^(?:.*/)?';
+  const prefix = anchored ? '^' : '^(?:.*/)?';
   const rx = new RegExp(`${prefix}${re}(?:/.*)?$`, caseBlind ? 'i' : '');
   return (rel) => rx.test(rel);
 }

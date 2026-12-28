@@ -149,6 +149,10 @@ test('exclusion patterns read like .gitignore', () => {
   assert.equal(t('renders/final/**', 'renders/final/a/b.png'), true);
   assert.equal(t('*.blend', 'deep/scene.blend'), true);
   assert.equal(t('livraison/', 'livraison/a.png'), true);
+  assert.equal(t('livraison/', 'sub/livraison/a.png'), true);
+  assert.equal(t('livraison/', 'livraison-2/a.png'), false);
+  assert.equal(t('/livraison/', 'sub/livraison/a.png'), false);
+  assert.equal(t('sub/livraison/', 'a/sub/livraison/a.png'), false);
   assert.equal(t('/tmp', 'a/tmp/x.png'), false);
   assert.equal(t('tmp', 'a/tmp/x.png'), true);
   assert.equal(t('QC/*.PNG', 'qc/a.png', true), true);

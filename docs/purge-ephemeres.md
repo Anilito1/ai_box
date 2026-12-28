@@ -127,7 +127,7 @@ avec une limite de fichiers (le résultat dit alors qu'il est partiel).
 | Document | `.md`, `.pdf`, `.docx`, `.xlsx`, `.pptx`, `.odt`, `.csv`, archives (`.zip`, `.7z`, `.rar`, `.tar.gz`…) hors brouillon |
 | Secret | `.env*`, clés (`.pem`, `.key`, `.p12`, `id_rsa`…), coffres |
 | Récent | modifié depuis moins de 10 minutes, ou brouillon d'une session au travail |
-| Exclusions | motifs du projet (`renders/final/**`, `*.blend`…), modifiables dans la vue |
+| Exclusions | motifs du projet (`renders/final/**`, `*.blend`…), modifiables dans la vue ; comme dans un `.gitignore`, `livraison/` vaut à toute profondeur, `/livraison/` seulement à la racine |
 
 ### Classement
 
