@@ -272,6 +272,8 @@ export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post'
   askedAt: number;
   /** After a network change, the check of a turn that may hang on a connection of the old network. */
   stallTimer: NodeJS.Timeout | null;
+  /** Its turn gives no sign: since when, and the notice that says it. */
+  silent: { since: number; line: string } | null;
   /** The hub's tools served over HTTP to its running process (programs that cannot take them in-process), else null. */
   mcpLease: McpLease | null;
   /** True once the conversation exists on disk, i.e. it can be resumed. */
@@ -655,6 +657,8 @@ const SILENCE_MS = 5_000;
  * old network: its process is started again on the same conversation. The program's own watch takes minutes.
  */
 const STALL_MS = 90_000;
+/** A turn whose model gives no sign for this long, no tool running, is told: longer than a model thinks without a word. */
+const SILENT_TURN_MS = 10 * 60_000;
 /** An outage that lasts this long is told to the master, when it is not cut by it too. */
 const OUTAGE_TOLD_MS = 10 * 60_000;
 /** The sweep runs every minute: one that comes this late means the computer slept, its timers with it. */
@@ -1130,6 +1134,7 @@ export class SessionManager extends EventEmitter {
       this.keepWarm();
       this.keepReachable();
       this.resumeQuotas();
+      this.tellSilentTurns();
       // A round whose master became free without its turn ending (a failed launch, a stopped process) goes out here.
       this.autonomy.release();
       if (now - treesAt >= TREES_EVERY_MS) {
@@ -3416,6 +3421,7 @@ export class SessionManager extends EventEmitter {
     this.outages.leave(s);
     if (s.stallTimer) clearTimeout(s.stallTimer);
     s.stallTimer = null;
+    if (s.silent) this.endSilent(s, 'notice.silentEnd');
     this.resetActivity(s);
     if (s.noteFresh && !this.quitting) this.freshStart(s);
   }
@@ -3493,6 +3499,7 @@ export class SessionManager extends EventEmitter {
 
   private onEvent(s: Session, q: AgentProcess, ev: AgentEvent): void {
     s.activeAt = Date.now();
+    if (s.silent) this.endSilent(s, ev.type === 'turn' && ev.subtype !== 'success' ? 'notice.silentEnd' : 'notice.silentOver');
     // A reply is coming in: the provider just read the conversation.
     if (ev.type === 'assistant' || ev.type === 'stream') {
       s.warmAt = s.activeAt;
@@ -3995,6 +4002,28 @@ export class SessionManager extends EventEmitter {
     return false;
   }
 
+  /**
+   * A turn whose model gives no sign, with nothing of its own at work and the network there: said in the conversation,
+   * with a button to start its program again. Never done by itself: a model may think for long without a word.
+   */
+  private tellSilentTurns(): void {
+    if (this.quitting || !this.online()) return;
+    for (const s of this.sessions.values()) {
+      if (!s.query || s.silent || s.status !== 'busy' || s.tools.size > 0 || s.agents > 0 || s.compacting || s.retrying || s.limit || s.transitioning) continue;
+      if (this.idleMs(s) < SILENT_TURN_MS) continue;
+      s.silent = { since: s.activeAt, line: `notice-${randomUUID()}` };
+      this.upsert(s, { kind: 'notice', id: s.silent.line, text: t('notice.silentTurn', { since: openingText(s.activeAt, Date.now(), lang()) }), tone: 'info', action: 'restart' });
+      this.changed();
+    }
+  }
+
+  private endSilent(s: Session, how: 'notice.silentOver' | 'notice.silentEnd'): void {
+    const { since, line } = s.silent!;
+    s.silent = null;
+    const at = (when: number) => openingText(when, Date.now(), lang());
+    this.upsert(s, { kind: 'notice', id: line, text: t(how, { since: at(since), at: at(Date.now()) }), tone: 'info' });
+  }
+
   /** The button of a notice: what it offers is done once, then it goes. */
   act(id: string, itemId: string): void {
     const s = this.sessions.get(id);
@@ -4003,6 +4032,7 @@ export class SessionManager extends EventEmitter {
     const { action } = item;
     this.dropAct(s, itemId);
     if (action === 'resend') this.resend(s);
+    else if (action === 'restart' && s.query && s.status === 'busy') this.restartOnConversation(s, s.query, { text: `${tags().hub} ${t('hub.silentResume')}`, images: [], from: 'hub', quiet: true }, 'notice.silentRestart');
     else if (action === 'goOn') this.deliver(s, { text: `${tags().hub} ${t('hub.goOn')}`, images: [], from: 'hub', quiet: true });
     this.changed();
   }
@@ -4056,11 +4086,11 @@ export class SessionManager extends EventEmitter {
   }
 
   /** A new process on the same conversation, which takes the cut turn up (unless a queued message does). */
-  private restartOnConversation(s: Session, q: AgentProcess, prompt: Prompt): void {
+  private restartOnConversation(s: Session, q: AgentProcess, prompt: Prompt, why: 'notice.netRestart' | 'notice.silentRestart' = 'notice.netRestart'): void {
     s.inbox?.close();
     this.teardown(s);
     q.close();
-    this.notice(s, t('notice.netRestart'), 'info');
+    this.notice(s, t(why), 'info');
     this.event(s, 'retry');
     if (s.queued > 0) void this.launch(s, true);
     else this.deliver(s, prompt);
@@ -7928,6 +7958,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       heardAt: 0,
       askedAt: 0,
       stallTimer: null,
+      silent: null,
       error: '',
       sessionId: randomUUID(),
       started: false,

@@ -133,3 +133,43 @@ test('an answer of the master cut by the stop: a button takes it up, and goes as
   c.startMaster();
   assert.equal(offers(c.sessions.get('master'), 'goOn').length, 0, 'nothing was cut');
 });
+
+test('a turn without a sign for ten minutes is told, never one with a tool at work; its button starts the program again', async (t) => {
+  const { open, add } = hub(t);
+  const m = open();
+  const [mute, tool, asked] = ['w1', 'w2', 'w3'].map((id) => add(m, id));
+  const ago = Date.now() - 11 * 60_000;
+  for (const s of [mute, tool, asked]) {
+    run(m, s);
+    m.deliver(s, { text: 'Go', images: [], from: 'hub-master' });
+  }
+  await tick();
+  for (const s of [mute, tool, asked]) m.onEvent(s, s.query, { type: 'promptTaken', text: 'Go' });
+  tool.tools.set('t1', { name: 'Bash' });
+  asked.status = 'attention';
+  m.tellSilentTurns();
+  assert.equal(offers(mute, 'restart').length, 0, 'not yet');
+  for (const s of [mute, tool, asked]) s.activeAt = ago;
+  m.slept = [{ at: Date.now(), ms: 5 * 60_000 }];
+  m.tellSilentTurns();
+  assert.equal(offers(mute, 'restart').length, 0, 'the computer slept: that is no silence');
+  m.slept = [];
+  m.tellSilentTurns();
+  m.tellSilentTurns();
+  assert.deepEqual([mute, tool, asked].map((s) => offers(s, 'restart').length), [1, 0, 0]);
+  const before = mute.query;
+  const [{ id }] = offers(mute, 'restart');
+  m.act('w1', id);
+  await tick();
+  assert.notEqual(mute.query, before);
+  assert.match(got.get(mute)!.join('\n'), /started again; your turn stopped before its end/);
+  assert.equal(offers(mute, 'restart').length, 0);
+  // It answers by itself: the line says so, and offers nothing any more.
+  mute.activeAt = ago;
+  mute.status = 'busy';
+  m.tellSilentTurns();
+  const line = mute.silent.line;
+  m.onEvent(mute, mute.query, { type: 'activity' });
+  assert.match(mute.items.get(line).text, /then went on/);
+  assert.equal(mute.items.get(line).action, undefined);
+});

@@ -34,6 +34,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Limite d'usage atteinte : le travail coupé reprend tout seul à la réouverture, même si l'app a redémarré entre-temps.
 - Un message que l'arrêt de l'app a pu perdre est affiché avec un bouton « Renvoyer ».
 - Réponse du maître coupée par la fermeture de l'app : un bouton « Reprendre » la fait terminer au lancement suivant.
+- Quand le modèle ne donne plus signe depuis 10 minutes, la conversation le dit et propose de le relancer.
 
 ### Modifié
 
