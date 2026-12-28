@@ -70,6 +70,11 @@ export class TopicsView {
     this.selected = id;
   }
 
+  /** Shows this topic, "All" for one that is gone. */
+  show(id: string | null): void {
+    this.select(this.topics.some((x) => x.id === id) ? id : null);
+  }
+
   private select(id: string | null): void {
     this.selected = id;
     const topic = this.topics.find((x) => x.id === id);

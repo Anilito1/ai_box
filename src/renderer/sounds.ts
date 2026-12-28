@@ -3,7 +3,7 @@ import type { HubApi } from '../shared/types';
 
 // The alerts' sounds, made here (no audio file): soft sine chimes with a light echo.
 // Each note is two sine oscillators and a faint one an octave above, through a gentle low-pass filter and a soft clipper.
-// An approval is a two-note chime (a fifth apart), the master's answer a single, quieter note.
+// What waits for the user is a two-note chime (a fifth apart), the master's answer a single, quieter note.
 
 interface Sound {
   /** [fundamental in Hz, start in s] of each impact. */
@@ -24,8 +24,10 @@ interface Sound {
   echo: number;
 }
 
+const WAITS: Sound = { hits: [[587, 0], [880, 0.2]], wave: 'sine', detune: 3, octave: 0.1, cutoff: [3000, 1500], drive: 1, gain: 0.18, length: 0.6, echo: 0.12 };
 const SOUNDS: Record<AlertKind, Sound> = {
-  permission: { hits: [[587, 0], [880, 0.2]], wave: 'sine', detune: 3, octave: 0.1, cutoff: [3000, 1500], drive: 1, gain: 0.18, length: 0.6, echo: 0.12 },
+  permission: WAITS,
+  question: WAITS,
   answer: { hits: [[659, 0]], wave: 'sine', detune: 3, octave: 0.1, cutoff: [3000, 1500], drive: 1, gain: 0.12, length: 0.6, echo: 0.12 },
 };
 const ATTACK_S = 0.015;

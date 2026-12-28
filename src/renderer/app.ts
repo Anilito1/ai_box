@@ -897,8 +897,12 @@ hub.onPulse((pulses) => {
   }
 });
 hub.onEvent((id, kind) => clawdEvent(id, kind));
-// A click on a system notification: the master's conversation, or the worker's beside it.
-hub.onOpenSession((id) => openWorker(snapshot.sessions.find((s) => s.id === id)?.role === 'worker' ? id : null));
+// A click on a system notification: the master's conversation, on the topic it is about, or the worker's beside it.
+hub.onOpenSession((id, topic) => {
+  const worker = snapshot.sessions.find((s) => s.id === id)?.role === 'worker';
+  openWorker(worker ? id : null);
+  if (!worker) topicsView.show(topic);
+});
 reposRoot.append(repoPanel.root);
 hub.onRepo((status) => repoPanel.update(status));
 // The master changed the team: an open Team section shows it, the folders forget a post it deleted.

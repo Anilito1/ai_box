@@ -45,6 +45,7 @@ function hub(over: Partial<DeskHost> = {}) {
     withdrawn: (id) => void (state.topics = state.topics.map((o) => (o.id === id ? { ...o, awaiting: false, question: '' } : o))),
     repoOf: (cwd) => (cwd.startsWith('A:/repo') ? 'A:/repo' : ''),
     note: (text) => void log.notes.push(text),
+    asked: () => undefined,
     speedrun: () => state.speedrun,
     remember: (id, text, source) => void log.memory.push([id, text, source]),
     git: async (cwd, args) => {

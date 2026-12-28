@@ -1250,9 +1250,9 @@ export interface HubApi {
   onUpdate(cb: (state: UpdateState) => void): void;
   /** A discovery at a connected provider (a new model, a newer program), told once. */
   onNews(cb: (toast: NewsToast) => void): void;
-  /** A sound to play (the settings allow it); `open`: a click on its system notification brought this session back. */
+  /** A sound to play (the settings allow it); `open`: a click on its system notification brought this session back, on this topic of the master's. */
   onAlert(cb: (kind: AlertKind) => void): void;
-  onOpenSession(cb: (id: string) => void): void;
+  onOpenSession(cb: (id: string, topic: string | null) => void): void;
   /** The user looked at a provider's news (opened its menu): the dots and the "New" tags go. */
   ackNews(provider: ProviderId): void;
   /** Updates a provider's program in one click (or moves it to another install): null when nothing started. */

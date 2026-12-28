@@ -58,6 +58,7 @@ function hub(path: string | null = null, saved?: { state: unknown; steps: Replay
     withdrawn: (topic) => tracker.withdraw(topic),
     repoOf: () => '',
     note: () => {},
+    asked: () => {},
     speedrun: () => true,
     remember: () => {},
     git: async () => '',
@@ -340,6 +341,9 @@ test('the hub itself: the topic tool gives the number of the card that waits, wi
       return text;
     };
     const cards = () => m.decisions.list().map((c: { id: number; title: string }) => [c.id, c.title]);
+    // Said once each, when it comes: never again while it waits.
+    const said: string[] = [];
+    m.on('question', (title: string, about: string | null) => said.push(`${title} ${about}`));
     await topic({ id: 'disque', title: 'Disque', awaiting_user: true, question: QUESTION }, false);
     for (const filedFirst of [true, false]) {
       for (const input of [{ id: 'disque' }, { id: 'disque', awaiting_user: false }]) {
@@ -364,6 +368,7 @@ test('the hub itself: the topic tool gives the number of the card that waits, wi
     assert.deepEqual(cards(), [[2, QUESTION], [3, 'Je purge ?']]);
     assert.match(await topic({ id: 'disque', awaiting_user: false }, false), /^Sujet « Disque » \(disque\)\. Questions ouvertes dans ce sujet : #3 « Je purge \? »\./);
     assert.deepEqual(cards(), [[3, 'Je purge ?']]);
+    assert.deepEqual(said, [`${QUESTION} disque`, `${QUESTION} disque`, 'Je purge ? disque']);
     // The line of a card filed out of speedrun mode leads to it.
     assert.deepEqual([...master.items.values()].flatMap((i: { card?: number }) => i.card ?? []), [3]);
   } finally {

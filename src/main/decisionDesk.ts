@@ -46,6 +46,8 @@ export interface DeskHost {
   repoOf(cwd: string): string;
   /** A line in the master's conversation, with the way to answer this card. */
   note(text: string, card: number): void;
+  /** A new question waits for the user. */
+  asked(card: { title: string; topic: string }): void;
   speedrun(): boolean;
   /** Records a decision in a topic's memory; throws when the memory refuses it. */
   remember(topic: string, text: string, source: string): void;
@@ -214,6 +216,7 @@ export class DecisionDesk {
       worker: worker?.name ?? '',
     });
     if (duplicate) return t('decision.duplicate', { id: String(card.id) });
+    this.host.asked(card);
     // Out of speedrun mode nothing shows the queue: the conversation says a card waits.
     if (!this.host.speedrun()) this.host.note(t('notice.decisionFiled', { id: String(card.id), title: card.title }), card.id);
     return t('decision.created', { id: String(card.id), open: String(this.queue.active('master').length) });
@@ -284,7 +287,7 @@ export class DecisionDesk {
     const active = this.queue.active();
     for (const topic of waiting.values()) {
       if (active.some((c) => c.topic === topic.id && (c.source === 'master' || c.source === 'topic'))) continue;
-      this.queue.add({
+      const { card, duplicate } = this.queue.add({
         kind: 'question',
         source: 'topic',
         ref: topic.id,
@@ -302,6 +305,7 @@ export class DecisionDesk {
         repo: topic.repo ?? '',
         worker: '',
       });
+      if (!duplicate) this.host.asked(card);
     }
   }
 

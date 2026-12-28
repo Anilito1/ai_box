@@ -476,19 +476,21 @@ export class TopicTracker {
 
   /**
    * The master's turn is over. `drained`: nothing waits any more, so the messages still queued were taken without
-   * being replayed. A reply that named no topic goes to the one topic its messages and workers point to.
+   * being replayed. A reply that named no topic goes to the one topic its messages and workers point to. Returns whether
+   * it answered the user, and its topic.
    */
-  end(drained = false): void {
+  end(drained = false): { user: boolean; topic: string | null } {
     const { ctx } = this;
     const turn = ctx.turn;
     ctx.turn = newTurn();
     if (drained) turn.inputs.push(...ctx.queue.splice(0));
+    const ended = { user: turn.inputs.some((i) => i.user), topic: turn.topic ?? turn.inputs.find((i) => i.topic)?.topic ?? null };
     const first = turn.named[0];
     if (first) {
       const late = turn.inputs.filter((i) => !i.topic || i.soft);
       for (const input of late) Object.assign(input, { topic: first, soft: false });
       if (late.length > 0) ctx.assign(late.map((i) => i.id), first);
-      return;
+      return ended;
     }
     const topics = new Set<string>();
     const loose = new Set<string>();
@@ -503,7 +505,7 @@ export class TopicTracker {
       else loose.add(w);
     }
     // A general message, or one about several jobs: it stays in "All".
-    if (topics.size + loose.size !== 1) return;
+    if (topics.size + loose.size !== 1) return ended;
     const topic = topics.size === 1 ? ([...topics][0] as string) : this.implicit([...loose][0] as string);
     const ids: string[] = [];
     for (const input of turn.inputs) {
@@ -517,6 +519,7 @@ export class TopicTracker {
       this.touch(topic);
       ctx.assign(ids, topic);
     }
+    return { ...ended, topic };
   }
 
   /**

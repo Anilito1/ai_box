@@ -164,7 +164,7 @@ const api: HubApi = {
     ipcRenderer.on('hub:alert', (_e, kind: AlertKind) => cb(kind));
   },
   onOpenSession: (cb) => {
-    ipcRenderer.on('hub:open-session', (_e, id: string) => cb(id));
+    ipcRenderer.on('hub:open-session', (_e, id: string, topic: string | null) => cb(id, topic));
   },
   ackNews: (provider) => ipcRenderer.send('providers:ack-news', provider),
   updateCli: (provider, action) => ipcRenderer.invoke('cli-update:start', provider, action),

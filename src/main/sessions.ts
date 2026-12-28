@@ -797,6 +797,8 @@ export class SessionManager extends EventEmitter {
   private readonly phoneAnswers = new Map<string, { s: Session; item: string; card: number; choice: string }>();
   /** The speedrun mode the running master was told about; a change comes with its next message. */
   private speedrunTold = false;
+  /** The master asked the user something since its last turn ended. */
+  private asked = false;
   private readonly attachDir: string;
   private readonly toolImages: ToolImageStore;
   /** Posts whose worker the sidebar shows: one coming back from a disabled post gets its conversation sent again. */
@@ -1707,6 +1709,10 @@ export class SessionManager extends EventEmitter {
       note: (text, card) => {
         const master = this.sessions.get(MASTER_ID);
         if (master) this.upsert(master, { kind: 'notice', id: `notice-${randomUUID()}`, text, tone: 'info', card });
+      },
+      asked: (card) => {
+        this.asked = true;
+        this.emit('question', card.title, card.topic || null);
       },
       speedrun: () => this.opts.cfg.speedrun,
       remember: (topic, text, source) => {
@@ -2955,6 +2961,17 @@ export class SessionManager extends EventEmitter {
     s.tokens.reset();
   }
 
+  /** The master's turn is over: said only when it answered the user, and asked them nothing (which says so itself). */
+  private saidAnswer(reply: { user: boolean; topic: string | null }, ok: boolean): void {
+    try {
+      this.decisions.syncTopics(); // A question of this very turn, if its card is not filed yet.
+    } catch {
+      /* the answer is still there */
+    }
+    if (ok && reply.user && !this.asked && !this.quitting) this.emit('answered', reply.topic);
+    this.asked = false;
+  }
+
   private event(s: Session, kind: HubEventKind): void {
     if (this.quitting) return;
     this.emit('event', s.id, kind);
@@ -3218,7 +3235,7 @@ export class SessionManager extends EventEmitter {
         // A provider queue count is not a receipt for a particular durable input.
         if (ev.queued !== null && s.deliveries.length === 0) s.queued = Math.min(s.queued, ev.queued);
         else if (ev.queued !== null && s.echoAt !== null) s.inbox?.settle(ev.queued, s.echoAt);
-        if (s.id === MASTER_ID) this.topics.end(s.queued === 0);
+        const reply = s.id === MASTER_ID ? this.topics.end(s.queued === 0) : null;
         s.retrying = false;
         s.limit = null;
         s.compacting = false;
@@ -3257,6 +3274,7 @@ export class SessionManager extends EventEmitter {
           this.notice(s, t('notice.interrupted'), 'info');
           this.event(s, 'interrupted');
         }
+        if (reply) this.saidAnswer(reply, ok);
         const model = this.windowModel.get(s.id) ?? '';
         this.windows.learn(ev.contextWindows);
         this.setContext(s, s.metrics?.contextTokens ?? 0, this.windows.ofTurn(ev.contextWindows, model));

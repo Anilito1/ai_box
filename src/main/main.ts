@@ -268,6 +268,7 @@ function createWindow(mgr: SessionManager, lang: Lang): void {
   });
   win.on('focus', () => {
     win?.flashFrame(false);
+    win?.setTitle(windowTitle());
     send('hub:focus', true);
     for (const repo of repoWatchers) repo.setAway(false);
     if (pageCrashes.back()) void offerReload();
@@ -1745,24 +1746,36 @@ async function start(): Promise<void> {
   mgr.on('items', (id: string, items: ChatItem[], reset: boolean) => send('hub:items', id, items, reset));
   mgr.on('itemsGone', (id: string, ids: string[]) => send('hub:items-gone', id, ids));
   mgr.on('pulse', (pulses: [string, SessionPulse][]) => send('hub:pulse', pulses));
-  // The master's answer is worth a sound; the workers' turns end too often for one.
-  mgr.on('event', (id: string, kind: HubEventKind) => {
-    send('hub:event', id, kind);
-    if (kind === 'turn_done' && id === 'master') alert('answer', id);
+  mgr.on('event', (id: string, kind: HubEventKind) => send('hub:event', id, kind));
+  mgr.on('answered', (topic: string | null) => alert('answer', 'master', t('alert.answer'), topic));
+  // Questions asked together are said once.
+  let asked: { title: string; topic: string | null }[] = [];
+  mgr.on('question', (title: string, topic: string | null) => {
+    asked.push({ title, topic });
+    if (asked.length > 1) return;
+    setTimeout(() => {
+      const all = asked;
+      asked = [];
+      const topics = new Set(all.map((q) => q.topic));
+      if (win && !win.isDestroyed() && !win.isFocused()) {
+        win.flashFrame(true);
+        win.setTitle(`${t('alert.waits')} · ${windowTitle()}`); // Read in the taskbar; the focus takes it back.
+      }
+      alert('question', 'master', all.length > 1 ? t('alert.questions', { n: all.length }) : t('alert.question', { question: title }), topics.size === 1 ? topic : null);
+    }, 400);
   });
   mgr.on('team', (team: TeamRole[]) => send('hub:team', team));
   mgr.on('attention', (id: string) => {
     if (win && !win.isFocused()) win.flashFrame(true);
-    alert('permission', id);
+    alert('permission', id, t('alert.permission', { name: mgr.snapshot().sessions.find((s) => s.id === id)?.name ?? '' }));
   });
   const notes = new Set<Notification>();
-  /** A sound (played by the window) and, the window not in front, a notification that brings it back on the session. */
-  const alert = (kind: AlertKind, id: string) => {
+  /** A sound (played by the window) and, the window not in front, a notification that brings it back on the session, or the topic. */
+  const alert = (kind: AlertKind, id: string, body: string, topic: string | null = null) => {
     const { sound, notify } = alertFor(kind, hub.cfg.alerts, !!win && win.isFocused());
     if (sound) send('hub:alert', kind);
     if (!notify || !Notification.isSupported()) return;
-    const name = mgr.snapshot().sessions.find((s) => s.id === id)?.name ?? '';
-    const note = new Notification({ title: APP_NAME, body: kind === 'answer' ? t('alert.answer') : t('alert.permission', { name }), silent: true });
+    const note = new Notification({ title: APP_NAME, body, silent: true });
     // Kept until it goes: a notification the garbage collector takes loses its click.
     notes.add(note);
     note.on('close', () => notes.delete(note));
@@ -1772,7 +1785,7 @@ async function start(): Promise<void> {
       if (win.isMinimized()) win.restore();
       win.show();
       win.focus();
-      send('hub:open-session', id);
+      send('hub:open-session', id, topic);
     });
     note.show();
   };

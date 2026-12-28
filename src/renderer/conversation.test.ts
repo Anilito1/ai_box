@@ -199,3 +199,17 @@ test('a topic shows the questions it waits on; "Répondre" opens their answers, 
   assert.deepEqual(await text('#pane-master .ask-text'), []);
   await ui.page.click('.topic-all');
 });
+
+test('a click on a notification opens the topic it is about', async () => {
+  await ui.snapshot({ topics: [topic('compta', 'Compta')], decisions: [] });
+  const shown = () => ui.page.getAttribute('.topic[aria-current="true"]', 'data-topic');
+  const open = async (about: string | null) => {
+    await ui.app.evaluate(({ BrowserWindow }, args) => BrowserWindow.getAllWindows()[0].webContents.send('hub:open-session', ...args), ['master', about]);
+    await settled();
+  };
+  await open('compta');
+  assert.equal(await shown(), 'compta');
+  // Asked on no topic, or on one deleted since: the whole conversation.
+  await open(null);
+  assert.equal(await shown(), null);
+});

@@ -93,6 +93,22 @@ test('the badge stays until the user answers on that topic', () => {
   assert.equal(tracker.get('pay')?.question, '');
 });
 
+test('the end of a turn says whether it answered the user, and on which topic', () => {
+  const { tracker } = setup();
+  tracker.shown('u1', { user: true }, true, 'Bonjour');
+  tracker.declare(call('pay', { title: 'Pay', workers: ['hub-pay'] }));
+  // The user's message still waits for the next turn.
+  assert.deepEqual(tracker.end(), { user: false, topic: 'pay' });
+  tracker.taken('Bonjour');
+  tracker.declare(call('pay'));
+  assert.deepEqual(tracker.end(), { user: true, topic: 'pay' });
+  // A report, a round: nobody waits for that reply.
+  tracker.shown('p1', { worker: 'hub-pay' }, false);
+  assert.deepEqual(tracker.end(), { user: false, topic: 'pay' });
+  tracker.shown('u2', { user: true }, false);
+  assert.deepEqual(tracker.end(), { user: true, topic: null });
+});
+
 test('what a call leaves waiting is the same before it is filed and after', () => {
   const { tracker } = setup();
   const both = (c: TopicCall) => {
