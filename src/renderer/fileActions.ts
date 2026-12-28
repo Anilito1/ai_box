@@ -1,5 +1,4 @@
-import { showInvisible, type LocalFileAction, type LocalFileChoice } from '../shared/localFiles';
-import type { HubApi } from '../shared/types';
+import { showInvisible, type LocalFileAction, type LocalFileChoice, type LocalFileResult } from '../shared/localFiles';
 import { h } from './dom';
 import { t } from './i18n';
 
@@ -19,8 +18,10 @@ function lead(file: LocalFileChoice): string {
   return t(file.kind === 'executable' ? 'fileAction.lead.executable' : 'fileAction.lead.other');
 }
 
-/** `path`: as the link names it, sent back unchanged; main resolves and checks it again for each action. */
-export function openFileActions(hub: HubApi, session: string, path: string, file: LocalFileChoice): void {
+/** Asks main for an action on the file that was clicked, named as it was then: main resolves and checks it again each time. */
+export type FileOpener = (action: LocalFileAction, digest?: string) => Promise<LocalFileResult>;
+
+export function openFileActions(act: FileOpener, file: LocalFileChoice): void {
   if (isOpen) return;
   const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const overlay = h('div', 'notes-overlay');
@@ -127,7 +128,7 @@ export function openFileActions(hub: HubApi, session: string, path: string, file
       if (busy || !settled(e)) return;
       busy = true;
       error.hidden = true;
-      void hub.openLocalFile(session, path, action, action === 'run' ? file.digest : undefined).then(
+      void act(action, action === 'run' ? file.digest : undefined).then(
         (result) => {
           busy = false;
           if (closed) return;
@@ -135,7 +136,7 @@ export function openFileActions(hub: HubApi, session: string, path: string, file
           if (result.error === 'choose') {
             // The file changed since it was shown: the window shows it again, and nothing ran.
             done();
-            return openFileActions(hub, session, path, result.file);
+            return openFileActions(act, result.file);
           }
           error.textContent = t(`localFile.${result.error}`);
           error.hidden = false;

@@ -39,6 +39,7 @@ const api: HubApi = {
   },
   ready: () => ipcRenderer.send('hub:ready'),
   repoGraph: (path, filter, limit) => ipcRenderer.invoke('repo:graph', path, filter, limit),
+  repoOpenFile: (path, file, action, digest) => ipcRenderer.invoke('repo:open-file', path, file, action, digest),
   repoDetails: (path, id) => ipcRenderer.invoke('repo:details', path, id),
   repoBranches: (path) => ipcRenderer.invoke('repo:branches', path),
   repoAction: (path, action) => ipcRenderer.invoke('repo:action', path, action),

@@ -1067,6 +1067,8 @@ export interface HubApi {
   /** `id`: a commit hash, or "incoming" / "outgoing" for the changes since the merge base with the upstream. */
   repoDetails(path: string, id: string): Promise<CommitDetails>;
   repoBranches(path: string): Promise<RepoBranch[]>;
+  /** Opens a changed file of a watched checkout, named from its root. */
+  repoOpenFile(path: string, file: string, action: import('./localFiles').LocalFileAction, digest?: string): Promise<import('./localFiles').LocalFileResult>;
   repoAction(path: string, action: RepoAction): Promise<RepoActionResult>;
   /** Stops a service (a queued one leaves the queue). */
   stopService(id: string): Promise<void>;

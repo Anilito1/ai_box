@@ -32,7 +32,7 @@ import { cliUpdateBox } from './cliUpdate';
 import { clockText, copyButton, displayName, failed, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, openLightbox, openMenu, setClass, setHidden, setText, setTitle, statusDot, statusLabel, techDetails } from './dom';
 import { backHint, decidedText, pickedByHand } from './decided';
 import { cancelDictation, createDictationUi, isDictating, stopDictation } from './dictation';
-import { openFileActions } from './fileActions';
+import { openFileActions, type FileOpener } from './fileActions';
 import { effortLabel, LANG, PLATFORM, t, tn } from './i18n';
 import { favoritePicker } from './favoritePicker';
 import { mascotMark, sessionMascot } from './mascot';
@@ -272,10 +272,11 @@ export class ChatView {
         let path: string;
         try { path = decodeURIComponent(href.slice(LOCAL_FILE_PREFIX.length)); } catch { return; }
         const id = this.session.id;
-        void this.hub.openLocalFile(id, path, e.altKey ? 'reveal' : 'open').then((result) => {
+        const act: FileOpener = (action, digest) => this.hub.openLocalFile(id, path, action, digest);
+        void act(e.altKey ? 'reveal' : 'open').then((result) => {
           if (result.ok) return;
           // A script, a program, an unknown type, a protected path: what it is, and what can be done with it.
-          if (result.error === 'choose') openFileActions(this.hub, id, path, result.file);
+          if (result.error === 'choose') openFileActions(act, result.file);
           else this.attachError(t(`localFile.${result.error}`), 8000);
         }).catch(() => this.attachError(t('localFile.failed'), 8000));
       } else if (/^https?:\/\//i.test(href)) this.hub.openExternal(href);
@@ -931,10 +932,10 @@ export class ChatView {
         if (target.length >= ATTACH_LIMITS.count) this.attachError(t('chat.maxAttachments', { n: ATTACH_LIMITS.count }));
         else if (images > ATTACH_LIMITS.totalBytes) this.attachError(t('chat.tooHeavy'));
         else if (pasted > FILE_LIMITS.dataTotalBytes) this.attachError(t('chat.pastedTooHeavy'));
-        else target.push(attachment);
         // Said now rather than once the message has gone without it.
         else if (attachment.kind === 'file' && attachment.path && !fitsMessage(target.reduce((sum, a) => sum + (a.kind === 'file' && a.path ? a.size : 0), 0), attachment.size))
           this.attachError(t('chat.fileOverLimit', { name: attachment.name, max: formatSize(FILE_LIMITS.copyBytes, LANG) }), 8000);
+        else target.push(attachment);
       } catch (err) {
         this.attachError(err instanceof Error ? err.message : String(err));
       }

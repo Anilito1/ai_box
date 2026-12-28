@@ -1353,6 +1353,12 @@ class Hub {
       if ((filter !== 'auto' && filter !== 'all') || typeof limit !== 'number' || !Number.isFinite(limit)) throw new Error(t('repo.badRequest'));
       return readGraph(c.path, filter, limit);
     });
+    // A file of the changes list, opened under the same rules as a link of a conversation. Its folder is a checkout the
+    // hub watches, never one the renderer names.
+    handle('repo:open-file', (path, file, action, digest) => {
+      const c = checkout(path);
+      return openLocalFile(c.path, isStr(file) ? join(c.path, file) : undefined, action, fileShell, [], digest);
+    });
     handle('repo:details', (path, id) => {
       const c = checkout(path);
       if (!isStr(id)) throw new Error(t('repo.badRequest'));

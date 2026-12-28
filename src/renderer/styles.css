@@ -1170,6 +1170,19 @@ kbd,
   overflow: hidden;
   white-space: nowrap;
 }
+button.scm-file-label {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+button.scm-file-label:hover .scm-file-name {
+  text-decoration: underline;
+}
+button.scm-file-label:focus-visible {
+  outline-offset: -2px;
+}
 .scm-file-name {
   flex: none;
   max-width: 100%;

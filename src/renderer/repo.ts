@@ -18,6 +18,7 @@ import {
   type SessionView,
 } from '../shared/types';
 import { ago, copyButton, displayName, errorNote, h, icon, ICONS, openMenu, techDetails } from './dom';
+import { openFileActions, type FileOpener } from './fileActions';
 import { LANG, PLATFORM, t, tn, type Key } from './i18n';
 import {
   BASE_REF_COLOR,
@@ -179,7 +180,8 @@ function badges(refs: HistoryRef[]): HTMLElement[] {
 
 interface Alert {
   path: string;
-  kind: RepoErrorKind;
+  /** `open`: a file of the changes that did not open. */
+  kind: RepoErrorKind | 'open';
   message: string;
   detail: string;
 }
@@ -533,7 +535,7 @@ export class RepoPanel {
         this.renderAlert();
       });
       const text = h('div', 'scm-alert-text');
-      text.append(h('b', '', t(ERRORS[a.kind])));
+      text.append(h('b', '', t(a.kind === 'open' ? 'scm.openFailed' : ERRORS[a.kind])));
       if (a.message) text.append(h('span', '', a.message));
       box.append(close, text);
       const fixes = h('div', 'scm-fixes');
@@ -630,14 +632,32 @@ export class RepoPanel {
   private changeRow(change: Change, action: 'stage' | 'unstage'): HTMLElement {
     const row = h('div', 'scm-file');
     const [name, dir] = fileLabel(change.path);
-    const label = h('span', 'scm-file-label');
+    // A deleted file has nothing left to open.
+    const label: HTMLElement = h(change.letter === 'D' ? 'span' : 'button', 'scm-file-label');
     label.append(h('span', 'scm-file-name', name), h('span', 'scm-file-dir', dir));
+    if (change.letter !== 'D') label.addEventListener('click', (e) => e.detail <= 1 && this.openFile(change.path, e.altKey));
     row.append(label);
     if (action === 'stage') row.append(iconButton(ICONS.plus, t('scm.stage'), () => void this.run({ kind: 'stage', paths: [change.path] }), 'icon-btn scm-row-action'));
     else row.append(iconButton(ICONS.minus, t('scm.unstage'), () => void this.run({ kind: 'unstage', paths: [change.path] }), 'icon-btn scm-row-action'));
     row.append(h('span', `scm-letter l-${change.letter === '!' ? 'conflict' : change.letter}`, change.letter));
     row.title = change.file.from ? `${change.file.from} → ${change.path}` : change.path;
     return row;
+  }
+
+  /** Opens a changed file as a link of a conversation does: Alt shows it in its folder, a script says what it is first. */
+  private openFile(file: string, reveal: boolean): void {
+    const path = this.current()?.tree.path;
+    if (!path) return;
+    const act: FileOpener = (action, digest) => this.hub.repoOpenFile(path, file, action, digest);
+    const failed = (message: string, detail = '') => this.showAlert({ path, kind: 'open', message, detail });
+    void act(reveal ? 'reveal' : 'open').then(
+      (r) => {
+        if (r.ok) return;
+        if (r.error === 'choose') openFileActions(act, r.file);
+        else failed(t(`localFile.${r.error}`));
+      },
+      (err: unknown) => failed(t('localFile.failed'), remoteError(err)),
+    );
   }
 
   private sectionTitle(section: 'changes' | 'graph', label: string, count: number | null): HTMLElement {
