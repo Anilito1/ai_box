@@ -19,6 +19,14 @@ import { fileURLToPath } from 'node:url';
 import { bundleHarness, dropBundle } from './bundle.mjs';
 import { staticChecks } from './static.mjs';
 
+// A pass spends the user's plan: a mistyped option must not start one.
+const OPTIONS = ['runs', 'only', 'ref', 'parallel', 'max-usd', 'judge', 'baseline', 'dry', 'static', 'master-model', 'master-effort', 'out'];
+const unknown = process.argv.slice(2).filter((a) => a.startsWith('--') && !OPTIONS.includes(a.slice(2)));
+if (unknown.length > 0) {
+  console.error(`Unknown option: ${unknown.join(' ')}. Known: ${OPTIONS.map((o) => `--${o}`).join(' ')}. Nothing was run.`);
+  process.exit(2);
+}
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const arg = (name, d) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : d);
 const runs = Number(arg('runs', 3));
