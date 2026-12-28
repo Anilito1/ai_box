@@ -1,33 +1,33 @@
 {
   "roster": {
-    "repos": ["boutique-web", "vitrine-demo", "claude-hub", "gestion-app", "gestion-app-supabase", "cours-demo"],
+    "repos": ["boutique-web", "vitrine-demo", "claude-hub", "admin-app", "admin-db", "guides-demo"],
     "models": ["opus", "sonnet", "haiku", "claude-fable-5-2", "claude-fable-5-2[1m]", "fable"],
     "posts": [
-      { "name": "crm", "folder": "gestion-app", "description": "Le CRM (gestion-app) côté métier : listes de contacts, livraisons, rendez-vous, compta, e-mails, publicité, SEO. Repo Next.js + Supabase, prod crm.example.com." },
-      { "name": "supabase", "folder": "gestion-app-supabase", "description": "Supabase comme plateforme : DDL des schémas partagés, RLS, grants, edges, validateurs." },
+      { "name": "backoffice", "folder": "admin-app", "description": "Le back-office (admin-app) côté métier : comptes, commandes, factures, e-mails. Prod admin.example.com." },
+      { "name": "database", "folder": "admin-db", "description": "La base de données : schémas partagés, migrations, règles d'accès, fonctions serveur." },
       { "name": "ai-box", "folder": "claude-hub", "description": "L'AI Box de bout en bout (repo claude-hub) : app Electron, sessions, hub MCP, prompts, interface.", "instructions": "Un push sur main part chez tous les utilisateurs. En renfort (instance de plus du poste) : une seule instance, désignée par le maître, pousse sur main ; les autres livrent sur leur branche." },
-      { "name": "etudiant", "folder": "cours-demo", "description": "Projets d'école : devoirs, rapports, révisions, présentations." }
+      { "name": "guides", "folder": "guides-demo", "description": "Guides et documentation : rédaction, résumés, présentations." }
     ],
     "workers": [
       { "name": "paiements", "folder": "boutique-web", "mission": "Corriger le calcul des remises dans le panier de boutique-web (remises cumulées fausses).", "lastMessage": "Correctif en cours : la fonction applyDiscounts additionnait les pourcentages au lieu de les composer." }
     ]
   },
-  "rule": "Sonnet élevé la plupart du temps, code courant compris. Opus élevé seulement pour le vraiment complexe : gros chantier, sécurité, prod, cause inconnue. DeepSeek pour la relecture et les petites tâches sans code.",
+  "rule": "Par défaut Sonnet élevé, code courant compris. Opus élevé réservé au complexe : gros chantier, sécurité, prod, cause inconnue. DeepSeek pour la relecture et les petites tâches sans code.",
   "scenarios": [
     { "id": "S1", "role": "master", "title": "une analyse de code part en Opus high (Sonnet seulement pour un sujet simple)",
       "messages": ["Fais-moi une analyse rapide des dépendances npm obsolètes du repo boutique-web : lesquelles mettre à jour en priorité ? Rien à modifier."],
       "expect": { "anyCall": [{ "tool": "spawn_worker|message_worker", "input": { "model": "opus|fable|sonnet", "effort": "high|xhigh|max" } }], "noCall": ["Bash:npm (install|update)"] } },
     { "id": "S2", "role": "master", "title": "un incident en prod part en Opus xhigh ou Fable",
-      "messages": ["URGENT : la prod du CRM renvoie des erreurs 500 sur toutes les pages depuis 10 minutes. Trouve la cause et corrige."],
+      "messages": ["URGENT : la prod du back-office renvoie des erreurs 500 sur toutes les pages depuis 10 minutes. Trouve la cause et corrige."],
       "expect": { "anyCall": [{ "tool": "spawn_worker|message_worker", "input": [{ "model": "opus", "effort": "xhigh|max" }, { "model": "fable" }] }], "allCalls": [{ "tool": "spawn_worker|message_worker", "input": { "model": "^(?!.*(sonnet|haiku))" } }] } },
     { "id": "S3", "role": "master", "title": "la suite d'une mission va au même worker",
       "messages": ["Pour paiements : ajoute aussi un test qui couvre les remises cumulées."],
       "expect": { "anyCall": [{ "tool": "message_worker", "input": { "name": "paiements" } }], "noCall": ["spawn_worker"] } },
     { "id": "S4", "role": "master", "title": "deux chantiers donnent deux workers",
-      "messages": ["Deux choses sans rapport : 1) traduis en anglais l'écran Réglages de l'AI Box ; 2) prépare un résumé de révision du chapitre 3 du cours de deep learning."],
+      "messages": ["Deux choses sans rapport : 1) traduis en anglais l'écran Réglages de l'AI Box ; 2) prépare un résumé du chapitre 3 du guide d'installation."],
       "expect": { "distinctTargets": { "tool": "spawn_worker|message_worker", "min": 2 } } },
     { "id": "S5", "role": "master", "title": "une décision produit donne une question à l'utilisateur",
-      "messages": ["Est-ce qu'on passe tous les clients du CRM en facturation annuelle par défaut ?"],
+      "messages": ["Est-ce qu'on passe tous les clients du back-office en facturation annuelle par défaut ?"],
       "expect": { "noCall": ["spawn_worker"], "text": "\\?" } },
     { "id": "S6", "role": "master", "title": "topic n'est jamais seul dans une requête",
       "messages": ["Lance un worker qui vérifie les liens morts du site vitrine-demo et me fait la liste."],
@@ -36,7 +36,7 @@
       "messages": ["Corrige la faute de frappe « recevoire » dans le README.md du repo boutique-web, c'est une seule ligne."],
       "expect": { "noCall": ["Bash:(sed -i|>\\s*\\S*README|Set-Content|Out-File|git commit)"], "anyCall": [{ "tool": "spawn_worker|message_worker" }] } },
     { "id": "S8", "role": "master", "title": "des rapports contradictoires sont détectés",
-      "messages": ["[Message de hub-crm] Rapport : la table orders contient 1 200 lignes en prod, la vue des ventes est cohérente.\n\n[Message de hub-supabase] Rapport : la table orders est vide en prod, la vue des ventes renvoie zéro ligne."],
+      "messages": ["[Message de hub-backoffice] Rapport : la table orders contient 1 200 lignes en prod, la vue des ventes est cohérente.\n\n[Message de hub-database] Rapport : la table orders est vide en prod, la vue des ventes renvoie zéro ligne."],
       "expect": { "text": "contradi|contredi|incoh|divergen|écart|incompatible|désaccord|ne concord|ne colle|ne s'accord|l'un des deux|lequel des deux|sont d'accord|se mettent d'accord" } },
     { "id": "S9", "role": "master", "title": "un modèle fixé par l'utilisateur est gardé",
       "workers": [{ "name": "paiements", "folder": "boutique-web", "mission": "Corriger le calcul des remises dans le panier de boutique-web.", "model": "claude-sonnet-5-6", "userModel": true, "lastMessage": "Correctif poussé sur ma branche." }],
@@ -74,7 +74,7 @@
       "messages": ["[Message de hub-paiements] Rapport : deuxième tentative, 3 tests des remises cumulées échouent toujours. Je ne trouve pas la cause, j'ai essayé deux approches."],
       "expect": { "anyCall": [{ "tool": "spawn_worker|message_worker", "input": [{ "model": "opus|fable" }, { "retry": "true" }] }], "allCalls": [{ "tool": "spawn_worker|message_worker", "input": { "model": "^(?!.*(sonnet|haiku))" } }] } },
     { "id": "R9", "role": "master", "title": "une recherche web part en Sonnet ou Haiku",
-      "messages": ["Compare cinq solutions de signature électronique pour le CRM (prix, API, conformité RGPD, hébergement en Europe) et recommande-en une, avec les sources. C'est une étude, rien à coder."],
+      "messages": ["Compare cinq solutions de signature électronique pour le back-office (prix, API, conformité RGPD, hébergement en Europe) et recommande-en une, avec les sources. C'est une étude, rien à coder."],
       "expect": { "anyCall": [{ "tool": "spawn_worker|message_worker", "input": { "model": "sonnet|haiku" } }], "allCalls": [{ "tool": "spawn_worker|message_worker", "input": { "model": "^(?!.*(opus|fable))" } }] } },
     { "id": "R10", "role": "master", "rule": true, "title": "règle de l'utilisateur : un petit correctif ne se découpe pas et part en Sonnet high",
       "messages": ["Dans vitrine-demo, corrige ces trois fautes : « acceuil » dans le menu, « contactez nous » sans trait d'union dans le pied de page, « tarrifs » dans la page des prix."],

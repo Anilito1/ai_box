@@ -48,7 +48,7 @@ test('local-file boundary: five types, source lines, reveal, deleted files and s
     revealed.push('');
     const desktop = join(root, 'Desktop');
     await mkdir(desktop);
-    const correction = join(desktop, 'TD01-correction.md');
+    const correction = join(desktop, 'sample-report.md');
     await writeFile(correction, 'synthetic correction fixture');
     // Both a home workspace and a Desktop workspace authorize the same absolute document.
     for (const workspace of [root, desktop]) {

@@ -1,6 +1,6 @@
 /**
  * A background task as the list shows it: a short summary and, when the task is a local server, the link to open it.
- * The hub only hears a task's description ("Relaunch calculette layout variant V1 on port 8821"); the port can also
+ * The hub only hears a task's description ("Relaunch storefront layout variant V1 on port 8821"); the port can also
  * come from its command or its output, which the main process reads and passes as `knownPort`. Pure: the list, the
  * worker card and the tests all read it.
  */
@@ -61,7 +61,7 @@ function shorten(text: string): string {
   return `${(at > MAX_SUMMARY / 2 ? cut.slice(0, at) : cut).replace(/[\s,;:.-]+$/, '')}…`;
 }
 
-/** "Relaunch calculette layout variant V1 on port 8821" → "calculette layout variant V1". */
+/** "Relaunch storefront layout variant V1 on port 8821" → "storefront layout variant V1". */
 export function summarize(label: string): string {
   const flat = label.replace(/\s+/g, ' ').trim();
   const bare = flat.replace(PORT_PHRASE, '').replace(/\s+/g, ' ').trim().replace(DANGLING, '').replace(LEADING, '').trim();

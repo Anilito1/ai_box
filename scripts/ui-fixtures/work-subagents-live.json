@@ -42,12 +42,12 @@
     "estimated": false
    },
    "backgroundPorts": {
-    "Serve calculette layout variant V2 (maquette)": 8822
+    "Serve storefront layout variant V2 (maquette)": 8822
    },
    "subagents": [
     {
      "id": "toolu_live",
-     "description": "Récap simulations : 3 mises en page",
+     "description": "Essais comparés : 3 mises en page",
      "agentType": "general-purpose",
      "model": "opus",
      "background": true,
@@ -271,9 +271,9 @@
    "group": null,
    "leads": [],
    "tree": null,
-   "name": "hub-sous-chef-calculette",
-   "mission": "Calculette : trois variantes de mise en page",
-   "cwd": "/tmp/calculette",
+   "name": "hub-lead-storefront",
+   "mission": "Storefront : trois variantes de mise en page",
+   "cwd": "/tmp/storefront",
    "model": "",
    "modelLabel": "Opus 5.6",
    "effort": null,
@@ -299,8 +299,8 @@
    "status": "idle",
    "busySince": null,
    "background": [
-    "Maquette calculette V2 (grille)",
-    "Serve calculette layout variant V1 on port 8821"
+    "Maquette storefront V2 (grille)",
+    "Serve storefront layout variant V1 on port 8821"
    ],
    "pulse": {
     "signalAt": null,
@@ -311,7 +311,7 @@
    "subagents": [
     {
      "id": "toolu_a",
-     "description": "Maquette calculette V2 (grille)",
+     "description": "Maquette storefront V2 (grille)",
      "agentType": "general-purpose",
      "model": "sonnet",
      "background": true,

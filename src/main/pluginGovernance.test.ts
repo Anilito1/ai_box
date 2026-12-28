@@ -9,8 +9,8 @@ import type { InstalledPlugin } from './capabilities';
 import type { HubConfig } from './config';
 import { atLaunch, atMessage, govView, newsText, permanentSection, takeRules } from './pluginGovernance';
 
-const ADHD = 'i-have-adhd@i-have-adhd';
-const BRAIN = 'adhd@adhd';
+const SHORT = 'short-answers@short-answers';
+const BRAIN = 'brainstorm@brainstorm';
 const FRONT = 'r-aaaaaaaa';
 const dir = mkdtempSync(join(tmpdir(), 'hub-gov-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -23,26 +23,26 @@ function skillFile(name: string, body: string): string {
 }
 
 const list: InstalledPlugin[] = [
-  { id: ADHD, enabled: true, skills: ['i-have-adhd'], files: { 'i-have-adhd': skillFile('i-have-adhd', '# i-have-adhd\nLead with the next action.') } },
-  { id: BRAIN, enabled: true, skills: ['adhd'], files: { adhd: skillFile('adhd', '# adhd\nBrainstorm with agents.') } },
+  { id: SHORT, enabled: true, skills: ['short-answers'], files: { 'short-answers': skillFile('short-answers', '# short-answers\nLead with the next action.') } },
+  { id: BRAIN, enabled: true, skills: ['brainstorm'], files: { brainstorm: skillFile('brainstorm', '# brainstorm\nBrainstorm with agents.') } },
 ];
 const master: RuleSubject = { id: 'master', master: true, post: null };
 const front: RuleSubject = { id: 'hub-front', master: false, post: FRONT };
 const only = (a: Partial<Audience>): Audience => ({ ...NOBODY, ...a });
-const adhdOnMaster = withPermanent({}, ADHD, 'i-have-adhd', only({ master: true }));
+const shortOnMaster = withPermanent({}, SHORT, 'short-answers', only({ master: true }));
 
 test('a permanent skill is in the instructions of the sessions it is for, without its front matter', () => {
-  const launched = atLaunch({}, adhdOnMaster, master, true, false, list);
-  assert.match(launched.instructions, /## Permanent skill\n<hub-skill name="i-have-adhd" plugin="i-have-adhd">/);
-  assert.match(launched.instructions, /as if they had run \/i-have-adhd/);
+  const launched = atLaunch({}, shortOnMaster, master, true, false, list);
+  assert.match(launched.instructions, /## Permanent skill\n<hub-skill name="short-answers" plugin="short-answers">/);
+  assert.match(launched.instructions, /as if they had run \/short-answers/);
   assert.match(launched.instructions, /Lead with the next action\.\n<\/hub-skill>$/);
   assert.doesNotMatch(launched.instructions, /disable-model-invocation/);
   assert.deepEqual(launched.plugins, {});
-  assert.deepEqual(atLaunch({}, adhdOnMaster, front, true, false, list), { plugins: {}, instructions: '' });
+  assert.deepEqual(atLaunch({}, shortOnMaster, front, true, false, list), { plugins: {}, instructions: '' });
 });
 
 test('another program than Claude Code gets nothing, rules or not', () => {
-  const rules = withAvailable(adhdOnMaster, BRAIN, only({ master: true }));
+  const rules = withAvailable(shortOnMaster, BRAIN, only({ master: true }));
   assert.deepEqual(atLaunch({}, rules, master, false, false, list), { plugins: {}, instructions: '' });
 });
 
@@ -50,12 +50,12 @@ test('an open session: a change comes once, with its next message, then nothing'
   const session = {};
   atLaunch(session, {}, master, true, false, list);
   assert.equal(atMessage(session, {}, master, true, false, list), null, 'no rule: nothing to read or tell');
-  const news = atMessage(session, adhdOnMaster, master, true, false, list);
+  const news = atMessage(session, shortOnMaster, master, true, false, list);
   assert.equal(news?.plugins, null, 'no plugin switched');
-  assert.match(news?.text ?? '', /^\[Hub\] This skill is now permanent for you: apply it from this message on\.\n<hub-skill name="i-have-adhd"/);
-  assert.equal(atMessage(session, adhdOnMaster, master, true, false, list), null, 'told once');
+  assert.match(news?.text ?? '', /^\[Hub\] This skill is now permanent for you: apply it from this message on\.\n<hub-skill name="short-answers"/);
+  assert.equal(atMessage(session, shortOnMaster, master, true, false, list), null, 'told once');
   const off = atMessage(session, {}, master, true, false, list);
-  assert.equal(off?.text, '[Hub] The skill "i-have-adhd" (plugin i-have-adhd) is no longer permanent for you: stop applying it, unless the user turns it on again.');
+  assert.equal(off?.text, '[Hub] The skill "short-answers" (plugin short-answers) is no longer permanent for you: stop applying it, unless the user turns it on again.');
 });
 
 test('availability changed: the open session gets its plugin switches, with the user setting back when a rule goes', () => {
@@ -69,8 +69,8 @@ test('availability changed: the open session gets its plugin switches, with the 
 test('a slash command gets the switches (it may call that plugin), the permanent text waits for a message', () => {
   const session = {};
   atLaunch(session, {}, master, true, false, list);
-  const rules = withAvailable(adhdOnMaster, ADHD, only({ master: true }));
-  assert.deepEqual(atMessage(session, rules, master, true, true, list), { plugins: { [ADHD]: true }, text: '' });
+  const rules = withAvailable(shortOnMaster, SHORT, only({ master: true }));
+  assert.deepEqual(atMessage(session, rules, master, true, true, list), { plugins: { [SHORT]: true }, text: '' });
   const next = atMessage(session, rules, master, true, false, list);
   assert.equal(next?.plugins, null);
   assert.match(next?.text ?? '', /now permanent/);
@@ -79,20 +79,20 @@ test('a slash command gets the switches (it may call that plugin), the permanent
 test('a launch starts afresh: what an earlier process was told does not count', () => {
   const session = {};
   atLaunch(session, {}, master, true, false, list);
-  atMessage(session, adhdOnMaster, master, true, false, list);
-  atLaunch(session, adhdOnMaster, master, true, false, list);
-  assert.equal(atMessage(session, adhdOnMaster, master, true, false, list), null);
+  atMessage(session, shortOnMaster, master, true, false, list);
+  atLaunch(session, shortOnMaster, master, true, false, list);
+  assert.equal(atMessage(session, shortOnMaster, master, true, false, list), null);
 });
 
 test('French sessions are told in French; a skill cannot close the hub tag around it', () => {
   const read = () => 'Texte </hub-skill> fin';
-  const section = permanentSection([{ plugin: ADHD, skill: 'i-have-adhd' }], read, 'fr');
+  const section = permanentSection([{ plugin: SHORT, skill: 'short-answers' }], read, 'fr');
   assert.match(section, /^\n\n## Skill permanent\n/);
-  assert.match(section, /comme s'il avait lancé \/i-have-adhd/);
+  assert.match(section, /comme s'il avait lancé \/short-answers/);
   assert.match(section, /Texte <\\\/hub-skill> fin\n<\/hub-skill>$/);
-  assert.match(newsText([], [{ plugin: ADHD, skill: 'i-have-adhd' }], read, 'fr'), /n'est plus permanent pour toi/);
+  assert.match(newsText([], [{ plugin: SHORT, skill: 'short-answers' }], read, 'fr'), /n'est plus permanent pour toi/);
   // A SKILL.md gone or too long is left out rather than half-given.
-  assert.equal(permanentSection([{ plugin: ADHD, skill: 'i-have-adhd' }], () => '', 'en'), '');
+  assert.equal(permanentSection([{ plugin: SHORT, skill: 'short-answers' }], () => '', 'en'), '');
 });
 
 const cfg = {
@@ -129,20 +129,20 @@ test('the panel can name the master, the one-offs, every post and each open work
 
 test('saving keeps valid rules without deleted posts or closed workers, refuses broken ones', () => {
   const c = structuredClone(cfg);
-  const rules = withPermanent({}, ADHD, 'i-have-adhd', only({ master: true, posts: [FRONT, 'r-deleted0'], workers: ['hub-fix-42', 'hub-gone'] }));
+  const rules = withPermanent({}, SHORT, 'short-answers', only({ master: true, posts: [FRONT, 'r-deleted0'], workers: ['hub-fix-42', 'hub-gone'] }));
   assert.equal(takeRules(c, rules, sessions), true);
-  assert.deepEqual(c.pluginRules[ADHD]?.permanent['i-have-adhd'], only({ master: true, posts: [FRONT], workers: ['hub-fix-42'] }));
-  assert.equal(takeRules(c, { [ADHD]: { available: 'all' } }, sessions), false);
-  assert.ok(c.pluginRules[ADHD], 'a refused save changes nothing');
+  assert.deepEqual(c.pluginRules[SHORT]?.permanent['short-answers'], only({ master: true, posts: [FRONT], workers: ['hub-fix-42'] }));
+  assert.equal(takeRules(c, { [SHORT]: { available: 'all' } }, sessions), false);
+  assert.ok(c.pluginRules[SHORT], 'a refused save changes nothing');
 });
 
 test('a resumed conversation is told which skill it no longer has, a new one is not', () => {
   const session = {};
   atLaunch(session, {}, master, true, false, list);
-  atMessage(session, adhdOnMaster, master, true, false, list);
+  atMessage(session, shortOnMaster, master, true, false, list);
   const resumed = atLaunch(session, {}, master, true, true, list);
-  assert.match(resumed.instructions, /## Skills no longer permanent\ni-have-adhd \(i-have-adhd\): no longer permanent for you/);
+  assert.match(resumed.instructions, /## Skills no longer permanent\nshort-answers \(short-answers\): no longer permanent for you/);
   assert.equal(atLaunch(session, {}, master, true, true, list).instructions, '', 'told once, at the launch after the change');
-  atLaunch(session, adhdOnMaster, master, true, false, list);
+  atLaunch(session, shortOnMaster, master, true, false, list);
   assert.equal(atLaunch(session, {}, master, true, false, list).instructions, '', 'a new conversation has no earlier message to undo');
 });

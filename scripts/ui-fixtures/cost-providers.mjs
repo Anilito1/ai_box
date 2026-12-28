@@ -23,8 +23,8 @@ mkdirSync(usage, { recursive: true });
 const now = Date.now();
 const MIN = 60_000;
 const DAY = 86_400_000;
-const shop = 'A:\\DEV\\demo-boutique';
-const api = 'A:\\DEV\\demo-api';
+const shop = 'C:\\Projects\\demo-shop';
+const api = 'C:\\Projects\\demo-api';
 
 writeFileSync(
   join(dir, 'config.json'),
@@ -70,7 +70,7 @@ const lines = [
 if (many) {
   for (let i = 1; i <= 12; i++) {
     const id = `w-extra${i}`;
-    lines.push(turn((30 + i) * MIN, id, `hub-extra-${i}`, 'worker', { [i % 2 ? 'claude-sonnet-5-6' : 'claude-haiku-4-5']: [1.5 + i * 0.4, 90_000, 20_000, 1_000_000, 0] }, { w: `A:\\DEV\\demo-${i}`, p: 'anthropic', mi: `m-extra${i}`, e: 'medium', d: (5 + i) * MIN, k: 4 + i }));
+    lines.push(turn((30 + i) * MIN, id, `hub-extra-${i}`, 'worker', { [i % 2 ? 'claude-sonnet-5-6' : 'claude-haiku-4-5']: [1.5 + i * 0.4, 90_000, 20_000, 1_000_000, 0] }, { w: `C:\\Projects\\demo-${i}`, p: 'anthropic', mi: `m-extra${i}`, e: 'medium', d: (5 + i) * MIN, k: 4 + i }));
     lines.push(turn((29 + i) * MIN, 'w-trad', 'hub-traduction', 'worker', { [`venice-model-${i}`]: [0.05 * i, 200_000, 30_000, 0, 0] }, { w: shop, p: 'venice' }));
   }
 }

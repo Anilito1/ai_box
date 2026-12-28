@@ -31,7 +31,7 @@ import { lastMessages } from './historyTail';
 const FULL_WINDOW = 1_000_000;
 /**
  * A mission worker compacts well before the model's limit: its context is re-sent on every request, and a mission
- * rarely needs more than this much at once (measured: capping workers at 300k saves ~39% of their input tokens).
+ * rarely needs more than this much at once.
  * The handoff note and short missions carry what a compaction drops. The master and the user's own conversations
  * keep the whole window: no cap under 1M on what the user reads.
  */

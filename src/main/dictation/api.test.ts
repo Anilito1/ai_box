@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { baseUrlOf, DICTATION_DEFAULTS, engineOf, isSttUrl, modelOf, type DictationEvent } from '../../shared/dictation';
+import { baseUrlOf, dictationDefaults, engineOf, isSttUrl, modelOf, type DictationEvent } from '../../shared/dictation';
 import { applyPatch, loadConfig } from '../config';
 import { ApiEngine, errorOf, languageFor, MAX_PCM_BYTES, MIN_PCM_BYTES, textOf, transcriptionRequest, wav, type ApiTarget } from './api';
 
@@ -28,9 +28,12 @@ test('settings: the service is kept, a bad value is refused', () => {
   const dir = mkdtempSync(join(tmpdir(), 'hub-stt-'));
   try {
     const cfg = loadConfig(dir, 'fr');
-    assert.deepEqual(cfg.dictation, DICTATION_DEFAULTS);
+    const defaults = dictationDefaults('fr');
+    assert.deepEqual(cfg.dictation, defaults);
+    assert.equal(cfg.dictation.language, 'fr-FR', 'the spoken language starts as the computer’s own');
+    assert.equal(loadConfig(mkdtempSync(join(dir, 'other-')), 'en').dictation.language, 'en-US');
     assert.equal(applyPatch(cfg, { dictation: { engine: 'api', preset: 'custom', baseUrl: 'https://stt.example/v1', model: 'whisper-1' } }), null);
-    assert.deepEqual({ ...cfg.dictation }, { ...DICTATION_DEFAULTS, engine: 'api', preset: 'custom', baseUrl: 'https://stt.example/v1', model: 'whisper-1' });
+    assert.deepEqual({ ...cfg.dictation }, { ...defaults, engine: 'api', preset: 'custom', baseUrl: 'https://stt.example/v1', model: 'whisper-1' });
     assert.equal(applyPatch(cfg, { dictation: { preset: 'elsewhere' as never } }), 'dictation.preset');
     assert.equal(applyPatch(cfg, { dictation: { baseUrl: 'javascript:alert(1)' } }), 'dictation.baseUrl');
     assert.equal(applyPatch(cfg, { dictation: { model: 'a b' } }), 'dictation.model');

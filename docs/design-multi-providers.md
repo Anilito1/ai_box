@@ -1,6 +1,6 @@
 # Conception : un hub agnostique du fournisseur d'IA
 
-Statut : proposition, **rien n'est implémenté**. Auteur : worker `hub-providers-design`, 2026-10-26.
+Statut : proposition, **rien n'est implémenté**. 2026-10-26.
 Branche de départ : `feature/multi-comptes`. Versions mesurées : Claude Code 2.1.287, Agent SDK 0.3.308, `codex-cli` 0.163.0.
 
 Ce qui est **vérifié** (commande lancée, sonde exécutée, code lu) est séparé de ce qui est **supposé** ou rapporté par des sources secondaires. Les sondes sont listées en [annexe A](#annexe-a--sondes-exécutées).
@@ -60,9 +60,7 @@ Ce qui manque ou n'est pas vérifié en réel (pas de connexion lancée) : le fl
 
 ### 1.1 Ce que contient déjà `feature/multi-comptes`
 
-La branche n'a **aucun commit d'avance sur `main`** : tout le travail est dans l'arbre de travail non commité (16 fichiers modifiés, 8 nouveaux, ~1 050 lignes ajoutées). `tsc --noEmit` passe et les 92 tests passent. Recommandation : le commiter (en 2 ou 3 commits) avant la phase 1, il n'est protégé par rien.
-
-Il apporte les « comptes » **à l'intérieur de l'harnais Claude Code** :
+La branche apporte les « comptes » **à l'intérieur de l'harnais Claude Code** :
 
 | Élément | Fichier | Rôle |
 |---|---|---|
@@ -115,7 +113,7 @@ Ce qui est **déjà indépendant** et à garder tel quel : `ChatItem`, worktrees
 
 ### 2.1 Machine d'essai
 
-Installés : `claude` 2.1.287, `codex` 0.163.0 (connecté « Logged in using ChatGPT », plan *business*). **Absents** : `gemini`, `opencode`, `qwen`, `deepseek`, `kimi`, `aider`, `goose`, `amp`, `ollama`. Rien d'autre n'a donc pu être vérifié localement.
+Installés : `claude` 2.1.287, `codex` 0.163.0 (connecté « Logged in using ChatGPT »). **Absents** : `gemini`, `opencode`, `qwen`, `deepseek`, `kimi`, `aider`, `goose`, `amp`, `ollama`. Rien d'autre n'a donc pu être vérifié localement.
 
 ### 2.2 Codex (OpenAI)
 
@@ -171,11 +169,11 @@ et `HUB_TOKEN` dans l'environnement du processus app-server. Résultat : `mcpSer
 
 Piège trouvé : sans `default_tools_approval_mode = 'approve'` et avec `approvalPolicy: 'never'`, l'appel échoue (`MCP tool call requires approval, but approval policy is never`) : il faut approuver les outils du hub explicitement (ils sont déjà « autorisés » côté Claude via `allowedTools`).
 
-Autre constat : **les serveurs MCP personnels de `~/.codex/config.toml` se chargent aussi** (`node_repl`, `google-apps-script`, `cua_repl`, `codex_apps`…) : démarrage plus lent et ~18 600 tokens d'entrée pour répondre « OK ». Un `CODEX_HOME` dédié au hub (config minimale écrite par le hub) règle cela ; c'est un point de spike (3.2).
+Autre constat : **les serveurs MCP de `~/.codex/config.toml` se chargent aussi** : démarrage plus lent et bien plus de tokens d'entrée, même pour répondre « OK ». Un `CODEX_HOME` dédié au hub (config minimale écrite par le hub) règle cela ; c'est un point de spike (3.2).
 
 #### 2.2.3 Limites et quota (vérifié)
 
-- `account/rateLimits/read` sur ce compte *business* : `primary: null`, `secondary: null`, mais `individualLimit {limit:"4000", used:"222.3", remainingPercent:94, resetsAt:<epoch>}`, `credits {hasCredits:true, unlimited:false}`, `spendControlReached:false`, `rateLimitReachedType:null`, `ordinaryUsageAllowed:null`. La **forme varie selon le plan** (fenêtres `primary/secondary` avec `usedPercent`, `windowDurationMins`, `resetsAt` pour Plus/Pro ; crédits/plafond pour les plans entreprise). Il ne faut donc pas modéliser « 5 h / 7 j » en dur.
+- `account/rateLimits/read` sur un compte à plafond : `primary: null`, `secondary: null`, mais `individualLimit {limit:"1000", used:"100", remainingPercent:90, resetsAt:<epoch>}`, `credits {hasCredits:true, unlimited:false}`, `spendControlReached:false`, `rateLimitReachedType:null`, `ordinaryUsageAllowed:null`. La **forme varie selon le plan** (fenêtres `primary/secondary` avec `usedPercent`, `windowDurationMins`, `resetsAt` pour Plus/Pro ; crédits/plafond pour les plans entreprise). Il ne faut donc pas modéliser « 5 h / 7 j » en dur.
 - `RateLimitReachedType` : `rate_limit_reached`, `workspace_owner_credits_depleted`, `workspace_member_credits_depleted`, `workspace_owner_usage_limit_reached`, `workspace_member_usage_limit_reached`.
 - Erreurs en cours de tour : `CodexErrorInfo` ∈ `usageLimitExceeded`, `rateLimitExceeded`, `serverOverloaded`, `unauthorized`, `contextWindowExceeded`, `sessionBudgetExceeded`, `httpConnectionFailed{httpStatusCode}`… avec `willRetry`.
 - Les notifications `account/rateLimits/updated` arrivent pendant les tours (3 reçues dans la sonde).
@@ -422,7 +420,7 @@ Plan B si l'app-server se montre instable : `codex exec --json` par tour (sans a
 6. **Qualité d'un repli** : une note de passation ne remplace pas la conversation (travail interrompu au milieu d'un outil). Parade : cadre « vérifie le dépôt », état git injecté, bascule aux frontières de tour quand c'est possible.
 7. **Coûts cachés** : replier sur un compte facturé au token sans le dire coûte de l'argent : consentement par étape.
 8. **Limites hétérogènes** (plans Codex différents, fenêtres absentes) : `LimitSnapshot` générique, jamais 5 h/7 j en dur.
-9. **Mesures consommées** : mes sondes ont fait 3 appels de modèle sur le compte Codex de l'utilisateur (≈ 200 k tokens au total, dont ~18 k de base par tour, modèle `gpt-5.6-luna`, `--ephemeral`). Aucune connexion ni déconnexion n'a été lancée.
+9. **Mesures consommées** : les sondes de l'annexe A font de vrais appels de modèle (`gpt-5.6-luna`, `--ephemeral`), à lancer sur un compte d'essai.
 
 ## 6. Questions produit ouvertes
 
@@ -454,7 +452,7 @@ Toutes en lecture ou en tour éphémère ; aucune connexion, aucune déconnexion
 | Aide | `codex --help`, `exec --help`, `exec resume --help`, `app-server --help`, `mcp add --help`, `login --help` | options citées en 2.2 |
 | Connexion | `codex login status` | `Logged in using ChatGPT` |
 | Protocole | `codex app-server generate-ts [--experimental]`, `generate-json-schema` | méthodes, notifications, requêtes serveur, types listés en 2.2.1 |
-| Sonde app-server | `initialize` → `account/read`, `account/rateLimits/read`, `model/list` | plan *business*, `individualLimit`, modèles et efforts (2.2.1, 2.2.3) |
+| Sonde app-server | `initialize` → `account/read`, `account/rateLimits/read`, `model/list` | plan, `individualLimit`, modèles et efforts (2.2.1, 2.2.3) |
 | MCP bout en bout | serveur MCP HTTP local + jeton, `thread/start` avec `config` `mcp_servers.hub.*`, `turn/start` | 1er essai : refus d'approbation (`never`) ; 2e essai avec `default_tools_approval_mode: 'approve'` : outil appelé, réponse exacte, 0 refus d'auth |
 | `exec --json` | `codex exec --json --ephemeral -s read-only -m gpt-5.6-luna` | 4 événements JSONL (2.2) |
 | Binaire | `strings` sur le binaire Codex | `cli_auth_credentials_store`, clés MCP (`bearer_token_env_var`, `default_tools_approval_mode`, `enabled_tools`…), `wire_api = "chat"` refusé |

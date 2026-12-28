@@ -16,11 +16,11 @@ Contrats Gemini recoupés dans les sources officielles : [ACP](https://github.co
 
 ## Recherche web et outils exécutés par le serveur
 
-Vérifié le 28 décembre 2026. `WebSearch` de Claude Code n'est pas exécuté sur ce PC : c'est un outil serveur d'Anthropic (`web_search_20250305`). Ailleurs, le modèle répond de mémoire et Claude Code titre quand même la réponse « Web search results » (dans les historiques locaux d'un DeepSeek servi par Alibaba : 112 appels, aucune recherche). La capacité est déclarée dans `src/shared/providers.ts` (`runsWebSearch`) ; une session qui ne l'a pas perd `WebSearch`, sous-agents compris, et reçoit l'outil hub `web_search` (`src/main/providers/claude/webSearch.ts`).
+Vérifié le 28 décembre 2026. `WebSearch` de Claude Code n'est pas exécuté sur ce PC : c'est un outil serveur d'Anthropic (`web_search_20250305`). Ailleurs, le modèle répond de mémoire et Claude Code titre quand même la réponse « Web search results » sans qu'aucune recherche ait eu lieu. La capacité est déclarée dans `src/shared/providers.ts` (`runsWebSearch`) ; une session qui ne l'a pas perd `WebSearch`, sous-agents compris, et reçoit l'outil hub `web_search` (`src/main/providers/claude/webSearch.ts`).
 
 | Compte | Recherche | `WebFetch` | Preuve |
 |---|---|---|---|
-| Anthropic (abonnement, clé) | native | sur ce PC | historiques locaux |
+| Anthropic (abonnement, clé) | native | sur ce PC | observé |
 | Compte ajouté, par le pont Chat Completions (Alibaba, OpenRouter, Venice, clé OpenAI…) | hub `web_search` | sur ce PC | reproduit : le pont jette l'outil serveur (`toolsOf`) |
 | DeepSeek en direct | native | sur ce PC | [leur documentation](https://api-docs.deepseek.com/guides/anthropic_api) seule, pas d'essai avec une clé |
 | Autre serveur compatible Anthropic | hub `web_search` | sur ce PC | prudence : rien ne prouve qu'il cherche |

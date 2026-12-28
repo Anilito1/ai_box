@@ -2,20 +2,19 @@
 // (prefix shape, parameters, breakpoints, usage), the request shapes (block sizes and tool names), and the size of the
 // blocks that open each conversation. No text of a conversation leaves this script.
 //
-//   node scripts/cache-study/load.mjs [--since 2026-11-03] [--until 2026-11-18] [--out <file>]
+//   node scripts/cache-study/load.mjs [--since <YYYY-MM-DD>] [--until <YYYY-MM-DD>] [--out <file>]
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { timeWindow } from './common.mjs';
 
 const arg = (name, dflt) => {
   const i = process.argv.indexOf(`--${name}`);
   return i > 0 ? process.argv[i + 1] : dflt;
 };
-// Local days (Paris, UTC+1 in November).
-const since = Date.parse(`${arg('since', '2026-11-03')}T00:00:00+01:00`);
-const until = Date.parse(`${arg('until', '2026-11-18')}T00:00:00+01:00`);
+const { since, until } = timeWindow(arg);
 const out = arg('out', path.join(process.env.AIBOX_SCRATCH_DIR ?? os.tmpdir(), 'cache-study', 'requests.json'));
 const root = path.join(os.homedir(), '.claude', 'projects');
 

@@ -9,6 +9,12 @@ export const APP_DATA = path.join(
   process.env.APPDATA ?? (process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support') : (process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), '.config'))),
   'claude-hub',
 );
+/** The window to read, from --since and --until (local days, the second left out); by default the last 14 days. */
+export const timeWindow = (arg) => {
+  const day = (name) => (arg(name) ? Date.parse(`${arg(name)}T00:00:00`) : NaN);
+  const until = day('until') || Date.now();
+  return { since: day('since') || until - 14 * 86_400_000, until };
+};
 export const load = () => JSON.parse(fs.readFileSync(DATA, 'utf8'));
 
 /**

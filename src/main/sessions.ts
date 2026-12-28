@@ -765,7 +765,7 @@ const withTopics = (item: ChatItem, topics: string[] = []): ChatItem => {
   const [topic, ...also] = topics;
   return topic ? { ...item, topic, ...(also.length > 0 ? { also } : {}) } : item;
 };
-/** "calculette V2 [Explore, sonnet] · en cours depuis 3 min · dernier : Bash npm test": how the master reads a subagent. */
+/** "storefront V2 [Explore, sonnet] · en cours depuis 3 min · dernier : Bash npm test": how the master reads a subagent. */
 function subagentLine(a: SubagentView, max: number): string {
   const ms = (a.endedAt ?? Date.now()) - a.startedAt;
   const s = Math.max(0, Math.round(ms / 1000));

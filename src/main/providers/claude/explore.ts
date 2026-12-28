@@ -3,8 +3,7 @@ import { query, type Options } from '@anthropic-ai/claude-agent-sdk';
 import { totalsOf, type Totals } from '../../../shared/costs';
 
 // `explore`: a question about the code a worker is in, answered by a cheap read-only helper (Haiku) that searches and
-// reads in its own small context, so the worker does not pay one round trip of its large context per lookup. Measured
-// in scripts/search-bench/tokens/rapport.md (section 6): explanation missions -45 % requests, -36 % cost, same success.
+// reads in its own small context, so the worker does not pay one round trip of its large context per lookup.
 //
 // The helper runs on the worker's own Claude Code, account and settings: the permission rules that refuse a read to
 // the worker refuse it to the helper. It only has Read, Grep and Glob, inside the worker's folders; anything that would

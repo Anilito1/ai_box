@@ -5,7 +5,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { ACCOUNT_ID, checkAccount, DEFAULT_ACCOUNT, isAccountRef, isBuiltinAccount, isClaudeModel, normalizeAccount, ACCOUNTS_MAX } from '../shared/accounts';
 import { autonomyDefaults, isAutonomyMinutes, AUTONOMY_PROMPT_MAX, AUTONOMY_PROMPTS, isDefaultRound } from '../shared/autonomy';
 import { ALERT_DEFAULTS } from '../shared/alerts';
-import { DICTATION_DEFAULTS, isDictationKey, isDictationLanguage, isSttEngine, isSttModel, isSttPreset, isSttUrl } from '../shared/dictation';
+import { dictationDefaults, isDictationKey, isDictationLanguage, isSttEngine, isSttModel, isSttPreset, isSttUrl } from '../shared/dictation';
 import { isLang, type Lang } from '../shared/i18n';
 import { FALLBACK_DEFAULTS, isFallback } from '../shared/fallback';
 import { isFavoriteMap } from '../shared/favorites';
@@ -86,7 +86,7 @@ function defaults(lang: Lang, desktop: string): HubConfig {
     teamFolders: { folders: [], root: [] },
     pluginRules: {},
     background: '',
-    dictation: { ...DICTATION_DEFAULTS },
+    dictation: dictationDefaults(lang),
     alerts: { ...ALERT_DEFAULTS },
   };
 }

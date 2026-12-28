@@ -1,6 +1,6 @@
 # claude-hub (AI Box)
 
-Electron + TypeScript. `npm run typecheck`, `npm test`, `npm run build` must be green before a merge. `npm run check:docs` checks paths and symbols cited in `CLAUDE.md`, `README.md` and `docs/*.md`.
+Electron + TypeScript. `npm run typecheck`, `npm test`, `npm run build` must be green before a merge. `npm run check:docs` checks paths and symbols cited in `CLAUDE.md`, `README.md` and `docs/*.md`, and refuses a real home folder or e-mail in any tracked file (the repository is public: made-up names only).
 
 ## Commit messages
 

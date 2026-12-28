@@ -82,7 +82,7 @@ function reopening(resetsAt: number | null, now: number): string {
  * "✻ Cogitation… (12 s · Bash npm test · ↓ 3,2 k tokens) ● signal il y a 4 s": shown while a turn runs. The
  * starburst, verbs and clock only tell that the app runs; the dot and the tokens tell what came out of the process.
  * Background tasks (subagents, shells) that outlive the turn are a still list under it, one per line ("En
- * arrière-plan / calculette V1 · localhost:8821 / Point 1…"; a local server's address opens in the browser): nothing
+ * arrière-plan / storefront V1 · localhost:8821 / Point 1…"; a local server's address opens in the browser): nothing
  * moves there, so a session with only those does not look like it is thinking.
  */
 export class WorkingLine {

@@ -1,5 +1,7 @@
 /** Voice dictation: the settings and the messages between the window and the engine in the main process. */
 
+import type { Lang } from './i18n';
+
 /** Keys that start a dictation when held (a quick tap toggles it instead). */
 export type DictationKey = 'Alt+Space' | 'Ctrl+Space' | 'F9';
 export const DICTATION_KEYS: DictationKey[] = ['Alt+Space', 'Ctrl+Space', 'F9'];
@@ -68,7 +70,16 @@ export interface DictationSettings {
   baseUrl: string;
 }
 
-export const DICTATION_DEFAULTS: DictationSettings = { enabled: true, language: 'fr-FR', key: 'Alt+Space', engine: 'native', preset: 'groq', model: '', baseUrl: '' };
+/** `lang`: the computer's own language, spoken until the user picks another. */
+export const dictationDefaults = (lang: Lang): DictationSettings => ({
+  enabled: true,
+  language: lang === 'fr' ? 'fr-FR' : 'en-US',
+  key: 'Alt+Space',
+  engine: 'native',
+  preset: 'groq',
+  model: '',
+  baseUrl: '',
+});
 
 /** The engine a dictation runs on: `native` only where the machine has one. */
 export const engineOf = (d: Pick<DictationSettings, 'engine'>, nativeHere: boolean): SttEngine => (d.engine === 'native' && nativeHere ? 'native' : 'api');

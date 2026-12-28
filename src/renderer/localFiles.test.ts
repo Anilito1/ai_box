@@ -37,7 +37,7 @@ test('final-message local links use the real preload/IPC with workspace validati
   for (const name of ['read me.md', 'image.png', 'paper.pdf', 'video.mp4']) writeFileSync(join(workspace, name), 'synthetic fixture');
   mkdirSync(join(workspace, 'samples'));
   mkdirSync(join(workspace, 'Desktop'));
-  const correction = join(workspace, 'Desktop', 'TD01-correction.md');
+  const correction = join(workspace, 'Desktop', 'sample-report.md');
   writeFileSync(correction, 'synthetic correction fixture');
   writeFileSync(join(data, 'config.json'), JSON.stringify({ version: 2, onboarded: true, language: 'fr', workspaces: [workspace], claudePath: '/usr/bin/false' }));
   const env = { ...process.env, HOME: data, CODEX_HOME: join(data, 'codex'), CLAUDE_CONFIG_DIR: join(data, 'claude'), AI_BOX_REBUILT: '1' } as Record<string, string>;

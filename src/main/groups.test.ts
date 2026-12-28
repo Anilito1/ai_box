@@ -66,8 +66,8 @@ async function hub() {
   const inner = m as unknown as Inner;
   const signal = new AbortController().signal;
   for (const [name, more] of [
-    ['sous-chef-lbc', { model: 'opus' }],
-    ['openai-lbc1', { provider: 'openai', model: 'gpt-6-luna' }],
+    ['lead-web', { model: 'opus' }],
+    ['openai-web1', { provider: 'openai', model: 'gpt-6-luna' }],
     ['other', {}],
   ] as const) {
     await inner.createRole({ name, description: name, folders: [work], ...more }, signal);
@@ -97,21 +97,21 @@ const lastPeer = (s: Fake) => [...s.items.values()].filter((i) => i.kind === 'pe
 test('the master makes a group: the lead gets its tools, the member message_lead, the roster says it', async () => {
   const { cfg, inner, post, session, done } = await hub();
   try {
-    const text = inner.groupAsked(null, { name: 'lbc', lead: 'sous-chef-lbc', members: ['hub-openai-lbc1'] });
-    assert.deepEqual(cfg.groups.map((g) => [g.name, g.lead, g.members]), [['lbc', post('sous-chef-lbc').id, [post('openai-lbc1').id]]]);
-    assert.match(text, /lbc · lead hub-sous-chef-lbc · members hub-openai-lbc1/);
-    assert.match(inner.listGroups(), /lbc/);
-    assert.match(rosterBlock(cfg, 'en'), /Groups \(lead → members\):\n- lbc : hub-sous-chef-lbc → hub-openai-lbc1/);
+    const text = inner.groupAsked(null, { name: 'web', lead: 'lead-web', members: ['hub-openai-web1'] });
+    assert.deepEqual(cfg.groups.map((g) => [g.name, g.lead, g.members]), [['web', post('lead-web').id, [post('openai-web1').id]]]);
+    assert.match(text, /web · lead hub-lead-web · members hub-openai-web1/);
+    assert.match(inner.listGroups(), /web/);
+    assert.match(rosterBlock(cfg, 'en'), /Groups \(lead → members\):\n- web : hub-lead-web → hub-openai-web1/);
 
     const names = (s: Fake) => inner.hubTools(s).map((x) => x.name).sort();
-    assert.deepEqual(names(session('sous-chef-lbc')), ['explore', 'list_capabilities', 'list_repos', 'list_services', 'list_workers', 'message_master', 'message_worker', 'service_logs', 'start_service', 'stop_service', 'worker_report']);
-    assert.deepEqual(names(session('openai-lbc1')), ['explore', 'list_capabilities', 'list_repos', 'list_services', 'list_workers', 'message_lead', 'message_master', 'service_logs', 'start_service', 'stop_service']);
+    assert.deepEqual(names(session('lead-web')), ['explore', 'list_capabilities', 'list_repos', 'list_services', 'list_workers', 'message_master', 'message_worker', 'service_logs', 'start_service', 'stop_service', 'worker_report']);
+    assert.deepEqual(names(session('openai-web1')), ['explore', 'list_capabilities', 'list_repos', 'list_services', 'list_workers', 'message_lead', 'message_master', 'service_logs', 'start_service', 'stop_service']);
     assert.deepEqual(names(session('other')), ['explore', 'list_capabilities', 'list_repos', 'list_services', 'list_workers', 'message_master', 'service_logs', 'start_service', 'stop_service']);
 
-    const lead = workerPrompt(cfg, post('sous-chef-lbc'), undefined, groupInfo(cfg, cfg.groups, null));
-    assert.match(lead, /You lead the group "lbc" \(hub-openai-lbc1\)/);
-    const member = workerPrompt(cfg, post('openai-lbc1'), undefined, groupInfo(cfg, [], cfg.groups[0]));
-    assert.match(member, /led by "hub-sous-chef-lbc"/);
+    const lead = workerPrompt(cfg, post('lead-web'), undefined, groupInfo(cfg, cfg.groups, null));
+    assert.match(lead, /You lead the group "web" \(hub-openai-web1\)/);
+    const member = workerPrompt(cfg, post('openai-web1'), undefined, groupInfo(cfg, [], cfg.groups[0]));
+    assert.match(member, /led by "hub-lead-web"/);
     assert.match(member, /message_lead/);
   } finally {
     done();
@@ -121,46 +121,46 @@ test('the master makes a group: the lead gets its tools, the member message_lead
 test('a lead reaches its members only; their report comes back to it, a later master message takes it back', async () => {
   const { cfg, inner, post, session, done } = await hub();
   try {
-    inner.groupAsked(null, { name: 'lbc', lead: 'sous-chef-lbc', members: ['openai-lbc1'] });
-    const lead = session('sous-chef-lbc');
-    const member = session('openai-lbc1');
+    inner.groupAsked(null, { name: 'web', lead: 'lead-web', members: ['openai-web1'] });
+    const lead = session('lead-web');
+    const member = session('openai-web1');
     await assert.rejects(inner.messageWorker({ name: 'hub-other', message: 'go' }, lead), /not a member of your group/);
     await assert.rejects(inner.workerReport('hub-other', lead), /not a member of your group/);
     const listed = inner.listWorkers(lead);
-    assert.match(listed, /hub-openai-lbc1/);
+    assert.match(listed, /hub-openai-web1/);
     assert.doesNotMatch(listed, /hub-other ·/);
     assert.match(listed, /1 other worker\(s\) outside your group/);
 
-    await inner.messageWorker({ name: 'openai-lbc1', message: 'Search the LBC ads' }, lead);
+    await inner.messageWorker({ name: 'openai-web1', message: 'Search the web pages' }, lead);
     assert.equal(member.reportTo, lead.id);
     assert.equal(member.owesReport, true);
-    assert.equal(lastPeer(member)?.from, 'hub-sous-chef-lbc');
+    assert.equal(lastPeer(member)?.from, 'hub-lead-web');
 
-    assert.match(inner.messageLead(member, 'Found 3 ads'), /Delivered to your lead hub-sous-chef-lbc/);
+    assert.match(inner.messageLead(member, 'Found 3 pages'), /Delivered to your lead hub-lead-web/);
     assert.equal(member.owesReport, false);
-    assert.deepEqual([lastPeer(lead)?.from, lastPeer(lead)?.text], ['hub-openai-lbc1', 'Found 3 ads']);
+    assert.deepEqual([lastPeer(lead)?.from, lastPeer(lead)?.text], ['hub-openai-web1', 'Found 3 pages']);
 
     // The master keeps the hand on everyone: its own message makes the report its own again.
-    await inner.messageWorker({ name: 'openai-lbc1', message: 'Stop' });
+    await inner.messageWorker({ name: 'openai-web1', message: 'Stop' });
     assert.equal(member.reportTo, null);
     // One line per worker by default; the groups stay in the header, each member's group in the full cards.
     const brief = inner.listWorkers();
-    assert.match(brief, /^- lbc : /m);
+    assert.match(brief, /^- web : /m);
     assert.match(brief, /list_workers with detail=true/);
-    assert.doesNotMatch(brief, /group lbc · lead/);
-    assert.match(inner.listWorkers(undefined, { detail: true }), /group lbc · lead hub-sous-chef-lbc/);
-    assert.match(inner.listWorkers(undefined, { name: 'openai-lbc1' }), /group lbc · lead hub-sous-chef-lbc/);
-    assert.doesNotMatch(inner.listWorkers(undefined, { name: 'hub-openai-lbc1' }), /hub-other/);
+    assert.doesNotMatch(brief, /group web · lead/);
+    assert.match(inner.listWorkers(undefined, { detail: true }), /group web · lead hub-lead-web/);
+    assert.match(inner.listWorkers(undefined, { name: 'openai-web1' }), /group web · lead hub-lead-web/);
+    assert.doesNotMatch(inner.listWorkers(undefined, { name: 'hub-openai-web1' }), /hub-other/);
     assert.match(inner.listWorkers(undefined, { name: 'nobody' }), /No worker named nobody/);
 
     // The lead's post deleted: the group goes, the member reports to the master.
     lead.status = 'exited';
     lead.inbox = null;
-    cfg.teamFolders = { folders: [{ id: 'f-00000001', name: 'LBC', collapsed: false, posts: [post('sous-chef-lbc').id, post('other').id] }], root: [post('sous-chef-lbc').id] };
-    assert.ok(inner.deleteRole(post('sous-chef-lbc').id));
+    cfg.teamFolders = { folders: [{ id: 'f-00000001', name: 'WEB', collapsed: false, posts: [post('lead-web').id, post('other').id] }], root: [post('lead-web').id] };
+    assert.ok(inner.deleteRole(post('lead-web').id));
     assert.deepEqual(cfg.groups, []);
     // Gone from the sidebar's folders too.
-    assert.deepEqual(cfg.teamFolders, { folders: [{ id: 'f-00000001', name: 'LBC', collapsed: false, posts: [post('other').id] }], root: [] });
+    assert.deepEqual(cfg.teamFolders, { folders: [{ id: 'f-00000001', name: 'WEB', collapsed: false, posts: [post('other').id] }], root: [] });
     assert.throws(() => inner.messageLead(member, 'hello?'), /not in a group/);
   } finally {
     done();
@@ -172,8 +172,8 @@ test('a group refuses a worker that does not exist, a lead among its members, a 
   try {
     assert.throws(() => inner.groupAsked(null, { name: 'x', lead: 'nobody', members: ['other'] }), /No post nor ad-hoc worker named "nobody"/);
     assert.throws(() => inner.groupAsked(null, { name: 'x', lead: 'other', members: ['other'] }), /cannot hold the lead itself/);
-    inner.groupAsked(null, { name: 'lbc', lead: 'sous-chef-lbc', members: ['openai-lbc1'] });
-    assert.throws(() => inner.groupAsked(null, { name: 'y', lead: 'other', members: ['openai-lbc1'] }), /already in another group/);
+    inner.groupAsked(null, { name: 'web', lead: 'lead-web', members: ['openai-web1'] });
+    assert.throws(() => inner.groupAsked(null, { name: 'y', lead: 'other', members: ['openai-web1'] }), /already in another group/);
   } finally {
     done();
   }

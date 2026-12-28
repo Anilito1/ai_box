@@ -1,7 +1,7 @@
 {
   "accounts": [
     { "id": "default", "name": "Claude", "kind": "default", "provider": "anthropic", "limitedUntil": null, "pinned": false },
-    { "id": "acct-venice", "name": "DeepSeek Uncensored", "kind": "openai", "provider": "deepseek-uncensored", "limitedUntil": null, "pinned": true },
+    { "id": "acct-mine", "name": "My provider", "kind": "openai", "provider": "my-provider", "limitedUntil": null, "pinned": true },
     { "id": "acct-other", "name": "Local Llama", "kind": "openai", "provider": "local-llama", "limitedUntil": null, "pinned": true }
   ],
   "providers": [
@@ -14,10 +14,10 @@
       "models": [{ "value": "claude-opus-5-6", "label": "Opus 5.6", "description": "", "efforts": ["low", "medium", "high"] }]
     },
     {
-      "id": "deepseek-uncensored",
-      "label": "DeepSeek Uncensored",
+      "id": "my-provider",
+      "label": "My provider",
       "connected": true,
-      "accountId": "acct-venice",
+      "accountId": "acct-mine",
       "news": { "models": [], "cli": null, "unseen": false },
       "models": [{ "value": "deepseek-v4-1-flash-1017-uncensored", "label": "deepseek-v4-1-flash-1017-uncensored", "description": "", "efforts": [] }]
     },
@@ -62,7 +62,7 @@
       "pulse": { "signalAt": null, "tokens": 0, "estimated": false },
       "modelStreams": false,
       "error": "",
-      "account": "acct-venice",
+      "account": "acct-mine",
       "fallbackFrom": "",
       "accountPending": false,
       "userAccount": true,

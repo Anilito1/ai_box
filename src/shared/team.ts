@@ -335,7 +335,7 @@ export const needsFreshStart = (m: Metrics | null) => (m?.contextPct ?? 0) >= FR
 /**
  * Tokens of work past the first reading of a conversation beyond which a worker's next mission starts afresh, with
  * its handoff note. Every worker, permanent or one-off: a one-off that resumes the same conversation mission after
- * mission re-sends everything it ever did (measured: contexts of 480–640k, never compacted).
+ * mission re-sends everything it ever did.
  */
 export const FRESH_START_WORK = 20_000;
 

@@ -2,24 +2,24 @@
 
 Dans le panneau **Skills**, un plugin déplié dit à qui il sert et pour qui un de ses skills est **permanent** (actif dès
 le début de la session, sans le taper). Tout se règle depuis l'app, session par session : `~/.claude` n'est jamais
-modifié, et le hook « always-on » d'un plugin comme i-have-adhd reste inerte (le hub ne crée jamais
-`~/.claude/.i-have-adhd-always`).
+modifié, et le hook « always-on » d'un plugin comme short-answers reste inerte (le hub ne crée jamais
+`~/.claude/.short-answers-always`).
 
 ## Maquette
 
 ```
  Skills                                                     [ Rechercher…        ]
  ┌──────────────────────────────────────────────────────────────────────────────┐
- │ ▾ i-have-adhd       1 skill                                            [●──] │
+ │ ▾ short-answers     1 skill                                            [●──] │
  │   Disponible pour   [Tous] (Maître) (Ponctuels) (Front) (Back) (fix-42)     │
  │                     Les sessions ouvertes appliquent un changement à leur    │
  │                     prochain message, les nouvelles dès leur démarrage.      │
- │   i-have-adhd       Shape output for a reader with ADHD…                     │
+ │   short-answers     Shape output for a reader in a hurry…                    │
  │   Permanent pour    [Maître] (Ponctuels) [Front] (Back) (fix-42)            │
  │                     ≈ 2k tokens par session, en cache                        │
  │                     ⚠ Injectent aussi des consignes au démarrage de ces      │
  │                       sessions : explanatory-output-style, superpowers. …    │
- │ ▸ adhd              1 skill                                            [●──] │
+ │ ▸ brainstorm        1 skill                                            [●──] │
  └──────────────────────────────────────────────────────────────────────────────┘
    [x] = pastille enfoncée   (x) = relâchée   (Back) grisée : tourne sur Codex (infobulle)
    un worker actif a une bordure en pointillés : il disparaît avec sa session
@@ -40,13 +40,13 @@ Dans `config.json` du hub (pas dans `~/.claude`), écrit seulement par le proces
 
 ```jsonc
 "pluginRules": {
-  "i-have-adhd@i-have-adhd": {
+  "short-answers@short-answers": {
     "available": null,                       // null = tous ; sinon une audience
     "permanent": {                           // nom du skill (sans "plugin:") -> audience
-      "i-have-adhd": { "master": true, "oneOffs": false, "posts": ["r-ab12cd34"], "workers": [] }
+      "short-answers": { "master": true, "oneOffs": false, "posts": ["r-ab12cd34"], "workers": [] }
     }
   },
-  "adhd@adhd": {
+  "brainstorm@brainstorm": {
     "available": { "master": true, "oneOffs": false, "posts": [], "workers": ["hub-fix-42"] },
     "permanent": {}
   }
@@ -73,7 +73,7 @@ cette session seulement ; il n'allume jamais un plugin que l'interrupteur global
 
 **Permanent : injection dans les consignes de la session.** Le corps du SKILL.md (sans son en-tête YAML) est ajouté à
 `systemPrompt.append`, sous un court chapeau : appliquer dès le premier message comme si l'utilisateur avait tapé la
-commande, s'arrêter si l'utilisateur le coupe comme le skill le prévoit (« stop adhd mode »), et passer devant un style
+commande, s'arrêter si l'utilisateur le coupe comme le skill le prévoit (« stop short answers »), et passer devant un style
 de sortie ou une autre consigne de forme. Ni tour visible ni appel au modèle : le texte fait partie du préfixe mis en
 cache, et il survit à la compaction (les consignes système ne sont jamais résumées).
 
@@ -84,7 +84,7 @@ est comparée à chaque message envoyé à une session ouverte :
   L'adaptateur Claude retient le message jusqu'à la fin de ce rechargement, pour que le message le voie ;
 - permanents changés : le message porte un bloc du hub, « désormais permanent : <SKILL.md> » ou « n'est plus
   permanent : arrête de l'appliquer ».
-- une commande (`/adhd`…) reçoit les bascules de plugins (elle appelle peut-être celui qu'on vient de rendre
+- une commande (`/brainstorm`…) reçoit les bascules de plugins (elle appelle peut-être celui qu'on vient de rendre
   disponible) mais pas de texte : le bloc des permanents attend le message suivant.
 
 Une session lancée ou relancée (réveil, reprise, changement de compte) calcule tout à neuf depuis les réglages. Une
@@ -100,11 +100,11 @@ d'accroche dans `sessions.ts` (lancement, message suivant) et le panneau `src/re
 | Piste | Pourquoi non |
 |---|---|
 | Écrire `enabledPlugins` dans `~/.claude/settings.json` | Global : touche aussi le terminal et toutes les sessions à la fois. |
-| Créer `~/.claude/.i-have-adhd-always` | Global, propre à un plugin, et interdit par la demande. |
+| Créer `~/.claude/.short-answers-always` | Global, propre à un plugin, et interdit par la demande. |
 | Option `plugins` (`--plugin-dir`) | Ne fait qu'ajouter un dossier ; ne peut pas retirer un plugin installé, et en chargerait un second exemplaire. |
 | Option `skills` (liste blanche) | Ne masque que des skills, pas les hooks ni les serveurs MCP ; et une liste blanche cacherait tous les autres skills. |
 | `settingSources: []` | Coupe tout, y compris CLAUDE.md, les hooks et les autres plugins. |
-| Envoyer `/i-have-adhd` en tête de session | Un tour visible et facturé, à refaire après chaque reprise ; impossible d'ailleurs pour un skill que seul l'utilisateur peut lancer. |
+| Envoyer `/short-answers` en tête de session | Un tour visible et facturé, à refaire après chaque reprise ; impossible d'ailleurs pour un skill que seul l'utilisateur peut lancer. |
 | Hook SessionStart ajouté par session | Un processus par démarrage, et le texte entre dans la conversation (répété à chaque reprise ou compaction) au lieu du préfixe en cache. |
 
 ## Cas limites
@@ -120,7 +120,7 @@ d'accroche dans `sessions.ts` (lancement, message suivant) et le panneau `src/re
   permanent passe devant ; le panneau liste les autres plugins à hook SessionStart encore disponibles pour ces
   sessions, pour qu'on les rende indisponibles si besoin (la gouvernance elle-même règle le conflit). Un `outputStyle`
   posé dans `settings.json` est signalé de même.
-- **Coût en tokens** : le corps d'i-have-adhd fait environ 6,9 Ko, soit environ 1,7 k tokens (« ≈ 2k » dans le
+- **Coût en tokens** : le corps de short-answers fait environ 6,9 Ko, soit environ 1,7 k tokens (« ≈ 2k » dans le
   panneau). Il est écrit une fois dans le cache par session (×1,25), puis relu à environ 0,1× à chaque tour : environ
   170 tokens équivalents par tour. Au-delà de 24 Ko, un skill ne peut pas être rendu permanent : ses pastilles sont
   grisées et il n'est jamais injecté.
@@ -137,11 +137,11 @@ Instance isolée (dossier de données temporaire ; `~/.claude` est seulement lu)
 sur Codex :
 
 ```
-npm run ui -- mock plugins:governance @scripts/ui-fixtures/plugin-governance.json + reload + click ".ph-cap[title=Skills]" + click "[data-focus='p:i-have-adhd@i-have-adhd']" + shot <scratch>/gouvernance.png --selector .caps-card --width 1200 --height 800
+npm run ui -- mock plugins:governance @scripts/ui-fixtures/plugin-governance.json + reload + click ".ph-cap[title=Skills]" + click "[data-focus='p:short-answers@short-answers']" + shot <scratch>/gouvernance.png --selector .caps-card --width 1200 --height 800
 ```
 
 Parcours réel (règles enregistrées dans le `config.json` temporaire) :
 
 ```
-npm run ui -- click ".ph-cap[title=Skills]" + click "[data-focus='p:i-have-adhd@i-have-adhd']" + click "[data-focus='perm:i-have-adhd@i-have-adhd:i-have-adhd:master:']" + eval "hub.pluginGovernance().then((g) => JSON.stringify(g.rules))"
+npm run ui -- click ".ph-cap[title=Skills]" + click "[data-focus='p:short-answers@short-answers']" + click "[data-focus='perm:short-answers@short-answers:short-answers:master:']" + eval "hub.pluginGovernance().then((g) => JSON.stringify(g.rules))"
 ```

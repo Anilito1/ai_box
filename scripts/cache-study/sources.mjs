@@ -3,18 +3,17 @@
 // (messages, replies, the request log); keeps sizes and tool names only, never a text.
 // --caps adds, for the sources a limit could bound where they are produced, what a limit of N characters would have
 // left out of the later reads (the part of each block beyond N, times the requests after it).
-//   node scripts/cache-study/sources.mjs [--since 2026-11-03] [--until 2026-11-19] [--class master] [--top 25] [--caps]
+//   node scripts/cache-study/sources.mjs [--since <YYYY-MM-DD>] [--until <YYYY-MM-DD>] [--class master] [--top 25] [--caps]
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { classOf, table } from './common.mjs';
+import { classOf, table, timeWindow } from './common.mjs';
 
 const arg = (name, dflt) => {
   const i = process.argv.indexOf(`--${name}`);
   return i > 0 ? process.argv[i + 1] : dflt;
 };
-const since = Date.parse(`${arg('since', '2026-11-03')}T00:00:00+01:00`);
-const until = Date.parse(`${arg('until', '2026-11-19')}T00:00:00+01:00`);
+const { since, until } = timeWindow(arg);
 const only = arg('class', '');
 const top = Number(arg('top', 25));
 const root = path.join(os.homedir(), '.claude', 'projects');

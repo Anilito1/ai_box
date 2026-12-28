@@ -1,17 +1,20 @@
-// Runs wrangler for the forum Worker only, with its own isolated login (~/.cloudflare-profiles/ai-box). The
-// machine-wide login (~/.wrangler) belongs to other projects: it is never read nor written here.
+// Runs wrangler for the forum Worker only, with its own isolated login (~/.cloudflare-profiles/ai-box): the machine-wide
+// login (~/.wrangler) is never read nor written here. The account and database ids live in wrangler.local.toml, a
+// git-ignored copy of wrangler.toml, so that the public repository names nobody's account.
 //
 //   node scripts/cloudflare.mjs <wrangler args>          e.g. login, whoami
 //   node scripts/cloudflare.mjs --guard <wrangler args>  checks the account first, then runs
 //   node scripts/cloudflare.mjs --check                  checks the account only
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-export const TOML = join(ROOT, 'wrangler.toml');
+const TEMPLATE = join(ROOT, 'wrangler.toml');
+const LOCAL = join(ROOT, 'wrangler.local.toml');
+const IDS = ['account_id', 'database_id'];
 export const PROFILE = join(homedir(), '.cloudflare-profiles', 'ai-box');
 export const PLACEHOLDER = /^REPLACE_WITH_/;
 mkdirSync(PROFILE, { recursive: true });
@@ -25,7 +28,9 @@ const wranglerBin = join(ROOT, 'node_modules', 'wrangler', 'bin', 'wrangler.js')
 
 /** Runs wrangler without a shell, so arguments stay literal. No prompt (CI), except for the browser login. */
 export function wrangler(args, options = {}) {
-  return spawnSync(process.execPath, [wranglerBin, ...args], { env: args[0] === 'login' ? env : { ...env, CI: '1' }, cwd: ROOT, ...options });
+  if (existsSync(LOCAL)) refreshLocal();
+  const config = existsSync(LOCAL) ? ['--config', LOCAL] : [];
+  return spawnSync(process.execPath, [wranglerBin, ...args, ...config], { env: args[0] === 'login' ? env : { ...env, CI: '1' }, cwd: ROOT, ...options });
 }
 
 export function fail(message) {
@@ -33,15 +38,27 @@ export function fail(message) {
   process.exit(1);
 }
 
-/** A top-level `key = "value"` of wrangler.toml (the first one: the Worker's own, before any section). */
-export function tomlValue(key) {
-  return new RegExp(`^${key}\\s*=\\s*"([^"]*)"`, 'm').exec(readFileSync(TOML, 'utf8'))?.[1] ?? '';
+const valueIn = (text, key) => new RegExp(`^${key}\\s*=\\s*"([^"]*)"`, 'm').exec(text)?.[1] ?? '';
+const withValue = (text, key, value) => text.replace(new RegExp(`^(${key}\\s*=\\s*)"[^"]*"`, 'm'), `$1"${value}"`);
+
+/** The template as it is now, with the ids already pinned here: a change of wrangler.toml reaches the next command. */
+function refreshLocal(changes = {}) {
+  const pinned = existsSync(LOCAL) ? readFileSync(LOCAL, 'utf8') : '';
+  let text = readFileSync(TEMPLATE, 'utf8');
+  for (const key of IDS) {
+    const value = changes[key] ?? valueIn(pinned, key);
+    if (value) text = withValue(text, key, value);
+  }
+  writeFileSync(LOCAL, text);
 }
 
-export function setTomlValue(key, value) {
-  const text = readFileSync(TOML, 'utf8');
-  writeFileSync(TOML, text.replace(new RegExp(`^(${key}\\s*=\\s*)"[^"]*"`, 'm'), `$1"${value}"`));
+/** A top-level `key = "value"` of the Worker's settings (the first one: the Worker's own, before any section). */
+export function tomlValue(key) {
+  return valueIn(readFileSync(existsSync(LOCAL) ? LOCAL : TEMPLATE, 'utf8'), key);
 }
+
+/** Pins an id in wrangler.local.toml, never in the tracked file. */
+export const setTomlValue = (key, value) => refreshLocal({ [key]: value });
 
 export function accountId() {
   const id = tomlValue('account_id');
@@ -49,7 +66,7 @@ export function accountId() {
   return id;
 }
 
-/** The profile must be logged in and see the account pinned in wrangler.toml; every command then targets it alone. */
+/** The profile must be logged in and see the account pinned in wrangler.local.toml; every command then targets it alone. */
 export function checkAccount() {
   const id = accountId();
   const result = wrangler(['whoami', '--json'], { encoding: 'utf8' });

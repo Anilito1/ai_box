@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { workView } from './workView';
 
-const tasks = ['Serveur 8821', 'Point 1 : Équipement seul'];
+const tasks = ['Serveur 8821', 'Point 1 : Première option'];
 
 test('background tasks alone: no turn, so nothing animated', () => {
   assert.deepEqual(workView({ status: 'idle', background: tasks }), { turn: false, tasks });

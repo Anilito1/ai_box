@@ -253,7 +253,7 @@ test('a hub tool that asks at every call is never allowed by name and has an ask
 });
 
 test('plugins switched for one session go in its flag-level settings, the master included', () => {
-  const plugins = { 'adhd@adhd': false, 'i-have-adhd@i-have-adhd': true };
+  const plugins = { 'brainstorm@brainstorm': false, 'short-answers@short-answers': true };
   assert.deepEqual(launchSettings({ role: 'master', ultracode: false, plugins }), { enabledPlugins: plugins });
   assert.deepEqual(launchSettings({ role: 'worker', ultracode: false, plugins }).enabledPlugins, plugins);
   // No rule: no key, the user's own settings decide as before.
@@ -269,19 +269,19 @@ test('a live plugin switch is applied, then the plugins reloaded, before the nex
     reloadPlugins: () => new Promise<void>((resolve) => (reloaded = () => (calls.push('reload'), resolve()))),
   } as unknown as Query;
   const proc = new ClaudeProcess(q, 'conv', () => undefined);
-  proc.setPlugins({ 'adhd@adhd': false });
+  proc.setPlugins({ 'brainstorm@brainstorm': false });
   const prompt = proc.pluginsSettled().then(() => calls.push('prompt'));
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(calls, ['apply {"enabledPlugins":{"adhd@adhd":false}}'], 'the prompt waits for the reload');
+  assert.deepEqual(calls, ['apply {"enabledPlugins":{"brainstorm@brainstorm":false}}'], 'the prompt waits for the reload');
   reloaded();
   await prompt;
-  assert.deepEqual(calls, ['apply {"enabledPlugins":{"adhd@adhd":false}}', 'reload', 'prompt']);
+  assert.deepEqual(calls, ['apply {"enabledPlugins":{"brainstorm@brainstorm":false}}', 'reload', 'prompt']);
 });
 
 test('a refused plugin switch does not hold the prompt', async () => {
   const q = { applyFlagSettings: async () => { throw new Error('not in streaming mode'); }, reloadPlugins: async () => undefined } as unknown as Query;
   const proc = new ClaudeProcess(q, 'conv', () => undefined);
-  proc.setPlugins({ 'adhd@adhd': true });
+  proc.setPlugins({ 'brainstorm@brainstorm': true });
   await proc.pluginsSettled();
 });
 

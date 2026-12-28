@@ -3,21 +3,20 @@
 // and of the reports, a few yes/no flags matched on the brief) and one per delegation the master made. No text of a
 // conversation leaves this script.
 //
-//   node scripts/routing-study/load.mjs [--since 2026-11-03] [--until 2026-11-19] [--out <file>]
+//   node scripts/routing-study/load.mjs [--since <YYYY-MM-DD>] [--until <YYYY-MM-DD>] [--out <file>]
 //   node scripts/routing-study/load.mjs --paid --classify [claude-haiku-5-5]   also asks a cheap model for each brief's level
 //                                                                       (the grid of the master's prompt); only the level is kept
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { APP_DATA, costOf } from '../cache-study/common.mjs';
+import { APP_DATA, costOf, timeWindow } from '../cache-study/common.mjs';
 import { agreed } from '../paid.mjs';
 
 const arg = (name, dflt) => {
   const i = process.argv.indexOf(`--${name}`);
   return i > 0 ? process.argv[i + 1] : dflt;
 };
-const since = Date.parse(`${arg('since', '2026-11-03')}T00:00:00+01:00`);
-const until = Date.parse(`${arg('until', '2026-11-19')}T00:00:00+01:00`);
+const { since, until } = timeWindow(arg);
 const out = arg('out', path.join(process.env.AIBOX_SCRATCH_DIR ?? os.tmpdir(), 'routing-study', 'missions.json'));
 const root = path.join(os.homedir(), '.claude', 'projects');
 

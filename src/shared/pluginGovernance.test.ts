@@ -20,15 +20,15 @@ import {
   type RuleSubject,
 } from './pluginGovernance';
 
-const ADHD = 'i-have-adhd@i-have-adhd';
-const BRAIN = 'adhd@adhd';
+const SHORT = 'short-answers@short-answers';
+const BRAIN = 'brainstorm@brainstorm';
 const STYLE = 'explanatory-output-style@claude-plugins-official';
 const FRONT = 'r-aaaaaaaa';
 const BACK = 'r-bbbbbbbb';
 
 const installed: GovPlugin[] = [
-  { id: ADHD, enabled: true, skills: ['i-have-adhd'] },
-  { id: BRAIN, enabled: true, skills: ['adhd'] },
+  { id: SHORT, enabled: true, skills: ['short-answers'] },
+  { id: BRAIN, enabled: true, skills: ['brainstorm'] },
   { id: STYLE, enabled: true, skills: [] },
 ];
 const master: RuleSubject = { id: 'master', master: true, post: null };
@@ -43,25 +43,25 @@ test('no rule: nobody gets a switch or a permanent skill, the user settings deci
   for (const who of [master, front, oneOff]) assert.deepEqual(resolve({}, installed, who), NOTHING);
 });
 
-test('i-have-adhd permanent on the master only', () => {
-  const rules = withPermanent({}, ADHD, 'i-have-adhd', only({ master: true }));
-  assert.deepEqual(resolve(rules, installed, master), { plugins: {}, permanent: [{ plugin: ADHD, skill: 'i-have-adhd' }] });
+test('short-answers permanent on the master only', () => {
+  const rules = withPermanent({}, SHORT, 'short-answers', only({ master: true }));
+  assert.deepEqual(resolve(rules, installed, master), { plugins: {}, permanent: [{ plugin: SHORT, skill: 'short-answers' }] });
   // Still available to every other session, typed by hand: only the master has it from the start.
   for (const who of [front, back, oneOff]) assert.deepEqual(resolve(rules, installed, who), NOTHING);
 });
 
 test('permanent on two posts: their own worker and their instances, not the others', () => {
-  const rules = withPermanent({}, ADHD, 'i-have-adhd', only({ posts: [FRONT, BACK] }));
+  const rules = withPermanent({}, SHORT, 'short-answers', only({ posts: [FRONT, BACK] }));
   for (const who of [front, frontInstance, back]) assert.equal(resolve(rules, installed, who).permanent.length, 1, who.id);
   for (const who of [master, oneOff]) assert.equal(resolve(rules, installed, who).permanent.length, 0, who.id);
 });
 
 test('one-offs cover every worker without a post; a named worker only itself', () => {
-  const all = withPermanent({}, ADHD, 'i-have-adhd', only({ oneOffs: true }));
+  const all = withPermanent({}, SHORT, 'short-answers', only({ oneOffs: true }));
   assert.equal(resolve(all, installed, oneOff).permanent.length, 1);
   assert.equal(resolve(all, installed, otherOneOff).permanent.length, 1);
   assert.equal(resolve(all, installed, front).permanent.length, 0);
-  const one = withPermanent({}, ADHD, 'i-have-adhd', only({ workers: [oneOff.id] }));
+  const one = withPermanent({}, SHORT, 'short-answers', only({ workers: [oneOff.id] }));
   assert.equal(resolve(one, installed, oneOff).permanent.length, 1);
   assert.equal(resolve(one, installed, otherOneOff).permanent.length, 0);
 });
@@ -75,37 +75,37 @@ test('availability switches the plugin on for its audience and off for everyone 
 });
 
 test('a permanent skill needs its plugin available to the session', () => {
-  let rules = withPermanent({}, ADHD, 'i-have-adhd', only({ master: true, posts: [FRONT] }));
-  rules = withAvailable(rules, ADHD, only({ posts: [FRONT] }));
-  assert.deepEqual(resolve(rules, installed, master), { plugins: { [ADHD]: false }, permanent: [] });
-  assert.deepEqual(resolve(rules, installed, front), { plugins: { [ADHD]: true }, permanent: [{ plugin: ADHD, skill: 'i-have-adhd' }] });
+  let rules = withPermanent({}, SHORT, 'short-answers', only({ master: true, posts: [FRONT] }));
+  rules = withAvailable(rules, SHORT, only({ posts: [FRONT] }));
+  assert.deepEqual(resolve(rules, installed, master), { plugins: { [SHORT]: false }, permanent: [] });
+  assert.deepEqual(resolve(rules, installed, front), { plugins: { [SHORT]: true }, permanent: [{ plugin: SHORT, skill: 'short-answers' }] });
 });
 
 test('a plugin the user switched off: nobody has it, the rules give no switch and no permanent skill', () => {
-  const off = installed.map((p) => (p.id === ADHD ? { ...p, enabled: false } : p));
-  let rules = withPermanent({}, ADHD, 'i-have-adhd', only({ master: true }));
-  rules = withAvailable(rules, ADHD, only({ master: true }));
+  const off = installed.map((p) => (p.id === SHORT ? { ...p, enabled: false } : p));
+  let rules = withPermanent({}, SHORT, 'short-answers', only({ master: true }));
+  rules = withAvailable(rules, SHORT, only({ master: true }));
   assert.deepEqual(resolve(rules, off, master), NOTHING);
   assert.equal(availableFor(rules, off[0]!, master), false);
 });
 
 test('an uninstalled plugin or a skill gone from it is ignored, its rule kept', () => {
-  const rules = withPermanent(withPermanent({}, 'gone@market', 'x', only({ master: true })), ADHD, 'renamed', only({ master: true }));
+  const rules = withPermanent(withPermanent({}, 'gone@market', 'x', only({ master: true })), SHORT, 'renamed', only({ master: true }));
   assert.deepEqual(resolve(rules, installed, master), NOTHING);
   assert.ok(rules['gone@market']);
 });
 
 test('the key changes with what the session gets, not with rules that do not concern it', () => {
-  const before = withPermanent({}, ADHD, 'i-have-adhd', only({ master: true }));
-  const after = withPermanent(before, ADHD, 'i-have-adhd', only({ master: true, posts: [BACK] }));
+  const before = withPermanent({}, SHORT, 'short-answers', only({ master: true }));
+  const after = withPermanent(before, SHORT, 'short-answers', only({ master: true, posts: [BACK] }));
   assert.equal(resolvedKey(resolve(before, installed, master)), resolvedKey(resolve(after, installed, master)));
   assert.notEqual(resolvedKey(resolve(before, installed, back)), resolvedKey(resolve(after, installed, back)));
 });
 
 test('changes between two resolutions: switched plugins, skills added and removed', () => {
-  const a = resolve(withPermanent({}, ADHD, 'i-have-adhd', only({ master: true })), installed, master);
-  const b = resolve(withAvailable(withPermanent({}, BRAIN, 'adhd', only({ master: true })), STYLE, NOBODY), installed, master);
-  assert.deepEqual(changes(a, b), { plugins: true, added: [{ plugin: BRAIN, skill: 'adhd' }], removed: [{ plugin: ADHD, skill: 'i-have-adhd' }] });
+  const a = resolve(withPermanent({}, SHORT, 'short-answers', only({ master: true })), installed, master);
+  const b = resolve(withAvailable(withPermanent({}, BRAIN, 'brainstorm', only({ master: true })), STYLE, NOBODY), installed, master);
+  assert.deepEqual(changes(a, b), { plugins: true, added: [{ plugin: BRAIN, skill: 'brainstorm' }], removed: [{ plugin: SHORT, skill: 'short-answers' }] });
   assert.deepEqual(changes(b, b), { plugins: false, added: [], removed: [] });
 });
 
@@ -119,8 +119,8 @@ test('editing: "everyone" is no rule, an empty permanent audience removes the sk
   let rules = withAvailable({}, BRAIN, only({ master: true }));
   rules = withAvailable(rules, BRAIN, null);
   assert.deepEqual(rules, {});
-  rules = withPermanent({}, ADHD, 'i-have-adhd', only({ master: true }));
-  rules = withPermanent(rules, ADHD, 'i-have-adhd', toggled(rules[ADHD]!.permanent['i-have-adhd']!, { kind: 'master', id: '' }));
+  rules = withPermanent({}, SHORT, 'short-answers', only({ master: true }));
+  rules = withPermanent(rules, SHORT, 'short-answers', toggled(rules[SHORT]!.permanent['short-answers']!, { kind: 'master', id: '' }));
   assert.deepEqual(rules, {});
   // "Nobody" is kept: it is a choice, not the default.
   assert.deepEqual(withAvailable({}, BRAIN, NOBODY), { [BRAIN]: { available: NOBODY, permanent: {} } });
@@ -138,13 +138,13 @@ test('toggling and reading targets', () => {
 
 test('pruning forgets deleted posts and closed workers, keeps uninstalled plugins and "nobody"', () => {
   const rules: PluginRules = {
-    [ADHD]: { available: null, permanent: { 'i-have-adhd': only({ posts: [FRONT, 'r-deleted0'], workers: ['hub-closed'] }) } },
+    [SHORT]: { available: null, permanent: { 'short-answers': only({ posts: [FRONT, 'r-deleted0'], workers: ['hub-closed'] }) } },
     [BRAIN]: { available: only({ workers: ['hub-closed'] }), permanent: {} },
     'gone@market': { available: null, permanent: { x: only({ master: true }) } },
     'old@market': { available: null, permanent: { y: only({ workers: ['hub-closed'] }) } },
   };
   assert.deepEqual(pruned(rules, [FRONT, BACK], ['hub-fix-42']), {
-    [ADHD]: { available: null, permanent: { 'i-have-adhd': only({ posts: [FRONT] }) } },
+    [SHORT]: { available: null, permanent: { 'short-answers': only({ posts: [FRONT] }) } },
     [BRAIN]: { available: NOBODY, permanent: {} },
     'gone@market': { available: null, permanent: { x: only({ master: true }) } },
   });
@@ -152,10 +152,10 @@ test('pruning forgets deleted posts and closed workers, keeps uninstalled plugin
 
 test('validation: what a hand edit broke is refused', () => {
   assert.ok(isPluginRules({}));
-  assert.ok(isPluginRules({ [ADHD]: { available: null, permanent: { 'i-have-adhd': only({ master: true }) } } }));
+  assert.ok(isPluginRules({ [SHORT]: { available: null, permanent: { 'short-answers': only({ master: true }) } } }));
   assert.ok(!isPluginRules({ 'no-marketplace': { available: null, permanent: {} } }));
-  assert.ok(!isPluginRules({ [ADHD]: { available: 'all', permanent: {} } }));
-  assert.ok(!isPluginRules({ [ADHD]: { available: null, permanent: { x: { master: true } } } }));
-  assert.ok(!isPluginRules({ [ADHD]: { available: only({ posts: [''] }), permanent: {} } }));
+  assert.ok(!isPluginRules({ [SHORT]: { available: 'all', permanent: {} } }));
+  assert.ok(!isPluginRules({ [SHORT]: { available: null, permanent: { x: { master: true } } } }));
+  assert.ok(!isPluginRules({ [SHORT]: { available: only({ posts: [''] }), permanent: {} } }));
   assert.ok(!isPluginRules([]));
 });

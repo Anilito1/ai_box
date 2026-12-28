@@ -25,6 +25,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Modifié
 
+- Dictée : à la première installation, la langue parlée est celle de l'ordinateur. Elle se change toujours dans les réglages.
 - Longues conversations : l'app s'ouvre plus vite et demande bien moins à l'ordinateur. Les étapes terminées, les rondes et les longs rapports tiennent en quelques lignes : un clic les déplie.
 - Sujets : chacun garde le message que tu y écris et l'endroit où tu lisais. Une question reste affichée jusqu'à ce que le maître ait ta réponse, et le même nombre est affiché partout.
 - Panne d'un fournisseur, d'internet ou limite d'usage atteinte : tout reprend seul, même après des heures ou un redémarrage. Une seule ligne le dit, avec l'heure prévue, et ton message part en premier.
@@ -92,7 +93,6 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - La neige et les petits gestes des personnages au repos s'arrêtent après une minute sans toucher à la fenêtre, et sur batterie. Ils reprennent dès que tu bouges la souris. Les personnages au travail continuent de bouger.
 - Un worker garde le sujet de sa mission en cours. Il peut aussi écrire une note dans un autre sujet qui le nomme en le précisant.
 - Au démarrage, seuls les workers interrompus en plein travail récemment repartent. Le maître reçoit le bilan des reprises et des arrêts.
-- La barre Linux garde les quotas à jour même quand ils ne changent pas, et DeepSeek réessaie plus vite après une coupure.
 - En « Tout autoriser », plus aucune carte de permission à valider : ni pour une commande que Claude Code juge douteuse, ni pour un hook, ni pour un dossier hors de l'espace de travail. La conversation dit ce qui a été autorisé et pourquoi.
 - En « Tout autoriser », l'app refuse d'office quelques commandes irréparables : supprimer le dossier personnel, le Bureau ou un dépôt entier, formater un disque, éteindre l'ordinateur.
 - Les modèles s'affichent de nouveau avec leur version (Opus 5.6, Sonnet 5.6), même quand Claude Code ne donne que leur nom.

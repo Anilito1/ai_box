@@ -1,6 +1,7 @@
 // Sets up and deploys the forum Worker, start to end; safe to run again (it only does what is missing).
 //
-//   npm run cf:setup -- --account <id> [--subdomain <name>]   first time: pins the account in wrangler.toml
+//   npm run cf:setup -- --account <id> [--subdomain <name>]   first time: pins the account in wrangler.local.toml
+//   npm run cf:setup -- --account <id> --database <id>          a new checkout of a forum already in service
 //   npm run deploy                                              later: migrations, deploy, check
 //   npm run cf:setup -- --rotate-admin-key                      a new moderators' key (the old one stops working)
 //
@@ -37,8 +38,14 @@ function pinAccount() {
   if (PLACEHOLDER.test(pinned)) {
     if (!wanted) fail('no account pinned yet: run `npm run cf:setup -- --account <account id>`.');
     setTomlValue('account_id', wanted);
-    console.log(`account ${wanted} pinned in wrangler.toml`);
-  } else if (wanted && wanted !== pinned) fail(`wrangler.toml is pinned to ${pinned}, not ${wanted}: change it by hand if that is intended.`);
+    console.log(`account ${wanted} pinned in wrangler.local.toml`);
+  } else if (wanted && wanted !== pinned) fail(`wrangler.local.toml is pinned to ${pinned}, not ${wanted}: change it by hand if that is intended.`);
+  const db = option('--database');
+  if (!db) return;
+  if (!/^[0-9a-f-]{36}$/.test(db)) fail('--database expects the id of the D1 database, as `d1 list` shows it.');
+  if (!PLACEHOLDER.test(tomlValue('database_id')) && tomlValue('database_id') !== db) fail('wrangler.local.toml pins another database: change it by hand if that is intended.');
+  // Checked against the account's own database of that name before anything is deployed (see `database`).
+  setTomlValue('database_id', db);
 }
 
 /** The OAuth token of the profile's login (refreshed by the `whoami` of the check), for the one call wrangler lacks. */
@@ -71,7 +78,7 @@ async function subdomain(account) {
   return name;
 }
 
-/** The first run creates the database; later runs only accept the one pinned in wrangler.toml. */
+/** The first run creates the database; later runs only accept the one pinned in wrangler.local.toml. */
 function database(name, first) {
   const find = () => JSON.parse(run(['d1', 'list', '--json'])).find((d) => d.name === name);
   let db = find();
@@ -82,7 +89,7 @@ function database(name, first) {
     if (!db) fail(`database ${name} was created but is not listed yet: run the setup again.`);
     setTomlValue('database_id', db.uuid);
     console.log(`D1 database created: ${name}`);
-  } else if (db?.uuid !== tomlValue('database_id')) fail(`wrangler.toml pins database ${tomlValue('database_id')}, which is not the account's ${name}: check before going on.`);
+  } else if (db?.uuid !== tomlValue('database_id')) fail(`wrangler.local.toml pins database ${tomlValue('database_id')}, which is not the account's ${name}: check before going on.`);
   return db.uuid;
 }
 
@@ -159,7 +166,7 @@ const adminKey = secrets(worker);
 const url = `https://${worker}.${sub}.workers.dev`;
 step(`Check ${url}`);
 console.log(`health OK, ${await check(url)} message(s) in the forum`);
-if (writeEndpoint(url)) console.log(`\nThe app now points at ${url} (src/shared/forumEndpoint.ts): commit it with wrangler.toml.`);
+if (writeEndpoint(url)) console.log(`\nThe app now points at ${url} (src/shared/forumEndpoint.ts): commit it.`);
 if (adminKey) {
   console.log('\nModerators\' key: paste it in the AI Box, Settings › About › Ideas forum. Shown this once, stored nowhere:');
   console.log(`\n    ${adminKey}\n`);

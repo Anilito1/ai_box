@@ -317,12 +317,12 @@ ${inside(rule)}
 - A model of another provider: pass \`provider\` too. If it is not available, take the closest of the allowed models and say so.`;
   }
   return l === 'fr'
-    ? `L'utilisateur veut les modèles les plus puissants la plupart du temps, son abonnement est fait pour : aucune économie qui dégrade la qualité. La grille donne le minimum de chaque mission : tu peux monter, jamais descendre.
+    ? `Les modèles les plus puissants la plupart du temps : aucune économie qui dégrade la qualité. La grille donne le minimum de chaque mission : tu peux monter, jamais descendre.
 ${gridText(cfg, l)}
 - Dans le doute entre deux niveaux, le plus haut.
 - Une mission qui relève de plusieurs lignes prend la plus exigeante : recherche puis modification, c'est du code ; du code sur un gros chantier (longue autonomie, des dizaines de fichiers), c'est un gros chantier.
 - Une mission qui écrit du code ne descend jamais sous Opus · high, même petite. Ne choisis jamais un modèle plus faible pour économiser sur du travail qui touche au code ou à la prod.`
-    : `The user wants the strongest models most of the time, their plan is made for it: no saving that lowers quality. The grid gives the least each mission runs with: you may go higher, never lower.
+    : `The strongest models most of the time: no saving that lowers quality. The grid gives the least each mission runs with: you may go higher, never lower.
 ${gridText(cfg, l)}
 - In doubt between two levels, the higher one.
 - A mission that fits several lines takes the most demanding one: research then changes is code; code on a heavy job (long autonomous work, dozens of files) is a heavy job.

@@ -49,7 +49,7 @@ function setup() {
 }
 
 test('the project folder is the path with every character but letters and digits as a dash', () => {
-  assert.equal(projectDirName('/Users/first.last-name/dev/calculette'), '-Users-first-last-name-dev-calculette');
+  assert.equal(projectDirName('/Users/first.last-name/dev/storefront'), '-Users-first-last-name-dev-storefront');
   // Opened through a link (/tmp and /var are ones on a Mac): Claude Code sees the real folder.
   const root = mkdtempSync(join(tmpdir(), 'subtail-link-'));
   mkdirSync(join(root, 'real'));

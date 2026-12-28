@@ -5,10 +5,10 @@ import type { CostRole } from './costs';
 // it). A "ping" reads the prefix before it expires, from a forked copy of the conversation that is never saved: the
 // conversation itself gains nothing, its cache gets another hour.
 //
-// The figures come from the replay of 15 days of use (scripts/cache-study/keepalive.mjs). The master comes back from
-// most of its pauses (21 of 29 over 100K tokens), whatever their length; a one-off worker from a quarter of them,
-// within a few hours; a post or one of its instances seldom, and then within the next hour. A conversation under 100K
-// tokens brings 1 % of the gain for 60 % of the pings. No Node and no DOM.
+// The limits follow how each role comes back (scripts/cache-study/keepalive.mjs replays them on local transcripts): the
+// master from most of its pauses, whatever their length; a one-off worker from some, within a few hours; a post or one
+// of its instances seldom, and then within the next hour. A conversation under 100K tokens brings almost none of the
+// gain for most of the pings. No Node and no DOM.
 
 /**
  * A ping goes out between these two ages of the last read. The cache lives 60 minutes from the start of the request

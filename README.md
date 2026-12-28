@@ -141,16 +141,14 @@ Your password may be asked once (git, or the security sandbox on Ubuntu 23.10+).
 |---|---|
 | The master only orchestrates | It never writes code: big contexts live in workers that come and go. |
 | Fresh start with a handoff | After a real mission, a worker starts a new conversation with its handoff note instead of carrying the old one. |
-| Worker window capped at 300K | Workers compact at 300K tokens instead of 1M: about **−39 %** of their input tokens, measured. The master and your own chats keep their full window. |
-| Topic memory sent once | The topic memory goes in full once per conversation, then only what changed: **31.6M** tokens of re-reads removed over two measured days (1.5 % of spend). |
-| Warm prompt cache | Between 45 and 55 min of silence, a throwaway copy re-reads a conversation over 100K tokens so its 1-hour cache stays warm. Replayed over 15 days: **5.5–6 %** saved. The pings in a row are capped per role (master 10, one-off worker 4, post 1), and the master can be kept warm only while you wrote within the hour: Settings › Sessions. |
+| Worker window capped at 300K | Workers compact at 300K tokens instead of 1M, so each request carries less. The master and your own chats keep their full window. |
+| Topic memory sent once | The topic memory goes in full once per conversation, then only what changed. |
+| Warm prompt cache | Between 45 and 55 min of silence, a throwaway copy re-reads a conversation over 100K tokens so its 1-hour cache stays warm. The pings in a row are capped per role (master 10, one-off worker 4, post 1), and the master can be kept warm only while you wrote within the hour: Settings › Sessions. |
 | Grouped tool calls | Workers send independent calls in one message: **−19 %** requests, **−7 %** cost on a test task. |
 | Cheap helpers | Workers get an `explore` tool (a fast Haiku assistant reads code and answers in a few lines), Haiku for mechanical lookups, a browser driven by CLI instead of an MCP server. |
 | Sleep | Posts sleep after 5 min idle, one-off workers close after 15 min; a worker whose job still runs (`start_service`) is left open; anyone untouched for 4 h sleeps, and the end of its job wakes it. A message wakes them up. The three times are set in Settings › Sessions; a post can have its own sleep time. |
 | Silent worker reminded | A worker that ends its turn without reporting is asked once for its report by the hub; the master only hears of it if it stays silent. |
 | Services held by the hub | `start_service` runs a server or a long job outside the session, so no agent waits for it and it outlives its worker. Servers end after 30 min, after 2 h or when stopped, and when the app closes (unless started with `keep`); jobs go on. Heavy jobs run one GPU and one CPU job at a time, at low priority, once enough RAM and VRAM are free, or at once from the Services panel. |
-
-Measured on real use (anonymous totals of one heavy user's local log, 26 Oct – 27 Dec 2026, 15,899 turns): **97.4 %** of input tokens were cache reads, and up to 18 agents worked at once. Across 1,014 missions since 17 Nov, the master chose the model 70 % of the time.
 
 ### Memory and context
 
@@ -178,11 +176,10 @@ After a failed delivery: one step up, effort first (up to high, the cache is kep
 
 ### App performance
 
-Share of one CPU core, measured on an isolated instance of the app on screen (`npm run ui -- --show`), 3 runs of 20 s each unless a row says otherwise; the first row is real use.
+Share of one CPU core, measured on an isolated instance of the app on screen (`npm run ui -- --show`), 3 runs of 20 s each unless a row says otherwise.
 
 | What | Measured |
 |---|---|
-| Whole app, real use (11 min, several workers busy, 12 cores) | about **4.8 %** of the machine |
 | 3 of 6 workers busy, window focused | 34.1 % → **23.6 %** after drawing every mascot on one 24 fps grid |
 | Same, window in the background | 20.9 % → **14.2 %** with mascots at 8 fps; they now stand still there |
 | 8 workers and the master busy, window focused, December decor (3 runs of 3 s, nested 144 Hz compositor) | 45 → **14** window redraws a second, page 18 % → **10 %**, GPU process 17 % → **9 %**, after moving everything on one shared beat |

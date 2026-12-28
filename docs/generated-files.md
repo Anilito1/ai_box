@@ -6,8 +6,7 @@ Le problème initial était l’envoi de tous les liens Markdown à `open-extern
 ## Utilisation
 
 Les fichiers générés doivent être enregistrés dans le workspace de la session, par exemple dans `outputs/`,
-puis liés dans la réponse finale : `[Correction](outputs/TD01-correction.md)`. Le Bureau ne doit pas servir
-de destination de sortie. Un clic ouvre le fichier local ; Alt-clic le révèle dans le gestionnaire de fichiers.
+puis liés dans la réponse finale : `[Rapport](outputs/sample-report.md)`. Un clic ouvre le fichier local ; Alt-clic le révèle dans le gestionnaire de fichiers.
 
 ## Fonctionnement
 
@@ -80,7 +79,7 @@ npm run ui -- --config '{"version":2,"workspaces":["/tmp/ai-box-files-fixture"],
 ```
 
 Elle contrôle les cinq destinations et simule uniquement la réponse « absent » pour le clic. Ce contrôle est isolé,
-indépendant du Bureau, des samples réels et de l’application installée.
+indépendant des fichiers de l’utilisateur et de l’application installée.
 
 Sur macOS, révéler utilise Finder ; sous Windows, Explorer ; sous Linux, le gestionnaire installé.
 L’ouverture dépend des associations de fichiers et codecs de l’OS ; une erreur d’association reste affichée dans

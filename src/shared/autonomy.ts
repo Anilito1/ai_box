@@ -34,12 +34,21 @@ export const quietGap = (minutes: number, quiet: number) => Math.min(Math.max(AU
 export const OWN_ROUND_MS = 15 * 60_000;
 
 export const AUTONOMY_PROMPTS: Record<Lang, string> = {
-  fr: "Ronde de contrôle en autonomie : team_status ; débloque chaque worker bloqué, en erreur ou en attente d'une réponse ou d'un quota ; contrôle la santé prod (incidents ouverts, crons en échec récents) ; avance les chantiers ouverts ; ne relaie à l'utilisateur que les vrais problèmes ou décisions irréversibles. Rien d'irréversible sans lui.",
-  en: 'Autonomy check round: team_status; unblock every worker that is stuck, on an error, or waiting for an answer or a quota; check production health (open incidents, recently failing crons); move open work forward; report to the user only real problems or irreversible decisions. Nothing irreversible without them.',
+  fr: "Ronde de contrôle en autonomie : team_status ; débloque chaque worker bloqué, en erreur ou en attente d'une réponse ou d'un quota ; contrôle ce qui tourne (incidents ouverts, tâches planifiées en échec) ; avance les chantiers ouverts ; ne relaie à l'utilisateur que les vrais problèmes ou décisions irréversibles. Rien d'irréversible sans lui.",
+  en: 'Autonomy check round: team_status; unblock every worker that is stuck, on an error, or waiting for an answer or a quota; check what is running (open incidents, failed scheduled tasks); move open work forward; report to the user only real problems or irreversible decisions. Nothing irreversible without them.',
 };
 
-/** A default text, whichever language it was saved in: the user wrote nothing of their own. */
-export const isDefaultRound = (prompt: string): boolean => !prompt.trim() || Object.values(AUTONOMY_PROMPTS).includes(prompt.trim());
+/** What the default texts said before, where they differ: a settings file may still hold one. */
+const FORMER_WORDS: [now: string, before: string][] = [
+  ['contrôle ce qui tourne (incidents ouverts, tâches planifiées en échec)', 'contrôle la santé prod (incidents ouverts, crons en échec récents)'],
+  ['check what is running (open incidents, failed scheduled tasks)', 'check production health (open incidents, recently failing crons)'],
+];
+
+/** A default text, of now or of before, whichever language it was saved in: the user wrote nothing of their own. */
+export function isDefaultRound(prompt: string): boolean {
+  const text = FORMER_WORDS.reduce((s, [now, before]) => s.replace(before, now), prompt.trim());
+  return !text || Object.values(AUTONOMY_PROMPTS).includes(text);
+}
 
 export const autonomyDefaults = (lang: Lang): AutonomySettings => ({
   enabled: false,

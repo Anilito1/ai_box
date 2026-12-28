@@ -1,8 +1,7 @@
 # Instance de test à la main
 
 Une AI Box que l'utilisateur essaie lui-même, à côté de la vraie, sur une branche pas encore fusionnée. À ne lancer
-qu'avec son accord, et une seule fois : chaque fenêtre qui s'ouvre peut le sortir de ce qu'il fait (un jeu en plein
-écran). `npm run ui` reste l'outil des vérifications automatiques ; sa fenêtre est hors écran et se ferme à la fin.
+qu'avec son accord, et une seule fois : chaque fenêtre qui s'ouvre peut le sortir de ce qu'il fait. `npm run ui` reste l'outil des vérifications automatiques ; sa fenêtre est hors écran et se ferme à la fin.
 
 ```
 npm ci
@@ -22,7 +21,7 @@ node scripts/test-instance.mjs --real-agents # avec les vrais agents, sur le com
   `scripts/ui-fixtures/plugin-governance.json` et leurs deux postes (`front`, `back`), les mises à jour sur
   « demander ». Ensuite, le dossier est rouvert tel quel.
 - **Jamais l'état réel, même copié** : n'ouvre ni l'app ni `SessionManager` sur une copie du dossier de données de la vraie
-  instance (`state.json`). Le 28/12/2026, une copie ouverte ainsi a arrêté toutes les sessions de la vraie AI Box.
+  instance (`state.json`). Une copie ouverte ainsi pouvait arrêter toutes les sessions de la vraie AI Box.
   `restore()` n'arrête plus que ce que le dernier lancement du même dossier a laissé (`src/main/stateOwner.ts`) : c'est
   un filet, pas une permission.
 - **Bac à sable** : `~/aibox-test-sandbox`, seul dossier de travail du maître et des postes. Le `config.json` porte un

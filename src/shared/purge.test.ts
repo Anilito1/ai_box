@@ -40,7 +40,7 @@ test('deliverables, documents, archives and creative working files are protected
   for (const rel of ['renders/final/hero.png', 'final/a.mp4', 'tmp/rendu-final.png', 'livrables/planche.png', 'export/qc.png', 'dist/screenshot.png', 'tmp/version-validée.jpg']) {
     assert.equal(block(rel), 'deliverable', rel);
   }
-  for (const rel of ['KIT-LIZ-BLEPS.zip', 'tmp/MISE-EN-PROD.md', 'qc/rapport.pdf', 'tmp/scene.blend', 'tmp/data.tar.gz', 'debug/table.csv', 'captures/logo.svg']) {
+  for (const rel of ['KIT-SAMPLE.zip', 'tmp/MISE-EN-PROD.md', 'qc/rapport.pdf', 'tmp/scene.blend', 'tmp/data.tar.gz', 'debug/table.csv', 'captures/logo.svg']) {
     assert.equal(block(rel), 'document', rel);
   }
 });

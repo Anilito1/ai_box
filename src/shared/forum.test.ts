@@ -39,7 +39,7 @@ test('lengths count characters as a person does', () => {
 });
 
 test('links, HTML and insults are refused, ordinary text is not', () => {
-  for (const s of ['voir https://x.y', 'www.site', 'exemple.com', 'mail moi a@b.fr']) assert.equal(hasLink(s), true, s);
+  for (const s of ['voir https://x.y', 'www.site', 'exemple.com', 'mail moi ana@example.com']) assert.equal(hasLink(s), true, s);
   for (const s of ['app.ts plante', 'claude.ai marche', 'node.js 22', 'v0.2.0', 'install.sh fails', 'It crashes.It happens daily', 'ça.me gêne']) assert.equal(hasLink(s), false, s);
   for (const s of ['Press <Enter> twice', 'claude --model <name> ignores it', 'a < b > c']) assert.equal(checkPost({ kind: 'problem', area: 'ui', title: 'Un titre', body: s + ' depuis hier.' }).ok, true, s);
   for (const s of ['<img src=x onerror=1>', 'du &#60;script', '<!-- caché -->', '</div>']) assert.equal(checkPost({ kind: 'problem', area: 'ui', title: 'Un titre', body: s + ' depuis hier.' }).ok, false, s);

@@ -1,10 +1,10 @@
 {
   "rules": {
-    "i-have-adhd@i-have-adhd": {
+    "short-answers@short-answers": {
       "available": null,
-      "permanent": { "i-have-adhd": { "master": true, "oneOffs": false, "posts": ["r-aaaaaaaa"], "workers": [] } }
+      "permanent": { "short-answers": { "master": true, "oneOffs": false, "posts": ["r-aaaaaaaa"], "workers": [] } }
     },
-    "adhd@adhd": {
+    "brainstorm@brainstorm": {
       "available": { "master": true, "oneOffs": false, "posts": [], "workers": ["hub-fix-42"] },
       "permanent": {}
     }

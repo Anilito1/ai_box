@@ -7,10 +7,10 @@ const topic = (id: string, at: number, extra: Partial<Topic> = {}): Topic => ({ 
 const keys = (topics: Topic[], order: string[] = []) => groupTopics(topics, order).map((g) => g.key);
 
 test('the repo of a topic is the one of its last worker', () => {
-  const repos: Record<string, string> = { 'hub-a': '/dev/lbc', 'hub-b': '/dev/claude-hub' };
+  const repos: Record<string, string> = { 'hub-a': '/dev/web', 'hub-b': '/dev/claude-hub' };
   const of = (w: string) => repos[w] ?? null;
   assert.equal(resolveTopicRepo(['hub-a', 'hub-b'], of), '/dev/claude-hub');
-  assert.equal(resolveTopicRepo(['hub-b', 'hub-a'], of), '/dev/lbc');
+  assert.equal(resolveTopicRepo(['hub-b', 'hub-a'], of), '/dev/web');
 });
 
 test('a worktree is the repo of its origin: two workers, one group', () => {
@@ -21,16 +21,16 @@ test('a worktree is the repo of its origin: two workers, one group', () => {
 });
 
 test('a topic keeps its repo when its workers are gone, and with no worker nor repo it is General', () => {
-  assert.equal(resolveTopicRepo(['hub-a'], () => null, '/dev/lbc'), '/dev/lbc');
-  assert.equal(resolveTopicRepo([], () => null, '/dev/lbc'), '/dev/lbc');
+  assert.equal(resolveTopicRepo(['hub-a'], () => null, '/dev/web'), '/dev/web');
+  assert.equal(resolveTopicRepo([], () => null, '/dev/web'), '/dev/web');
   assert.equal(resolveTopicRepo([], () => null), '');
   assert.equal(resolveTopicRepo(['hub-a'], () => null), '');
 });
 
 test('the last worker unknown: the remembered repo wins over an earlier worker, which serves otherwise', () => {
-  const of = (w: string) => (w === 'hub-a' ? '/dev/lbc' : null);
+  const of = (w: string) => (w === 'hub-a' ? '/dev/web' : null);
   assert.equal(resolveTopicRepo(['hub-a', 'hub-b'], of, '/dev/claude-hub'), '/dev/claude-hub');
-  assert.equal(resolveTopicRepo(['hub-a', 'hub-b'], of), '/dev/lbc');
+  assert.equal(resolveTopicRepo(['hub-a', 'hub-b'], of), '/dev/web');
 });
 
 test('a topic the user moved stays in its group, "" being General', () => {
@@ -42,7 +42,7 @@ test('a topic the user moved stays in its group, "" being General', () => {
 
 test('groups are named after their folder', () => {
   assert.equal(groupName('/Users/me/dev/claude-hub'), 'claude-hub');
-  assert.equal(groupName('C:\\dev\\DASHSALES\\'), 'DASHSALES');
+  assert.equal(groupName('C:\\dev\\DEMO-APP\\'), 'DEMO-APP');
   assert.equal(groupName(''), '');
 });
 
@@ -87,14 +87,14 @@ test('the saved order and folded groups are checked', () => {
 test('the repo and the group a topic was moved to survive a restart', () => {
   const tracker = new TopicTracker(() => {});
   tracker.restore({ conversation: 'c', topics: [topic('a', 1), topic('b', 2), topic('c', 3)], links: [] }, 'c');
-  assert.ok(tracker.setRepo('a', '/dev/lbc'));
-  assert.ok(!tracker.setRepo('a', '/dev/lbc'));
+  assert.ok(tracker.setRepo('a', '/dev/web'));
+  assert.ok(!tracker.setRepo('a', '/dev/web'));
   assert.ok(tracker.setMoved('b', ''));
   assert.ok(tracker.setMoved('c', '/dev/x'));
   assert.ok(tracker.setMoved('c', undefined));
   const again = new TopicTracker(() => {});
   again.restore(JSON.parse(JSON.stringify(tracker.state('c'))), 'c');
-  assert.equal(again.get('a')?.repo, '/dev/lbc');
+  assert.equal(again.get('a')?.repo, '/dev/web');
   assert.equal(again.get('b')?.moved, '');
   assert.equal(again.get('c')?.moved, undefined);
   assert.ok(!again.setRepo('nope', '/x'));

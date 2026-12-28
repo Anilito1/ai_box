@@ -2,14 +2,14 @@
 // by who chose it: cost with subagents, follow-ups, retries after a failed delivery, tool errors, length. This is the
 // production reading of the routing policy: a level whose missions are often retried is routed too low.
 //
-//   node scripts/routing-study/registry.mjs [--since 2026-11-17] [--dir <usage folder>]
+//   node scripts/routing-study/registry.mjs [--since <YYYY-MM-DD>] [--dir <usage folder>]
 import fs from 'node:fs';
 import path from 'node:path';
-import { APP_DATA, table } from '../cache-study/common.mjs';
+import { APP_DATA, table, timeWindow } from '../cache-study/common.mjs';
 
 const arg = (name, d) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : d);
 const dir = arg('dir', path.join(APP_DATA, 'usage'));
-const since = Date.parse(arg('since', '2026-11-01'));
+const { since } = timeWindow(arg);
 const lines = (re) => fs.readdirSync(dir).filter((f) => re.test(f)).flatMap((f) => fs.readFileSync(path.join(dir, f), 'utf8').split('\n').filter(Boolean)).flatMap((l) => {
   try {
     return [JSON.parse(l)];
