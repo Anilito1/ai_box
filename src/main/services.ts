@@ -521,13 +521,15 @@ export class Services {
    * Windows: what its shell started and still runs, the shell too. A shell that ended names what it left behind
    * (`start /b`): Windows keeps a dead parent's PID in its children. Neither running nor known to have ended (the
    * computer went down), its PID says nothing any more. A program further from it, a browser its server opened, is not found.
+   * `until`: the shell was just ended by the hub, at that moment.
    */
-  private leftOf(r: Rec, procs: Proc[]): Proc[] {
+  private leftOf(r: Rec, procs: Proc[], until?: number): Proc[] {
     const shell = this.shellOf(r);
     if (!shell) return [];
     const own = procs.filter((p) => p.pid === shell.pid && Math.abs(p.created - shell.startedAt) <= STAMP_SLACK_MS);
-    if (shell.endedAt === undefined && own.length === 0) return [];
-    return [...own, ...leftBehind(procs, shell, shell.endedAt)];
+    const ended = shell.endedAt ?? until;
+    if (ended === undefined && own.length === 0) return [];
+    return [...own, ...leftBehind(procs, shell, ended)];
   }
 
   private exitOf(r: Rec): { why: 'exited' | 'expired'; code: number | null; at: number } | null {
@@ -690,7 +692,7 @@ export class Services {
     this.save();
     const child = !!this.live.get(r.id)?.child;
     // One of an earlier run, whose PID is another program's by now: ended already.
-    const ours = process.platform === 'win32' ? await killTree(r.pid, r.startedAt ?? 0, child, (procs) => this.leftOf(r, procs)) : child || this.stillOurs(r, null);
+    const ours = process.platform === 'win32' ? await killTree(r.pid, r.startedAt ?? 0, child, (procs, until) => this.leftOf(r, procs, until)) : child || this.stillOurs(r, null);
     if (!ours) return this.finish(r);
     if (process.platform !== 'win32') await killGroup(r.pid);
     // A runner of an earlier run is no child to hear from: its end is seen here, or at the next look.
@@ -915,8 +917,10 @@ function endAll(procs: Proc[]): void {
  * Windows: ends a runner and everything under it: taskkill through the parents, then whatever the listing taken before
  * found and still runs (`left`: what a shell that ended left behind). `child`: started by this run of the hub, whose PID
  * nobody else can have; one of an earlier run is checked first, and false says its PID is another program's.
+ * A service just started may have begun its program between that listing and taskkill, which then ends the shell alone:
+ * what names the runner or the shell as its parent is looked for once more, up to that moment.
  */
-async function killTree(pid: number, startedAt: number, child: boolean, left: (procs: Proc[]) => Proc[]): Promise<boolean> {
+async function killTree(pid: number, startedAt: number, child: boolean, left: (procs: Proc[], until?: number) => Proc[]): Promise<boolean> {
   const before = await listProcs();
   // Not listed, nothing is known of a runner of an earlier run: not ended on its PID alone, nor said over.
   if (!child && !before) return true;
@@ -927,8 +931,12 @@ async function killTree(pid: number, startedAt: number, child: boolean, left: (p
   const under = before ? [...leftBehind(before, { pid, startedAt }), ...left(before)] : [];
   await new Promise<void>((done) => execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout: 10_000 }, () => done()));
   // Windows gives a PID away as soon as it is free: only the very same processes, by their birth.
-  const after = under.length > 0 ? await listProcs() : null;
-  if (after) endAll(under.filter((p) => after.some((q) => q.pid === p.pid && Math.abs(q.created - p.created) < 1)));
+  const ended = Date.now();
+  const after = await listProcs();
+  if (after) {
+    const still = under.filter((p) => after.some((q) => q.pid === p.pid && Math.abs(q.created - p.created) < 1));
+    endAll([...still, ...leftBehind(after, { pid, startedAt }, ended), ...left(after, ended)]);
+  }
   return true;
 }
 

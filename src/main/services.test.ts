@@ -667,6 +667,6 @@ test('a session starts services with the tool; a restart of the hub keeps them, 
     for (const v of (next ?? m).snapshot().services.filter((v) => v.state !== 'ended')) await (next ?? m).stopService(v.id).catch(() => undefined);
     if (next) next.killAll();
     else m.killAll();
-    await dropFolder(dir); // Not at once: what the app closes ends a moment later, and a blocked test would never see it end.
+    await dropFolder(dir); // Refused on Windows while a program of a stopped service still runs in it.
   }
 });
