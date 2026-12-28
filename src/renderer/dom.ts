@@ -21,7 +21,7 @@ export function clockText(at: number, now = Date.now()): string {
 export function waitText({ wait }: SessionView): string {
   if (!wait) return '';
   if (wait.why === 'quota') return wait.at === null ? t('status.quota') : t('status.quotaUntil', { time: clockText(wait.at) });
-  return wait.at === null ? t('status.offline') : t('status.resumesAt', { time: clockText(wait.at) });
+  return wait.at === null ? t(wait.why === 'network' ? 'status.offline' : 'status.provider') : t('status.resumesAt', { time: clockText(wait.at) });
 }
 /** The state's word, with "stopped on an error" for a failed session, "asleep" for a resting permanent one, and what a waiting one waits for. */
 export const statusLabel = (s: SessionView) =>

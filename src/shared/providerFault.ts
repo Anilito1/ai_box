@@ -25,6 +25,9 @@ export function faultKind(code: string, text: string): FaultKind | null {
   return status === 408 || status >= 500 || /overloaded/i.test(text) ? 'provider' : null;
 }
 
+/** A turn a program gave up on (Codex, Gemini) may have failed for any reason: this one says that the provider's side is down. */
+export const saysDown = (text: string): boolean => /overloaded|service unavailable|bad gateway|gateway time-?out|(?:API Error|status(?: code)?|HTTP)\s*:?\s*(?:50[234]|529)\b/i.test(text);
+
 export function passingFault(code: string, text: string): boolean {
   return faultKind(code, text) !== null;
 }

@@ -3,8 +3,14 @@
 Un Wi-Fi qui tombe, le passage au partage de connexion du téléphone, le retour au Wi-Fi ou une sortie de veille coupent
 la requête en cours d'une session. AI Box reprend le tour coupé tout seul :
 
-- une coupure réseau est retentée après 3 s, puis 15 s, 1 min, 3 min et 10 min ; ensuite AI Box abandonne et le dit
-  (au maître aussi, pour un worker). Un essai ne compte pas tant que l'ordinateur n'a aucun réseau ;
+- une panne est suivie par compte (`src/main/outages.ts`) : une seule session essaie pour toutes les autres, après 3 s,
+  15 s, 1 min, 3 min, puis toutes les 5 min environ (pour une panne du fournisseur : 1 min, puis toutes les 5 min), aussi
+  longtemps que la panne dure. À sa première réponse, les autres reprennent à quelques secondes d'écart. Aucun essai
+  n'est fait tant que l'ordinateur n'a aucun réseau ;
+- pendant l'attente, les messages du hub et des workers sont gardés et partent à la reprise ; un message de
+  l'utilisateur part tout de suite, en premier. Au bout de 10 min, le maître l'apprend une fois, s'il travaille encore ;
+- une session coupée plusieurs fois alors que son compte répond aux autres (3 fois pour le fournisseur, 5 pour la
+  connexion) a un problème à elle : AI Box abandonne et le dit (au maître aussi, pour un worker) ;
 - pendant qu'une session travaille, AI Box regarde le réseau toutes les 3 s (rien quand aucune session ne travaille).
   Un changement de réseau ou une sortie de veille relance tout de suite les tours en attente ;
 - un programme resté accroché à l'ancienne connexion est relancé sur la même conversation : si le modèle ne répond
@@ -31,11 +37,12 @@ plein tour.
 
 ## Ce qu'on doit observer
 
-- Dans la conversation du worker, un avis : « La connexion a été coupée pendant ce tour. Il est repris
-  automatiquement dans 3 s, ou dès que le réseau revient. » Le worker reste affiché au travail, il n'est ni endormi ni
+- Dans la conversation du worker, un seul avis, qui change avec la panne : « La connexion a été coupée pendant ce tour.
+  Il est repris automatiquement dans 3 s, ou dès que le réseau revient. », puis « Courte coupure du fournisseur à 10:42.
+  Le travail a repris. » Le worker reste affiché au travail, il n'est ni endormi ni
   signalé silencieux.
-- Quelques secondes après la reconnexion, un message du hub demande au worker de reprendre où il en était, et il
-  continue dans la même conversation (son historique est intact). Ce message n'arrive qu'une fois.
+- Quelques secondes après la reconnexion, le hub demande au worker de reprendre où il en était, sans l'écrire
+  dans la conversation, et il continue (son historique est intact).
 - Si le programme restait accroché à l'ancienne connexion : au plus 90 s après le changement, l'avis « Le réseau a
   changé et le programme de cette session restait bloqué sur l'ancienne connexion : il a été relancé sur la même
   conversation, et le tour est repris. » Une relance arrête les tâches de fond du worker (un serveur de dev, par
@@ -44,5 +51,5 @@ plein tour.
   (le worker affiche une nouvelle tentative) ; le résultat attendu reste le même.
 
 Signes d'échec à signaler : un worker toujours « au travail » sans rien écrire plus de 2 min après le retour du réseau,
-sans aucun des avis ci-dessus ; deux messages de reprise pour une seule coupure ; ou l'avis « n'est plus repris
+sans aucun des avis ci-dessus ; deux avis pour une seule coupure ; ou l'avis « n'est plus repris
 automatiquement » alors que le réseau marchait.

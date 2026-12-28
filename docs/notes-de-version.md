@@ -70,6 +70,8 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Un worker qui attend la fin d'un job n'est plus fermé pour inactivité ; s'il l'a été quand même (longue attente, app redémarrée), la fin du job le réveille avec le résultat.
 - Si un autre programme ou le système arrête plusieurs sessions d'un coup, chacune le dit en une ligne, avec la cause, et toutes reprennent seules où elles en étaient.
 - Une copie du dossier de données de l'app, ouverte ailleurs, n'arrête plus les sessions en cours.
+- Quand un fournisseur ou la connexion tombe, l'app réessaie aussi longtemps qu'il le faut : une seule session essaie, les autres reprennent dès qu'il répond, même après des heures.
+- Une panne tient en une seule ligne dans la conversation, et ton message part en premier, avant ceux des workers.
 
 ## 2026-12-24
 

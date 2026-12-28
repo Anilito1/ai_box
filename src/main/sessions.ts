@@ -31,7 +31,7 @@ import { addOrder, buildHandoff, hasHandoff, type HandoffReason, type Order } fr
 import { recallText } from '../shared/recall';
 import { missed, nextRun, remindersText, rung, sync, whenText, type ProgramReminder, type Reminder } from '../shared/reminders';
 import { USAGE_MIN_GAP_MS, USAGE_POLL_MS, usageAccount, usageFailed, usageRead, usageState, type UsageRecord } from '../shared/usage';
-import { faultKind, faultWait, waitsOf, type FaultKind } from '../shared/providerFault';
+import { faultKind, saysDown, waitsOf, type FaultKind } from '../shared/providerFault';
 import { NetworkWatch, type NetworkWatchDeps } from './networkWatch';
 import { tokensOf, TurnTokens } from '../shared/pulse';
 import { portOf } from '../shared/backgroundTask';
@@ -41,6 +41,7 @@ import { atLaunch, atMessage } from './pluginGovernance';
 import { outputFileOf, portOfRun, runFor, runOf, type BackgroundRun } from './backgroundPorts';
 import { busyReasons, type BusyReason } from './busy';
 import { Subagents } from './subagents';
+import { Outages, type CutSession, type Outage } from './outages';
 import { memoryKills, outsideEnd, RAN_MS, TOGETHER_MS, type OutsideEnd } from './outsideEnd';
 import { leftByLastRun, ownerOf, type StateOwner } from './stateOwner';
 import { StateWriter } from './stateWriter';
@@ -239,16 +240,18 @@ export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post'
   fault: string;
   /** That error's wording, for a program that ends such a turn without one (Codex, Gemini). */
   faultText: string;
-  /** Turns in a row that the provider cut. */
+  /** Turns in a row that the provider cut, and since when. */
   faults: number;
-  /** The wait before the hub asks it to take up a turn the provider cut. */
-  faultTimer: NodeJS.Timeout | null;
-  /** When that timer goes off; null while it only waits for the network. */
-  faultAt: number | null;
+  cutSince: number;
+  /** The outage it waits out, with the others of its account (outages.ts); null when it waits for none. */
+  outage: Outage<CutSession> | null;
+  ownFaults: number;
+  cutAt: number;
+  resumedAt: number;
+  /** The one line of its conversation that tells the outage. */
+  cutLine: string | null;
   /** Its last turn ended on its account's quota: which account, and when it opens again (epoch ms, null: not said). */
   quota: { account: string; at: number | null } | null;
-  /** What cut the turn that waits: a connection cut is tried again as soon as the network is back. */
-  cut: FaultKind | null;
   /** When its process started: one older than the last network change may hold connections of the old network. */
   launchedAt: number;
   /** The model's last output, and the last time the turn handed it something to answer (a prompt, tool results). */
@@ -621,11 +624,8 @@ const SILENCE_MS = 5_000;
  * old network: its process is started again on the same conversation. The program's own watch takes minutes.
  */
 const STALL_MS = 90_000;
-/** When the network comes back, a cut turn is taken up after the new connection settles, sessions this far apart. */
-const NET_SETTLE_MS = 2_000;
-const NET_SPREAD_MS = 1_000;
-/** A connection cut due while the computer is offline is looked at again after this; the network's return comes first. */
-const OFFLINE_RECHECK_MS = 30_000;
+/** An outage that lasts this long is told to the master, when it is not cut by it too. */
+const OUTAGE_TOLD_MS = 10 * 60_000;
 /** The sweep runs every minute: one that comes this late means the computer slept, its timers with it. */
 const SLEPT_MS = 3 * 60_000;
 /** A diagnosis reads processes and files and writes a short report: a fast model is enough. */
@@ -661,6 +661,8 @@ interface Prompt {
   topic?: string;
   /** Files the user attached: their paths are in the text, the conversation shows them by name. */
   files?: AttachedFile[];
+  /** Not shown in the conversation: its line about the outage says it. */
+  quiet?: boolean;
 }
 
 /** Tools whose input a permission card shows as it is: the command to run, the edit to make. */
@@ -888,6 +890,11 @@ export class SessionManager extends EventEmitter {
   /** The worktrees of those just cleared are being looked at: a worker is not started again meanwhile. */
   private clearing: Promise<void> = Promise.resolve();
   private readonly owner: StateOwner;
+  private readonly outages = new Outages<Session>({
+    resume: (s, kind) => this.takeUp(s, kind),
+    online: () => this.online(),
+    changed: () => this.changed(),
+  });
   /** Programs that ended without the hub asking, until they are looked at together (settleStopped). */
   private readonly stopped: { s: Session; state: Restart; owesReport: boolean; failure: string; end: OutsideEnd; harness: HarnessId; ranMs: number }[] = [];
   private stoppedTimer: NodeJS.Timeout | null = null;
@@ -1091,7 +1098,7 @@ export class SessionManager extends EventEmitter {
   /** The same once a day while the app stays open, then the worktrees no session owns: one after the other, for git's locks. */
   private async lookAtTrees(unfinished: ReadonlySet<Session>): Promise<void> {
     const now = Date.now();
-    const spared = (s: Session) => this.isWorking(s) || !!s.faultTimer || ((unfinished.has(s) || !!s.stoppedOn) && now - s.activeAt < FAILED_KEPT_MS);
+    const spared = (s: Session) => this.isWorking(s) || !!s.outage || ((unfinished.has(s) || !!s.stoppedOn) && now - s.activeAt < FAILED_KEPT_MS);
     await this.retireLeftovers(new Set([...this.sessions.values()].filter(spared)));
     if (!this.quitting) await this.opts.oldTrees?.look();
   }
@@ -1211,8 +1218,12 @@ export class SessionManager extends EventEmitter {
     const s = this.sessions.get(id);
     if (!s) return;
     s.owesReport = false; // Stopped by the user on purpose: nothing for the master to chase.
-    if (this.clearFault(s)) this.changed();
-    s.faults = 0;
+    Object.assign(s, { faults: 0, ownFaults: 0 });
+    // No turn runs while it waits for its provider: what was kept goes now, and is not what the user stopped.
+    if (this.clearFault(s)) {
+      this.endOutageLine(s, 'notice.faultStopped');
+      return this.changed();
+    }
     s.query?.interrupt().catch(() => undefined);
   }
 
@@ -1376,6 +1387,7 @@ export class SessionManager extends EventEmitter {
     this.opts.quotaFile?.write(closedFigures());
     if (this.sweepTimer) clearInterval(this.sweepTimer);
     if (this.stoppedTimer) clearTimeout(this.stoppedTimer);
+    this.outages.stop();
     if (this.masterRestartTimer) clearTimeout(this.masterRestartTimer);
     this.autonomy.stop();
     this.net?.stop();
@@ -1664,7 +1676,7 @@ export class SessionManager extends EventEmitter {
       void change.then(() => {
         if (this.modeChanges.get(q) !== change) return;
         this.modeChanges.delete(q);
-        if (s.query === q && s.inbox === inbox) inbox?.resume();
+        if (s.query === q && s.inbox === inbox && !s.outage) inbox?.resume();
       });
     }
     this.changed();
@@ -2424,7 +2436,7 @@ export class SessionManager extends EventEmitter {
     } finally {
       if (s.transitionToken === token) {
         s.transitionToken = null; s.transitioning = false;
-        s.inbox?.resume();
+        if (!s.outage) s.inbox?.resume();
         if (s.generation === generation && !s.inbox && s.deliveries.some(entry => entry.state === 'queued') && !this.quitting) void this.launch(s, s.started);
         this.changed();
       }
@@ -2725,7 +2737,7 @@ export class SessionManager extends EventEmitter {
         subagents: s.subagents.views(),
         busy: this.busyText(this.busyOf(s)),
         compacting: s.compacting,
-        retrying: s.retrying || !!s.faultTimer,
+        retrying: s.retrying || !!s.outage,
         limit: s.limit,
         wait: this.waitOf(s),
         tool: s.tools.values().next().value ?? null,
@@ -3219,7 +3231,8 @@ export class SessionManager extends EventEmitter {
     s.busySince = null;
     s.handoff = false;
     s.noteSending = false;
-    this.clearFault(s);
+    if (this.clearFault(s) && !this.quitting) this.endOutageLine(s, 'notice.faultStopped');
+    this.outages.leave(s);
     if (s.stallTimer) clearTimeout(s.stallTimer);
     s.stallTimer = null;
     this.resetActivity(s);
@@ -3404,7 +3417,11 @@ export class SessionManager extends EventEmitter {
         // An error frame is how a provider goes on to say the limit it just signalled: only a real reply ends it.
         if (!ev.error) {
           s.limit = null;
-          this.answered.set(this.canon(s.runAccount || this.accountOf(s)), Date.now());
+          const account = this.canon(s.runAccount || this.accountOf(s));
+          this.answered.set(account, Date.now());
+          this.clearFault(s);
+          this.outages.heard(s, account, this.windowModel.get(s.id) ?? '', s.askedAt);
+          this.endOutageLine(s, 'notice.faultOver');
         }
         s.fault = ev.error;
         if (ev.error) s.facts.faults++;
@@ -3450,7 +3467,8 @@ export class SessionManager extends EventEmitter {
           s.owesReport = false;
         }
         if (blocks.some((b) => b.type === 'tool_use' && OUTGOING.test(String(b.name)))) this.event(s, 'message_out');
-        if (ev.error) this.notice(s, assistantError(ev.error), 'error', s.faultText || ev.error);
+        if (ev.error && faultKind(ev.error, s.faultText)) this.outageLine(s, assistantError(ev.error), 'error', s.faultText || ev.error);
+        else if (ev.error) this.notice(s, assistantError(ev.error), 'error', s.faultText || ev.error);
         // Claude Code says its limits by the error of a reply; Codex's come as limit events of their own.
         const limit = ev.error && this.adapterOf(s).harness === 'claude' ? claudeLimit(ev.error) : null;
         if (limit) this.onLimit(s, q, limit);
@@ -3580,7 +3598,7 @@ export class SessionManager extends EventEmitter {
         this.setContext(s, s.metrics?.contextTokens ?? 0, this.windows.ofTurn(ev.contextWindows, model));
         this.countTurn(s, ev.usage);
         // Codex and Gemini end a turn they gave up on without its wording: their error frame has it.
-        this.afterFault(s, q, ok, ev.subtype === 'success' ? ev.result : ev.failed ? s.faultText : '', handoff, ev.subtype !== 'success');
+        this.afterFault(s, ok, ev.subtype === 'success' ? ev.result : ev.failed ? s.faultText : '', handoff, ev.subtype !== 'success');
         this.lookAgainSoon(s, q);
         // A round that waited for this turn of the master goes out now that it is over (when the master is free).
         if (s.role === 'master') {
@@ -3606,76 +3624,118 @@ export class SessionManager extends EventEmitter {
     this.changed();
   }
 
-  /** Ends the wait for a turn to be taken up again; true when there was one. */
+  /** Ends the wait for a turn to be taken up again, and lets go of the messages kept meanwhile; true when there was one. */
   private clearFault(s: Session): boolean {
-    if (!s.faultTimer) return false;
-    clearTimeout(s.faultTimer);
-    s.faultTimer = null;
+    if (!s.outage) return false;
+    this.outages.leave(s);
+    s.inbox?.resume();
     return true;
   }
 
   /**
-   * A turn the provider cut (overload, server error, network) after the program's own retries: the hub asks the session
-   * to take it up again, a few times, further and further apart. Until then it counts as working: it is neither put to
-   * sleep nor reported silent. A turn that ends well clears the count; the handoff note has its own retry.
+   * A turn the provider cut (overload, server error, network) after the program's own retries: the session waits for its
+   * provider with the others of its account, and takes the turn up once it answers (outages.ts). Until then it counts as
+   * working: it is neither put to sleep nor reported silent, and what the hub and the workers send it is kept. A turn
+   * that ends well clears the count; the handoff note has its own retry.
    */
-  private afterFault(s: Session, q: AgentProcess, ok: boolean, result: string, handoff: boolean, failed = false): void {
-    const fault = s.fault;
+  private afterFault(s: Session, ok: boolean, result: string, handoff: boolean, failed = false): void {
+    const { fault, faultText } = s;
     s.fault = '';
     s.faultText = '';
-    if (ok) s.faults = 0;
+    if (ok) Object.assign(s, { faults: 0, ownFaults: 0 });
     const kind = result ? faultKind(fault, result) : null;
-    // A limit moves the session to another account; a queued message starts the next turn by itself. A turn the program
-    // gave up on (Codex, Gemini) may have failed for any reason: only a connection cut is taken up.
-    if (ok || handoff || !kind || (failed && kind !== 'network') || s.fallbackPending || s.queued > 0 || s.closeWhenDone) return;
-    const waits = waitsOf(kind);
-    const wait = faultWait(++s.faults, Math.random(), waits);
-    const network = kind === 'network';
-    if (wait === null) {
-      s.faults = 0;
-      this.notice(s, t(network ? 'notice.netGaveUp' : 'notice.faultGaveUp', { n: waits.length }), 'error');
-      if (s.role === 'worker') this.notifyMaster(t(network ? 'hub.netGaveUp' : 'hub.faultGaveUp', { name: displayName(s), n: waits.length }), t('hub.faultGaveUp.note'), s);
+    // A queued message starts the next turn by itself: that one tells whether the provider answers.
+    if (!ok && kind && s.queued > 0 && !handoff && !s.fallbackPending && !s.closeWhenDone) return;
+    // A limit moves the session to another account. A turn the program gave up on (Codex, Gemini) may have failed for
+    // any reason: taken up only when it says that the connection or the provider was down.
+    if (ok || handoff || !kind || (failed && kind !== 'network' && !saysDown(result)) || s.fallbackPending || s.closeWhenDone) {
+      this.outages.leave(s);
+      Object.assign(s, { cutLine: null, cutSince: 0 });
       return;
     }
-    s.cut = kind;
-    if (network) this.notice(s, t('notice.netRetry', { delay: wait < 60_000 ? `${Math.max(1, Math.round(wait / 1000))} s` : `${Math.round(wait / 60_000)} min` }), 'info');
-    else this.notice(s, t('notice.faultRetry', { min: Math.max(1, Math.round(wait / 60_000)) }), 'info');
-    this.waitForFault(s, q, wait);
+    s.faults++;
+    const first = s.cutSince === 0;
+    s.cutSince ||= Date.now();
+    const network = kind === 'network';
+    const o = this.outages.cut(s, this.canon(s.runAccount || this.accountOf(s)), this.windowModel.get(s.id) ?? '', kind);
+    if (!o) {
+      const n = waitsOf(kind).length;
+      Object.assign(s, { faults: 0, ownFaults: 0 });
+      this.outageLine(s, t(network ? 'notice.netGaveUp' : 'notice.faultGaveUp', { n }), 'error', faultText);
+      Object.assign(s, { cutLine: null, cutSince: 0 });
+      if (s.role !== 'worker') return;
+      // Said here, once: the reminder of an unanswered mission would say it again.
+      if (!this.reportLead(s)) s.owesReport = false;
+      this.notifyMaster(t(network ? 'hub.netGaveUp' : 'hub.faultGaveUp', { name: displayName(s), n }), t('hub.faultGaveUp.note'), s);
+      return;
+    }
+    // Messages of the hub and of the workers wait with it: sent now, each would start a turn that fails the same way.
+    s.inbox?.pause();
+    const wait = o.at === null ? null : o.at - Date.now();
+    if (wait !== null && (first || s.ownFaults > 1)) {
+      const delay = wait < 60_000 ? `${Math.max(1, Math.round(wait / 1000))} s` : `${Math.round(wait / 60_000)} min`;
+      this.outageLine(s, network ? t('notice.netRetry', { delay }) : t('notice.faultRetry', { min: Math.max(1, Math.round(wait / 60_000)) }), 'info', faultText);
+    } else this.outageLine(s, t(network ? 'notice.netLasting' : 'notice.faultLasting', { since: openingText(s.cutSince, Date.now(), lang()) }), 'info', faultText);
     this.net?.wake();
+    this.tellOutage(o as unknown as Outage<Session>);
   }
 
-  private waitForFault(s: Session, q: AgentProcess, ms: number): void {
-    s.faultTimer = setTimeout(() => this.resumeAfterFault(s, q), ms);
-    s.faultAt = s.cut === 'network' && !this.online() ? null : Date.now() + ms;
+  /** One line per outage in a conversation: the error, then the wait, then how it ended. */
+  private outageLine(s: Session, text: string, tone: 'info' | 'error', detail: string): void {
+    s.cutLine ??= `notice-${randomUUID()}`;
+    this.upsert(s, { kind: 'notice', id: s.cutLine, text, tone, ...(detail ? { detail } : {}) });
+  }
+
+  private endOutageLine(s: Session, how: 'notice.faultOver' | 'notice.faultStopped'): void {
+    if (!s.cutLine) return;
+    const at = (when: number) => openingText(when, Date.now(), lang());
+    const [since, now] = [at(s.cutSince), at(Date.now())];
+    this.outageLine(s, t(how === 'notice.faultOver' && since === now ? 'notice.faultBrief' : how, { since, at: now }), 'info', '');
+    Object.assign(s, { cutLine: null, cutSince: 0 });
+  }
+
+  /** Once per outage, to a master that still works: its workers wait and need nothing from it. */
+  private tellOutage(o: Outage<Session>): void {
+    const master = this.sessions.get(MASTER_ID);
+    if (o.told || !master || Date.now() - o.since < OUTAGE_TOLD_MS || o.tester === master || o.waiting.includes(master)) return;
+    const names = o.waiting.filter((s) => !s.userOpened).map((s) => s.name);
+    if (names.length === 0) return;
+    o.told = true;
+    this.notifyMaster(t('hub.outage', { since: openingText(o.since, Date.now(), lang()), names: names.join(', ') }), t('hub.outage.note'));
   }
 
   /** What an idle session waits for before it can go on; null when it is ready. */
   private waitOf(s: Session): SessionView['wait'] {
-    if (s.faultTimer && s.status === 'idle') return { why: s.cut ?? 'provider', at: s.faultAt };
+    // No time to give while another session tries for it, or while the computer is offline.
+    if (s.outage && s.status === 'idle') return { why: s.outage.kind === 'network' && (s.outage.at !== null || !this.online()) ? 'network' : 'provider', at: s.outage.at };
     if (!s.quota || (s.status !== 'idle' && s.status !== 'exited') || s.error) return null;
     // Moved to another account since, or open again.
     if (s.quota.account !== this.canon(this.accountOf(s)) || (s.quota.at !== null && s.quota.at <= Date.now())) return null;
     return { why: 'quota', at: s.quota.at };
   }
 
-  private resumeAfterFault(s: Session, q: AgentProcess): void {
-    s.faultTimer = null;
-    if (s.query !== q || this.quitting) return;
-    // Closed by the master meanwhile: it closes instead.
-    if (s.closeWhenDone) return this.closeIfDone(s, q);
-    // Set to work again meanwhile (a message of a peer, a task that came back): that turn takes it up.
-    if (s.status !== 'idle' || s.queued > 0) return this.changed();
-    const network = s.cut === 'network';
-    // No network at all: a try would only fail and count. The network's return sets it off; this is the fallback.
-    if (network && !this.online()) {
-      this.waitForFault(s, q, OFFLINE_RECHECK_MS);
-      return this.changed();
+  /** Its turn to go on (outages.ts): asked to take the cut turn up, with the messages kept meanwhile. False when it needs nothing. */
+  private takeUp(s: Session, kind: FaultKind): boolean {
+    const q = s.query;
+    if (!q || this.quitting) return false;
+    // Closed by the master meanwhile: it closes instead. Set to work again meanwhile (a task that came back): that turn takes it up.
+    if (s.closeWhenDone || s.status !== 'idle') {
+      s.inbox?.resume();
+      this.closeIfDone(s, q);
+      return false;
     }
-    const prompt: Prompt = { text: `${tags().hub} ${t(network ? 'hub.netResume' : 'hub.faultResume')}`, images: [], from: 'hub' };
+    const network = kind === 'network';
+    const text = `${tags().hub} ${t(network ? 'hub.netResume' : 'hub.faultResume')}`;
     // Cut again by a process older than the last network change: its connections may still be the old network's
     // (Claude Code keeps them, anthropics/claude-code#23744). A new process on the same conversation takes the turn up.
-    if (network && s.faults >= 2 && this.mayRestart(s)) return this.restartOnConversation(s, q, prompt);
-    this.deliver(s, prompt);
+    const restart = network && s.faults >= 2 && this.mayRestart(s);
+    const joined = this.prefixQueued(s, text);
+    const prompt: Prompt = { text, images: [], from: 'hub', quiet: true };
+    if (restart) this.restartOnConversation(s, q, prompt);
+    else if (joined) this.markBusy(s);
+    else this.deliver(s, prompt);
+    if (s.query === q && !s.transitioning) s.inbox?.resume();
+    return true;
   }
 
   private online(): boolean {
@@ -3684,7 +3744,7 @@ export class SessionManager extends EventEmitter {
 
   /** A session works or waits on the network: the watch runs. Nothing is watched while none does. */
   private needsNetwork(): boolean {
-    for (const s of this.sessions.values()) if (s.query && (s.status === 'busy' || s.faultTimer || s.stallTimer)) return true;
+    for (const s of this.sessions.values()) if (s.query && (s.status === 'busy' || s.outage || s.stallTimer)) return true;
     return false;
   }
 
@@ -3696,17 +3756,11 @@ export class SessionManager extends EventEmitter {
   networkChanged(): void {
     if (this.quitting) return;
     this.netChangedAt = Date.now();
-    const online = this.online();
-    let at = NET_SETTLE_MS;
+    if (this.online()) this.outages.networkBack();
     for (const s of this.sessions.values()) {
       const q = s.query;
       if (!q) continue;
-      if (s.faultTimer && s.cut === 'network') {
-        if (!online) continue;
-        clearTimeout(s.faultTimer);
-        this.waitForFault(s, q, at);
-        at += NET_SPREAD_MS;
-      } else if (s.status === 'busy') this.watchStall(s, q, this.netChangedAt, STALL_MS);
+      if (s.status === 'busy') this.watchStall(s, q, this.netChangedAt, STALL_MS);
     }
   }
 
@@ -3891,7 +3945,7 @@ export class SessionManager extends EventEmitter {
 
   /** A turn is actually running (or starting, compacting, retrying): never cut, even by the stale-sleep guard. */
   private turnUnderWay(s: Session): boolean {
-    return s.status === 'busy' || s.status === 'starting' || s.status === 'attention' || !s.turnOver || s.compacting || s.retrying || !!s.faultTimer || s.queued > 0 || s.pending.size > 0;
+    return s.status === 'busy' || s.status === 'starting' || s.status === 'attention' || !s.turnOver || s.compacting || s.retrying || !!s.outage || s.queued > 0 || s.pending.size > 0;
   }
 
   private isWorking(s: Session): boolean {
@@ -4573,7 +4627,10 @@ export class SessionManager extends EventEmitter {
     });
   }
 
-  private pushUser(s: Session, { text, images, from, shown, handoff, topic, files, command, round }: Prompt): void {
+  private pushUser(s: Session, { text, images, from, shown, handoff, topic, files, command, round, quiet }: Prompt): void {
+    // Its provider does not answer: kept for when it does. The same word of the hub, said again meanwhile, is said once.
+    const held = !!s.outage && !!from;
+    if (held && from === 'hub' && s.deliveries.some((e) => e.state === 'queued' && this.inputText(e.value) === text)) return;
     const content =
       images.length === 0
         ? text
@@ -4590,7 +4647,7 @@ export class SessionManager extends EventEmitter {
     const filed = s.id === MASTER_ID ? this.topics.shown(id, input, true, text) : null;
     const tag = filed ? { topic: filed } : {};
     if (from) {
-      this.upsert(s, { kind: 'peer', id, from, text: shown ?? taggedSender(text)?.text ?? visibleText(text), ...(round ? { auto: 'round' as const, at: Date.now() } : {}), ...tag });
+      if (!quiet) this.upsert(s, { kind: 'peer', id, from, text: shown ?? taggedSender(text)?.text ?? visibleText(text), ...(round ? { auto: 'round' as const, at: Date.now() } : {}), ...tag });
     } else {
       const urls = images.map((img) => `data:${img.mediaType};base64,${img.data}`);
       this.upsert(s, { kind: 'user', id, text: shown ?? text, images: urls, ...(files ? { files } : {}), ...tag });
@@ -4600,13 +4657,20 @@ export class SessionManager extends EventEmitter {
     const inbox = s.inbox ?? this.deliveryInbox(s);
     if (s.transitioning || !s.inbox) inbox.pause();
     inbox.push({ content }, id);
+    // The user's own message goes now, whatever the outage, ahead of what was kept.
+    if (s.outage && !held) {
+      const at = s.deliveries.findIndex((e) => e.state === 'queued');
+      s.deliveries.splice(at, 0, ...s.deliveries.splice(s.deliveries.findIndex((e) => e.id === id), 1));
+    }
     const memoryTopic = s.role === 'worker' ? this.topics.linkOf(s.name) : topic ?? filed ?? this.memoryTopic;
     if (memoryTopic && this.contextMemory.status.mode === 'sqlite') {
       try { this.contextMemory.trackEvent(memoryTopic); } catch { /* preserve the ordinary session */ }
     }
     s.activeAt = Date.now();
-    this.clearFault(s);
-    this.markBusy(s);
+    if (!held) {
+      this.clearFault(s);
+      this.markBusy(s);
+    }
     this.event(s, 'message_in');
     this.changed();
   }
@@ -5522,6 +5586,9 @@ export class SessionManager extends EventEmitter {
                 }
                 if (!this.isWorking(s) || force) return '';
                 s.closeWhenDone = true;
+                // Its provider does not answer: nothing to wait for, but the messages it was kept.
+                const { query } = s;
+                if (this.clearFault(s) && query) setTimeout(() => this.closeIfDone(s, query), SILENCE_MS);
                 const what = s.background.length > 0 ? t('close.tasks', { list: s.background.join(' ; ') }) : t('close.turn');
                 return t('close.later', { name: s.name, what });
               };
@@ -7517,10 +7584,13 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       fault: '',
       faultText: '',
       faults: 0,
-      faultTimer: null,
-      faultAt: null,
+      cutSince: 0,
+      outage: null,
+      ownFaults: 0,
+      cutAt: 0,
+      resumedAt: 0,
+      cutLine: null,
       quota: null,
-      cut: null,
       launchedAt: 0,
       heardAt: 0,
       askedAt: 0,
@@ -7746,7 +7816,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     const stopped = this.stopped.find((x) => x.s === s);
     if (stopped) return stopped.state;
     // A cut turn the hub was about to take up again is a turn in progress, whatever its last try ended on.
-    if (s.faultTimer && s.inbox && !s.closeWhenDone) return 'turn';
+    if (s.outage && s.inbox && !s.closeWhenDone) return 'turn';
     if (s.error || s.turnFailed || s.fault || s.limit) return 'failed';
     if (!s.inbox || s.status === 'exited' || s.closeWhenDone || s.handoff || s.handoffDone || s.noteFresh) return 'closed';
     if (!s.query || !s.started || s.status === 'starting') return 'pending';
@@ -7793,7 +7863,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       noteDue: s.noteDue,
       contextBase: s.contextBase,
       // Waiting for its provider is not being left alone: its age counts from the app's stop, however long the wait.
-      activeAt: s.faultTimer ? Date.now() : s.activeAt,
+      activeAt: s.outage ? Date.now() : s.activeAt,
       awaitsJobs: s.inbox ? !s.closeWhenDone && jobs.has(s.name) : s.awaitsJobs,
       noteSentTo: s.noteSentTo,
       userModel: s.userModel,

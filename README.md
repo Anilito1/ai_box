@@ -106,7 +106,7 @@ Your password may be asked once (git, or the security sandbox on Ubuntu 23.10+).
 
 | | |
 |---|---|
-| Auto resume | A turn cut by the provider or the network resumes on its own once it comes back. |
+| Auto resume | A turn cut by the provider or the network resumes on its own once it comes back, however long that takes: one session tries for all those of the account, the others wait and follow. Your own messages go at once, first. |
 | Restart | Sessions, pending messages and interrupted workers come back after a restart; a stopped master restarts with its chat. |
 | Clean stop | Closing a session ends what it started (servers, browsers, background commands), on every OS. |
 | Stopped together | Sessions another program or the system stops at the same moment say so once, with the cause, and all start again on their conversations. |

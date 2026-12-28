@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { loadConfig } from './config';
+import type { CostLog } from './costLog';
+import type { McpHub } from './mcpHub';
+import { SessionManager } from './sessions';
+
+// A master and five workers whose provider stops answering, minute by minute: nothing is lost, one session at a time
+// tries, each conversation tells it in one line, and the user's message is the first one answered.
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Internal = any;
+const MIN = 60_000;
+/** How long the program retries by itself before it ends a turn on the provider's error. */
+const RETRIES_MS = 5.5 * MIN;
+const never = () => new Promise<never>(() => undefined);
+const real = setImmediate;
+const flush = async (n = 2) => { for (let i = 0; i < n; i++) await new Promise<void>((r) => real(r)); };
+
+interface World { down: boolean; code: string; text: string; turns: { name: string; from: number; ok: boolean; prompts: string[] }[] }
+
+function hub(t: TestContext, code: string, text: string) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_800_000_000_000 });
+  const dir = mkdtempSync(join(tmpdir(), 'outage-'));
+  const work = join(dir, 'work');
+  mkdirSync(work);
+  const cfg = loadConfig(dir, 'en');
+  cfg.workspaces = [work];
+  const options = { cfg, dataDir: dir, executable: () => '', codexExecutable: () => '', geminiExecutable: () => '', mcpHub: {} as McpHub,
+    sessionEnv: () => ({ set: {}, unset: [] }), persist: () => undefined, costLog: { today: () => 0, turn: () => undefined, mission: () => undefined } as unknown as CostLog,
+    capabilities: async () => '', network: { interfaces: () => ({}), online: () => true } };
+  const world: World = { down: false, code, text, turns: [] };
+  const open = (): Internal => {
+    const m: Internal = new SessionManager(options);
+    m.launch = async (s: Internal, _resume: boolean, first?: Internal) => {
+      agent(m, s, world);
+      if (first) m.pushUser(s, m.withNote(s, first));
+    };
+    t.after(() => m.killAll());
+    return m;
+  };
+  t.after(() => {
+    t.mock.timers.reset();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const pass = async (min: number) => { for (let i = 0; i < min * 12; i++) { t.mock.timers.tick(5000); await flush(); } };
+  return { work, world, open, pass };
+}
+
+/** A stand-in program: takes its messages, retries on its own, then ends the turn on an answer or on the error. */
+function agent(m: Internal, s: Internal, world: World): void {
+  let closed = false;
+  const q = { close: () => void (closed = true), interrupt: async () => undefined, context: never, totals: never, rateLimits: never };
+  Object.assign(s, { started: true, status: 'idle', query: q, inbox: m.deliveryInbox(s), launchedAt: Date.now() });
+  const box: string[] = [];
+  let busy = false;
+  let n = 0;
+  const run = () => {
+    if (busy || closed || box.length === 0) return;
+    busy = true;
+    const prompts = box.splice(0);
+    const from = Date.now();
+    m.onEvent(s, q, { type: 'promptTaken', text: prompts.join('\n') });
+    setTimeout(() => {
+      if (closed) return;
+      busy = false;
+      const ok = !world.down;
+      const [text, error] = ok ? ['done', ''] : [world.text, world.code];
+      world.turns.push({ name: s.name, from, ok, prompts });
+      m.onEvent(s, q, { type: 'assistant', id: `f${n++}`, blocks: [{ type: 'text', text }], error, contextTokens: 0 });
+      if (ok && s.role === 'worker' && s.owesReport) m.messageMaster(s, `report of ${s.name}`);
+      m.onEvent(s, q, { type: 'turn', subtype: 'success', isError: !ok, result: text, queued: box.length, contextWindows: {}, usage: { cost: 0, models: {} } });
+      run();
+    }, world.down ? RETRIES_MS : 20_000);
+  };
+  void (async () => { for await (const v of s.inbox) { box.push(String(v.content)); run(); } })();
+}
+
+const items = (s: Internal, kind: string): string[] => [...s.items.values()].filter((i: Internal) => i.kind === kind).map((i: Internal) => String(i.text));
+
+function team(m: Internal, work: string) {
+  const master = m.create('master', 'master', 'hub-master', '', work, '', null);
+  const workers = [1, 2, 3, 4, 5].map((i) => m.create(`w${i}`, 'worker', `hub-w${i}`, 'M', work, '', null));
+  return { master, workers };
+}
+
+for (const [label, down, code, text] of [
+  ['5 minutes, overloaded', 5, 'overloaded', 'API Error: 529 Overloaded'],
+  ['4 hours, overloaded', 240, 'overloaded', 'API Error: 529 Overloaded'],
+  ['4 hours, no connection', 240, 'server_error', 'API Error: Connection error.'],
+] as const) test(`an outage of ${label}: everyone finishes, soon after it ends`, async (t) => {
+  const { work, world, open, pass } = hub(t, code, text);
+  const m = open();
+  const { master, workers } = team(m, work);
+  for (const s of [master, ...workers]) agent(m, s, world);
+  world.down = true;
+  for (const s of workers) { s.owesReport = true; m.deliver(s, { text: `MISSION ${s.name}`, images: [], from: 'hub-master' }); }
+  m.send('master', 'FIRST_QUESTION');
+  await pass(down > 60 ? 200 : 2);
+  m.send('master', 'URGENT_QUESTION');
+  await pass(down - (down > 60 ? 200 : 2));
+  const failed = world.turns.filter((x) => !x.ok);
+  world.down = false;
+  const back = Date.now();
+  await pass(30);
+  for (const s of [master, ...workers]) {
+    const answer = world.turns.find((x) => x.name === s.name && x.ok);
+    assert.ok(answer, `${s.name} answered`);
+    assert.ok(answer.from - back < 13 * MIN, `${s.name} within ${Math.round((answer.from - back) / MIN)} min`);
+    assert.equal(s.outage, null);
+    assert.ok(items(s, 'notice').length <= 2, items(s, 'notice').join(' | '));
+    assert.equal(items(s, 'peer').filter((x) => /Take up exactly/.test(x)).length, 0, 'the hub\'s own words stay out of the conversation');
+  }
+  assert.deepEqual(items(master, 'peer').filter((x) => /^report/.test(x)).sort(), workers.map((s) => `report of ${s.name}`), 'each report arrives, once');
+  assert.ok(items(master, 'peer').every((x) => !/no longer resumes|stopped on an error/.test(x)), items(master, 'peer').join(' | '));
+  // One session tries at a time: about a turn every ten minutes, where six sessions made one each.
+  if (down > 60) assert.ok(failed.length <= 6 + 2 + down / 8, `${failed.length} failed turns`);
+});
+
+test('the user\'s message goes first, at once; what the workers sent meanwhile follows it', async (t) => {
+  const { work, world, open, pass } = hub(t, 'overloaded', 'API Error: 529 Overloaded');
+  const m = open();
+  const { master, workers } = team(m, work);
+  for (const s of [master, ...workers]) agent(m, s, world);
+  world.down = true;
+  m.send('master', 'FIRST_QUESTION');
+  await pass(6);
+  assert.ok(master.outage);
+  m.messageMaster(workers[0], 'REPORT_1');
+  m.messageMaster(workers[1], 'REPORT_2');
+  await pass(0.1);
+  assert.equal(world.turns.length, 1, 'kept: a report starts no turn that fails');
+  m.send('master', 'URGENT_QUESTION');
+  assert.equal(master.outage, null);
+  await pass(0.5);
+  world.down = false;
+  await pass(20);
+  const said = world.turns.filter((x) => x.name === 'hub-master').flatMap((x) => x.prompts).join('\n');
+  assert.ok(said.indexOf('URGENT_QUESTION') > 0);
+  assert.ok(said.indexOf('URGENT_QUESTION') < said.indexOf('REPORT_1'));
+  assert.ok(said.indexOf('REPORT_1') < said.indexOf('REPORT_2'));
+});
+
+test('the app restarted in the middle of an outage: every turn, kept message and report comes through', async (t) => {
+  const { work, world, open, pass } = hub(t, 'overloaded', 'API Error: 529 Overloaded');
+  const first = open();
+  const { master, workers } = team(first, work);
+  for (const s of [master, ...workers]) agent(first, s, world);
+  world.down = true;
+  for (const s of workers) { s.owesReport = true; first.deliver(s, { text: `MISSION ${s.name}`, images: [], from: 'hub-master' }); }
+  first.send('master', 'FIRST_QUESTION');
+  await pass(60);
+  while (!master.outage) await pass(1); // Not while it is the one that tries: that message would be with its program.
+  first.messageMaster(workers[0], 'KEPT_REPORT');
+  first.killAll();
+  const m = open();
+  m.startMaster();
+  await pass(30);
+  world.down = false;
+  await pass(30);
+  for (const name of ['hub-master', ...workers.map((s) => s.name)]) assert.ok(world.turns.some((x) => x.name === name && x.ok), `${name} answered`);
+  const said = world.turns.filter((x) => x.name === 'hub-master' && x.ok).flatMap((x) => x.prompts).join('\n');
+  const all = world.turns.filter((x) => x.name === 'hub-master').flatMap((x) => x.prompts).join('\n');
+  assert.match(all, /KEPT_REPORT/);
+  assert.match(all, /your reply was cut before its end/);
+  for (const s of workers) assert.match(said, new RegExp(`report of ${s.name}`));
+});

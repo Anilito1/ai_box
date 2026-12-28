@@ -30,7 +30,7 @@ function fixture(t: TestContext, net?: { online: boolean }) {
   const s = inner.create('w-fault', 'worker', 'hub-fault', 'TASK_001', work, '', null);
   const q = { closed: 0, close() { this.closed++; }, interrupt: async () => undefined, context: never, totals: never, rateLimits: never };
   Object.assign(s, { started: true, status: 'idle', query: q, inbox: inner.deliveryInbox(s) });
-  t.mock.timers.enable(net ? { apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 } : { apis: ['setTimeout'] });
+  t.mock.timers.enable(net ? { apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 } : { apis: ['setTimeout', 'Date'], now: Date.now() });
   t.after(() => {
     t.mock.timers.reset();
     manager.killAll();
@@ -40,6 +40,12 @@ function fixture(t: TestContext, net?: { online: boolean }) {
     inner.onEvent(s, q, { type: 'assistant', id: `err-${Math.random()}`, blocks: [{ type: 'text', text: result }], error, contextTokens: 0 });
     inner.onEvent(s, q, { type: 'turn', subtype: 'success', isError: true, result, queued: 0, contextWindows: {}, usage: { cost: 0, models: {} } });
   };
+  const answers = () => {
+    t.mock.timers.tick(1);
+    inner.onEvent(s, q, { type: 'promptTaken', text: 'x' });
+    inner.onEvent(s, q, { type: 'assistant', id: `ok-${Math.random()}`, blocks: [{ type: 'text', text: 'on it' }], error: '', contextTokens: 0 });
+  };
+  const take = async () => inner.onEvent(s, q, { type: 'promptTaken', text: (await s.inbox[Symbol.asyncIterator]().next()).value.content });
   const queued = () => s.deliveries.filter((e: Internal) => e.state === 'queued').map((e: Internal) => String(e.value.content));
   const notices = () => [...s.items.values()].filter((i: Internal) => i.kind === 'notice').map((i: Internal) => String(i.text));
   const reopen = () => {
@@ -54,7 +60,7 @@ function fixture(t: TestContext, net?: { online: boolean }) {
     t.after(() => next.killAll());
     return { next, prompts };
   };
-  return { manager, inner, s, q, cut, queued, notices, reopen };
+  return { manager, inner, s, q, cut, answers, take, queued, notices, reopen };
 }
 
 test('a turn cut by an overload is taken up again by the hub, and the worker counts as working until then', (t) => {
@@ -68,7 +74,7 @@ test('a turn cut by an overload is taken up again by the hub, and the worker cou
   t.mock.timers.tick(FAULT_WAITS_MS[0] * 1.25 + 1000);
   assert.equal(queued().length, 1);
   assert.match(queued()[0], /temporary error/);
-  assert.equal(s.faultTimer, null);
+  assert.equal(s.outage, null);
 });
 
 test('a limit, a refused request or an interrupted turn is never taken up again', (t) => {
@@ -77,7 +83,7 @@ test('a limit, a refused request or an interrupted turn is never taken up again'
   cut('invalid_request', 'API Error: 400 prompt is too long');
   inner.onEvent(s, q, { type: 'assistant', id: 'err', blocks: [], error: 'overloaded', contextTokens: 0 });
   inner.onEvent(s, q, { type: 'turn', subtype: 'error_during_execution', isError: true, result: '', queued: 0, contextWindows: {}, usage: { cost: 0, models: {} } });
-  assert.equal(s.faultTimer, null);
+  assert.equal(s.outage, null);
   t.mock.timers.tick(LONGEST);
   assert.deepEqual(queued(), []);
 });
@@ -86,7 +92,7 @@ test('a message that comes in during the wait takes the turn up: the hub adds no
   const { inner, s, cut, queued } = fixture(t);
   cut();
   inner.pushUser(s, { text: 'NEW_ORDER_001', images: [] });
-  assert.equal(s.faultTimer, null);
+  assert.equal(s.outage, null);
   t.mock.timers.tick(LONGEST);
   assert.deepEqual(queued(), ['NEW_ORDER_001']);
 });
@@ -95,24 +101,25 @@ test('the user stopping the session ends the wait', (t) => {
   const { manager, s, cut, queued } = fixture(t);
   cut();
   manager.interrupt(s.id);
-  assert.equal(s.faultTimer, null);
+  assert.equal(s.outage, null);
   t.mock.timers.tick(LONGEST);
   assert.deepEqual(queued(), []);
 });
 
-test('after as many cut turns in a row as there are waits, the hub gives up and says so', async (t) => {
-  const { inner, s, q, cut, queued, notices } = fixture(t);
+test('cut again and again while its provider answers: after as many turns as there are waits, the hub gives up and says so once', async (t) => {
+  const { inner, s, q, cut, answers, queued, notices } = fixture(t);
   for (let i = 0; i < FAULT_WAITS_MS.length; i++) {
     cut();
-    assert.ok(s.faultTimer, `try ${i + 1} is scheduled`);
+    assert.ok(s.outage, `try ${i + 1} is scheduled`);
     t.mock.timers.tick(LONGEST);
     assert.equal(queued().length, 1);
     // The process takes the prompt and starts the turn that will be cut again.
     const taken = (await s.inbox[Symbol.asyncIterator]().next()).value.content;
     inner.onEvent(s, q, { type: 'promptTaken', text: taken });
+    answers();
   }
   cut();
-  assert.equal(s.faultTimer, null);
+  assert.equal(s.outage, null);
   assert.ok(notices().some((n: string) => /no longer taken up automatically/.test(n)));
   assert.equal(inner.settled(s), true, 'it may be put to sleep again');
   t.mock.timers.tick(LONGEST);
@@ -131,7 +138,7 @@ test('a turn that ends well clears the count', (t) => {
 test('a worker the master closed during the wait is not set to work again', (t) => {
   const { s, cut, queued } = fixture(t);
   cut();
-  assert.ok(s.faultTimer);
+  assert.ok(s.outage);
   s.closeWhenDone = true;
   t.mock.timers.tick(LONGEST);
   assert.deepEqual(queued(), []);
@@ -141,7 +148,7 @@ test('a worker closed before its turn was cut waits for nothing', (t) => {
   const { s, cut } = fixture(t);
   s.closeWhenDone = true;
   cut();
-  assert.equal(s.faultTimer, null);
+  assert.equal(s.outage, null);
 });
 
 // A connection cut (a Wi-Fi that drops, a phone's hotspot, sleep): taken up within seconds, or at once when the
@@ -162,7 +169,7 @@ function launches(inner: Internal) {
 test('a reply cut by the connection is taken up within seconds, not after the provider waits', (t) => {
   const { s, cut, queued, notices } = fixture(t, { online: true });
   cut('server_error', LOST);
-  assert.equal(s.cut, 'network');
+  assert.equal(s.outage?.kind, 'network');
   assert.ok(notices().some((n: string) => /connection dropped/.test(n)));
   t.mock.timers.tick(NETWORK_WAITS_MS[0] * 1.25 + 10);
   assert.equal(queued().length, 1);
@@ -178,7 +185,7 @@ test('the network coming back takes the cut turn up at once, and only once', (t)
   manager.networkChanged();
   t.mock.timers.tick(5_000);
   assert.equal(queued().length, 1, 'taken up seconds after the change, not after its minute');
-  assert.equal(s.faultTimer, null);
+  assert.equal(s.outage, null);
   manager.networkChanged();
   t.mock.timers.tick(NET_LONGEST);
   assert.equal(queued().length, 1, 'never a second time');
@@ -191,27 +198,28 @@ test('offline, a try waits for the network and does not count', (t) => {
   t.mock.timers.tick(10 * 60_000);
   assert.deepEqual(queued(), []);
   assert.equal(s.faults, 1);
-  assert.ok(s.faultTimer, 'still waiting');
+  assert.ok(s.outage, 'still waiting');
   net.online = true;
   manager.networkChanged();
   t.mock.timers.tick(5_000);
   assert.equal(queued().length, 1);
 });
 
-test('connection cuts in a row stop at the ceiling, and the master hears of it', async (t) => {
-  const { inner, s, q, cut, queued, notices } = fixture(t, { online: true });
+test('connection cuts in a row, the provider answering in between, stop at the ceiling', async (t) => {
+  const { inner, s, q, cut, answers, queued, notices } = fixture(t, { online: true });
   launches(inner);
   for (let i = 0; i < NETWORK_WAITS_MS.length; i++) {
     cut('server_error', LOST);
-    assert.ok(s.faultTimer, `try ${i + 1} is scheduled`);
+    assert.ok(s.outage, `try ${i + 1} is scheduled`);
     s.launchedAt = Date.now() + 60 * 60_000;
     t.mock.timers.tick(NET_LONGEST);
     assert.equal(queued().length, 1);
     const taken = (await s.inbox[Symbol.asyncIterator]().next()).value.content;
     inner.onEvent(s, q, { type: 'promptTaken', text: taken });
+    answers();
   }
   cut('server_error', LOST);
-  assert.equal(s.faultTimer, null);
+  assert.equal(s.outage, null);
   assert.ok(notices().some((n: string) => /dropped \d+ times in a row/.test(n)));
   t.mock.timers.tick(NET_LONGEST);
   assert.deepEqual(queued(), []);
@@ -264,17 +272,20 @@ test('a turn the model answers after the network change is not started again', (
   assert.equal(s.stallTimer, null);
 });
 
-test('Codex or Gemini: a turn given up on a connection cut is taken up, one given up on another error is not', (t) => {
+test('Codex or Gemini: a turn given up on a connection cut or an overload is taken up, one given up on another error is not', (t) => {
   const { inner, s, q } = fixture(t, { online: true });
   const fail = (text: string) => {
     inner.onEvent(s, q, { type: 'assistant', id: `err-${Math.random()}`, blocks: [{ type: 'text', text }], error: 'server_error', contextTokens: 0 });
     inner.onEvent(s, q, { type: 'turn', subtype: 'error_during_execution', isError: true, result: '', failed: true, queued: 0, contextWindows: {}, usage: { cost: 0, models: {} } });
   };
   fail('internalServerError: something broke');
-  assert.equal(s.faultTimer, null);
+  assert.equal(s.outage, null);
+  fail('serverOverloaded: the model is overloaded, try again later');
+  assert.equal(s.outage?.kind, 'provider');
+  inner.clearFault(s);
   fail('responseStreamDisconnected: stream disconnected before completion');
-  assert.ok(s.faultTimer);
-  assert.equal(s.cut, 'network');
+  assert.ok(s.outage);
+  assert.equal(s.outage?.kind, 'network');
 });
 
 test('no network watch while no session works', (t) => {
@@ -300,7 +311,7 @@ test('a reply proves its account works; an error frame proves nothing', (t) => {
 test('the app restarted during the wait: the cut turn is taken up, however long the provider had been down', (t) => {
   const { s, cut, reopen } = fixture(t);
   cut();
-  assert.ok(s.faultTimer);
+  assert.ok(s.outage);
   s.activeAt = Date.now() - 24 * 3_600_000;
   const { prompts } = reopen();
   assert.match(prompts['hub-fault'], /The hub restarted while you were working/);
@@ -348,4 +359,57 @@ test('offline, no time is promised: the session waits for the network', (t) => {
   const { manager, s, cut } = fixture(t, net);
   cut('unknown', 'Connection lost mid-response');
   assert.deepEqual(manager.snapshot().sessions.find((x) => x.id === s.id)?.wait, { why: 'network', at: null });
+});
+
+test('while its provider is down: what the hub sends is kept, the same word once; a mode change lets nothing go', async (t) => {
+  const { inner, s, cut, queued } = fixture(t);
+  cut();
+  for (let i = 0; i < 3; i++) inner.deliver(s, { text: '[Hub] ROUND_001', images: [], from: 'hub' });
+  inner.deliver(s, { text: 'REPORT_001', images: [], from: 'hub-other' });
+  assert.deepEqual(queued(), ['[Hub] ROUND_001', 'REPORT_001']);
+  assert.equal(s.status, 'idle', 'no turn starts');
+  let taken: string | null = null;
+  void s.inbox[Symbol.asyncIterator]().next().then((r: Internal) => (taken = r.value?.content ?? ''));
+  await inner.accountTransition(s, undefined, async () => undefined);
+  await Promise.resolve();
+  assert.equal(taken, null);
+  t.mock.timers.tick(FAULT_WAITS_MS[0] * 1.25 + 1000);
+  await Promise.resolve();
+  assert.match(String(taken), /temporary error[^]*ROUND_001/, 'both go with the word to take the turn up');
+  assert.equal(s.status, 'busy');
+});
+
+test('one line tells the outage, up to its end; stopped by the user, it says so and what was kept goes', async (t) => {
+  const { manager, inner, s, cut, answers, take, notices, queued } = fixture(t);
+  cut();
+  t.mock.timers.tick(FAULT_WAITS_MS[0] * 1.25 + 1000);
+  await take();
+  cut();
+  assert.equal(notices().length, 1);
+  assert.match(notices()[0], /has not answered since .+ takes this work up as soon as it answers/);
+  answers();
+  assert.equal(notices().length, 1);
+  assert.match(notices()[0], /The work goes on\.$/);
+  cut();
+  inner.deliver(s, { text: 'KEPT', images: [], from: 'hub' });
+  manager.interrupt(s.id);
+  assert.equal(notices().length, 2);
+  assert.match(notices()[1], /stopped before it did/);
+  assert.deepEqual(queued(), ['KEPT']);
+  await take();
+  assert.equal(s.status, 'busy');
+});
+
+test('a long outage is told once to a master that still works, on another account', async (t) => {
+  const { inner, s, cut, take } = fixture(t);
+  const told: string[] = [];
+  inner.notifyMaster = (shown: string) => void told.push(shown);
+  inner.create('master', 'master', 'hub-master', '', s.cwd, '', null);
+  for (let i = 0; i < 6; i++) {
+    cut();
+    t.mock.timers.tick(7 * 60_000);
+    await take();
+  }
+  assert.equal(told.length, 1);
+  assert.match(told[0], /take their work up by themselves: hub-fault/);
 });

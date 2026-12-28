@@ -35,7 +35,7 @@ interface Fake {
   tools: Map<string, unknown>;
   items: Map<string, ChatItem>;
   lastMessage: string;
-  faultTimer: unknown;
+  outage: unknown;
 }
 interface Inner {
   sessions: Map<string, Fake>;
@@ -374,7 +374,7 @@ test('a turn Codex refused is told as cut, with the reason, never as done with t
     const notice = [...s.items.values()].find((i) => i.kind === 'notice' && i.tone === 'error');
     assert.match(notice?.kind === 'notice' ? notice.text : '', /safety filter refused/);
     assert.match(notice?.kind === 'notice' ? (notice.detail ?? '') : '', /flagged for possible cybersecurity risk/);
-    assert.equal(s.faultTimer, null, 'the same request would be refused again: never sent back by itself');
+    assert.equal(s.outage, null, 'the same request would be refused again: never sent back by itself');
     quiet();
     assert.deepEqual(reminders, []);
     assert.equal(told.length, 1);
