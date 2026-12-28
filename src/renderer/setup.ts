@@ -51,8 +51,6 @@ type Resume = { mode: Kind; section: Section };
 /** One repo of the picker: local (path), on GitHub only (slug, no path), or both. */
 type Row = { name: string; path: string; slug: string; detail: string; private: boolean; pushedAt: number };
 
-// The first run connects the providers only: the team and the fallback start empty, nothing imposed.
-/** The first run: what a session needs to start, in that order; the rest waits in the settings. */
 /** The settings the hub can refuse, by the name it gives back, as their screens call them. */
 const FIELD_NAMES: Record<string, Key | undefined> = {
   workspaces: 'setup.workspace.folders',
@@ -67,6 +65,8 @@ const FIELD_NAMES: Record<string, Key | undefined> = {
   'autonomy.minutes': 'setup.autonomy.minutes',
   'autonomy.prompt': 'setup.autonomy.prompt',
 };
+// The first run connects the providers only: the team and the fallback start empty, nothing imposed.
+/** The first run: what a session needs to start, in that order; the rest waits in the settings. */
 const STEPS: Section[] = ['general', 'accounts', 'workspace'];
 const SECTIONS: Section[] = ['general', 'accounts', 'github', 'workspace', 'repos', 'sessions', 'team', 'about'];
 const HUB_MODES: (Mode | '')[] = ['', 'default', 'acceptEdits', 'auto', 'bypassPermissions'];
@@ -165,7 +165,8 @@ export class SetupView {
   /** `detail`: the raw words behind an error, folded under "Details". */
   /** The words of a value just refused in its field, until the next click: see `refuseValue`. */
   private refused = '';
-  private note: { text: string; tone: 'ok' | 'error'; detail?: string } | null = null;
+  /** `invalid`: about a value the hub refused; gone once a value is accepted. */
+  private note: { text: string; tone: 'ok' | 'error'; detail?: string; invalid?: boolean } | null = null;
   private busy = false;
   /** The providers' blocks of Settings › Accounts. */
   private readonly providers: ProvidersPanel;
@@ -188,8 +189,8 @@ export class SetupView {
   ) {
     this.providers = new ProvidersPanel(hub, { rerender: () => this.render(), errorText: (code) => this.accountErrorText(code), visible: () => !this.root.hidden && this.section === 'accounts', badges: () => this.providerList() });
     this.root.setAttribute('role', 'dialog');
-    // Before the field left by this click tells its value.
-    this.root.addEventListener('mousedown', () => (this.refused = ''), true);
+    // Before the field left by this click or key tells its value.
+    for (const gesture of ['mousedown', 'keydown']) this.root.addEventListener(gesture, () => (this.refused = ''), true);
     this.root.setAttribute('aria-modal', 'true');
     this.root.setAttribute('aria-labelledby', 'setup-title');
     document.addEventListener('keydown', (e) => {
@@ -288,8 +289,10 @@ export class SetupView {
     if (Object.keys(patch).length === 0) return true;
     const r = await this.hub.saveSettings(patch);
     this.view = r;
-    if (!r.ok) this.note = { text: this.invalidText(r.error), tone: 'error' };
-    if (redraw || !r.ok) this.render();
+    const corrected = r.ok && !!this.note?.invalid;
+    if (corrected) this.note = null;
+    if (!r.ok) this.note = { text: this.invalidText(r.error), tone: 'error', invalid: true };
+    if (redraw || !r.ok || corrected) this.render();
     return r.ok;
   }
 
@@ -585,7 +588,9 @@ export class SetupView {
     this.view = r;
     // The composers show or hide their microphone button; the window its December decoration.
     if (patch.dictation || patch.seasonDecor !== undefined || patch.autonomy !== undefined) window.dispatchEvent(new Event('hub-settings'));
-    this.note = r.ok ? null : { text: this.invalidText(r.error), tone: 'error' };
+    const lost = this.refused ? ({ text: this.refused, tone: 'error' } as const) : null;
+    this.refused = '';
+    this.note = r.ok ? lost : { text: this.invalidText(r.error), tone: 'error', invalid: true };
     this.render();
   }
 

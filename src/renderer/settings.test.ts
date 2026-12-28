@@ -70,6 +70,11 @@ test('a refused value says so under its field, or where the click that left it l
   await page.locator('.setup-refused').waitFor({ state: 'detached' });
   assert.equal(await sleep.inputValue(), '7');
 
+  // The click on another setting is what leaves the field: the section is drawn again, the words stay.
+  await sleep.fill('999');
+  await page.locator('#setup .setup-toggle input:enabled').first().click();
+  await page.locator('.setup-note.error', { hasText: 'Entre 1 et 240 minutes' }).waitFor();
+
   await section('Général');
   await page.getByLabel('Code hexadécimal').fill('zzz');
   await section('Repos');
@@ -81,6 +86,12 @@ test('a refused value says so under its field, or where the click that left it l
   await page.locator('.setup-foot .btn.primary').click();
   await page.locator('.setup-refused').waitFor();
   assert.ok(await page.locator('#setup .setup-card').isVisible(), 'the dialog stays to show it');
+  await page.getByLabel('Code hexadécimal').fill('zzz');
+  await page.getByLabel('Code hexadécimal').press('Tab');
+  await page.locator('.setup-refused').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#setup').waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Réglages' }).first().click();
 });
 
 test('a value the hub refuses is named; only the settings that wait for the next start say so', async () => {
@@ -93,4 +104,18 @@ test('a value the hub refuses is named; only the settings that wait for the next
   await run.answer('settings:save', { ...view, ok: false, error: 'autonomy.minutes' });
   await page.locator('#worker-core-files, .setup-toggle input').first().click();
   await page.locator('.setup-note.error', { hasText: 'valeur précédente gardée : Intervalle.' }).waitFor();
+  // A typed value the hub takes: the message of the refused one goes.
+  await run.answer('settings:save', { ...view, ok: false, error: 'github.clientId' });
+  await section('GitHub');
+  const type = async (value: string) => {
+    await page.locator('.setup-advanced summary').click();
+    const id = page.locator('.setup-advanced input');
+    await id.fill(value);
+    await id.press('Tab');
+  };
+  await type('bad id');
+  await page.locator('.setup-note.error', { hasText: 'Client ID' }).waitFor();
+  await run.answer('settings:save', { ...view, ok: true });
+  await type('Iv1.0123456789abcdef');
+  await page.locator('.setup-note.error').waitFor({ state: 'detached' });
 });
