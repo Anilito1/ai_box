@@ -95,6 +95,8 @@ const workerView = new ChatView($('pane-worker'), hub, t('worker.empty'), () => 
 workspace.prepend($('pane-master').querySelector('.pane-head') as HTMLElement);
 const setup = new SetupView(hub, () => snapshot.models, (account) => snapshot.catalogs[account] ?? null, (account) => snapshot.accounts.find((a) => a.id === account)?.limitedUntil ?? null, () => snapshot.providers);
 const topicsView = new TopicsView($('pane-master'), masterView, hub);
+/** Any dialog in view. */
+const dialogShown = () => [...document.querySelectorAll('[aria-modal="true"]')].some((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
 // The speedrun mode: the decisions queue in the master's pane, switched from the left of its header (docs/speedrun.md).
 const speedrun = new SpeedrunView($('pane-master'), hub, {
   openWorker: (name) => {
@@ -116,7 +118,7 @@ const speedrun = new SpeedrunView($('pane-master'), hub, {
     newConversationOpen() ||
     !$('menu').hidden ||
     document.querySelector('.lightbox') !== null ||
-    [...document.querySelectorAll('[aria-modal="true"]')].some((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })),
+    dialogShown(),
 });
 workspace.querySelector(':scope > .pane-head .ph-status')?.after(speedrun.button);
 masterView.onAnswer = (id) => speedrun.show(id);
@@ -925,6 +927,16 @@ window.addEventListener('hub:remove-repo', (e) => {
   if (typeof path !== 'string') return;
   void hub.getSettings().then((v) => hub.saveSettings({ mainRepos: v.settings.mainRepos.filter((p) => p !== path) }));
 });
+// The worktrees earlier versions left: asked about once, over nothing else on screen and no message being written.
+let treesToAsk = false;
+hub.onOldTrees((view) => (treesToAsk = view.ask));
+void hub.oldTrees().then((view) => (treesToAsk ||= view.ask));
+const askTrees = window.setInterval(() => {
+  if (!treesToAsk || document.hidden || dialogShown() || paletteOpen() || !$('menu').hidden || [...document.querySelectorAll('textarea')].some((el) => el.value.trim() !== '')) return;
+  window.clearInterval(askTrees);
+  void purgeView.askTrees();
+}, 30_000);
+
 // The repos the settings follow: the panel forgets the others.
 hub.onRepos((paths) => {
   repoPanel.setRepos(paths);

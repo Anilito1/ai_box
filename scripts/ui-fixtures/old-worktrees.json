@@ -1,0 +1,97 @@
+{
+ "ask": true,
+ "busy": false,
+ "trees": [
+  {
+   "path": "/x/shop-header-redesign",
+   "name": "shop-header-redesign",
+   "repo": "shop",
+   "branch": "hub/header-redesign",
+   "worker": "",
+   "bytes": 412000000,
+   "touchedAt": 1797868000000,
+   "why": [],
+   "files": [],
+   "never": false
+  },
+  {
+   "path": "/x/shop-a-very-long-topic-name-that-goes-on-and-on-until-it-does-not-fit",
+   "name": "shop-a-very-long-topic-name-that-goes-on-and-on-until-it-does-not-fit",
+   "repo": "shop",
+   "branch": "hub/a-very-long-topic-name-that-goes-on-and-on-until-it-does-not-fit",
+   "worker": "",
+   "bytes": 1212000000,
+   "touchedAt": 1797868000000,
+   "why": [],
+   "files": [],
+   "never": false
+  },
+  {
+   "path": "/x/api-login",
+   "name": "api-login",
+   "repo": "api",
+   "branch": "hub/login",
+   "worker": "hub-api",
+   "bytes": 88000000,
+   "touchedAt": 1797868000000,
+   "why": [],
+   "files": [],
+   "never": false
+  },
+  {
+   "path": "/x/shop-catalogue",
+   "name": "shop-catalogue",
+   "repo": "shop",
+   "branch": "hub/catalogue",
+   "worker": "",
+   "bytes": 3212000000,
+   "touchedAt": 1797868000000,
+   "why": [
+    "ignored"
+   ],
+   "files": [
+    ".env.local",
+    "out/report.csv"
+   ],
+   "never": false
+  },
+  {
+   "path": "/x/api-retry",
+   "name": "api-retry",
+   "repo": "api",
+   "branch": "hub/retry",
+   "worker": "",
+   "bytes": 290000000,
+   "touchedAt": 1798300000000,
+   "why": [
+    "repoBusy"
+   ],
+   "files": [],
+   "never": false
+  },
+  {
+   "path": "/x/api-cache",
+   "name": "api-cache",
+   "repo": "api",
+   "branch": "hub/cache",
+   "worker": "",
+   "bytes": null,
+   "touchedAt": 1797868000000,
+   "why": null,
+   "files": [],
+   "never": false
+  },
+  {
+   "path": "/x/shop-mine",
+   "name": "shop-mine",
+   "repo": "shop",
+   "branch": "hub/mine",
+   "worker": "",
+   "bytes": 150000000,
+   "touchedAt": 1797868000000,
+   "why": [],
+   "files": [],
+   "never": true
+  }
+ ]
+}

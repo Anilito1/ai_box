@@ -11,6 +11,7 @@ import {
 import type { HubApi } from '../shared/types';
 import { ago, errorNote, h, icon, ICONS } from './dom';
 import { LANG, t, tn, type Key } from './i18n';
+import { OldTreesPane } from './oldTrees';
 
 // The view of ephemeral files, project by project (docs/purge-ephemeres.md): the projects on the left; for the one
 // chosen, a scan grouped by category and folder, the trash, the history of purges and the project's own rules.
@@ -52,8 +53,16 @@ export class PurgeView {
   private rules = '';
   private note: { text: string; tone: 'ok' | 'error' } | null = null;
   private returnFocus: HTMLElement | null = null;
+  /** The worktrees of workers that are gone, beside the projects. */
+  private readonly trees: OldTreesPane;
+  private inTrees = false;
 
   constructor(private readonly hub: HubApi) {
+    this.trees = new OldTreesPane(hub, () => this.render(), (text, tone) => (this.note = { text, tone }));
+    hub.onOldTrees((view) => {
+      this.trees.view = view;
+      if (this.isOpen) this.render();
+    });
     this.root.setAttribute('role', 'dialog');
     this.root.setAttribute('aria-modal', 'true');
     this.root.setAttribute('aria-labelledby', 'purge-title');
@@ -61,7 +70,8 @@ export class PurgeView {
       if (this.root.hidden) return;
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (this.confirming) {
+        if (this.trees.back()) this.render();
+        else if (this.confirming) {
           this.confirming = false;
           this.render();
         } else this.close();
@@ -77,7 +87,7 @@ export class PurgeView {
     if (this.root.hidden) this.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.root.hidden = false;
     this.render();
-    this.projects = await this.hub.purgeProjects().catch(() => []);
+    [this.projects, this.trees.view] = await Promise.all([this.hub.purgeProjects().catch(() => []), this.hub.oldTrees().catch(() => this.trees.view)]);
     const pick = root ?? this.current;
     this.select(this.projects.some((p) => p.root === pick) ? pick : (this.projects[0]?.root ?? ''));
     // The folders of before, read from the agents' conversations: a few seconds the first time.
@@ -91,8 +101,17 @@ export class PurgeView {
     );
   }
 
+  /** The question about the worktrees an earlier version left, by itself: closing it means "later". */
+  async askTrees(): Promise<void> {
+    this.trees.asking = true;
+    this.inTrees = true;
+    await this.open();
+  }
+
   close(): void {
     this.root.hidden = true;
+    this.trees.closed();
+    this.inTrees = false;
     this.confirming = false;
     this.returnFocus?.focus();
     this.returnFocus = null;
@@ -184,12 +203,27 @@ export class PurgeView {
     const nav = h('nav', 'setup-nav purge-nav');
     nav.append(h('div', 'setup-nav-title', t('purge.title')));
     const item = (p: PurgeProject) => {
-      const b = h('button', `setup-nav-item${p.root === this.current ? ' active' : ''}`);
+      const b = h('button', `setup-nav-item${p.root === this.current && !this.inTrees ? ' active' : ''}`);
       b.title = p.root;
       b.append(icon(ICONS.folder), h('span', '', p.source === 'appScratch' ? t('purge.appScratch') : p.name));
-      b.addEventListener('click', () => this.select(p.root));
+      b.addEventListener('click', () => {
+        if (this.inTrees) this.note = null;
+        this.inTrees = false;
+        this.select(p.root);
+      });
       return b;
     };
+    if (this.inTrees || this.trees.view.trees.length) {
+      const b = h('button', `setup-nav-item${this.inTrees ? ' active' : ''}`);
+      b.append(icon(ICONS.branch), h('span', '', t('trees.title')));
+      b.addEventListener('click', () => {
+        this.inTrees = true;
+        this.confirming = false;
+        this.note = null;
+        this.render();
+      });
+      nav.append(b);
+    }
     for (const p of this.projects) nav.append(item(p));
     if (this.suggested === null) nav.append(h('div', 'setup-hint purge-nav-hint', t('purge.suggestLoading')));
     else if (this.suggested.length) {
@@ -204,7 +238,8 @@ export class PurgeView {
     const body = h('div', 'setup-body');
     const content = h('div', 'setup-content caps-content purge-content');
     const p = this.project();
-    if (!p) this.empty(content);
+    if (this.inTrees) this.trees.content(content);
+    else if (!p) this.empty(content);
     else {
       this.head(content, p);
       this.tabs(content);
@@ -523,7 +558,8 @@ export class PurgeView {
   private foot(): HTMLElement {
     const foot = h('div', 'setup-foot');
     const r = this.report;
-    if (this.tab === 'scan' && r && r.entries.length) {
+    if (this.inTrees) foot.append(...this.trees.foot());
+    else if (this.tab === 'scan' && r && r.entries.length) {
       const chosen = r.entries.filter((e) => this.selected.has(e.id));
       const bytes = chosen.reduce((n, e) => n + e.size, 0);
       if (this.confirming) {
@@ -559,7 +595,7 @@ export class PurgeView {
       });
       foot.append(trash);
     } else foot.append(h('span', 'setup-hint', t('purge.never')), h('span', 'spacer'));
-    const done = h('button', 'btn', t('purge.close'));
+    const done = h('button', 'btn', t(this.trees.asking ? 'trees.later' : 'purge.close'));
     done.addEventListener('click', () => this.close());
     foot.append(done);
     return foot;

@@ -5,6 +5,7 @@ import type { ChatItem, HubApi, HubEventKind, RepoStatus, SessionPulse, Snapshot
 import type { NewsToast } from '../shared/news';
 import type { CliRun } from '../shared/cliUpdate';
 import type { MachineView } from '../shared/services';
+import type { OldTreesView } from '../shared/oldTrees';
 import type { UpdateState } from '../shared/update';
 
 const api: HubApi = {
@@ -137,6 +138,14 @@ const api: HubApi = {
   purgeRemove: (root) => ipcRenderer.invoke('purge:remove', root),
   purgeOpen: (root) => ipcRenderer.invoke('purge:open', root),
   purgeReveal: (scanId, id) => ipcRenderer.invoke('purge:reveal', scanId, id),
+  oldTrees: () => ipcRenderer.invoke('trees:list'),
+  cleanOldTrees: (go, leave) => ipcRenderer.invoke('trees:clean', go, leave),
+  laterOldTrees: () => ipcRenderer.invoke('trees:later'),
+  neverOldTree: (path, on) => ipcRenderer.invoke('trees:never', path, on),
+  openOldTree: (path) => ipcRenderer.invoke('trees:open', path),
+  onOldTrees: (cb) => {
+    ipcRenderer.on('hub:old-trees', (_e, view: OldTreesView) => cb(view));
+  },
   capabilities: () => ipcRenderer.invoke('caps:get'),
   checkCapabilities: () => ipcRenderer.invoke('caps:check'),
   addMcp: (draft) => ipcRenderer.invoke('caps:mcp-add', draft),

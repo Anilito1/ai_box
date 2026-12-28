@@ -8880,6 +8880,31 @@ input[type='radio']:focus-visible {
 .purge-list {
   --purge-cols: 14px minmax(0, 1fr) minmax(0, 30%) 84px 64px 24px;
 }
+/* a worktree's row also has "leave alone" */
+.purge-list.trees-list {
+  --purge-cols: 14px minmax(0, 1fr) 0 72px 64px 24px 24px;
+}
+.trees-list .caps-row {
+  height: auto;
+  min-height: 36px;
+  padding-block: 7px;
+}
+.trees-cell {
+  display: flex;
+  grid-column: span 2;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.trees-cell .purge-tag {
+  flex: none;
+  max-width: 40%;
+}
+.trees-why {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
 .caps-group.purge-group {
   display: grid;
   grid-template-columns: var(--purge-cols);

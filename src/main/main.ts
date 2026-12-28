@@ -98,12 +98,13 @@ import { setGitSignIn } from './git';
 import { ProviderChecks } from './providerChecks';
 import { RepoWatcher } from './repoStatus';
 import { GitReader } from './gitReader';
-import { findRepos, remoteOf } from './repos';
+import { findRepos, remoteOf, repoOf } from './repos';
 import { parseAction, readBranches, readDetails, readGraph } from './scm';
 import { Secrets } from './secrets';
 import { SessionManager } from './sessions';
 import { captureArea, markTaken, peekClip, screenCapture, takeClip } from './sketchClip';
 import { PageCrashes } from './pageCrashes';
+import { OldTrees } from './oldTrees';
 import { PurgeService } from './purge';
 import { powerBoxSwitch } from './networkWatch';
 import { TranscriptIndex, transcriptRoots } from './purgeIndex';
@@ -411,6 +412,8 @@ class Hub {
   readonly caps: CapabilityStore;
   /** The purge of ephemeral files, project by project (docs/purge-ephemeres.md). */
   readonly purge: PurgeService;
+  /** The worktrees of workers that left the list. */
+  readonly oldTrees: OldTrees;
   readonly updater: Updater;
   /** Where the sessions of OpenAI accounts send Claude Code's requests. */
   readonly bridge = new Bridge((id) => this.bridgeAccount(id));
@@ -470,6 +473,20 @@ class Hub {
       confirmSwitch: (provider, update) => this.confirmCliSwitch(provider, update),
       send: (run) => send('hub:cli-update', run),
     });
+    this.oldTrees = new OldTrees({
+      dataDir: this.dataDir,
+      // A test instance does not search the user's repos.
+      fresh: !this.cfg.onboarded || temporary,
+      repos: () => {
+        const dirs = [...this.cfg.mainRepos, ...this.cfg.team.flatMap((r) => r.folders), ...this.mgr.sessionFolders()];
+        return [...new Set(dirs.flatMap((dir) => repoOf(dir)?.main ?? []))];
+      },
+      posts: () => this.cfg.team.map((r) => r.id),
+      hold: (tree) => this.mgr.treeHold(tree),
+      owned: () => this.mgr.treePaths(),
+      trash: (path) => shell.trashItem(path),
+      changed: (view) => send('hub:old-trees', view),
+    });
     this.mgr = new SessionManager({
       cfg: this.cfg,
       dataDir: this.dataDir,
@@ -493,6 +510,7 @@ class Hub {
       scratchRoot: join(this.dataDir, 'scratch'),
       wideFolders: () => this.wideFolders(),
       onActivity: (record) => this.purge.recordActivity(record),
+      oldTrees: this.oldTrees,
       network: {
         interfaces: networkInterfaces,
         online: () => net.isOnline(),
@@ -1462,6 +1480,16 @@ class Hub {
     handle('purge:reveal', (scanId, id) => {
       const path = this.purge.pathOf(scanId, id);
       if (path) shell.showItemInFolder(path);
+    });
+    const paths = (v: unknown) => (Array.isArray(v) ? v.filter(isStr) : []);
+    handle('trees:list', () => this.oldTrees.view());
+    handle('trees:clean', (go, leave) => this.oldTrees.clean(paths(go), paths(leave)));
+    handle('trees:later', () => this.oldTrees.later());
+    handle('trees:never', (path, on) => {
+      if (isStr(path)) this.oldTrees.never(path, on === true);
+    });
+    handle('trees:open', (path) => {
+      if (this.oldTrees.view().trees.some((o) => o.path === path)) void shell.openPath(String(path));
     });
     handle('caps:get', () => this.caps.inventory());
     handle('caps:check', async () => {

@@ -13,6 +13,7 @@ import type { NewsToast, ProviderNews } from './news';
 import type { GovView, PluginRules } from './pluginGovernance';
 import type { TokenPlanView } from './tokenPlan';
 import type { CliRun, UpdateAction } from './cliUpdate';
+import type { OldTreesCleaned, OldTreesView } from './oldTrees';
 import type { KeepReason, Parallel } from './parallel';
 import type { Notes } from './releaseNotes';
 import type { CliCommand } from './slash';
@@ -1218,6 +1219,14 @@ export interface HubApi {
   purgeRemove(root: string): Promise<PurgeProject[]>;
   purgeOpen(root: string): Promise<void>;
   purgeReveal(scanId: string, id: number): Promise<void>;
+  /** The worktrees whose worker is gone, with why each stays (docs/purge-ephemeres.md). */
+  oldTrees(): Promise<OldTreesView>;
+  /** The user's answer: `go` leave when nothing would be lost, `leave` are never touched again. */
+  cleanOldTrees(go: string[], leave: string[]): Promise<OldTreesCleaned>;
+  laterOldTrees(): Promise<void>;
+  neverOldTree(path: string, on: boolean): Promise<void>;
+  openOldTree(path: string): Promise<void>;
+  onOldTrees(cb: (view: OldTreesView) => void): void;
   /** MCP servers, skills and plugins of the user's Claude Code, with the servers' state of the last check. */
   capabilities(): Promise<Capabilities>;
   /** Asks Claude Code for each server's state (some seconds). */

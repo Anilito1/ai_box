@@ -96,9 +96,11 @@ export interface TreeFacts {
 
 /**
  * `ignored`: files git ignores, found only here; `scratch`: its workers' scratch files could not be moved out of it;
- * `inUse`: git could not delete it (a file still open); `unknown`: git could not tell, so it stays.
+ * `inUse`: a file still open (git could not delete it, or a program works there); `repoBusy`: a worker of the same repo is
+ * at work or was today, it may use this folder from its own; `recent`: worked on in the last day; `unknown`: git could
+ * not tell, so it stays.
  */
-export const KEEP_REASONS = ['changes', 'unpushed', 'operation', 'locked', 'ignored', 'scratch', 'inUse', 'shared', 'service', 'unknown'] as const;
+export const KEEP_REASONS = ['changes', 'unpushed', 'operation', 'locked', 'ignored', 'scratch', 'inUse', 'shared', 'service', 'repoBusy', 'recent', 'unknown'] as const;
 export type KeepReason = (typeof KEEP_REASONS)[number];
 
 /** What git ignores and a tool writes again by itself (dependencies, build output, logs, caches): never a reason to keep a worktree. */

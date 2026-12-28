@@ -39,6 +39,25 @@ les caches ne comptent pas) ; le maître l'apprend une fois. Le dossier d'un wor
 trois jours, n'est pas examiné : son prochain message le reprend là. Ne pas lancer `git worktree remove` à la main : git
 y efface sans prévenir les fichiers ignorés, donc le brouillon.
 
+**Dossiers de travail** (`src/main/oldTrees.ts`, première entrée de la fenêtre). Quand un worker quitte la liste, ses
+worktrees restants passent dans `<données de l'app>/old-worktrees.json` avec son nom. Une fois par jour, et au démarrage,
+le hub les examine un par un avec le même contrôle qu'à la fermeture d'un worker (`retireTree`, jamais forcé) et supprime
+ceux où rien ne se perd ; les autres restent affichés avec leur raison. En plus de ce contrôle, un worktree de la liste
+n'est jamais touché tant que l'un de ces cas est vrai (`treeHold`, `foldersInUse`, `touchedAt`) :
+
+- il est le dossier d'une session ou d'un poste, ou un service y tourne ;
+- un worker du même repo est ouvert, ou a travaillé depuis moins de 24 h, même si son propre dossier est ailleurs ;
+- un fichier du worktree a changé depuis moins de 24 h ;
+- un processus de l'ordinateur y a son dossier courant ou un fichier ouvert (Linux par `/proc`, macOS par `lsof` ; Windows
+  refuse lui-même de déplacer un dossier utilisé). Sans réponse du système, le dossier est considéré comme utilisé.
+
+Les versions précédentes ne tenaient pas de liste. Leurs worktrees sont cherchés une seule fois : à côté de leur repo, nommés
+d'après lui, sur une branche `hub/…` ou `<poste>/…`. Certains ont pu être créés à la main : **aucun ne part avant que
+l'utilisateur ait vu la liste et dit oui**. La fenêtre s'ouvre une fois d'elle-même, hors de tout autre dialogue et de tout
+message en cours ; la fermer vaut « Plus tard », et la liste reste là. Ce que l'utilisateur coche va à la corbeille ; ce
+qu'il décoche, ou protège avec « Ne jamais y toucher », n'est plus jamais supprimé sauf s'il le reprend. La taille affichée
+compte en entier les fichiers que le système partage entre copies.
+
 Le chemin est donné de trois façons, pour tous les fournisseurs :
 
 1. **Les instructions du worker** (section « Fichiers jetables » de `workerPrompt`). Le hub les passe par le champ

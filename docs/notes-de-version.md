@@ -16,6 +16,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 - Quand tu lis plus haut, un bouton ramène à la fin et signale les nouveaux messages.
 - Dans un sujet, les questions du maître s'affichent au-dessus de la zone de message, avec un bouton « Répondre ».
+- Fichiers éphémères : « Dossiers de travail » liste les copies de projets laissées par des workers partis, avec leur taille et ce qui les retient. Elles sont revérifiées chaque jour, et celles des versions précédentes ne partent qu'avec ton accord, dans la corbeille.
 
 ### Modifié
 

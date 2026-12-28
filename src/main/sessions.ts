@@ -7,7 +7,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { z, type ZodRawShape } from 'zod';
 import { ContextWindows } from '../shared/contextWindow';
 import { addUsage, impossiblePing, sumUsage, turnDelta, ZERO, type AccountSpend, type CostRole, type MissionEvent, type Totals, type TurnRecord, type Usage } from '../shared/costs';
-import { capReached, isSafeBranch, KEEP_REASONS, topicOf } from '../shared/parallel';
+import { capReached, isSafeBranch, KEEP_REASONS, topicOf, type KeepReason } from '../shared/parallel';
 import { pruneFolders } from '../shared/teamFolders';
 import { resolveTopicRepo } from '../shared/topicGroups';
 import { isPostRef, leads, ledBy, memberOf, refName, refsOf, withoutPosts } from '../shared/groups';
@@ -405,6 +405,8 @@ interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post' | 'ins
 
 /** How long a start leaves the worktree of a worker stopped by a failure to its next message. */
 const FAILED_KEPT_MS = 72 * 3_600_000;
+/** Worktrees nobody uses are looked at once a day; one of a repo at work in the last day stays. */
+const TREES_EVERY_MS = 24 * 3_600_000;
 
 type Restart = 'turn' | 'background' | 'idle' | 'closed' | 'failed' | 'folder' | 'stale' | 'pending' | 'approval';
 
@@ -531,6 +533,8 @@ export interface ManagerOptions {
   wideFolders?(): string[];
   /** A worker's stretch of work ended: the purge's journal of who worked where, whatever the program. */
   onActivity?(record: ActivityRecord): void;
+  /** The worktrees whose worker leaves the list, looked at once a day from then on (oldTrees.ts). */
+  oldTrees?: { add(trees: WorkTree[], worker: string): void; look(): Promise<void> };
   /** The computer's network, watched while a session works: a turn cut by a switch is taken up as soon as it is back. */
   network?: NetworkWatchDeps;
 }
@@ -549,6 +553,13 @@ type ServiceArgs = {
 };
 /** Ended workers list_workers shows by default, the most recent: the others are only counted, unless all=true. */
 const ENDED_SHOWN = 5;
+
+/** `dir` is this folder or inside it, by their real paths. */
+function within(dir: string, folder: string): boolean {
+  if (!dir) return false;
+  const [path, root] = [realPath(dir), realPath(folder)];
+  return samePath(path, root) || path.startsWith(`${root}${sep}`);
+}
 
 /** The ended workers past the `keep` most recently active: what a list folds into a count. */
 export function foldedEnded<T extends { activeAt: number }>(workers: T[], ended: (w: T) => boolean, keep: number): Set<T> {
@@ -934,6 +945,7 @@ export class SessionManager extends EventEmitter {
     const note = reminders.length > 0 ? `${t('restart.note')}\n\n${t('restart.missed.note')}\n${inside(reminders.join('\n'))}` : t('restart.note');
     if (report.length) this.notifyMaster(report.join('\n'), note);
     let sweptAt = Date.now();
+    let treesAt = Date.now();
     this.sweepTimer = setInterval(() => {
       const now = Date.now();
       if (now - sweptAt > SLEPT_MS) this.wokeUp(now, now - sweptAt - 60_000);
@@ -944,12 +956,18 @@ export class SessionManager extends EventEmitter {
       this.keepReachable();
       // A round whose master became free without its turn ending (a failed launch, a stopped process) goes out here.
       this.autonomy.release();
+      if (now - treesAt >= TREES_EVERY_MS) {
+        treesAt = now;
+        void this.lookAtTrees(unfinished);
+      }
     }, 60_000);
     this.autonomy.sync();
     if (this.contextMemory.status.mode === 'unavailable') this.notice(master, this.contextMemory.status.reason!, 'error');
     this.pruneAttachments();
     // One after the other: two git commands on the same repo fight over its locks.
-    void this.retireLeftovers(unfinished).then(() => this.tellUncommitted(cut));
+    void this.retireLeftovers(unfinished)
+      .then(() => this.tellUncommitted(cut))
+      .then(() => this.opts.oldTrees?.look());
     void this.tellEndedAway();
   }
 
@@ -999,6 +1017,14 @@ export class SessionManager extends EventEmitter {
       if (outcome && (kept || trees.some((tree) => tree.state === 'kept'))) told.push(outcome);
     }
     if (told.length > 0 && !this.quitting) this.notifyMaster(t('hub.treesAgain'), told.join('\n'));
+  }
+
+  /** The same once a day while the app stays open, then the worktrees no session owns: one after the other, for git's locks. */
+  private async lookAtTrees(unfinished: ReadonlySet<Session>): Promise<void> {
+    const now = Date.now();
+    const spared = (s: Session) => this.isWorking(s) || !!s.faultTimer || ((unfinished.has(s) || !!s.stoppedOn) && now - s.activeAt < FAILED_KEPT_MS);
+    await this.retireLeftovers(new Set([...this.sessions.values()].filter(spared)));
+    if (!this.quitting) await this.opts.oldTrees?.look();
   }
 
   /**
@@ -1234,6 +1260,7 @@ export class SessionManager extends EventEmitter {
     const gone = sessions.filter((s) => s.role === 'worker' && !s.roleId && !s.inbox);
     if (gone.length === 0) return;
     for (const s of gone) {
+      this.leaveTrees(s);
       this.sessions.delete(s.id);
       this.missions.delete(s.id);
       s.subagentTails.stop();
@@ -4745,15 +4772,46 @@ export class SessionManager extends EventEmitter {
    * diagnosis that is over only read there.
    */
   private sharedTree(s: Session, tree: WorkTree): boolean {
-    const root = realPath(tree.path);
-    const inside = (dir: string) => !!dir && (samePath(realPath(dir), root) || realPath(dir).startsWith(`${root}${sep}`));
-    return [...this.sessions.values()].some((o) => o !== s && !(o.diagOf && !o.inbox) && (inside(o.cwd) || (o.isolatedDirs ?? []).some(inside))) || this.opts.cfg.team.some((r) => r.folders.some(inside));
+    return [...this.sessions.values()].some((o) => o !== s && this.usesTree(o, tree)) || this.postUses(tree);
+  }
+
+  private usesTree(s: Session, tree: WorkTree): boolean {
+    return !(s.diagOf && !s.inbox) && [s.cwd, ...(s.isolatedDirs ?? [])].some((dir) => within(dir, tree.path));
+  }
+
+  private postUses(tree: WorkTree): boolean {
+    return this.opts.cfg.team.some((r) => r.folders.some((dir) => within(dir, tree.path)));
   }
 
   /** A service runs from this worktree, whoever started it: removing the folder would pull it from under it. */
   private servedTree(tree: WorkTree): boolean {
     const root = realPath(tree.path);
     return this.services.active().some((v) => samePath(realPath(v.cwd), root) || realPath(v.cwd).startsWith(`${root}${sep}`));
+  }
+
+  /** Its worktrees outlive it: nothing would point at them any more. */
+  private leaveTrees(s: Session): void {
+    this.opts.oldTrees?.add(this.sessionTrees(s), s.name);
+  }
+
+  /** The worktrees sessions still own. */
+  treePaths(): string[] {
+    return [...this.sessions.values()].flatMap((s) => this.sessionTrees(s).filter((tree) => tree.state !== 'removed').map((tree) => tree.path));
+  }
+
+  /**
+   * Why a worktree no session owns must stay all the same, or null. A worker may work in another's worktree without it
+   * being its own folder: as long as one was at work in this repo in the last day, none of the repo's goes.
+   */
+  treeHold(tree: WorkTree): KeepReason | null {
+    if (this.quitting) return 'unknown';
+    if ([...this.sessions.values()].some((s) => this.usesTree(s, tree)) || this.postUses(tree)) return 'shared';
+    if (this.servedTree(tree)) return 'service';
+    const repo = realPath(tree.repo);
+    const recent = Date.now() - TREES_EVERY_MS;
+    const atWork = (s: Session) => s.role === 'worker' && (!!s.inbox || s.activeAt > recent);
+    const dirs = (s: Session) => [s.cwd, ...(this.postOf(s)?.folders ?? []), ...(s.isolatedDirs ?? []), ...this.sessionTrees(s).map((o) => o.repo)];
+    return [...this.sessions.values()].some((s) => atWork(s) && dirs(s).some((dir) => samePath(repoOf(dir)?.main ?? '', repo))) ? 'repoBusy' : null;
   }
 
   /** The services changed: a closed worker's worktree kept for one that ended, or left the queue, is looked at again. */
@@ -5666,6 +5724,7 @@ export class SessionManager extends EventEmitter {
       if (!role || !role.enabled) {
         if (s.inbox) this.stop(s.id);
         this.shownPosts.delete(s.id);
+        if (!role) this.leaveTrees(s);
         if (!role) this.sessions.delete(s.id);
         continue;
       }

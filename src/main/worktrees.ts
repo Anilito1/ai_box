@@ -142,7 +142,7 @@ export async function makeTrees(folders: string[], post: string, topic: string):
 }
 
 /** `git worktree list --porcelain -z`: each worktree's folder, branch and lock. */
-async function listTrees(repo: string): Promise<{ path: string; branch: string; locked: boolean; prunable: boolean }[]> {
+export async function listTrees(repo: string): Promise<{ path: string; branch: string; locked: boolean; prunable: boolean }[]> {
   const out: { path: string; branch: string; locked: boolean; prunable: boolean }[] = [];
   for (const line of (await git(repo, ['worktree', 'list', '--porcelain', '-z'])).split('\0')) {
     if (line.startsWith('worktree ')) out.push({ path: resolve(line.slice(9)), branch: '', locked: false, prunable: false });
@@ -260,17 +260,42 @@ export interface Retired {
  * a branch merged upstream counts as merged; `canRemove` is asked last (the worker may have started again). Git
  * removes it without --force: a file changed meanwhile still keeps it. Its workers' scratch files move to the main folder.
  * `unasked`: nobody closed the worker just now (a start of the app): a build's output or a log found only there keeps it too.
+ * `trash`: the folder goes to the system's trash rather than away, where there is one.
  */
-export async function retireTree(t: WorkTree, canRemove: () => boolean, unasked = false): Promise<Retired> {
+export async function retireTree(t: WorkTree, canRemove: () => boolean | Promise<boolean>, unasked = false, trash?: (path: string) => Promise<void>): Promise<Retired> {
   try {
-    return await retire(t, canRemove, unasked ? isReinstalled : isRegenerated);
+    return await retire(t, canRemove, unasked ? isReinstalled : isRegenerated, trash);
   } catch {
     // The repo moved, or git refused to answer: nothing is touched.
     return { removed: false, why: ['unknown'] };
   }
 }
 
-async function retire(t: WorkTree, canRemove: () => boolean, passOver: (path: string) => boolean): Promise<Retired> {
+/** What retireTree would say of a worktree nobody just closed, without touching it: no reason, it can go. */
+export async function judgeTree(t: WorkTree): Promise<Pick<Retired, 'why' | 'files'>> {
+  try {
+    const { verdict, files } = await examine(t, isReinstalled);
+    return { why: verdict.why, files };
+  } catch {
+    return { why: ['unknown'] };
+  }
+}
+
+/** The branch-off commit of a worktree found on the disk, as makeTree would have kept it; empty when git cannot tell. */
+export async function treeBase(repo: string, branch: string): Promise<{ oid: string; ref: string }> {
+  const base = await defaultBase(repo);
+  const oid = (await git(repo, ['merge-base', `refs/heads/${branch}`, base?.oid ?? 'HEAD']).catch(() => '')).trim();
+  return { oid, ref: base?.ref ?? '' };
+}
+
+/** When a worktree was last worked on, as its folder and git's own notes on it say; 0 when nothing tells. */
+export async function touchedAt(path: string): Promise<number> {
+  const dir = (await git(path, ['rev-parse', '--absolute-git-dir']).catch(() => '')).trim();
+  const seen = [path, ...(dir ? ['HEAD', 'index', 'logs/HEAD'].map((name) => join(dir, name)) : [])];
+  return Math.max(...(await Promise.all(seen.map((file) => lstat(file).then((s) => s.mtimeMs, () => 0)))));
+}
+
+async function examine(t: WorkTree, passOver: (path: string) => boolean) {
   const url = await originUrl(t.repo);
   if (url) await fetchOrigin(t.repo, url, 0);
   const exists = existsSync(t.path);
@@ -307,7 +332,12 @@ async function retire(t: WorkTree, canRemove: () => boolean, passOver: (path: st
     branchExists,
     branchElsewhere: trees.some((w) => w.branch === branchRef && !samePath(w.path, t.path)),
   });
-  if (!verdict.removeTree || !canRemove()) return { removed: false, why: verdict.why, files };
+  return { exists, trees, mine, branchRef, files, scratch, verdict };
+}
+
+async function retire(t: WorkTree, canRemove: () => boolean | Promise<boolean>, passOver: (path: string) => boolean, trash?: (path: string) => Promise<void>): Promise<Retired> {
+  const { exists, trees, mine, branchRef, files, scratch, verdict } = await examine(t, passOver);
+  if (!verdict.removeTree || !(await canRemove())) return { removed: false, why: verdict.why, files };
   // Only a folder git lists as a worktree of this repo is ever deleted: anything else at that path is left alone.
   if (exists && !mine) return { removed: false, why: ['unknown'] };
   let leftover = false;
@@ -322,11 +352,11 @@ async function retire(t: WorkTree, canRemove: () => boolean, passOver: (path: st
         return { removed: false, why: ['ignored'], files: late.files, scratch: moved.to() };
       }
       // That took a while: the worker may have been written to since it was asked.
-      if (!canRemove()) {
+      if (!(await canRemove())) {
         await moved.undo();
         return { removed: false, why: [], scratch: moved.to() };
       }
-      leftover = await removeTree(t);
+      leftover = (await trashTree(t, trash)) ? false : await removeTree(t);
     } catch {
       await moved.undo();
       // Git refused before touching anything (a file changed meanwhile): kept, nothing lost.
@@ -341,6 +371,23 @@ async function retire(t: WorkTree, canRemove: () => boolean, passOver: (path: st
   if (verdict.deleteBranch && (!mine || mine.branch === branchRef)) await git(t.repo, ['branch', '-D', t.branch]).catch(() => undefined);
   // Forgotten by git, its work safe, but part of its folder still there: `inUse` says so.
   return { removed: true, why: leftover ? ['inUse'] : verdict.why, scratch: moved.to() };
+}
+
+/**
+ * Puts the folder in the system's trash, then has git forget it. False when there is no trash for it and git may delete
+ * it instead. Windows refuses a folder in use as a whole, where deleting would take part of it: it then stays. So does
+ * one with submodules, which git never removes by itself.
+ */
+async function trashTree(t: WorkTree, trash?: (path: string) => Promise<void>): Promise<boolean> {
+  if (!trash || existsSync(join(t.path, '.gitmodules'))) return false;
+  try {
+    await trash(t.path);
+  } catch (err) {
+    if (process.platform === 'win32') throw err;
+  }
+  if (existsSync(t.path)) return false;
+  await git(t.repo, ['worktree', 'remove', t.path]).catch(() => undefined);
+  return true;
 }
 
 /**
