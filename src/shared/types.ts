@@ -902,6 +902,8 @@ export interface HubSettings {
   permissionMode: Mode | '';
   /** The user's own guidance, appended to the master's system prompt. */
   masterInstructions: string;
+  /** The user's own rule for the model and effort of each mission, in plain words; empty = the hub's grid. */
+  modelRule: string;
   /** The "client data" rule in every session's system prompt (shared/clientData); on by default. */
   clientDataRule: boolean;
   /** The master's Remote Control is turned on again whenever its process starts (claude.ai accounts only). */

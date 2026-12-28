@@ -29,8 +29,9 @@ const master = { model: arg('master-model', undefined), effort: arg('master-effo
 const outDir = resolve(arg('out', join(process.env.AIBOX_SCRATCH_DIR ?? os.tmpdir(), 'eval')));
 mkdirSync(outDir, { recursive: true });
 
-const { roster, scenarios: all } = JSON.parse(readFileSync(join(root, 'scripts', 'eval', 'scenarios.json'), 'utf8'));
-const scenarios = all.filter((s) => !only || only.includes(s.id)).map((s) => ({ ...s, posts: [...roster.posts, ...(s.posts ?? [])], workers: s.workers ?? roster.workers, repos: roster.repos, models: s.models ?? roster.models }));
+// `rule`: the scenario runs with the user's own rule for the models (Settings › Team); without it, with the hub's grid.
+const { roster, rule, scenarios: all } = JSON.parse(readFileSync(join(root, 'scripts', 'eval', 'scenarios.json'), 'utf8'));
+const scenarios = all.filter((s) => !only || only.includes(s.id)).map((s) => ({ ...s, posts: [...roster.posts, ...(s.posts ?? [])], workers: s.workers ?? roster.workers, repos: roster.repos, models: s.models ?? roster.models, modelRule: s.rule ? rule : '' }));
 
 /** harness.ts bundled against the sources of `srcRoot` (the current tree, or a worktree of the reference). */
 async function bundle(srcRoot, tag) {

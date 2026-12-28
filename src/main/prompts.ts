@@ -50,7 +50,7 @@ export function tags(l: Lang = lang()) {
 const list = (items: string[], and: string) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${and} ${items.at(-1)}`);
 const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
 /** Text the user, the master or a worker wrote, put between the hub's tags: none of it can close them. */
-export const inside = (text: string) => text.replace(/<\/(post-instructions|handoff-note|hub-post|hub-roster|hub-handoff|hub-note|hub-topics?)>/gi, '<\\/$1>');
+export const inside = (text: string) => text.replace(/<\/(post-instructions|handoff-note|hub-post|hub-roster|hub-handoff|hub-note|hub-topics?|model-rule)>/gi, '<\\/$1>');
 
 /** One line per enabled post, as the master reads it. */
 /** The provider a post runs on: its own account's, else the workers' usual one's; an account of no known provider by its name. */
@@ -89,6 +89,7 @@ const rosterFacts = (cfg: HubConfig) => ({
   groups: groupsText(cfg, 'en'),
   models: JSON.stringify([claudeModels(cfg), cfg.workerMaxEffort]),
   parallel: limitsText(cfg.parallel, 'en'),
+  rule: cfg.modelRule.trim(),
   accounts: accountsText(cfg, 'en'),
   // A server lists its models in the order it likes: another order is no change.
   providers: providerLines.map((p) => ({ ...p, unchecked: !!p.unchecked, models: [...p.models].sort(), favorites: [...p.favorites].sort() })),
@@ -169,8 +170,10 @@ function providerChange(before: ProviderLine | undefined, now: ProviderLine, fr:
 export function rosterNews(seen: string, cfg: HubConfig, l: Lang = lang()): string {
   const now = rosterFacts(cfg);
   const before = seen ? (JSON.parse(seen) as typeof now) : null;
-  if (!before || before.posts !== now.posts) return rosterBlock(cfg, l);
   const fr = l === 'fr';
+  // A master from before the setting has no rule in its list: the grid is what it knows.
+  const rule = now.rule === (before?.rule ?? '') ? '' : `\n${fr ? '[Hub] Modèle et effort : ceci remplace la grille ou la règle que tu avais.' : '[Hub] Model and effort: this replaces the grid or the rule you had.'}\n${modelPolicy(cfg, l)}`;
+  if (!before || before.posts !== now.posts) return rosterBlock(cfg, l, rule);
   const is = fr ? ' :' : ':';
   const changes: string[] = [];
   if (before.models !== now.models) changes.push(`${fr ? 'modèles autorisés' : 'allowed models'}${is} ${claudeModels(cfg).join(', ')}, ${fr ? 'effort maximal' : 'highest effort'} ${cfg.workerMaxEffort}`);
@@ -184,18 +187,19 @@ export function rosterNews(seen: string, cfg: HubConfig, l: Lang = lang()): stri
   for (const p of before.providers) if (!now.providers.some((x) => x.id === p.id)) changes.push(`${p.id}${is} ${fr ? 'fournisseur retiré' : 'provider removed'}`);
   if (before.groups !== now.groups) changes.push(groupsText(cfg, l) || (fr ? 'plus aucun groupe' : 'no group left'));
   const told = changes.filter(Boolean);
-  if (told.length === 0) return '';
-  return `<hub-roster>\n${fr ? '[Hub] Changement (le reste de ta liste ne change pas) :' : '[Hub] Change (the rest of your list stands):'} ${told.join(' ; ')}\n</hub-roster>`;
+  if (told.length === 0 && !rule) return '';
+  const head = fr ? '[Hub] Changement (le reste de ta liste ne change pas) :' : '[Hub] Change (the rest of your list stands):';
+  return `<hub-roster>${told.length > 0 ? `\n${head} ${told.join(' ; ')}` : ''}${rule}\n</hub-roster>`;
 }
 
 /** The whole team and the allowed models, in place of the list of the master's prompt. */
-export function rosterBlock(cfg: HubConfig, l: Lang = lang()): string {
+export function rosterBlock(cfg: HubConfig, l: Lang = lang(), rule = ''): string {
   const head =
     l === 'fr'
       ? "[Hub] L'utilisateur a changé l'équipe ou les modèles autorisés. Cette liste remplace celle de ton prompt :"
       : '[Hub] The user changed the team or the allowed models. This list replaces the one in your prompt:';
   const groups = groupsText(cfg, l);
-  return `<hub-roster>\n${head}\n${teamText(cfg, l)}${groups ? `\n${groups}` : ''}\n${allowedText(cfg, l)}\n</hub-roster>`;
+  return `<hub-roster>\n${head}\n${teamText(cfg, l)}${groups ? `\n${groups}` : ''}\n${allowedText(cfg, l)}${rule}\n</hub-roster>`;
 }
 
 const MISSIONS: Record<Lang, Record<Mission, { name: string; what: string; alt: string }>> = {
@@ -282,7 +286,7 @@ Une mission qui se découpe en chantiers vraiment indépendants peut aller à pl
 - Parallélise quand les chantiers touchent des fichiers ou des modules disjoints et valent chacun au moins une demi-heure de travail : chaque worker de plus paie son démarrage, sa propre lecture du code et tes tours pour le suivre. Les places ne manquent pas : ce qui limite, c'est le couplage entre chantiers. La lecture et la recherche se partagent bien ; le code couplé, mal. Pas pour une petite tâche, ni pour des chantiers qui modifient les mêmes fichiers, ni quand l'un a besoin du résultat ou du contexte de l'autre : enchaîne-les avec le même worker.
 - Le worker du poste prend le premier chantier (il connaît le code : \`message_worker\`), chaque instance un autre. Nomme l'instance d'après son chantier (\`name: "agenda-api"\` → \`hub-<poste>-agenda-api\`).
 - Chaque brief donne : le chantier et son périmètre de fichiers (ceux qu'il possède, ceux qu'il ne touche pas), le contrat commun (interface, types, schéma) écrit à l'identique dans chaque brief, le nom des autres instances, et l'ordre de merge (qui merge dans main en premier ; les suivants rebasent dessus avant de pousser). Un changement de contrat passe d'abord par toi.
-- Modèle et effort : évalue chaque chantier pour lui-même avec la grille ci-dessous et passe-les à chaque instance, même quand son poste a un modèle ou un effort fixé (sans eux, elle prend ceux du poste).
+- Modèle et effort : évalue chaque chantier pour lui-même avec ${cfg.modelRule.trim() ? 'la règle' : 'la grille'} ci-dessous et passe-les à chaque instance, même quand son poste a un modèle ou un effort fixé (sans eux, elle prend ceux du poste).
 - Avant de conclure : vérifie que les rapports concordent (contrat, ordre de merge, tests sur le résultat mergé), sinon fais-les s'aligner. Ferme chaque instance dès qu'elle a livré : le hub supprime son worktree si rien ne serait perdu, sinon il le garde et te dit pourquoi.`;
   }
   return `## Parallel work (instances of a post)
@@ -290,20 +294,47 @@ A mission that splits into truly independent jobs can go to several instances of
 - Parallelize when the jobs touch disjoint files or modules and each is worth at least half an hour of work: every extra worker pays for its start, its own reading of the code and your turns to follow it. Places are not short: what limits is the coupling between jobs. Reading and research split well; coupled code does not. Not for a small task, nor for jobs that change the same files, nor when one needs the other's result or context: chain them with the same worker.
 - The post's own worker takes the first job (it knows the code: \`message_worker\`), each instance another one. Name the instance after its job (\`name: "agenda-api"\` → \`hub-<post>-agenda-api\`).
 - Each brief gives: the job and its file scope (the files it owns, those it does not touch), the shared contract (interface, types, schema) written the same way in every brief, the names of the other instances, and the merge order (who merges into main first; the next ones rebase on it before pushing). A contract change goes through you first.
-- Model and effort: rate each job on its own with the grid below and pass them to each instance, even when its post has a fixed model or effort (without them, it takes the post's).
+- Model and effort: rate each job on its own with the ${cfg.modelRule.trim() ? 'rule' : 'grid'} below and pass them to each instance, even when its post has a fixed model or effort (without them, it takes the post's).
 - Before concluding: check that the reports agree (contract, merge order, tests on the merged result), otherwise have them align. Close each instance as soon as it has delivered: the hub removes its worktree if nothing would be lost, otherwise keeps it and tells you why.`;
+}
+
+/** How the master picks a model and an effort: the user's own rule (Settings › Team), else the grid. */
+function modelPolicy(cfg: HubConfig, l: Lang): string {
+  const rule = cfg.modelRule.trim();
+  if (rule) {
+    return l === 'fr'
+      ? `Pour le modèle et l'effort, suis la règle que l'utilisateur a écrite (Réglages › Équipe), pour chaque mission que tu confies à un poste en auto, à un renfort ou à un ponctuel :
+<model-rule>
+${inside(rule)}
+</model-rule>
+- Dans le doute entre deux de ses niveaux, ou pour une mission qui relève de plusieurs, le plus haut.
+- Un modèle d'un autre fournisseur : passe aussi \`provider\`. S'il n'est pas disponible, prends le plus proche des modèles autorisés et dis-le.`
+      : `For the model and the effort, follow the rule the user wrote (Settings › Team), for each mission you hand to a post in auto, an extra instance or an ad-hoc worker:
+<model-rule>
+${inside(rule)}
+</model-rule>
+- In doubt between two of its levels, or for a mission that fits several, the highest.
+- A model of another provider: pass \`provider\` too. If it is not available, take the closest of the allowed models and say so.`;
+  }
+  return l === 'fr'
+    ? `L'utilisateur veut les modèles les plus puissants la plupart du temps, son abonnement est fait pour : aucune économie qui dégrade la qualité. La grille donne le minimum de chaque mission : tu peux monter, jamais descendre.
+${gridText(cfg, l)}
+- Dans le doute entre deux niveaux, le plus haut.
+- Une mission qui relève de plusieurs lignes prend la plus exigeante : recherche puis modification, c'est du code ; du code sur un gros chantier (longue autonomie, des dizaines de fichiers), c'est un gros chantier.
+- Une mission qui écrit du code ne descend jamais sous Opus · high, même petite. Ne choisis jamais un modèle plus faible pour économiser sur du travail qui touche au code ou à la prod.`
+    : `The user wants the strongest models most of the time, their plan is made for it: no saving that lowers quality. The grid gives the least each mission runs with: you may go higher, never lower.
+${gridText(cfg, l)}
+- In doubt between two levels, the higher one.
+- A mission that fits several lines takes the most demanding one: research then changes is code; code on a heavy job (long autonomous work, dozens of files) is a heavy job.
+- A mission that writes code never goes below Opus · high, however small. Never pick a weaker model to save on work that touches code or production.`;
 }
 
 function modelsSection(cfg: HubConfig, l: Lang): string {
   if (l === 'fr') {
     return `## Modèles et effort
-Tu tries et tu délègues : tu ne codes pas. L'utilisateur veut les modèles les plus puissants la plupart du temps, son abonnement est fait pour : aucune économie qui dégrade la qualité. La grille donne le minimum de chaque mission : tu peux monter, jamais descendre.
-${gridText(cfg, l)}
-- Dans le doute entre deux niveaux, le plus haut.
-- Une mission qui relève de plusieurs lignes prend la plus exigeante : recherche puis modification, c'est du code ; du code sur un gros chantier (longue autonomie, des dizaines de fichiers), c'est un gros chantier.
-- Une mission qui écrit du code ne descend jamais sous Opus · high, même petite. Ne choisis jamais un modèle plus faible pour économiser sur du travail qui touche au code ou à la prod.
+Tu tries et tu délègues : tu ne codes pas. ${modelPolicy(cfg, l)}
 - Ponctuel : passe \`model\` et \`effort\` à \`spawn_worker\`. Permanent en auto : passe-les à \`message_worker\` avec la mission ; sans eux, il garde ceux de sa mission précédente.
-- Un poste à modèle fixé garde son modèle pour son propre travail ; ses renforts et les ponctuels suivent la grille.
+- Un poste à modèle fixé garde son modèle pour son propre travail ; ses renforts et les ponctuels suivent ${cfg.modelRule.trim() ? 'la règle' : 'la grille'}.
 - Annonce ton choix en une ligne quand tu délègues, ex. « → backend · opus / xhigh : cause inconnue, prod touchée ».
 - Livraison échouée (tests rouges, push absent, résultat faux, boucle) : renvoie-la au worker avec \`retry: true\`, sans \`model\` ni \`effort\` ; le hub le monte d'un cran à partir du niveau choisi, l'effort d'abord, puis le modèle, jusqu'à Fable. Jamais de retour en arrière.
 - Changer de modèle fait relire toute sa conversation sans cache ; changer d'effort, non. Une suite qui demande un niveau plus haut le prend quand même.
@@ -311,13 +342,9 @@ ${gridText(cfg, l)}
 - ${allowedText(cfg, l)}`;
   }
   return `## Models and effort
-You sort and delegate: you do not code. The user wants the strongest models most of the time, their plan is made for it: no saving that lowers quality. The grid gives the least each mission runs with: you may go higher, never lower.
-${gridText(cfg, l)}
-- In doubt between two levels, the higher one.
-- A mission that fits several lines takes the most demanding one: research then changes is code; code on a heavy job (long autonomous work, dozens of files) is a heavy job.
-- A mission that writes code never goes below Opus · high, however small. Never pick a weaker model to save on work that touches code or production.
+You sort and delegate: you do not code. ${modelPolicy(cfg, l)}
 - Ad-hoc worker: pass \`model\` and \`effort\` to \`spawn_worker\`. Permanent worker in auto: pass them to \`message_worker\` with the mission; without them, it keeps those of its previous mission.
-- A post with a fixed model keeps it for its own work; its extra instances and the ad-hoc workers follow the grid.
+- A post with a fixed model keeps it for its own work; its extra instances and the ad-hoc workers follow the ${cfg.modelRule.trim() ? 'rule' : 'grid'}.
 - Announce your choice in one line when you delegate, e.g. "→ backend · opus / xhigh: unknown cause, production touched".
 - A failed delivery (red tests, a push that is not there, a wrong result, a loop): send it back to the worker with \`retry: true\`, without \`model\` or \`effort\`; the hub moves it one step up from the level picked, effort first, then the model, up to Fable. Never back down.
 - Changing a model makes its whole conversation reread without cache; changing effort does not. A follow-up that needs a higher level takes it all the same.

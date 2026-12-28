@@ -1149,6 +1149,10 @@ const en = {
   'tree.why.repoBusy': 'a worker of this repo is open, or worked in the last day',
   'tree.why.recent': 'worked on in the last day',
   'tree.why.unknown': 'could not be checked',
+  'team.modelRule': 'Which model for which work',
+  'team.modelRule.hint':
+    'Write your rule in a sentence or two: the master follows it for every mission it hands out (posts in Auto, extra instances, one-off workers). Empty: it keeps its usual split, with the strongest models for code. A model set on a post, or picked by hand in a conversation, comes first.',
+  'team.modelRule.placeholder': 'E.g.: Sonnet high most of the time. Opus high only for truly complex work.',
   'team.perPost': 'Instances per post',
   'team.perPost.hint':
     'For a mission that splits into independent jobs, the master may run several instances of one post at once, each in its own worktree. The post’s own worker counts as one.',
@@ -3033,6 +3037,10 @@ const fr: Record<Key, string> = {
   'tree.why.repoBusy': 'un worker de ce repo est ouvert, ou a travaillé depuis moins de 24 h',
   'tree.why.recent': 'utilisé depuis moins de 24 h',
   'tree.why.unknown': 'vérification impossible',
+  'team.modelRule': 'Quel modèle pour quel travail',
+  'team.modelRule.hint':
+    'Écris ta règle en une ou deux phrases : le maître la suit pour chaque mission qu’il confie (postes en Auto, renforts, ponctuels). Vide : il garde sa répartition habituelle, avec les modèles les plus puissants pour le code. Un modèle fixé sur un poste, ou choisi à la main dans une conversation, passe avant.',
+  'team.modelRule.placeholder': 'Ex. : Sonnet élevé la plupart du temps. Opus élevé seulement pour le vraiment complexe.',
   'team.perPost': 'Instances par poste',
   'team.perPost.hint':
     'Pour une mission qui se découpe en chantiers indépendants, le maître peut faire tourner plusieurs instances d’un poste en même temps, chacune dans son worktree. Le worker du poste compte pour une.',

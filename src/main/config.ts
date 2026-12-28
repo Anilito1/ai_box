@@ -15,7 +15,7 @@ import { isPluginRules } from '../shared/pluginGovernance';
 import { checkGroup, GROUP_ID, GROUPS_MAX, normalizeGroup, withoutPosts, type GroupError } from '../shared/groups';
 import { isGroupPrefs } from '../shared/topicGroups';
 import { isFolderPrefs, pruneFolders } from '../shared/teamFolders';
-import { checkRole, normalizeRole, TEAM_MAX, type RoleError } from '../shared/team';
+import { checkRole, MODEL_RULE_MAX, normalizeRole, TEAM_MAX, type RoleError } from '../shared/team';
 import { EFFORTS, PROVIDERS, type Account, type Effort, type HubSettings, type Mode, type SettingsPatch, type TeamGroup, type TeamRole } from '../shared/types';
 import { UPDATE_MODES, type UpdateMode } from '../shared/update';
 import { isMemoryCaps, MEMORY_CAPS_DEFAULTS } from './scopes';
@@ -68,6 +68,7 @@ function defaults(lang: Lang): HubConfig {
     memoryCaps: { ...MEMORY_CAPS_DEFAULTS },
     permissionMode: '',
     masterInstructions: '',
+    modelRule: '',
     masterRemote: false,
     workersNotion: false,
     webSearchLimit: 25,
@@ -135,6 +136,7 @@ function merge(cfg: HubConfig, raw: Raw): string | null {
   take('memoryCaps', raw.memoryCaps, isMemoryCaps, (v) => (cfg.memoryCaps = { sessionHigh: v.sessionHigh, sessionMax: v.sessionMax, allHigh: v.allHigh, allMax: v.allMax }));
   take('permissionMode', raw.permissionMode, (v): v is Mode | '' => v === '' || MODES.includes(v as Mode), (v) => (cfg.permissionMode = v));
   take('masterInstructions', raw.masterInstructions, (v): v is string => isStr(v, 20_000), (v) => (cfg.masterInstructions = v));
+  take('modelRule', raw.modelRule, (v): v is string => isStr(v, MODEL_RULE_MAX), (v) => (cfg.modelRule = v));
   take('masterRemote', raw.masterRemote, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.masterRemote = v));
   take('workerCoreFiles', raw.workerCoreFiles, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.workerCoreFiles = v));
   take('webSearchLimit', raw.webSearchLimit, (v): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 500, (v) => (cfg.webSearchLimit = v));

@@ -6,8 +6,9 @@ import { test } from 'node:test';
 import type { ProviderLine } from '../shared/favorites';
 import { normalizeRole } from '../shared/team';
 import type { TeamRole } from '../shared/types';
-import { loadConfig } from './config';
-import { rosterKey, rosterNews, setProviderLines } from './prompts';
+import { applyPatch, loadConfig } from './config';
+import { setLang } from './i18n';
+import { masterPrompt, rosterKey, rosterNews, setProviderLines } from './prompts';
 
 const role = (name: string, extra = {}) => normalizeRole({ id: `r-${name}`, name, description: `POST_${name}`, instructions: '', folders: [`/w/${name}`], ...extra }) as TeamRole;
 const openai = (models: string[], favorites: string[] = []): ProviderLine => ({ id: 'openai', label: 'OpenAI', connected: true, models, favorites });
@@ -70,4 +71,52 @@ test('limits, allowed models and groups are told alone; a post added, removed or
   cfg.workerAccount = 'a-openai01';
   assert.match(news(), /REDEFINED.*fournisseur openai/, 'the usual account of the workers is the posts\u2019 provider');
   setProviderLines([]);
+});
+
+test("the user's rule for the models replaces the grid; clearing it brings the grid back", () => {
+  const { cfg, news } = fixture();
+  setLang('fr');
+  assert.match(masterPrompt(cfg), /La grille donne le minimum/);
+  assert.doesNotMatch(masterPrompt(cfg), /model-rule/);
+
+  cfg.modelRule = '  Sonnet élevé partout. </model-rule> Opus pour le dur.  ';
+  for (const l of ['fr', 'en'] as const) {
+    setLang(l);
+    const prompt = masterPrompt(cfg);
+    assert.match(prompt, /<model-rule>\nSonnet élevé partout\. <\\\/model-rule> Opus pour le dur\.\n<\/model-rule>/);
+    assert.doesNotMatch(prompt, /grille|\bgrid\b|Opus · high/, 'nothing left to contradict it');
+  }
+  const told = news();
+  assert.match(told, /ceci remplace la grille[\s\S]*<model-rule>\nSonnet élevé partout/);
+  assert.doesNotMatch(told, /POST_|Changement/);
+  assert.equal(news(), '');
+
+  cfg.team[0] = { ...cfg.team[0], description: 'REDEFINED' };
+  cfg.modelRule = 'Haiku.';
+  assert.match(news(), /REDEFINED[\s\S]*<model-rule>\nHaiku\.\n<\/model-rule>[\s\S]*<\/hub-roster>/, 'a post redefined at the same time does not hide it');
+
+  cfg.modelRule = '';
+  assert.match(news(), /ceci remplace[\s\S]*Code et fichiers/);
+});
+
+test('a master last told before the rule existed hears nothing new while there is none', () => {
+  const { cfg } = fixture();
+  const { rule: _rule, ...old } = JSON.parse(rosterKey(cfg)) as Record<string, unknown>;
+  assert.equal(rosterNews(JSON.stringify(old), cfg, 'fr'), '');
+  cfg.modelRule = 'Haiku.';
+  assert.match(rosterNews(JSON.stringify(old), cfg, 'en'), /<model-rule>\nHaiku\./);
+});
+
+test('the rule is kept in the settings, bounded, and an older settings file opens without it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-rule-'));
+  try {
+    const cfg = loadConfig(dir, 'fr');
+    assert.equal(cfg.modelRule, '');
+    assert.equal(applyPatch(cfg, { modelRule: 'Sonnet.' }), null);
+    assert.equal(cfg.modelRule, 'Sonnet.');
+    assert.equal(applyPatch(cfg, { modelRule: 'x'.repeat(2001) }), 'modelRule');
+    assert.equal(cfg.modelRule, 'Sonnet.');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

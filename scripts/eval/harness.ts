@@ -10,9 +10,10 @@ import { loadConfig } from '../../src/main/config';
 import type { CostLog } from '../../src/main/costLog';
 import { setLang } from '../../src/main/i18n';
 import type { McpHub } from '../../src/main/mcpHub';
-import { clientDataVariant, groupInfo, masterPrompt, scratchSection, setMasterName, workerPrompt } from '../../src/main/prompts';
+import { clientDataVariant, groupInfo, masterPrompt, scratchSection, setMasterName, setProviderLines, workerPrompt } from '../../src/main/prompts';
 import type { HubTool } from '../../src/main/providers/types';
 import { SessionManager } from '../../src/main/sessions';
+import type { ProviderLine } from '../../src/shared/favorites';
 import { SCRATCH_ENV } from '../../src/shared/purge';
 
 export interface PostSpec {
@@ -44,6 +45,10 @@ export interface Scenario {
   repos?: string[];
   /** Models the user allows for workers (Settings); the app's default when left out. */
   models?: string[];
+  /** The user's own rule for the models (Settings); empty = the hub's grid. */
+  modelRule?: string;
+  /** The other providers the master is told of. */
+  providers?: ProviderLine[];
   messages: string[];
   replies?: Record<string, string>;
   model?: string;
@@ -112,6 +117,7 @@ export async function runScenario(sc: Scenario, opts: { lang: 'fr' | 'en'; signa
   const cfg = loadConfig(dir, opts.lang);
   cfg.workspaces = [ws];
   if (sc.models) cfg.workerModels = sc.models;
+  if (sc.modelRule) cfg.modelRule = sc.modelRule;
   const folder = (f: string) => {
     const p = join(ws, f);
     mkdirSync(p, { recursive: true });
@@ -150,6 +156,8 @@ export async function runScenario(sc: Scenario, opts: { lang: 'fr' | 'en'; signa
 
     // The instructions the hub appends to Claude Code's own, as at a launch (sessions.ts, launch()).
     let append: string;
+    // Set and read in one go: runs share it.
+    setProviderLines(sc.providers ?? []);
     if (sc.role === 'master') append = masterPrompt(cfg);
     else {
       const post = inner.postOf(self);

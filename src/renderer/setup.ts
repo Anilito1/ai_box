@@ -12,7 +12,7 @@ import { NO_LIMIT, PARALLEL_LIMITS } from '../shared/parallel';
 import { inRange, LIFECYCLE_LIMITS, type LifecycleSettings } from '../shared/lifecycle';
 import { AUTONOMY_MINUTES_LIMITS, AUTONOMY_PROMPT_MAX, isAutonomyMinutes } from '../shared/autonomy';
 import { checkGroup, GROUP_LIMITS, GROUPS_MAX, isPostRef, normalizeGroup, refName, type GroupError } from '../shared/groups';
-import { checkRole, FOLDERS_MAX, fromTemplate, normalizeRole, ROLE_LIMITS, ROLE_MODES, sessionNameOf, slugify, TEAM_MAX, TEMPLATE_IDS, type RoleError } from '../shared/team';
+import { checkRole, FOLDERS_MAX, fromTemplate, MODEL_RULE_MAX, normalizeRole, ROLE_LIMITS, ROLE_MODES, sessionNameOf, slugify, TEAM_MAX, TEMPLATE_IDS, type RoleError } from '../shared/team';
 import {
   APP_NAME,
   EFFORTS,
@@ -1760,7 +1760,25 @@ export class SetupView {
     add.append(row);
     el.append(add);
     if (this.agents) el.append(this.agentList(this.agents));
-    el.append(this.parallelLimits(v.settings), h('p', 'setup-fine', t('team.fine')));
+    el.append(this.modelRule(v.settings), this.parallelLimits(v.settings), h('p', 'setup-fine', t('team.fine')));
+  }
+
+  /** The user's own words on which model and effort for which work: the master follows them instead of its grid. */
+  private modelRule(s: HubSettings): HTMLElement {
+    const f = this.field(t('team.modelRule'), t('team.modelRule.hint'));
+    const area = h('textarea', 'setup-textarea');
+    area.id = 'team-modelRule';
+    area.value = this.pending.modelRule ?? s.modelRule;
+    area.rows = 4;
+    area.maxLength = MODEL_RULE_MAX;
+    area.setAttribute('aria-label', t('team.modelRule'));
+    const hint = f.querySelector<HTMLElement>('.setup-hint');
+    if (hint) area.setAttribute('aria-describedby', (hint.id = 'team-modelRule-hint'));
+    area.placeholder = t('team.modelRule.placeholder');
+    area.addEventListener('input', () => this.stage({ modelRule: area.value }));
+    area.addEventListener('change', () => void this.flush(false));
+    f.append(area);
+    return f;
   }
 
   /** How many instances of one post, and how many workers in all, may run at the same time. */
