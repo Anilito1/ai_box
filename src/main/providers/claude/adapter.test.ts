@@ -15,6 +15,15 @@ test('a worker has no Workflow tool, unless it runs in Ultracode', () => {
   assert.ok(!master.includes('Workflow') && master.includes('Edit'));
 });
 
+test('a provider that runs no web search loses WebSearch, the master included; the others keep it', () => {
+  for (const role of ['master', 'worker'] as const) {
+    assert.ok(disallowedTools({ role, readOnly: false, ultracode: false, noWebSearch: true }).includes('WebSearch'), role);
+    assert.ok(!disallowedTools({ role, readOnly: false, ultracode: false }).includes('WebSearch'), role);
+  }
+  const reader = disallowedTools({ role: 'worker', readOnly: true, ultracode: false, noWebSearch: true });
+  assert.ok(reader.includes('WebSearch') && !reader.includes('WebFetch'), 'pages are fetched by this PC: WebFetch stays');
+});
+
 test('Ultracode goes to Claude Code in the flag settings of the launch, only when on', () => {
   assert.equal(launchSettings({ role: 'master', ultracode: true }).ultracode, true);
   assert.deepEqual(launchSettings({ role: 'master', ultracode: false }), {});

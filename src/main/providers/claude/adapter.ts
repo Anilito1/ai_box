@@ -108,12 +108,14 @@ const wholeWindow = (spec: Pick<LaunchSpec, 'role' | 'userOpened'>) => spec.role
  * The tools a session may not use: the master has no direct edit tools; a worker has no Workflow, except in Ultracode.
  * This is a tool filter, not a read-only sandbox: Bash and MCP can still have side effects.
  */
-export function disallowedTools(spec: Pick<LaunchSpec, 'role' | 'readOnly' | 'ultracode' | 'observer'>): string[] {
-  if (spec.role === 'master') return ['Edit', 'Write', 'NotebookEdit', 'AskUserQuestion', 'SendMessage'];
+export function disallowedTools(spec: Pick<LaunchSpec, 'role' | 'readOnly' | 'ultracode' | 'observer' | 'noWebSearch'>): string[] {
+  // A server tool the provider does not run would answer from memory: taken from the session and its subagents.
+  const search = spec.noWebSearch ? ['WebSearch'] : [];
+  if (spec.role === 'master') return ['Edit', 'Write', 'NotebookEdit', 'AskUserQuestion', 'SendMessage', ...search];
   const workflow = spec.ultracode ? [] : ['Workflow'];
   // A diagnosis worker has no SendMessage either: it never writes to the worker it looks into.
   const peers = spec.observer ? ['SendMessage'] : [];
-  return spec.readOnly ? ['Edit', 'Write', 'NotebookEdit', 'AskUserQuestion', ...workflow, 'ScheduleWakeup', ...peers] : ['AskUserQuestion', ...workflow, 'ScheduleWakeup', ...peers];
+  return spec.readOnly ? ['Edit', 'Write', 'NotebookEdit', 'AskUserQuestion', ...workflow, 'ScheduleWakeup', ...peers, ...search] : ['AskUserQuestion', ...workflow, 'ScheduleWakeup', ...peers, ...search];
 }
 
 /**

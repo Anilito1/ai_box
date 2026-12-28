@@ -193,6 +193,8 @@ export interface LaunchSpec {
   instructions: string;
   /** Instructions rendered afresh at each launch rather than recorded once (the master, a post, permanent skills). */
   stableInstructions: boolean;
+  /** Its provider runs no web search: Claude Code's WebSearch is taken from it (the hub's web_search stands in). */
+  noWebSearch?: boolean;
   tools: HubTool[];
   /** Where a program that cannot take in-process tools reaches the hub's tools: a local MCP server and its token. */
   mcp: { url: string; token: string } | null;

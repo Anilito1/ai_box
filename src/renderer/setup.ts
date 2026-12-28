@@ -1091,7 +1091,7 @@ export class SetupView {
     area.addEventListener('change', () => void this.flush(false));
     f.append(area);
     this.instructionFile(f, area);
-    el.append(f, this.clientDataField(s), this.workersNotionField(s), this.chromeField(s), ...(/linux/i.test(navigator.platform) ? [this.coreFilesField(s)] : []));
+    el.append(f, this.clientDataField(s), this.workersNotionField(s), this.webSearchField(s), this.chromeField(s), ...(/linux/i.test(navigator.platform) ? [this.coreFilesField(s)] : []));
   }
 
   /** When idle workers sleep or close, and how long a paused conversation's prompt cache is kept warm. */
@@ -1154,6 +1154,23 @@ export class SetupView {
     text.append(h('span', 'setup-choice-title', t('setup.sessions.chrome')), h('span', 'setup-choice-hint', t('setup.sessions.chrome.hint')));
     on.append(box, text);
     f.append(on);
+    return f;
+  }
+
+  /** How many searches a mission may run with the hub's web_search (providers that run none), or none at all. */
+  private webSearchField(s: HubSettings): HTMLElement {
+    const f = this.field(t('setup.sessions.webSearch'), t('setup.sessions.webSearch.hint'));
+    const select = h('select', 'setup-select');
+    select.id = 'sessions-web-search';
+    select.setAttribute('aria-label', t('setup.sessions.webSearch'));
+    // A value written by hand in the settings file stays offered.
+    for (const n of [...new Set([0, 10, 25, 50, 100, s.webSearchLimit])].sort((a, b) => a - b)) {
+      select.append(new Option(n === 0 ? t('setup.sessions.webSearch.off') : t('setup.sessions.webSearch.n', { n }), String(n)));
+    }
+    select.value = String(s.webSearchLimit);
+    select.disabled = this.busy;
+    select.addEventListener('change', () => void this.save({ webSearchLimit: Number(select.value) }));
+    f.append(select);
     return f;
   }
 

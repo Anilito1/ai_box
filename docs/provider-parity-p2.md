@@ -13,3 +13,22 @@ Vérifié le 3 novembre 2026. Ce document décrit les correctifs et les limites,
 - **Gemini, dossiers additionnels** : le CLI découpe inconditionnellement les valeurs `--include-directories` sur les virgules et retire les espaces périphériques. Aucun échappement documenté : une telle valeur provoque désormais une erreur explicite au lieu d'une omission silencieuse. Pas de lien symbolique ni de modification de la configuration utilisateur pour contourner cette limite.
 
 Contrats Gemini recoupés dans les sources officielles : [ACP](https://github.com/google-gemini/gemini-cli/blob/main/packages/cli/src/acp/acpSession.ts), [arguments du CLI](https://github.com/google-gemini/gemini-cli/blob/main/packages/cli/src/config/config.ts). Validation locale par protocoles simulés ; aucun compte réel, quota réel ni facture réelle interrogé.
+
+## Recherche web et outils exécutés par le serveur
+
+Vérifié le 28 décembre 2026. `WebSearch` de Claude Code n'est pas exécuté sur ce PC : c'est un outil serveur d'Anthropic (`web_search_20250305`). Ailleurs, le modèle répond de mémoire et Claude Code titre quand même la réponse « Web search results » (dans les historiques locaux d'un DeepSeek servi par Alibaba : 112 appels, aucune recherche). La capacité est déclarée dans `src/shared/providers.ts` (`runsWebSearch`) ; une session qui ne l'a pas perd `WebSearch`, sous-agents compris, et reçoit l'outil hub `web_search` (`src/main/providers/claude/webSearch.ts`).
+
+| Compte | Recherche | `WebFetch` | Preuve |
+|---|---|---|---|
+| Anthropic (abonnement, clé) | native | sur ce PC | historiques locaux |
+| Compte ajouté, par le pont Chat Completions (Alibaba, OpenRouter, Venice, clé OpenAI…) | hub `web_search` | sur ce PC | reproduit : le pont jette l'outil serveur (`toolsOf`) |
+| DeepSeek en direct | native | sur ce PC | [leur documentation](https://api-docs.deepseek.com/guides/anthropic_api) seule, pas d'essai avec une clé |
+| Autre serveur compatible Anthropic | hub `web_search` | sur ce PC | prudence : rien ne prouve qu'il cherche |
+| Codex | la sienne (OpenAI) | — | non revérifiée ici |
+| Gemini | la sienne (Google) | la sienne (Google) | non revérifiée ici |
+
+- `WebFetch` télécharge la page sur ce PC, puis la fait résumer par le petit modèle du fournisseur de la session : il marche partout.
+- Autres outils serveur : face à une adresse tierce, Claude Code 2.1.355 n'en déclare aucun dans les requêtes du modèle (ni `advisor`, même réglé) ; il n'y a que l'appel interne de `WebSearch`.
+- `web_search` : une requête isolée sur le compte Claude connecté (Haiku, le seul outil `WebSearch`, aucun réglage ni projet, rien d'enregistré). Liens et titres viennent du moteur ; dates et extraits sont écrits par le modèle de recherche, ce que la réponse dit. Environ 0,013 $ et 10 s par recherche, comptés sous la session et sa mission ; 25 par mission par défaut (Réglages ; pour le maître et les conversations, par période de travail). Sans compte Claude, ou compte à sa limite, l'outil le dit.
+- Un `deny` de `WebSearch` (réglages de l'utilisateur ou du projet) vaut aussi pour `web_search`.
+- Limites : une règle `ask` sur `WebSearch` et les réglages gérés par une organisation ne s'appliquent pas à `web_search` ; une recherche coupée avant la fin n'est pas chiffrée ; les workers de diagnostic sur ces comptes n'ont aucune recherche.

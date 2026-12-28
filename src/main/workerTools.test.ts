@@ -129,3 +129,45 @@ test('list_workers folds the ended workers past the 5 most recent into a count; 
     done();
   }
 });
+
+test('web_search is there only where the provider runs none, counts per mission and says when it cannot run', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-web-search-'));
+  const cfg = loadConfig(dir, 'en');
+  cfg.workspaces = [dir];
+  cfg.webSearchLimit = 2;
+  const logged: Internal[] = [], asked: string[] = [];
+  let fails = false;
+  const m: Internal = new SessionManager({
+    cfg, dataDir: dir, executable: () => '', codexExecutable: () => '', geminiExecutable: () => '', mcpHub: {} as McpHub,
+    sessionEnv: () => ({ set: {}, unset: [] }), persist: () => undefined, costLog: { today: () => 0, append: (r: unknown) => logged.push(r) } as unknown as CostLog, capabilities: async () => '',
+    searchWeb: async (_host, query) => fails ? { text: 'did not run', error: true, totals: null } : (asked.push(query), { text: `links for ${query}`, error: false, totals: { cost: 0.013, models: { 'claude-haiku-5-5': { cost: 0.013, input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } } } }),
+  });
+  try {
+    const s = m.create('id-w', 'worker', 'hub-w', '', dir, '', null);
+    assert.ok(!m.hubTools(s, 'claude').some((x: Internal) => x.name === 'web_search'), 'a Claude worker keeps its own WebSearch');
+    const find = () => m.hubTools(s, 'claude', true).find((x: Internal) => x.name === 'web_search');
+    const call = async (query: string) => (await find().handler({ query }, {})) as Reply;
+    m.missions.set(s.id, { id: 'm-1', tools: 0, errors: 0, since: 0 });
+    assert.equal((await call('one')).content[0].text, 'links for one');
+    assert.ok(!(await call('two')).isError);
+    const third = await call('three');
+    assert.ok(third.isError && /2 searches/.test(third.content[0].text), third.content[0].text);
+    assert.deepEqual(asked, ['one', 'two']);
+    assert.deepEqual(logged.map((r) => [r.kind, r.mission, r.provider, r.name]), [['search', 'm-1', 'anthropic', 'hub-w'], ['search', 'm-1', 'anthropic', 'hub-w']]);
+    m.missions.set(s.id, { id: 'm-2', tools: 0, errors: 0, since: 0 });
+    assert.ok(!(await call('again')).isError, 'a new mission has its own searches');
+
+    fails = true;
+    for (let i = 0; i < 3; i++) assert.equal((await call('broken')).content[0].text, 'did not run', 'a search that did not run is not counted');
+    fails = false;
+    assert.ok(!(await call('second')).isError);
+
+    m.setProviderStates({ anthropic: { connected: false, accountId: '', method: '' } });
+    const off = await call('signed out');
+    assert.ok(off.isError && /no Claude account/.test(off.content[0].text), off.content[0].text);
+    assert.equal(asked.length, 4);
+  } finally {
+    m.killAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

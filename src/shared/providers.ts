@@ -16,12 +16,14 @@ export interface ProviderDef {
   methods: ProviderMethod[];
   /** Where to create an API key, for the methods that take one. */
   keyUrl: string;
+  /** Its Anthropic-compatible server runs Anthropic's server-side web search itself (runsWebSearch). */
+  compatibleSearch?: boolean;
 }
 
 export const PROVIDER_DEFS: ProviderDef[] = [
   { id: 'anthropic', label: 'Anthropic', methods: ['cli', 'apikey'], keyUrl: 'https://console.anthropic.com/settings/keys' },
   { id: 'openai', label: 'OpenAI', methods: ['chatgpt', 'apikey'], keyUrl: 'https://platform.openai.com/api-keys' },
-  { id: 'deepseek', label: 'DeepSeek', methods: ['apikey'], keyUrl: 'https://platform.deepseek.com/api_keys' },
+  { id: 'deepseek', label: 'DeepSeek', methods: ['apikey'], keyUrl: 'https://platform.deepseek.com/api_keys', compatibleSearch: true },
   { id: 'gemini', label: 'Gemini', methods: ['google', 'apikey'], keyUrl: 'https://aistudio.google.com/apikey' },
 ];
 
@@ -58,6 +60,20 @@ export function providerOfAccount(a: (Pick<Account, 'kind' | 'baseUrl'> & Partia
  */
 export function costProviderOf(a: Pick<Account, 'kind' | 'baseUrl' | 'slug' | 'name'> | undefined): string {
   return a ? (providerOfAccount(a) ?? (host(a.baseUrl) || a.name)) : 'anthropic';
+}
+
+/**
+ * Whether a web search asked for by a session of this account is really run. Claude Code's WebSearch is a tool of the
+ * server: elsewhere the request is answered from the model's memory, under the title of search results. Anthropic,
+ * Codex and Gemini run their own; the bridge's Chat Completions has no such tool; an Anthropic-compatible server runs
+ * it only where its provider says so. No account = the built-in Anthropic access.
+ */
+export function runsWebSearch(a: (Pick<Account, 'kind' | 'baseUrl'> & Partial<Pick<Account, 'slug'>>) | undefined): boolean {
+  if (!a) return true;
+  if (a.kind === 'openai') return false;
+  if (a.kind !== 'anthropic-compatible') return true;
+  const id = providerOfAccount(a);
+  return isProviderId(id) && !!providerDef(id).compatibleSearch;
 }
 
 /** An account that stands for a provider the user added (any OpenAI-compatible server), reached through the bridge. */

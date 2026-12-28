@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chatModels, DEEPSEEK_MODELS, deepseekAlias, isProviderId, methodOfAccount, pickOpenAIModel, providerOfAccount, resolveProvider } from './providers';
+import { chatModels, DEEPSEEK_MODELS, deepseekAlias, isProviderId, methodOfAccount, pickOpenAIModel, providerOfAccount, resolveProvider, runsWebSearch } from './providers';
 
-const acct = (kind: string, baseUrl = '') => ({ kind, baseUrl }) as Parameters<typeof providerOfAccount>[0];
+const acct = (kind: string, baseUrl = '') => ({ kind, baseUrl }) as Exclude<Parameters<typeof providerOfAccount>[0], string>;
 
 test('which provider an account belongs to: by kind, and by address for the servers', () => {
   assert.equal(providerOfAccount('default'), 'anthropic');
@@ -59,4 +59,14 @@ test('OpenAI’s list: only chat models, the default a recent general one', () =
   assert.equal(pickOpenAIModel(['gpt-5-mini', 'gpt-7-mini', 'o3']), 'gpt-5-mini', 'no plain general model: the first chat model');
   assert.equal(pickOpenAIModel(['gpt-7', 'gpt-5-mini']), 'gpt-7');
   assert.equal(pickOpenAIModel(['whisper-1']), '');
+});
+
+test('a web search is run by the server of the account, or not at all', () => {
+  assert.equal(runsWebSearch(undefined), true, 'the built-in Anthropic access');
+  for (const kind of ['claude', 'anthropic-key', 'codex', 'gemini', 'gemini-key']) assert.equal(runsWebSearch(acct(kind)), true, kind);
+  assert.equal(runsWebSearch(acct('anthropic-compatible', 'https://api.deepseek.com/anthropic')), true, 'DeepSeek runs it itself');
+  assert.equal(runsWebSearch(acct('anthropic-compatible', 'https://elsewhere.example/anthropic')), false, 'an unknown server is not taken at its word');
+  // The bridge sends Chat Completions, which has no server tool: whatever the server, OpenAI's own included.
+  assert.equal(runsWebSearch(acct('openai', 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1')), false);
+  assert.equal(runsWebSearch(acct('openai', 'https://api.openai.com/v1')), false);
 });

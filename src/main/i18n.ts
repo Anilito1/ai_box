@@ -194,6 +194,16 @@ const en = {
   'tool.explore.paths': 'Folders or files to look at first',
   'tool.explore.thorough': 'true = more rounds, for a question that spans several parts of the code',
   'tool.explore.off': 'No explorer for this session: use Grep, Glob and Read yourself.',
+  'tool.webSearch':
+    'Searches the web and returns titles, addresses, dates and excerpts; read a page with WebFetch afterwards. Your provider runs no search: this one is run with a Claude account, a limited number of times per mission.',
+  'tool.webSearch.query': 'What to search for, as typed in a search engine',
+  'tool.webSearch.noAccount': 'Web search is not available: no Claude account is connected. Do not answer from memory as if you had searched; WebFetch still reads a page whose address you know.',
+  'tool.webSearch.denied': 'Your permission rules deny WebSearch, so no search is run for this session. WebFetch follows its own rules.',
+  'tool.webSearch.limited': 'Web search is not available for now: the Claude account it runs on is at its usage limit. Do not answer from memory as if you had searched.',
+  'tool.webSearch.disabled': 'Web search is turned off in Settings. WebFetch still reads a page whose address you know.',
+  'tool.webSearch.limit': 'The {limit} searches of this mission are used up. Work with what you have (WebFetch reads a known address) and say what you could not check.',
+  'prompt.webSearch':
+    '- Web: your provider runs no search, so you have no WebSearch; search with the hub tool `web_search` (run with a Claude account), then read the pages with WebFetch.',
   'tool.message.message': 'Precise, self-contained message',
   'tool.message.interrupt': 'true = cuts its turn in progress before handing it the message (urgent course correction)',
   'tool.message.retry': 'true = its last delivery failed (red tests, a push that is not there, a wrong result) and this message sends it back to it. The hub then moves it one step up by itself (effort first, then the model): leave model and effort out',
@@ -1101,6 +1111,16 @@ const fr: Record<Key, string> = {
   'tool.explore.paths': 'Dossiers ou fichiers à regarder en premier',
   'tool.explore.thorough': 'true = plus de tours, pour une question qui couvre plusieurs parties du code',
   'tool.explore.off': "Pas d'explorateur pour cette session : utilise Grep, Glob et Read toi-même.",
+  'tool.webSearch':
+    'Cherche sur le web et rend titres, adresses, dates et extraits ; lis ensuite une page avec WebFetch. Ton fournisseur n’exécute aucune recherche : celle-ci passe par un compte Claude, un nombre limité de fois par mission.',
+  'tool.webSearch.query': 'Ce qu’il faut chercher, comme dans un moteur de recherche',
+  'tool.webSearch.noAccount': 'La recherche web n’est pas disponible : aucun compte Claude n’est connecté. Ne réponds pas de mémoire comme si tu avais cherché ; WebFetch lit toujours une page dont tu connais l’adresse.',
+  'tool.webSearch.denied': 'Tes règles d’autorisation interdisent WebSearch : aucune recherche n’est lancée pour cette session. WebFetch suit ses propres règles.',
+  'tool.webSearch.limited': 'La recherche web n’est pas disponible pour l’instant : le compte Claude qui la fait est à sa limite d’usage. Ne réponds pas de mémoire comme si tu avais cherché.',
+  'tool.webSearch.disabled': 'La recherche web est coupée dans les Réglages. WebFetch lit toujours une page dont tu connais l’adresse.',
+  'tool.webSearch.limit': 'Les {limit} recherches de cette mission sont épuisées. Travaille avec ce que tu as (WebFetch lit une adresse connue) et dis ce que tu n’as pas pu vérifier.',
+  'prompt.webSearch':
+    '- Web : ton fournisseur n’exécute aucune recherche, tu n’as donc pas WebSearch ; cherche avec l’outil hub `web_search` (passe par un compte Claude), puis lis les pages avec WebFetch.',
   'tool.message.message': 'Message autonome et précis',
   'tool.message.interrupt': 'true = coupe son tour en cours avant de lui remettre le message (correction de cap urgente)',
   'tool.message.retry': "true = sa dernière livraison a échoué (tests rouges, push absent, résultat faux) et ce message la lui renvoie. Le hub le monte alors d'un cran de lui-même (l'effort d'abord, puis le modèle) : omets model et effort",

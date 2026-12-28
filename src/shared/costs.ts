@@ -40,10 +40,10 @@ export interface TurnRecord {
   tools?: number;
   errors?: number;
   /**
-   * Not a turn of its work: a keep-alive of its prompt cache (keepAlive.ts), an exploration it asked for, or a video it
-   * had made (generate_video: no tokens, the provider's price as the cost of its model).
+   * Not a turn of its work: a keep-alive of its prompt cache (keepAlive.ts), an exploration or a web search it asked
+   * for, or a video it had made (generate_video: no tokens, the provider's price as the cost of its model).
    */
-  kind?: 'keepAlive' | 'explore' | 'video';
+  kind?: 'keepAlive' | 'explore' | 'search' | 'video';
   /**
    * The provider it was spent at (shared/providers.ts: "anthropic", "deepseek", or the id of one the user added such as
    * "venice"), its costs at that provider's prices. Missing on the turns logged before it was kept: recordProvider().
@@ -151,7 +151,7 @@ export function decodeRecord(line: string): TurnRecord | null {
     ms: count(o.d),
     tools: count(o.k),
     errors: count(o.x),
-    kind: o.kd === 'keepAlive' || o.kd === 'explore' || o.kd === 'video' ? (o.kd as TurnRecord['kind']) : undefined,
+    kind: o.kd === 'keepAlive' || o.kd === 'explore' || o.kd === 'search' || o.kd === 'video' ? (o.kd as TurnRecord['kind']) : undefined,
     provider: typeof o.p === 'string' && o.p ? o.p : undefined,
     unpriced: unpriced.length > 0 ? unpriced : undefined,
   };

@@ -21,7 +21,7 @@ import { canonAccount, DEFAULT_ACCOUNT, findAccount, firstAccount, harnessOf, is
 import { effortsFor, versionedName } from '../shared/models';
 import { NO_NEWS, type ProviderNews } from '../shared/news';
 import { connectionText, modelsText, type ProviderLine } from '../shared/favorites';
-import { costProviderOf, DEEPSEEK_MODELS, deepseekAlias, isCustomAccount, isProviderId, PROVIDER_DEFS, providerOfAccount, resolveProvider, type ProviderId, type ProviderState } from '../shared/providers';
+import { costProviderOf, DEEPSEEK_MODELS, deepseekAlias, isCustomAccount, isProviderId, PROVIDER_DEFS, providerOfAccount, resolveProvider, runsWebSearch, type ProviderId, type ProviderState } from '../shared/providers';
 import { Cooldowns, isPaid, openingText, pickTarget, returnDue, type FallbackStep } from '../shared/fallback';
 import { keepAlive, MAX_PINGS, pingRead, programStamp, sameProgram } from '../shared/keepAlive';
 import { pingCap, sleepMinOf } from '../shared/lifecycle';
@@ -164,6 +164,7 @@ import { cgroupOf, detachedBusy, detachedProcs, endJobs, EXIT_WAIT_MS, JOB_ENV, 
 import { contain, noCoreFiles, scopeName, yieldMemory } from './scopes';
 import { winJobs } from './winJobs';
 import { explore, type ExploreHost } from './providers/claude/explore';
+import { QUERY_CHARS, searchDenied, searchWeb } from './providers/claude/webSearch';
 import { textModels } from '../shared/video';
 import { videoSpending, type VideoService, type VideoSpend } from './video/service';
 import { videoTools } from './video/tools';
@@ -306,6 +307,8 @@ interface Session extends Omit<SessionView, 'idleSince' | 'post' | 'instance' | 
   warmProgram: string;
   /** Where its `explore` helper runs, as whom: set at each launch on Claude Code on this PC, null elsewhere. */
   explorer: ExploreHost | null;
+  /** The hub searches it used (web_search) of its current mission, or of its current stretch of work without one. */
+  webSearches?: { key: string; used: number };
   /** Ids of the subagent tasks still running (task_started until their notification). */
   agentTasks: Set<string>;
   /** The subagents it launched, with their activity: what the sidebar and its view list under it. */
@@ -414,6 +417,7 @@ type Persisted = {
   /** Older states only distinguished a pending mission from interrupted work. */
   resume?: 'mission' | 'work';
   geminiUsage?: Totals;
+  webSearches?: Session['webSearches'];
 } & Pick<
   Session,
   | 'id'
@@ -510,6 +514,8 @@ export interface ManagerOptions {
   prices?: { rate(provider: string, model: string, at?: number): Rate | undefined };
   /** The MCP servers and skills installed, as list_capabilities gives them. */
   capabilities(): Promise<string>;
+  /** A test's own search, else the real one (providers/claude/webSearch.ts). */
+  searchWeb?: typeof searchWeb;
   /** The providers' video models and the videos made with them: list_video_models and generate_video. */
   video?: VideoService;
   /** Where the scratch folders of workers without a project go (their folder is too wide: the home folder, a workspace). */
@@ -2688,7 +2694,10 @@ export class SessionManager extends EventEmitter {
     const governed = atLaunch(s, cfg.pluginRules, ruleSubject(s), harness === 'claude', resume);
     // What the session asked for, if its account has it (a fallback step's own model first).
     const picked = s.home !== null && s.fallbackModel ? s.fallbackModel : this.modelFits(account, s.fixedModel) ? s.fixedModel : '';
-    const tools = this.hubTools(s, harness);
+    // Claude Code's WebSearch is run by the server: where the account's does not run it, the hub's web_search stands in.
+    const noWebSearch = harness === 'claude' && !runsWebSearch(this.opts.cfg.accounts.find((a) => a.id === this.canon(account)));
+    const tools = this.hubTools(s, harness, noWebSearch);
+    const searchNote = tools.some((d) => d.name === 'web_search') ? `\n${t('prompt.webSearch')}\n` : '';
     // Ultracode where the program and the plan have it; a choice the plan no longer allows stays asked, but off.
     const ultracode = s.ultracode && harness === 'claude' && this.ultracodeAccessOf(account) === 'allowed';
     s.runUltracode = ultracode;
@@ -2713,9 +2722,10 @@ export class SessionManager extends EventEmitter {
       effort: s.fixedEffort ?? (isMaster ? null : this.workerEffort()),
       ultracode,
       mode: defaultMode ?? 'default',
-      instructions: append + governed.instructions,
+      instructions: append + searchNote + governed.instructions,
       // A resumed conversation would otherwise keep the prompt of its first launch, without the permanent skills given since.
-      stableInstructions: isMaster || !!post || governed.instructions !== '',
+      stableInstructions: isMaster || !!post || governed.instructions !== '' || noWebSearch,
+      ...(noWebSearch ? { noWebSearch: true } : {}),
       ...(Object.keys(governed.plugins).length > 0 ? { plugins: governed.plugins } : {}),
       ...(!isMaster && this.opts.cfg.workersNotion ? { workersNotion: true } : {}),
       // The extension signs in to claude.ai: a key or a compatible server cannot reach it, and Claude Code would keep it off.
@@ -4816,7 +4826,7 @@ export class SessionManager extends EventEmitter {
    * a session name is shared by every Claude Code session of the machine (another hub may run a "hub-maitre"), the
    * hub's own channel always reaches this hub's master.
    */
-  private hubTools(s: Session, harness: HarnessId = 'claude'): HubTool[] {
+  private hubTools(s: Session, harness: HarnessId = 'claude', noWebSearch = false): HubTool[] {
     const role = s.role;
     const { cfg } = this.opts;
     const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
@@ -4948,9 +4958,11 @@ export class SessionManager extends EventEmitter {
       // A diagnosis worker reads who does what and reports: no message to a worker, no topic memory to write.
       if (s.diagOf) return [listWorkers, toMaster];
       const exploreTool = harness === 'claude' ? [this.exploreTool(s, run)] : [];
-      return [...(this.topics.linkOf(s.name) ? [memory] : []), ...leadTools, listRepos, listCapabilities, ...video, ...services, toMaster, ...toLead, ...exploreTool, ...(harness === 'claude' ? [] : [sendMessage])];
+      const webSearch = noWebSearch ? [this.webSearchTool(s, run)] : [];
+      return [...(this.topics.linkOf(s.name) ? [memory] : []), ...leadTools, listRepos, listCapabilities, ...video, ...services, toMaster, ...toLead, ...exploreTool, ...webSearch, ...(harness === 'claude' ? [] : [sendMessage])];
     }
     const signalOf = (extra: unknown) => (extra as { signal?: AbortSignal } | undefined)?.signal ?? new AbortController().signal;
+    const masterSearch = noWebSearch ? [this.webSearchTool(s, run)] : [];
 
     // Models and effort are checked against the settings at each call (they may change while the master runs).
     // nullish: models often send null for an optional field they mean to leave out.
@@ -5029,6 +5041,7 @@ export class SessionManager extends EventEmitter {
         listRepos,
         listCapabilities,
         ...services,
+        ...masterSearch,
         tool('worker_report', t('tool.report'), { name: byName }, ({ name }) => run(() => this.workerReport(name))),
         tool(
           'close_worker',
@@ -5207,6 +5220,60 @@ export class SessionManager extends EventEmitter {
             const at = Date.now();
             const spent = this.spending(s.runAccount || this.accountOf(s), r.totals.models, at);
             this.opts.costLog.append({ at, id: s.id, name: s.name, role: this.costRole(s), ...spent, repo: this.repoOfDir(s.cwd) ?? '', ...(mission ? { mission } : {}), kind: 'explore' });
+          }
+          if (r.error) throw new Error(r.text);
+          return r.text;
+        }),
+    };
+  }
+
+  /** The Claude account a hub search runs on: the connected Anthropic one, null when there is none. */
+  private searchAccount(): string | null {
+    const state = this.providerStates.anthropic;
+    if (!state) return DEFAULT_ACCOUNT; // Not checked yet: the search itself tells.
+    return state.connected ? state.accountId || DEFAULT_ACCOUNT : null;
+  }
+
+  /**
+   * `web_search` (providers/claude/webSearch.ts), for a session whose provider runs no search: one isolated request on
+   * the user's Claude account, its cost logged under the session and its mission. A mission has a number of them
+   * (Settings), a session without one has that many each time it sets to work.
+   */
+  private webSearchTool(s: Session, run: (fn: () => Promise<string>) => Promise<HubToolResult>): HubTool {
+    return {
+      name: 'web_search',
+      description: t('tool.webSearch'),
+      shape: { query: z.string().min(2).max(QUERY_CHARS).describe(t('tool.webSearch.query')) },
+      alwaysLoad: true,
+      handler: (a: { query: string }, extra) =>
+        run(async () => {
+          const limit = this.opts.cfg.webSearchLimit;
+          if (limit === 0) throw new Error(t('tool.webSearch.disabled'));
+          if (searchDenied(s.cwd)) throw new Error(t('tool.webSearch.denied'));
+          const account = this.searchAccount();
+          if (account === null) throw new Error(t('tool.webSearch.noAccount'));
+          if (this.limitedSeconds(account) !== null) throw new Error(t('tool.webSearch.limited'));
+          const mission = this.missions.get(s.id)?.id;
+          const key = mission ?? `turn-${s.busySince ?? 0}`;
+          const used = s.webSearches?.key === key ? s.webSearches.used : 0;
+          if (used >= limit) throw new Error(t('tool.webSearch.limit', { limit }));
+          // Counted before it runs: searches sent together cannot pass the limit.
+          s.webSearches = { key, used: used + 1 };
+          this.changed();
+          const cwd = join(this.opts.dataDir, 'web-search');
+          mkdirSync(cwd, { recursive: true });
+          const host = { cwd, executable: this.executableOf('claude'), env: this.environment(account) };
+          const signal = (extra as { signal?: AbortSignal } | undefined)?.signal ?? new AbortController().signal;
+          const r = await (this.opts.searchWeb ?? searchWeb)(host, a.query, signal);
+          const ran = Object.keys(r.totals?.models ?? {}).length > 0;
+          // Nothing ran (signed out, cut while waiting): it does not count against the mission.
+          if (r.error && !ran && s.webSearches?.key === key) s.webSearches.used--;
+          if (r.totals && ran) {
+            const at = Date.now();
+            const spent = this.spending(account, r.totals.models, at);
+            this.opts.costLog.append({ at, id: s.id, name: s.name, role: this.costRole(s), ...spent, repo: this.repoOfDir(s.cwd) ?? '', ...(mission ? { mission } : {}), kind: 'search' });
+            if (s.metrics) s.metrics.costUsd += r.totals.cost;
+            this.changed();
           }
           if (r.error) throw new Error(r.text);
           return r.text;
@@ -7149,6 +7216,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       lastMessage: s.lastMessage,
       metrics: s.metrics,
       ...(s.geminiUsage ? { geminiUsage: s.geminiUsage } : {}),
+      ...(s.webSearches ? { webSearches: s.webSearches } : {}),
       createdAt: s.createdAt,
       sessionId: s.sessionId,
       started: s.started,

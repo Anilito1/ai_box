@@ -896,6 +896,8 @@ export interface HubSettings {
   masterRemote: boolean;
   /** The workers may load the Notion connector, which only the master gets otherwise; off by default. */
   workersNotion: boolean;
+  /** Searches a mission may run with the hub's web_search, for providers that run none; 0 turns it off. */
+  webSearchLimit: number;
   /** Linux: the crashes of the workers' programs leave their files (scopes.ts); off by default. */
   workerCoreFiles: boolean;
   /** Speedrun mode: the master's pane shows the decisions queue instead of its conversation. Stays on across restarts. */
