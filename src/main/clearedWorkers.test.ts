@@ -112,3 +112,12 @@ test('an unreadable file is set aside, never overwritten', (t) => {
   assert.equal(new ClearedWorkers(file).find('x'), undefined);
   assert.ok(existsSync(`${file}.corrupt`));
 });
+
+test('one cleared while away on a fallback account comes back on its own', (t) => {
+  const dir = folder(t);
+  const { m, inner } = hub(dir);
+  t.after(() => m.killAll());
+  closed(inner, dir, 'w-1', 'hub-login', { accountId: 'paid', home: 'own', fallbackModel: 'big' });
+  m.remove(['w-1']);
+  assert.equal(inner.cleared.find('hub-login').accountId, 'own');
+});

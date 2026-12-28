@@ -14,8 +14,9 @@ export function pickedByHand(s: Decided & Pick<SessionView, 'role' | 'userOpened
 }
 
 /** Where "Back to the usual setting" leads. */
-export function backHint(s: Pick<SessionView, 'role' | 'userOpened'>): Key {
-  return s.role === 'worker' && !s.userOpened ? 'decided.back.worker' : 'decided.back.own';
+export function backHint(s: Pick<SessionView, 'role' | 'userOpened' | 'post' | 'instance'>): Key {
+  if (s.role !== 'worker' || s.userOpened) return 'decided.back.own';
+  return s.post ? 'decided.back.worker' : s.instance ? 'decided.back.instance' : 'decided.back.adhoc';
 }
 
 /** "you picked its model and its effort by hand": only what was picked. */

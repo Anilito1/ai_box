@@ -111,15 +111,35 @@ test('a worker raised above its post says so, for what was raised only', (t) => 
   assert.deepEqual(by('w-1'), ['post', 'raised']);
 });
 
+test('the raise of a failed delivery ends with its mission, for what the post leaves in Auto too', async (t) => {
+  const { inner, post, by } = hub(t);
+  const s = Object.assign(post('opus', ''), { started: true, status: 'exited', raised: true, fixedEffort: 'xhigh' });
+  inner.deliver = () => undefined;
+  await inner.messageWorker({ name: 'api', message: 'Another job' });
+  assert.deepEqual([...by('w-1'), s.fixedModel, s.fixedEffort, s.raised], ['post', 'setting', 'opus', 'high', false]);
+  // Raised again, then the master names an effort for the rest of the same mission: that one is its pick.
+  Object.assign(s, { raised: true, fixedEffort: 'max', owesReport: true });
+  await inner.messageWorker({ name: 'api', message: 'Go on', effort: 'medium' });
+  assert.deepEqual([...by('w-1'), s.fixedEffort], ['post', 'master', 'medium']);
+});
+
+test('a setting that the post’s account cannot run leaves its usual model', (t) => {
+  const { cfg, inner, post } = hub(t);
+  const s = post('', '');
+  cfg.worker.model = 'gpt-5-codex';
+  inner.followSettings(s, inner.accountOf(s));
+  assert.equal(s.fixedModel, '');
+});
+
 test('a post in Auto wakes on the workers’ settings of now; a pick of the user or the master stays', (t) => {
   const { cfg, inner, post } = hub(t);
   const s = post('', '');
   Object.assign(cfg.worker, { model: 'haiku', effort: 'low' });
-  inner.followSettings(s);
+  inner.followSettings(s, inner.accountOf(s));
   assert.deepEqual([s.fixedModel, s.fixedEffort], ['haiku', 'low']);
   Object.assign(s, { askedModel: 'opus', fixedModel: 'opus', userEffort: true, fixedEffort: 'max' });
   Object.assign(cfg.worker, { model: 'sonnet', effort: 'high' });
-  inner.followSettings(s);
+  inner.followSettings(s, inner.accountOf(s));
   assert.deepEqual([s.fixedModel, s.fixedEffort], ['opus', 'max']);
 });
 

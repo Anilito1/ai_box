@@ -1485,11 +1485,13 @@ export class SessionManager extends EventEmitter {
   }
 
   /** A post in Auto that neither the user nor the master picked for: the workers' settings of now, not of its creation. */
-  private followSettings(s: Session): void {
+  private followSettings(s: Session, account: string): void {
     if (s.instanceOf || s.raised || s.home !== null) return;
     const { worker } = this.opts.cfg;
     const { modelBy, effortBy } = this.deciders(s);
-    if (modelBy === 'setting' && s.fixedModel !== worker.model) Object.assign(s, { fixedModel: worker.model, model: worker.model, modelLabel: worker.model ? this.labelFor(worker.model, worker.model) : '' });
+    // One its account cannot run leaves the account's usual model, not a post that no longer starts.
+    const model = this.missingModel(s, account, worker.model) ? '' : worker.model;
+    if (modelBy === 'setting' && s.fixedModel !== model) Object.assign(s, { fixedModel: model, model, modelLabel: model ? this.labelFor(model, model) : '' });
     if (effortBy === 'setting' && s.fixedEffort !== (worker.effort || null)) Object.assign(s, { fixedEffort: worker.effort || null, effort: worker.effort || null, effortResolved: false });
   }
 
@@ -1508,19 +1510,25 @@ export class SessionManager extends EventEmitter {
     const first = <T extends string>(set: T | '' | undefined, asked: T | '' | null) => (s.instanceOf ? [asked, set] : [set, asked]);
     const model = s.userModel || s.userAccount ? ([...first(post?.model, s.askedModel), own.model].find((m) => m && this.modelFits(account, m)) ?? '') : s.fixedModel;
     const effort = s.userEffort ? ([...first(post?.effort, s.askedEffort), own.effort].find((e) => !!e) || null) : s.fixedEffort;
+    Object.assign(s, { userModel: false, userEffort: false, raised: false });
+    const restart = this.applyChoice(s, model, effort, account);
+    if (s.userAccount) this.setAccount(id, '');
+    if (restart) this.restartForChoice(s);
+    this.changed();
+  }
+
+  /** The hub gives a session a model and an effort ('' and null: nothing set). True when a running one needs a new process for it. */
+  private applyChoice(s: Session, model: string, effort: Effort | null, account = this.accountOf(s)): boolean {
     const running = !!s.query && s.runAccount === account;
     const unset = (!model && !!s.fixedModel) || (!effort && !!s.fixedEffort);
-    Object.assign(s, { userModel: false, userEffort: false, raised: false });
     if (running && !unset) {
-      if (model !== s.fixedModel) this.setModel(id, model, false);
-      if (effort && effort !== s.fixedEffort) this.setEffort(id, effort, false);
+      if (model !== s.fixedModel) this.setModel(s.id, model, false);
+      if (effort && effort !== s.fixedEffort) this.setEffort(s.id, effort, false);
     } else {
       Object.assign(s, { fixedModel: model, model, modelLabel: model ? this.labelFor(model, model) : '', fixedEffort: effort, effort, effortResolved: false });
       if (s.warmSpec) s.warmSpec = null;
     }
-    if (s.userAccount) this.setAccount(id, '');
-    if (running && unset) this.restartForChoice(s);
-    this.changed();
+    return running && unset;
   }
 
   /** Nothing is set any more: only a new process takes Claude Code's own default back. */
@@ -2805,6 +2813,7 @@ export class SessionManager extends EventEmitter {
       this.changed();
       return;
     }
+    if (this.postOf(s)) this.followSettings(s, account);
     const missing = this.missingModel(s, account);
     if (missing) {
       this.teardown(s);
@@ -2863,7 +2872,6 @@ export class SessionManager extends EventEmitter {
     const append = (harness === 'claude' ? base : base.replace(/SendMessage/g, 'send_message')) + scratchRules + memoryRules + (s.diagOf ? `\n${diagPrompt(lang())}\n` : '');
     // Its plugins and permanent skills, from the user's rules (pluginGovernance.ts).
     const governed = atLaunch(s, cfg.pluginRules, ruleSubject(s), harness === 'claude', resume);
-    if (post) this.followSettings(s);
     // What the session asked for, if its account has it (a fallback step's own model first).
     const picked = s.home !== null && s.fallbackModel ? s.fallbackModel : this.modelFits(account, s.fixedModel) ? s.fixedModel : '';
     // Claude Code's WebSearch is run by the server: where the account's does not run it, the hub's web_search stands in.
@@ -5739,8 +5747,8 @@ export class SessionManager extends EventEmitter {
     if (choice.model && choice.model !== s.fixedModel) this.setModel(s.id, choice.model, false);
     if (choice.effort && choice.effort !== s.fixedEffort) this.setEffort(s.id, choice.effort, false);
     // A raise above a post's own settings is not a choice of the master: the next mission leaves it.
-    if (choice.model && !s.raised) s.askedModel = choice.model;
-    if (choice.effort && !s.raised) s.askedEffort = choice.effort;
+    if (choice.model && !(step && s.raised)) s.askedModel = choice.model;
+    if (choice.effort && !(step && s.raised)) s.askedEffort = choice.effort;
     this.openMission(s, newMission ? 'start' : 'follow', s.userModel ? 'user' : post?.model && !s.raised ? 'post' : choice.model ? 'master' : 'auto', !!args.retry);
     let ultracodeNote = '';
     if (args.ultracode != null && args.ultracode !== s.ultracode) {
@@ -5775,11 +5783,15 @@ export class SessionManager extends EventEmitter {
     return [state, ...mine, ...runs, ...top, ...(ultracodeNote ? [ultracodeNote] : []), ...(accountNote ? [accountNote] : []), ...this.choiceNotes(choice.notes)].join('\n');
   }
 
-  /** The level a failed delivery gave it ends with that mission: the post's fixed values again, but for a pick of the user's. */
+  /** The level a failed delivery gave it ends with that mission: what it had before, but for a pick of the user's. */
   private backToPost(s: Session, post: TeamRole | null | undefined): void {
     s.raised = false;
-    if (post?.model && !s.userModel && post.model !== s.fixedModel) this.setModel(s.id, post.model, false);
-    if (post?.effort && !s.userEffort && post.effort !== s.fixedEffort) this.setEffort(s.id, post.effort, false);
+    const { worker } = this.opts.cfg;
+    const setting = this.missingModel(s, this.accountOf(s), worker.model) ? '' : worker.model;
+    const model = s.userModel ? s.fixedModel : post?.model || s.askedModel || setting;
+    const effort = s.userEffort ? s.fixedEffort : post?.effort || s.askedEffort || worker.effort || null;
+    if (model === s.fixedModel && effort === s.fixedEffort) return;
+    if (this.applyChoice(s, model, effort)) this.restartForChoice(s);
   }
 
   /**
@@ -7160,9 +7172,9 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
    * run another model under the name shown. A Claude name on another provider stands for its usual model, and an
    * account that runs one model of its own whatever is asked (a compatible server with a named model) runs that one.
    */
-  private missingModel(s: Session, account: string): string {
+  private missingModel(s: Session, account: string, fixed = s.fixedModel): string {
     // Away on a fallback step: the step's model, or its account's usual one, is the hub's own choice, said as such.
-    const model = s.home !== null ? '' : s.fixedModel;
+    const model = s.home !== null ? '' : fixed;
     if (!model || isClaudeModel(model) || this.modelFits(account, model)) return '';
     const a = this.opts.cfg.accounts.find((x) => x.id === account);
     if (a && pinsModel(a) && (a.kind === 'anthropic-compatible' || a.model === model)) return '';

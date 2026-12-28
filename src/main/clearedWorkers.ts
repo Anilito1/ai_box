@@ -35,7 +35,8 @@ export class ClearedWorkers {
   add(sessions: Session[]): void {
     const kept = sessions
       .filter((s) => !s.userOpened && !s.diagOf && s.started)
-      .map((s) => Object.fromEntries(KEPT.map((k) => [k, s[k]])) as unknown as ClearedWorker);
+      // Away on a fallback account: that was for a while, its own is the one to come back on.
+      .map((s) => ({ ...(Object.fromEntries(KEPT.map((k) => [k, s[k]])) as unknown as ClearedWorker), accountId: s.home ?? s.accountId }));
     if (kept.length === 0) return;
     this.list = [...this.list.filter((w) => !kept.some((k) => k.id === w.id)), ...kept].slice(-CLEARED_MAX);
     this.write();

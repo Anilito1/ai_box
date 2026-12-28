@@ -87,7 +87,7 @@ test('a worker fixed on a model of a provider the user added runs it, checked or
     role.account = VENICE;
     // The provider's check at startup failed (no catalog came): the models chosen in the settings still stand.
     cfg.accounts[0].models = ['venice-uncensored', 'llama-3.3-70b'];
-    s.fixedModel = 'llama-3.3-70b';
+    m.setModel(s.id, 'llama-3.3-70b');
     m.send(s.id, 'hello');
     await crashed;
     assert.ok(envModels.length > 0 && envModels.every((x) => x === 'llama-3.3-70b'), `launched on ${envModels.join(', ')}`);
@@ -101,7 +101,7 @@ test('a worker fixed on a model its account does not offer says so and runs no o
   try {
     role.account = VENICE;
     cfg.accounts[0].models = ['venice-uncensored'];
-    s.fixedModel = 'qwen4-max';
+    m.setModel(s.id, 'qwen4-max');
     m.send(s.id, 'hello');
     await crashed;
     assert.deepEqual(envModels, [], 'nothing launched on the account');
@@ -109,6 +109,22 @@ test('a worker fixed on a model its account does not offer says so and runs no o
     assert.match(notices()[0].text, /qwen4-max.*Venice/);
     assert.ok((m.allItems().find(([id]) => id === s.id)?.[1] ?? []).some((i) => i.kind === 'user'), 'the message stays');
     assert.equal(told.length, 1);
+  } finally {
+    done();
+  }
+});
+
+test('a post in Auto does not stay on a model the workers’ settings have left', async () => {
+  const { m, cfg, s, role, view, envModels, crashed, done } = await hub(NO_CLAUDE);
+  try {
+    role.account = VENICE;
+    cfg.accounts[0].models = ['venice-uncensored'];
+    s.fixedModel = 'gpt-5-codex'; // The settings' when it was created.
+    cfg.worker.model = '';
+    m.send(s.id, 'hello');
+    await crashed;
+    assert.ok(envModels.length > 0, 'launched');
+    assert.doesNotMatch(view().error ?? '', /gpt-5-codex/);
   } finally {
     done();
   }
