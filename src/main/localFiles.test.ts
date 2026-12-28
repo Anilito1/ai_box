@@ -38,6 +38,14 @@ test('local-file boundary: five types, source lines, reveal, deleted files and s
     assert.equal(opened.length, 5);
     assert.deepEqual(await openLocalFile(root, 'read me.md:12:3', 'reveal', shell), { ok: true });
     assert.equal(revealed.length, 1);
+    // A path git gave is taken as it is; the same text in a message is a link, with its own rules.
+    for (const name of ['C# notes.md', '100%.md', ...(process.platform === 'win32' ? [] : ['why?.md', 'log:12'])]) {
+      await writeFile(join(root, name), 'synthetic fixture');
+      assert.deepEqual(await openLocalFile(root, join(root, name), 'reveal', shell, [], undefined, true), { ok: true }, name);
+      assert.equal(revealed.pop(), await realpath(join(root, name)));
+    }
+    for (const name of ['../outside.md', 'a\0.md', '']) assert.equal((await openLocalFile(root, name, 'reveal', shell, [], undefined, true)).ok, false, name);
+    revealed.push('');
     const desktop = join(root, 'Desktop');
     await mkdir(desktop);
     const correction = join(desktop, 'TD01-correction.md');

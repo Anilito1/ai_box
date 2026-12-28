@@ -48,10 +48,11 @@ export interface LocalFileShell {
 type LocalFileError = Extract<LocalFileResult, { ok: false; error: 'invalid' | 'outside' | 'missing' | 'unsupported' | 'failed' }>;
 type Located = { ok: true; path: string; info: Stats; rels: string[] } | LocalFileError;
 
-async function findLocalFile(workspace: string | undefined, input: unknown, also: string[], guard: boolean): Promise<Located> {
+/** `name`: the input is a path of the disk, not a link a message wrote: `#`, `%`, `?` and `:12` are part of it. */
+async function findLocalFile(workspace: string | undefined, input: unknown, also: string[], guard: boolean, name = false): Promise<Located> {
   if (!workspace || typeof input !== 'string') return { ok: false, error: 'invalid' };
-  const path = localFilePath(input);
-  if (!path || /[%#?]/.test(path) || (process.platform !== 'win32' && /[\\:]/.test(path))) return { ok: false, error: 'invalid' };
+  const path = name ? (/[\x00-\x1f\x7f]/.test(input) ? '' : input) : localFilePath(input);
+  if (!path || (!name && (/[%#?]/.test(path) || (process.platform !== 'win32' && /[\\:]/.test(path))))) return { ok: false, error: 'invalid' };
   if (process.platform === 'win32') {
     const tail = /^[a-z]:[\\/]/i.test(path) ? path.slice(2) : path;
     // Alternate data streams, device names and Win32 name trimming must not change the checked target.
@@ -238,12 +239,13 @@ export function launchDetached(command: LaunchCommand): Promise<void> {
  * `open` opens only what runs nothing (a folder, a document); anything else comes back as `choose`, with what it is and
  * the actions allowed on it, and each of those actions is checked again here when the user picks it. `run` runs only the
  * content shown: given another `digest` (the file changed since), it comes back as `choose`, with the new content.
+ * `name`: `input` is a path git gave, taken as it is.
  */
 export async function openLocalFile(
-  workspace: string | undefined, input: unknown, action: unknown, shell: LocalFileShell, also: string[] = [], digest?: unknown,
+  workspace: string | undefined, input: unknown, action: unknown, shell: LocalFileShell, also: string[] = [], digest?: unknown, name = false,
 ): Promise<LocalFileResult> {
   if (!isLocalFileAction(action)) return { ok: false, error: 'invalid' };
-  const found = await findLocalFile(workspace, input, also, false);
+  const found = await findLocalFile(workspace, input, also, false, name);
   if (!found.ok) return found;
   const { path, info } = found;
   const type = info.isDirectory() ? 'folder' : info.isFile() ? 'file' : 'special';

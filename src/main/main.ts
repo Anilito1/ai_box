@@ -1362,7 +1362,7 @@ class Hub {
     // hub watches, never one the renderer names.
     handle('repo:open-file', (path, file, action, digest) => {
       const c = checkout(path);
-      return openLocalFile(c.path, isStr(file) ? join(c.path, file) : undefined, action, fileShell, [], digest);
+      return openLocalFile(c.path, isStr(file) ? join(c.path, file) : undefined, action, fileShell, [], digest, true);
     });
     handle('repo:details', (path, id) => {
       const c = checkout(path);

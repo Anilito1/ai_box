@@ -60,10 +60,6 @@ const runSmi: Smi = (file, args) =>
   );
 
 /**
- * The Services panel's gauges: a reading every few seconds while the panel is open, on a channel of their own and only
- * when a figure it shows moved. Never through the hub's snapshot, which would then travel (and be saved) at each one.
- */
-/**
  * The memory a program can still get. What macOS calls free leaves out the pages its caches hold and give back on
  * demand: a Mac at rest would look full. Elsewhere `freemem` already counts them.
  */
@@ -71,6 +67,10 @@ export function freeRam(platform: string, available: (() => number) | null = pro
   return platform === 'darwin' && available ? available() : free();
 }
 
+/**
+ * The Services panel's gauges: a reading every few seconds while the panel is open, on a channel of their own and only
+ * when a figure it shows moved. Never through the hub's snapshot, which would then travel (and be saved) at each one.
+ */
 export class MachineWatch {
   private timer: NodeJS.Timeout | null = null;
   private last = '';
