@@ -59,6 +59,17 @@ test('a changed file opens from the git panel, by the keyboard too; a script say
   await page.locator('.scm-alert-box', { hasText: 'n’existe plus' }).waitFor();
 });
 
+test('one row of the git menu leads to the branches: change, or create one by its name', async () => {
+  const { page } = run;
+  await page.getByRole('button', { name: /^(More actions|Plus d.actions)/ }).first().click();
+  const rows = page.locator('.menu-row', { hasText: /branch/i }).filter({ hasNotText: /publi/i });
+  assert.equal(await rows.count(), 1);
+  await rows.click();
+  await page.locator('.scm-branch-input').fill('essai');
+  await page.locator('.scm-branch-list button', { hasText: 'essai' }).waitFor();
+  await page.keyboard.press('Escape');
+});
+
 test('the hub opens only files inside a checkout it watches', async () => {
   // The channel itself, without the window that names the file.
   const ask = (path: string, file: string) =>

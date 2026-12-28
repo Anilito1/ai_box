@@ -1025,7 +1025,6 @@ export class RepoPanel {
         row(t('scm.commitPush'), ICONS.check, () => this.commit(true), tree.changes === 0 || conflicts.length > 0 || !this.message.value.trim()),
         h('div', 'menu-sep'),
         row(t('scm.switchBranch'), ICONS.branch, () => this.openBranchPicker(anchor)),
-        row(t('scm.newBranch'), ICONS.plus, () => this.openBranchPicker(anchor)),
       );
       if (tree.state) menu.append(h('div', 'menu-sep'), row(t(STATES[tree.state].abort), ICONS.undo, () => void this.run({ kind: 'abort' })));
     });
