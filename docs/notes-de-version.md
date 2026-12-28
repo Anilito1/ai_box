@@ -31,6 +31,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Modifié
 
+- Forum : une erreur du serveur s'affiche avec un bouton « Réessayer », au lieu d'un écran gris sans fin.
 - Panneau git : un clic sur un fichier modifié l'ouvre, au clavier aussi. Alt + clic le montre dans son dossier.
 - Avec une couleur de fond choisie, les coches, menus et textes de couleur restent lisibles, quel que soit le thème de ton ordinateur.
 - Un message non envoyé ne fait plus abandonner la mise à jour automatique : elle réessaie plus tard et dit ce qu'elle attend.

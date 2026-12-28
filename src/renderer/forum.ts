@@ -76,6 +76,8 @@ export class ForumView {
   private view: View = 'list';
   private state: ForumState | null = null;
   private loading = false;
+  /** Why the last reading of the list failed, in words; empty when it went well. */
+  private down = '';
   private busy = false;
   private query = '';
   private kind: ForumKind | 'all' = 'all';
@@ -186,6 +188,7 @@ export class ForumView {
     const r = await this.hub.forum({ type: 'refresh' });
     this.loading = false;
     this.state = r.state;
+    this.down = r.ok ? '' : this.errorText(r);
     if (!this.root.hidden) this.render();
   }
 
@@ -347,10 +350,15 @@ export class ForumView {
     reload.addEventListener('click', () => void this.refresh());
     this.heading(el, t('forum.nav.list'), listing ? listing.posts.length : null, listing ? [search, sort, reload] : []);
 
-    if (s && !s.available) return this.unavailable(el, 'forum.unavailable.build');
+    if (s && !s.available) return this.unavailable(el, t('forum.unavailable.build'));
     if (s && !s.online && !this.loading) {
-      if (!listing) return this.unavailable(el, 'forum.unavailable.lead');
+      if (!listing) return this.unavailable(el, t('forum.unavailable.lead'));
       el.append(h('div', 'forum-banner', t('forum.offline', { when: date(s.listedAt ?? Date.now()) })));
+    }
+    // It answered, but with an error: said, with the button to try again; over the list of before when there is one.
+    else if (this.down && !this.loading) {
+      if (!listing) return this.unavailable(el, this.down);
+      el.append(h('div', 'forum-banner', this.down));
     }
     if (!listing) return this.skeleton(el);
     if (listing.admin) el.append(h('div', 'forum-banner mod', t('forum.mod.on')));
@@ -573,9 +581,9 @@ export class ForumView {
     return false;
   }
 
-  private unavailable(el: HTMLElement, lead: Key): void {
+  private unavailable(el: HTMLElement, lead: string): void {
     const e = h('div', 'caps-empty forum-down');
-    e.append(h('p', 'forum-down-title', t('forum.unavailable')), h('p', '', t(lead)));
+    e.append(h('p', 'forum-down-title', t('forum.unavailable')), h('p', '', lead));
     const row = h('div', 'setup-row');
     if (this.state?.available) {
       const retry = h('button', 'btn', this.loading ? t('forum.retrying') : t('caps.retry'));
