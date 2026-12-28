@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { FILE_LIMITS } from '../shared/attachments';
 import type { SessionView } from '../shared/types';
 import { startApp, type TestApp } from './testApp';
 
@@ -51,4 +55,24 @@ test('"to approve" opens the workers that wait, one after the other', async () =
   assert.equal(new Set(names.slice(0, 2)).size, 2, names.join());
   assert.equal(names[2], names[0]);
   assert.ok(names.every((n) => /un|deux/.test(n)), names.join());
+});
+
+test('a file the message could not carry is refused when added, not once the message is gone', async (t) => {
+  const { page } = run;
+  const dir = mkdtempSync(join(tmpdir(), 'hub-big-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = (name: string, size: number) => {
+    writeFileSync(join(dir, name), '');
+    truncateSync(join(dir, name), size);
+    return join(dir, name);
+  };
+  const pick = page.locator('#pane-master input[type=file]').first();
+  const chips = page.locator('#pane-master .attach-file');
+  await pick.setInputFiles(file('film.mkv', FILE_LIMITS.copyBytes + 1));
+  await page.getByText('« film.mkv » est trop lourd').waitFor();
+  assert.equal(await chips.count(), 0);
+  // Together, two that fit alone weigh too much.
+  await pick.setInputFiles([file('a.bin', FILE_LIMITS.copyBytes - 10), file('b.bin', 20)]);
+  await page.getByText('« b.bin » est trop lourd').waitFor();
+  assert.equal(await chips.count(), 1);
 });

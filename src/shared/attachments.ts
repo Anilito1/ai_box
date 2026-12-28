@@ -9,6 +9,9 @@ export const FILE_LIMITS = {
   dataTotalBytes: 100 * 1024 * 1024,
 } as const;
 
+/** A message can only carry so much of the files it copies from the disk: whether `size` more still fits. */
+export const fitsMessage = (taken: number, size: number): boolean => taken + size <= FILE_LIMITS.copyBytes;
+
 /** A file attached to a message, from the renderer: its path on disk, or its bytes when it has none. */
 export interface FileInput {
   name: string;

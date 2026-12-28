@@ -112,7 +112,7 @@ export async function toAttachment(file: File, pathOf: (file: File) => string): 
 export function asFile(file: File, pathOf: (file: File) => string): Attachment {
   const name = file.name || t('chat.pastedFile');
   const path = pathOf(file);
-  if (!path && file.size > FILE_LIMITS.dataBytes) throw new Error(t('chat.fileTooHeavy', { name, max: formatSize(FILE_LIMITS.dataBytes, LANG) }));
+  if (!path && file.size > FILE_LIMITS.dataBytes) throw new Error(t('chat.fileOverLimit', { name, max: formatSize(FILE_LIMITS.dataBytes, LANG) }));
   return { kind: 'file', name, size: file.size, type: fileKind(name, file.type), path, file };
 }
 

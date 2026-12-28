@@ -17,7 +17,7 @@ import {
   type ProviderBadge,
   type SessionView,
 } from '../shared/types';
-import { FILE_LIMITS, type FileInput } from '../shared/attachments';
+import { FILE_LIMITS, fitsMessage, formatSize, type FileInput } from '../shared/attachments';
 import { questionsOf, type DecisionCard } from '../shared/decisions';
 import type { AutonomyState } from '../shared/autonomy';
 import { chatRows, foldsReport, isRun, isStep, toolsOf, type ChatRow } from '../shared/chatRows';
@@ -932,6 +932,9 @@ export class ChatView {
         else if (images > ATTACH_LIMITS.totalBytes) this.attachError(t('chat.tooHeavy'));
         else if (pasted > FILE_LIMITS.dataTotalBytes) this.attachError(t('chat.pastedTooHeavy'));
         else target.push(attachment);
+        // Said now rather than once the message has gone without it.
+        else if (attachment.kind === 'file' && attachment.path && !fitsMessage(target.reduce((sum, a) => sum + (a.kind === 'file' && a.path ? a.size : 0), 0), attachment.size))
+          this.attachError(t('chat.fileOverLimit', { name: attachment.name, max: formatSize(FILE_LIMITS.copyBytes, LANG) }), 8000);
       } catch (err) {
         this.attachError(err instanceof Error ? err.message : String(err));
       }
