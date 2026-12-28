@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import source from '../../docs/notes-de-version.md';
-import { markSeen, parseNotes, pendingNotes, readMemory, type NoteEntry, type Notes, type NotesMemory } from '../shared/releaseNotes';
+import { markSeen, parseNotes, pendingNotes, readMemory, type NoteEntry, type NotesMemory, type PendingNotes } from '../shared/releaseNotes';
 
 // The release notes of this build (docs/notes-de-version.md, bundled) against the lines already shown, kept in the
 // user-data folder. Worked out once per start; nothing reaches the network.
@@ -11,7 +11,7 @@ const FILE = 'release-notes.json';
 export class ReleaseNotes {
   private readonly entries: NoteEntry[] = parseNotes(source).entries;
   private memory: NotesMemory | null;
-  private pending: Notes | null;
+  private pending: PendingNotes | null;
 
   /** `fresh`: a new install (the first-run setup not done), which records the notes without showing them. */
   constructor(
@@ -24,7 +24,7 @@ export class ReleaseNotes {
   }
 
   /** What to show at this start, null for nothing; null too once shown (a reload of the window shows it no more). */
-  notes(): Notes | null {
+  notes(): PendingNotes | null {
     return this.pending;
   }
 

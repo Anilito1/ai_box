@@ -9,6 +9,12 @@ export type NoteSection = (typeof NOTE_SECTIONS)[number];
 /** Lines grouped by section, newest first. */
 export type Notes = Record<NoteSection, string[]>;
 
+/** What one start shows: the newest lines at once, all of them on request. */
+export interface PendingNotes extends Notes {
+  latest: Notes;
+}
+const LATEST = 5;
+
 /** One `## …` block of the file: a release, newest first. */
 export interface NoteEntry extends Notes {
   title: string;
@@ -92,13 +98,14 @@ const lines = (entries: NoteEntry[]) => entries.flatMap((e) => NOTE_SECTIONS.fla
  * What to show at this start, null for nothing. Without a memory, a new install (`fresh`) shows nothing, and a build
  * from before the notes existed shows its latest release only, not the whole history.
  */
-export function pendingNotes(entries: NoteEntry[], memory: NotesMemory | null, fresh: boolean): Notes | null {
+export function pendingNotes(entries: NoteEntry[], memory: NotesMemory | null, fresh: boolean): PendingNotes | null {
   if (!memory && fresh) return null;
   const seen = new Set(memory?.seen ?? []);
-  const notes = emptyNotes();
+  const notes = { ...emptyNotes(), latest: emptyNotes() };
   const shown = new Set<string>();
   for (const { section, text, key } of lines(memory ? entries : entries.slice(0, 1))) {
     if (seen.has(key) || shown.has(key)) continue;
+    if (shown.size < LATEST) notes.latest[section].push(text);
     shown.add(key);
     notes[section].push(text);
   }

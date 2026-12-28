@@ -17,7 +17,7 @@ import type { TokenPlanView } from './tokenPlan';
 import type { CliRun, UpdateAction } from './cliUpdate';
 import type { OldTreesCleaned, OldTreesView } from './oldTrees';
 import type { KeepReason, Parallel } from './parallel';
-import type { Notes } from './releaseNotes';
+import type { PendingNotes } from './releaseNotes';
 import type { CliCommand } from './slash';
 import type { AgentDrop } from './team';
 import type { TeamFolderPrefs } from './teamFolders';
@@ -1301,7 +1301,7 @@ export interface HubApi {
   /** Opens the hub's own folder (local modifications to look at). */
   openUpdateFolder(): void;
   /** What changed since the last start (docs/notes-de-version.md), null for nothing to show. */
-  releaseNotes(): Promise<Notes | null>;
+  releaseNotes(): Promise<PendingNotes | null>;
   /** The window showed them: the next start shows only lines added since. */
   releaseNotesSeen(): void;
   /** Whether this machine can dictate (macOS 26 and later), and the voice asset is installed. */

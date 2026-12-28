@@ -57,7 +57,9 @@ test('a new install shows nothing', () => {
 });
 
 test('a build from before the notes shows its latest release only', () => {
-  assert.deepEqual(pendingNotes(entries, null, false), { added: ['Une modale des nouveautés.'], changed: [], removed: ["L'ancien panneau."] });
+  const { latest, ...all } = pendingNotes(entries, null, false) ?? assert.fail();
+  assert.deepEqual(all, { added: ['Une modale des nouveautés.'], changed: [], removed: ["L'ancien panneau."] });
+  assert.deepEqual(latest, all, 'few enough to show at once');
 });
 
 test('nothing new since the last start shows nothing', () => {
@@ -66,11 +68,21 @@ test('nothing new since the last start shows nothing', () => {
 
 test('the lines of every build skipped add up, the ones seen stay out', () => {
   const memory = markSeen([], { seen: [fingerprint('removed', "L'ancien panneau.")] });
-  assert.deepEqual(pendingNotes(entries, memory, false), {
+  const { latest, ...all } = pendingNotes(entries, memory, false) ?? assert.fail();
+  assert.deepEqual(all, {
     added: ['Une modale des nouveautés.'],
     changed: ['La barre de saisie reste dans sa bulle.'],
     removed: [],
   });
+  assert.deepEqual(latest, all);
+});
+
+test('after days away, the five newest lines come first and the others wait', () => {
+  const long = parseNotes('## 2\n### Ajouté\n- A\n- B\n### Modifié\n- C\n## 1\n### Ajouté\n- D\n- E\n- F\n### Supprimé\n- G\n').entries;
+  const notes = pendingNotes(long, { seen: [] }, false);
+  assert.deepEqual(notes?.latest, { added: ['A', 'B', 'D', 'E'], changed: ['C'], removed: [] });
+  assert.deepEqual(notes?.added, ['A', 'B', 'D', 'E', 'F']);
+  assert.deepEqual(notes?.removed, ['G']);
 });
 
 test('a line repeated in two releases shows once', () => {
