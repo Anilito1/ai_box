@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EXPLORE_MODEL, exploreOptions, explorePrompt, outlineFrom } from './explore';
 
-const host = { cwd: 'C:/repo', dirs: ['C:/scratch'], executable: 'C:/claude.exe', env: { CLAUDE_CONFIG_DIR: 'C:/acct' } };
+const host = { cwd: 'C:/repo', dirs: ['C:/scratch'], executable: 'C:/claude.exe', env: { CLAUDE_CONFIG_DIR: 'C:/acct' }, priced: true };
 
 test('the explorer reads only, with the session settings files but none of its hooks, servers or saved conversation', async () => {
   const o = exploreOptions(host, { question: 'Where is the retry set?', paths: [], thorough: false }, new AbortController());
@@ -19,6 +19,14 @@ test('the explorer reads only, with the session settings files but none of its h
   assert.equal(asked?.behavior, 'deny');
   assert.equal(o.maxTurns, 16);
   assert.equal(exploreOptions(host, { question: 'q', paths: [], thorough: true }, new AbortController()).maxTurns, 22);
+});
+
+test('the dollar cap holds only where Claude Code knows the price: another provider keeps the limits of turns and time', () => {
+  const ask = { question: 'q', paths: [], thorough: false };
+  assert.equal(exploreOptions(host, ask, new AbortController()).maxBudgetUsd, 0.1);
+  const other = exploreOptions({ ...host, priced: false }, ask, new AbortController());
+  assert.equal('maxBudgetUsd' in other, false);
+  assert.equal(other.maxTurns, 16);
 });
 
 test('the question comes with the repo outline and the places to look first', () => {

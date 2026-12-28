@@ -44,6 +44,8 @@ export interface ExploreHost {
   dirs: string[];
   executable: string;
   env: Record<string, string>;
+  /** Its account serves Claude's own models: elsewhere Claude Code knows no price, and its dollar figure means nothing. */
+  priced: boolean;
 }
 
 export interface ExploreResult {
@@ -113,7 +115,7 @@ export function exploreOptions(host: ExploreHost, ask: ExploreAsk, abortControll
     canUseTool: async () => ({ behavior: 'deny', message: 'Outside what the explorer may read.' }),
     persistSession: false,
     maxTurns: rounds * 3 + 4,
-    maxBudgetUsd: 0.1,
+    ...(host.priced ? { maxBudgetUsd: 0.1 } : {}),
   };
 }
 

@@ -2789,7 +2789,7 @@ export class SessionManager extends EventEmitter {
     const program = programStamp(spec.executable, statSync);
     if (!resume || !sameProgram(s.warmProgram, program)) Object.assign(s, { warmAt: 0, pings: 0 });
     s.warmProgram = program;
-    s.explorer = harness === 'claude' ? { cwd: spec.cwd, dirs: [...spec.extraDirs, ...spec.readDirs], executable: spec.executable, env: spec.env } : null;
+    s.explorer = harness === 'claude' ? { cwd: spec.cwd, dirs: [...spec.extraDirs, ...spec.readDirs], executable: spec.executable, env: spec.env, priced: runsClaude(this.kindOf(account)) && !this.pinned(account) && !this.ownCatalog(account) } : null;
     s.query = q;
     s.launchedAt = Date.now();
     if (isMaster) this.masterRang = false;

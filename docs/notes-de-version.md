@@ -18,6 +18,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Déplacer la séparation entre les deux volets suit la souris sans à-coups.
 - Après un clic sur un sujet, tu peux écrire tout de suite : le curseur est déjà dans la zone de message.
 - Un worker dont le poste a un modèle ou un effort réglé monte lui aussi d'un cran quand son travail est refusé ; il reprend le réglage du poste à la mission suivante.
+- L'exploration rapide du code ne s'arrête plus en route avec les modèles d'autres fournisseurs.
 
 ## 2026-12-24
 
