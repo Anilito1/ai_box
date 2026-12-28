@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import type { ProviderBadge } from '../shared/types';
+import { startApp, type TestApp } from './testApp';
+
+// Settings, in the built app.
+
+let run: TestApp;
+
+const badge = (id: string, connected: boolean) => ({ id, label: id, connected, accountId: connected ? id : '', models: [], news: { models: [], cli: null, unseen: false }, favorites: [] }) as unknown as ProviderBadge;
+const section = (name: string) => run.page.locator('.setup-nav-item', { hasText: name }).click();
+
+before(async () => {
+  run = await startApp({ version: 3 });
+  await run.snapshot({ providers: [badge('anthropic', true), badge('openai', false)] });
+  await run.page.getByRole('button', { name: 'Réglages' }).first().click();
+  await run.page.waitForSelector('#setup .setup-card');
+});
+after(() => run?.quit());
+
+test('the client data rule is greyed without OpenAI, says why, and keeps the saved choice', async () => {
+  const toggle = run.page.locator('.setup-toggle', { hasText: 'Tenir les données clients' });
+  const box = toggle.locator('input');
+  await section('Sessions');
+  assert.ok(await box.isDisabled());
+  assert.ok(await box.isChecked(), 'an existing install that never chose keeps it');
+  assert.match(await toggle.innerText(), /OpenAI n'est pas connecté/);
+
+  await run.snapshot({ providers: [badge('anthropic', true), badge('openai', true)] });
+  await section('Sessions');
+  assert.ok(await box.isEnabled());
+  await box.uncheck();
+
+  await run.snapshot({ providers: [badge('anthropic', true), badge('openai', false)] });
+  await section('Sessions');
+  assert.ok(await box.isDisabled());
+  assert.ok(!(await box.isChecked()));
+  assert.match(await toggle.innerText(), /Connecte d'abord OpenAI/);
+});

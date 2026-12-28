@@ -1294,16 +1294,23 @@ export class SetupView {
     return on;
   }
 
-  /** The "client data" rule every session gets: on or off, and the exact text, as the master and the workers read it. */
+  /**
+   * The "client data" rule every session gets: on or off, and the exact text, as the master and the workers read it.
+   * Only OpenAI workers may read that data, so without OpenAI the switch is greyed and says why; it shows the saved
+   * choice, which still applies.
+   */
   private clientDataField(s: HubSettings): HTMLElement {
     const f = h('div', 'setup-field');
     const on = h('label', 'setup-toggle');
     const box = h('input');
     box.type = 'checkbox';
+    const capable = this.providerList().some((p) => p.id === 'openai' && p.connected);
+    const hint = capable ? 'setup.sessions.clientData.hint' : s.clientDataRule ? 'setup.sessions.clientData.locked' : 'setup.sessions.clientData.unavailable';
     box.checked = s.clientDataRule;
+    box.disabled = !capable;
     box.addEventListener('change', () => void this.save({ clientDataRule: box.checked }));
     const text = h('span', 'setup-choice-text');
-    text.append(h('span', 'setup-choice-title', t('setup.sessions.clientData')), h('span', 'setup-choice-hint', t('setup.sessions.clientData.hint')));
+    text.append(h('span', 'setup-choice-title', t('setup.sessions.clientData')), h('span', 'setup-choice-hint', t(hint)));
     on.append(box, text);
     const rule = h('details', 'setup-advanced');
     rule.append(

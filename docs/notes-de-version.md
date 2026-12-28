@@ -31,6 +31,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Modifié
 
+- Réglages, règle « données clients » : désactivée sur une nouvelle installation, et grisée tant qu'OpenAI n'est pas connecté. La tienne ne change pas.
 - Longues conversations : l'app travaille bien moins au repos et répond plus vite quand tu écris.
 - En changeant de sujet ou de conversation, tu retrouves l'endroit où tu lisais.
 - Chaque sujet garde le message que tu es en train d'y écrire, avec ses fichiers.

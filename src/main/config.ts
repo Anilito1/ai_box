@@ -75,7 +75,7 @@ function defaults(lang: Lang, desktop: string): HubConfig {
     workerCoreFiles: false,
     speedrun: false,
     autonomy: autonomyDefaults(lang),
-    clientDataRule: true,
+    clientDataRule: false,
     allowAllFolders: false,
     seasonDecor: true,
     keepAwake: false,
@@ -257,6 +257,9 @@ function fromLegacy(raw: Raw): Raw {
 export function loadConfig(dataDir: string, systemLang: Lang, desktop = join(homedir(), 'Desktop')): HubConfig {
   const cfg = defaults(systemLang, desktop);
   const file = join(dataDir, 'config.json');
+  // Off on a new install only: settings that never said (written before the rule, broken by hand, or set aside as
+  // unreadable) keep it on, as it was for them. The next save writes it down.
+  cfg.clientDataRule = existsSync(file) || existsSync(`${file}.corrupt`);
   if (!existsSync(file)) return cfg;
   let raw: Raw;
   try {
