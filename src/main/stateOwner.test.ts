@@ -37,7 +37,7 @@ function lastRun(t: TestContext) {
       sessionEnv: () => ({ set: {}, unset: [] }), persist: () => undefined, costLog: { today: () => 0 } as unknown as CostLog, capabilities: async () => '' };
   };
   const job = `AIBox-test-${process.pid}-${Math.random().toString(36).slice(2)}`;
-  const child = spawn('sleep', ['60'], { env: { ...process.env, [JOB_ENV]: job }, stdio: 'ignore' });
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { env: { ...process.env, [JOB_ENV]: job }, stdio: 'ignore' });
   const program = { pid: child.pid as number, startedAt: Date.now(), job, cgroup: cgroupOf('self') };
   const first: Internal = new SessionManager(options(dir));
   first.create('w-owner', 'worker', 'hub-owner', 'TASK_001', work, '', null).started = true;
@@ -114,6 +114,8 @@ test('proof of a last run: same folder, and its hub over, whatever got its PID s
   assert.equal(await leftByLastRun(over(owner), dir), true);
   assert.equal(await leftByLastRun(over({ ...owner, dir: `${owner.dir}-other` }), dir), false);
   assert.equal(await leftByLastRun(running, dir), false);
-  assert.equal(await leftByLastRun({ ...running, started: running.started - 3_600_000 }, dir), true, 'its PID went to another process');
+  // A Mac lists no start of a process: a PID that runs may be the hub's, and nothing is ended there anyway.
+  assert.equal(await leftByLastRun({ ...running, started: running.started - (linux ? 1 : 3_600_000) }, dir), process.platform !== 'darwin', 'its PID went to another process');
+  if (linux) assert.equal(await leftByLastRun({ ...running, started: 0 }, dir), false, 'a start nobody could read proves nothing');
   for (const unsaid of [undefined, null, {}, { dir: owner.dir }, { ...owner, started: undefined }]) assert.equal(await leftByLastRun(unsaid, dir), false);
 });

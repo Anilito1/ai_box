@@ -305,6 +305,9 @@ async function reapJobs(roots: CliProc[], waitMs: number, orphans: boolean): Pro
 /** The program itself still runs under its PID (not another process that got the PID since). */
 export const stillRuns = (procs: Proc[], root: Pick<CliProc, 'pid' | 'startedAt'>) => procs.some((p) => p.pid === root.pid && Math.abs(p.created - root.startedAt) <= STAMP_SLACK_MS);
 
+/** The process that has this PID started after `at` for sure: it is not the one that had it then. A start that is unknown or earlier proves nothing. */
+export const startedAfter = (procs: Proc[], pid: number, at: number) => procs.some((p) => p.pid === pid && p.created > at + STAMP_SLACK_MS);
+
 export interface Reaped {
   ended: number;
   /** Processes still there after the last try. */

@@ -1,5 +1,5 @@
 import { alive } from './updateExec';
-import { listProcs, startOf, stillRuns } from './procTree';
+import { listProcs, startOf, startedAfter } from './procTree';
 import { realPath, samePath } from './repos';
 
 /** The hub that writes a state: its data folder and its process. `started`: ticks since the computer started on Linux (startOf), ms since the epoch elsewhere. */
@@ -24,8 +24,12 @@ export async function leftByLastRun(owner: unknown, dataDir: string): Promise<bo
   const o = owner as Partial<StateOwner> | null | undefined;
   if (typeof o?.dir !== 'string' || typeof o.pid !== 'number' || typeof o.started !== 'number' || !samePath(o.dir, realPath(dataDir))) return false;
   if (o.pid === process.pid || !alive(o.pid)) return true;
-  if (linux) return startOf(o.pid) !== o.started;
-  // Its PID runs: the hub itself, or another process that got the PID since. Only Windows' list says which.
+  // Its PID runs: the hub itself, or another process that got the PID since. Without a start to compare, the hub.
+  if (linux) {
+    const started = startOf(o.pid);
+    return started > 0 && o.started > 0 && started !== o.started;
+  }
+  // Only Windows lists its processes with their start. On a Mac nothing is proven, and nothing is ended (reapTrees).
   const procs = await listProcs();
-  return procs !== null && !stillRuns(procs, { pid: o.pid, startedAt: o.started });
+  return procs !== null && startedAfter(procs, o.pid, o.started);
 }

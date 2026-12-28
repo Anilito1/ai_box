@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, test } from 'node:test';
-import { cgroupOf, DETACHED_FRESH_MS, detachedBusy, detachedProcs, endJobs, JOB_ENV, jobOf, jobPids, leftBehind, markedProcs, parseProcs, parseStat, reapTrees, uptimeMs, type CliProc, type Proc } from './procTree';
+import { cgroupOf, DETACHED_FRESH_MS, detachedBusy, detachedProcs, endJobs, JOB_ENV, jobOf, jobPids, leftBehind, markedProcs, parseProcs, parseStat, reapTrees, startedAfter, uptimeMs, type CliProc, type Proc } from './procTree';
 import { alive } from './updateExec';
 
 const T = 1_800_000_000_000;
@@ -235,4 +235,14 @@ test('Linux: a job is kept while one of its programs runs; the last run\'s (orph
   endJobs([other]);
   await until(() => count(quit) === 0);
   assert.equal(count(quit), 0);
+});
+
+test('a PID is another process\'s only when that one surely started later: an unknown or an earlier start is a doubt', () => {
+  const at = 1_800_000_000_000;
+  const is = (created: number) => startedAfter([{ pid: 7, ppid: 1, created }], 7, at);
+  assert.equal(is(at + 60_000), true);
+  assert.equal(is(at), false);
+  assert.equal(is(at - 60_000), false, 'a hub slow to open: its own start, read late');
+  assert.equal(is(0), false, 'a start Windows would not say');
+  assert.equal(startedAfter([], 7, at), false);
 });
