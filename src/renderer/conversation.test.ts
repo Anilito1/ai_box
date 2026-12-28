@@ -38,6 +38,14 @@ test('the split between the panes is a width of the worker pane alone, kept for 
   await ui.page.reload();
   await ui.page.waitForSelector('.composer-input', { state: 'attached' });
   assert.equal(await width('pane-worker'), '30.0%');
+  await ui.page.evaluate(() => (document.getElementById('workspace') as HTMLElement).classList.add('expanded'));
+  await ui.page.focus('#splitter');
+  await ui.page.keyboard.press('ArrowLeft');
+  assert.equal(await width('pane-worker'), '32.0%');
+  await ui.page.keyboard.press('ArrowRight');
+  await ui.page.keyboard.press('ArrowRight');
+  await ui.page.keyboard.press('ArrowRight');
+  assert.equal(await width('pane-worker'), '28.0%', 'the worker keeps its least width');
 });
 
 const said = (n: number, over: Partial<ChatItem> = {}): ChatItem => ({ kind: 'assistant', id: `m${n}`, text: `Message ${n}. ${'Le serveur garde un index par langue. '.repeat(1 + (n % 5))}`, live: false, ...over }) as ChatItem;

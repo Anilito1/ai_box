@@ -38,6 +38,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Modifié
 
+- Les petits boutons (git, coûts, skills, dossiers) sont plus faciles à viser, et la séparation avec un worker se règle aussi aux flèches du clavier.
 - Réglages › Équipe : supprimer un groupe demande une confirmation.
 - Le texte des rondes du maître suit la langue de l'app, sauf si tu l'as écrit toi-même.
 - L'app s'ouvre plus vite : elle n'attend plus la réponse de ton terminal, sauf au tout premier lancement.

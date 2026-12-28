@@ -809,7 +809,10 @@ export class ChatView {
             ? t('topics.placeholder', { title: this.topic.title })
             : t('chat.masterPlaceholder')
           : t('chat.workerPlaceholder');
-    if (this.input.placeholder !== placeholder) this.input.placeholder = placeholder;
+    if (this.input.placeholder !== placeholder) {
+      this.input.placeholder = placeholder;
+      this.input.setAttribute('aria-label', placeholder);
+    }
 
     setButton(this.modeBtn, s.mode ?? '', () => [icon(ICONS.shield), h('span', '', s.mode ? modeLabel(s.mode) : t('chat.modeDefault'))]);
     this.modeBtn.classList.toggle('danger', s.mode === 'bypassPermissions');

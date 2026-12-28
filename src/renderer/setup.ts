@@ -851,6 +851,7 @@ export class SetupView {
     const pat = h('div', 'setup-option');
     pat.append(h('div', 'setup-choice-title', t('setup.github.token')), h('div', 'setup-choice-hint', t('setup.github.token.hint')));
     const tokenInput = this.input('', 'github_pat_… / ghp_…', 'password');
+    tokenInput.setAttribute('aria-label', t('setup.github.token'));
     const row = h('div', 'setup-row');
     row.append(tokenInput, this.button(t('setup.verifySave'), 'btn', () => void this.githubResult(this.hub.githubUseToken(tokenInput.value.trim()), 'pat'), !v.secureStorage));
     pat.append(row, this.link(t('setup.github.token.create'), NEW_TOKEN));
@@ -1070,6 +1071,7 @@ export class SetupView {
 
     const bar = h('div', 'setup-row setup-repos-bar');
     const search = this.input(this.repoFilter, t('setup.repos.search'));
+    search.setAttribute('aria-label', t('setup.repos.search'));
     search.dataset.autofocus = '';
     const count = h('span', 'setup-hint', t('setup.repos.count', { n: pinned.size, max: MAIN_REPOS_MAX }));
     bar.append(search, count);
@@ -1567,6 +1569,7 @@ export class SetupView {
       group.append(h('div', 'setup-hint', t(engine === 'native' ? 'setup.dictation.native.hint' : 'setup.dictation.api.hint')));
       if (engine === 'api') this.sttService(group, v);
       const language = h('select', 'setup-select');
+      language.setAttribute('aria-label', t('setup.dictation.language'));
       for (const tag of DICTATION_LANGUAGES.includes(d.language) ? DICTATION_LANGUAGES : [d.language, ...DICTATION_LANGUAGES]) {
         const option = h('option', '', new Intl.DisplayNames([LANG], { type: 'language' }).of(tag) ?? tag);
         option.value = tag;

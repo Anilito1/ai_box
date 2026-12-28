@@ -35,6 +35,7 @@ export function showPalette(commands: Command[]): void {
   const input = h('input', 'palette-input');
   input.type = 'text';
   input.placeholder = t('palette.placeholder');
+  input.setAttribute('aria-label', input.placeholder);
   input.spellcheck = false;
   input.setAttribute('role', 'combobox');
   input.setAttribute('aria-expanded', 'true');

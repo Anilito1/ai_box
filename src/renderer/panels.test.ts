@@ -70,6 +70,23 @@ test('one row of the git menu leads to the branches: change, or create one by it
   await page.keyboard.press('Escape');
 });
 
+test('the small buttons are clicked larger than drawn, and never in place of a neighbour', async () => {
+  const wrong = await run.page.evaluate(() => {
+    const said: string[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>('.scm-head .icon-btn, .scm-sync')) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0) continue;
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      const at = (dx: number, dy: number) => el.contains(document.elementFromPoint(x + dx, y + dy));
+      if (!at(0, -11) || !at(0, 11) || !at(r.width / 2 - 1, 0) || !at(1 - r.width / 2, 0)) said.push(`${el.className} ${el.title}`);
+    }
+    return said;
+  });
+  assert.deepEqual(wrong, []);
+  assert.ok((await run.page.locator('.scm-head .icon-btn').count()) > 3);
+});
+
 test('the hub opens only files inside a checkout it watches', async () => {
   // The channel itself, without the window that names the file.
   const ask = (path: string, file: string) =>

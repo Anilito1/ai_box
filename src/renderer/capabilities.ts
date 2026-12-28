@@ -1074,6 +1074,7 @@ export class CapsView {
     const name = h('span', 'caps-name', skillName(s));
     name.title = s.name;
     const desc = h('span', 'caps-desc', s.description.replace(/\s+/g, ' ').trim());
+    desc.title = s.description.trim();
     const cells: HTMLElement[] = [name, desc];
     if (s.source === 'user' || s.source === 'disabled') {
       const enable = s.source === 'disabled';

@@ -728,27 +728,40 @@ try {
 } catch {
   // Storage unavailable: default split.
 }
+/** The master always keeps at least half of the workspace. */
+function setDock(pct: number): void {
+  const width = Math.min(50, Math.max(28, pct));
+  workerPane.style.setProperty('--dock-width', `${width.toFixed(1)}%`);
+  splitter.setAttribute('aria-valuenow', width.toFixed(0));
+}
+function keepDock(): void {
+  try {
+    localStorage.setItem('dockWidth', workerPane.style.getPropertyValue('--dock-width'));
+  } catch {
+    // Not persisted: fine.
+  }
+}
+splitter.setAttribute('aria-label', t('split.label'));
+splitter.addEventListener('keydown', (e) => {
+  const step = e.key === 'ArrowLeft' ? 2 : e.key === 'ArrowRight' ? -2 : 0;
+  if (!step) return;
+  e.preventDefault();
+  setDock((parseFloat(workerPane.style.getPropertyValue('--dock-width')) || 42) + step);
+  keepDock();
+});
 splitter.addEventListener('pointerdown', (e) => {
   splitter.setPointerCapture(e.pointerId);
   splitter.classList.add('dragging');
   workspace.classList.add('resizing');
   const rect = workspace.getBoundingClientRect();
-  const move = (ev: PointerEvent) => {
-    // The master always keeps at least half of the workspace.
-    const pct = Math.min(50, Math.max(28, ((rect.right - ev.clientX) / rect.width) * 100));
-    workerPane.style.setProperty('--dock-width', `${pct.toFixed(1)}%`);
-  };
+  const move = (ev: PointerEvent) => setDock(((rect.right - ev.clientX) / rect.width) * 100);
   const up = () => {
     splitter.classList.remove('dragging');
     workspace.classList.remove('resizing');
     splitter.removeEventListener('pointermove', move);
     splitter.removeEventListener('pointerup', up);
     splitter.removeEventListener('pointercancel', up);
-    try {
-      localStorage.setItem('dockWidth', workerPane.style.getPropertyValue('--dock-width'));
-    } catch {
-      // Not persisted: fine.
-    }
+    keepDock();
   };
   splitter.addEventListener('pointermove', move);
   splitter.addEventListener('pointerup', up);

@@ -819,6 +819,45 @@ kbd,
   background: transparent;
   cursor: default;
 }
+/* Small buttons are drawn small and clicked larger: about 24 px high, never over a neighbour. */
+.scm-head .icon-btn,
+.scm-sync,
+.scm .scm-row-action,
+.side-add,
+.cost-info,
+.cost-periods .seg {
+  position: relative;
+}
+.scm-head .icon-btn::after,
+.scm-sync::after,
+.scm-row-action::after,
+.side-add::after,
+.cost-info::after,
+.cost-periods .seg::after,
+.caps-switch::before {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
+}
+.scm-sync::after {
+  inset: -3px 0;
+}
+.scm-row-action::after {
+  inset: -1px -2px;
+}
+/* Downwards only: the list that scrolls cuts what is above. */
+.side-add::after {
+  inset: 0 -3px -6px;
+}
+.cost-info::after {
+  inset: -5px -4px;
+}
+.cost-periods .seg::after {
+  inset: -2px -1px;
+}
+.caps-switch::before {
+  inset: -4px -2px;
+}
 /* A git command at work: its button stays lit; the sync icon alone turns. */
 .scm .running {
   color: var(--accent) !important;
@@ -2185,6 +2224,7 @@ button.scm-file-label:focus-visible {
   transition: background-color var(--dur-2);
 }
 .splitter:hover,
+.splitter:focus-visible,
 .splitter.dragging {
   background-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
