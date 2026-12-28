@@ -397,3 +397,37 @@ test('an ignored file written while the worktree was being checked keeps it', ()
     assert.deepEqual([r.removed, r.why, r.files], [false, ['ignored'], ['secrets/key.txt']]);
     assert.equal(readFileSync(note, 'utf8'), 'ROOT', 'its scratch is back');
   }));
+
+test('a closed worker leaves its results in out/, build/ and logs in the main scratch, at their place', () =>
+  inRepo(async (repo, tree) => {
+    put(join(repo, '.git', 'info', 'exclude'), 'out/\nbuild/\ndist/\n*.log\n');
+    put(join(repo, 'build', 'same.js'), 'BUILT');
+    put(join(tree.path, 'build', 'same.js'), 'BUILT');
+    put(join(tree.path, 'dist', 'app.js'), 'BUILT');
+    put(join(tree.path, 'out', 'report.csv'), 'ONLY HERE');
+    put(join(tree.path, 'app', 'run.log'), 'TRACE');
+    put(join(tree.path, 'node_modules', 'pkg', 'build', 'x.js'), 'DEP');
+    const r = await retireTree(tree, yes);
+    assert.equal(r.removed, true);
+    const kept = join(repo, '.aibox', 'scratch', `${basename(tree.path)}-results`);
+    assert.deepEqual(r.scratch, [kept]);
+    assert.equal(readFileSync(join(kept, 'out', 'report.csv'), 'utf8'), 'ONLY HERE');
+    assert.equal(readFileSync(join(kept, 'app', 'run.log'), 'utf8'), 'TRACE');
+    assert.deepEqual(readdirSync(kept).sort(), ['app', 'out'], 'neither the same build nor a dependency');
+  }));
+
+test('results that cannot be moved keep the worktree, whole', { skip: process.platform === 'win32' }, () =>
+  inRepo(async (repo, tree) => {
+    put(join(repo, '.git', 'info', 'exclude'), 'out/\n');
+    put(join(tree.path, 'out', 'report.csv'), 'ONLY HERE');
+    put(join(repo, '.aibox', '.gitignore'), '*\n');
+    mkdirSync(join(repo, '.aibox', 'scratch'));
+    chmodSync(join(repo, '.aibox', 'scratch'), 0o500);
+    try {
+      const r = await retireTree(tree, yes);
+      assert.deepEqual([r.removed, r.why], [false, ['scratch']]);
+      assert.equal(readFileSync(join(tree.path, 'out', 'report.csv'), 'utf8'), 'ONLY HERE');
+    } finally {
+      chmodSync(join(repo, '.aibox', 'scratch'), 0o700);
+    }
+  }));

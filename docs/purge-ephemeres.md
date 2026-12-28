@@ -21,7 +21,8 @@ toute une liste de cas (fichier suivi par git, livrable cité, fichier retouché
 projet ni au réglage global de l'utilisateur. Dans un worktree, le brouillon vit dans le worktree. Quand le
 hub supprime ce worktree, il déplace d'abord le brouillon (s'il contient un fichier) dans
 `<dossier principal du repo>/.aibox/scratch/<nom du worktree>/`, par un simple renommage qui n'écrase rien ; si le
-déplacement échoue, le worktree est gardé.
+déplacement échoue, le worktree est gardé. À la fermeture d'un worker, ce qui n'existe que dans ses `out/`, `build/` et
+fichiers `.log` part de la même façon dans `<nom du worktree>-results/` : c'est une sortie de build, ou le résultat demandé.
 
 Un worktree verrouillé (`git worktree lock`) n'est jamais supprimé par le hub. Le verrou n'est plus nécessaire pour
 protéger un brouillon. Pour le lever sans rien toucher d'autre, depuis n'importe quel dossier :

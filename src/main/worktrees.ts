@@ -1,8 +1,8 @@
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { lstat, readdir, readFile, rm } from 'node:fs/promises';
-import { basename, dirname, join, relative, resolve } from 'node:path';
-import { cleanupVerdict, firstFree, isRegenerated, isReinstalled, isSafeBranch, treeNames, type KeepReason } from '../shared/parallel';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { cleanupVerdict, firstFree, isRegenerated, isReinstalled, isSafeBranch, mayBeResult, treeNames, type KeepReason } from '../shared/parallel';
 import { SCRATCH_DIR, SCRATCH_IGNORE, SCRATCH_PARENT } from '../shared/purge';
 import { contentOnRemote, git } from './git';
 import { realPath, repoOf, samePath } from './repos';
@@ -174,16 +174,28 @@ async function sameInMain(t: WorkTree, file: string, size: number): Promise<bool
 /**
  * What git ignores in a worktree and would go with it: its scratch folders that hold files, and the files the main
  * folder does not hold as they are. What a tool makes again (dependencies, build output) is passed over, and so are
- * links: they hold nothing. Stops once there are enough files to name: the worktree stays for one.
+ * links: they hold nothing. Stops once there are enough files to name: the worktree stays for one. `results`: what is
+ * passed over and may still be a worker's result.
  */
-async function onlyHere(t: WorkTree, passOver: (path: string) => boolean): Promise<{ files: string[]; scratch: string[] }> {
+async function onlyHere(t: WorkTree, passOver: (path: string) => boolean): Promise<{ files: string[]; scratch: string[]; results: string[] }> {
   const files: string[] = [];
   const scratch: string[] = [];
+  const results: string[] = [];
+  const differs = async (path: string): Promise<boolean> => {
+    const stat = await unlessGone(lstat(join(t.path, path)));
+    if (stat?.isFile()) return !(await sameInMain(t, path, stat.size));
+    if (stat?.isDirectory()) for (const name of (await unlessGone(readdir(join(t.path, path)))) ?? []) if (await differs(`${path}/${name}`)) return true;
+    return false;
+  };
   const seen = new Set<string>();
   const visit = async (path: string): Promise<void> => {
     // git may name a folder and, apart, what is in it.
-    if (!path || seen.has(path) || files.length > NAMED_FILES || passOver(path)) return;
+    if (!path || seen.has(path) || files.length > NAMED_FILES) return;
     seen.add(path);
+    if (passOver(path)) {
+      if (mayBeResult(path) && (await differs(path))) results.push(path);
+      return;
+    }
     const here = join(t.path, path);
     const inAibox = basename(dirname(here)) === SCRATCH_PARENT;
     if (inAibox && basename(here) === '.gitignore') return;
@@ -198,7 +210,7 @@ async function onlyHere(t: WorkTree, passOver: (path: string) => boolean): Promi
   };
   const ignored = await git(t.path, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']);
   for (const path of ignored.split('\0')) await visit(path.replace(/\/$/, ''));
-  return { files, scratch };
+  return { files, scratch, results };
 }
 
 /** At least one file in a folder, at any depth (each launch makes an empty scratch folder). */
@@ -219,23 +231,35 @@ async function renameFolder(from: string, to: string): Promise<void> {
 /**
  * Moves the scratch folders of a worktree about to go to the scratch folder of the repo's main folder, under the
  * worktree's name. Renamed, never copied: at once, on the same disk or not at all; a name already taken is never
- * reused. All of them or none. `undo` puts them back; `to` then holds those that could not go back.
+ * reused. All of them or none. `undo` puts them back; `to` then holds those that could not go back. `results` go
+ * together in one more folder, each at its place.
  */
-async function moveScratch(t: WorkTree, folders: string[]): Promise<{ ok: boolean; to: () => string[]; undo: () => Promise<void> }> {
+async function moveScratch(t: WorkTree, folders: string[], results: string[]): Promise<{ ok: boolean; to: () => string[]; undo: () => Promise<void> }> {
   let moved: { from: string; to: string }[] = [];
-  const to = () => moved.map((m) => m.to);
+  let kept = '';
+  const to = () => [...new Set(moved.map((m) => (kept && m.to.startsWith(kept + sep) ? kept : m.to)))];
   const undo = async () => {
     const stuck: typeof moved = [];
     for (const m of moved) await renameFolder(m.to, m.from).catch(() => stuck.push(m));
     moved = stuck;
   };
   try {
-    for (const from of folders) {
-      const root = join(t.repo, SCRATCH_DIR);
+    const root = join(t.repo, SCRATCH_DIR);
+    const free = (name: string) => join(root, firstFree(name, (n) => !!lstatSync(join(root, n), { throwIfNoEntry: false })));
+    if (folders.length + results.length > 0) {
       mkdirSync(root, { recursive: true });
       const ignore = join(t.repo, SCRATCH_PARENT, '.gitignore');
       if (!existsSync(ignore)) writeFileSync(ignore, SCRATCH_IGNORE);
-      const target = join(root, firstFree(basename(t.path), (name) => !!lstatSync(join(root, name), { throwIfNoEntry: false })));
+    }
+    for (const from of folders) {
+      const target = free(basename(t.path));
+      await renameFolder(from, target);
+      moved.push({ from, to: target });
+    }
+    if (results.length > 0) kept = free(`${basename(t.path)}-results`);
+    for (const path of results) {
+      const [from, target] = [join(t.path, path), join(kept, path)];
+      mkdirSync(dirname(target), { recursive: true });
       await renameFolder(from, target);
       moved.push({ from, to: target });
     }
@@ -258,7 +282,8 @@ export interface Retired {
 /**
  * Removes the worktree of a closed worker when nothing would be lost (shared/parallel.ts decides), after a fetch so
  * a branch merged upstream counts as merged; `canRemove` is asked last (the worker may have started again). Git
- * removes it without --force: a file changed meanwhile still keeps it. Its workers' scratch files move to the main folder.
+ * removes it without --force: a file changed meanwhile still keeps it. Its workers' scratch files move to the main folder,
+ * with what exists only in its out/, build/ and logs: a build's output, or the report that was asked for.
  * `unasked`: nobody closed the worker just now (a start of the app): a build's output or a log found only there keeps it too.
  * `trash`: the folder goes to the system's trash rather than away, where there is one.
  */
@@ -308,12 +333,13 @@ async function examine(t: WorkTree, passOver: (path: string) => boolean) {
   let head = '';
   let files: string[] = [];
   let scratch: string[] = [];
+  let results: string[] = [];
   if (exists) {
     // New files count whatever the user's status.showUntrackedFiles says: they would be lost with the folder.
     changes = parseStatus(await git(t.path, [...STATUS_ARGS, '--untracked-files=normal']), 0).total;
     operation = repoState((await git(t.path, ['rev-parse', '--absolute-git-dir'])).trim()) !== '';
     head = (await git(t.path, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(() => '')).trim();
-    ({ files, scratch } = await onlyHere(t, passOver));
+    ({ files, scratch, results } = await onlyHere(t, passOver));
   }
   // Commits of HEAD and of the branch that no remote branch, no other local branch and not the base holds.
   const tips = [head, branchExists ? branchRef : ''].filter(Boolean);
@@ -332,22 +358,22 @@ async function examine(t: WorkTree, passOver: (path: string) => boolean) {
     branchExists,
     branchElsewhere: trees.some((w) => w.branch === branchRef && !samePath(w.path, t.path)),
   });
-  return { exists, trees, mine, branchRef, files, scratch, verdict };
+  return { exists, trees, mine, branchRef, files, scratch, results, verdict };
 }
 
 async function retire(t: WorkTree, canRemove: () => boolean | Promise<boolean>, passOver: (path: string) => boolean, trash?: (path: string) => Promise<void>): Promise<Retired> {
-  const { exists, trees, mine, branchRef, files, scratch, verdict } = await examine(t, passOver);
+  const { exists, trees, mine, branchRef, files, scratch, results, verdict } = await examine(t, passOver);
   if (!verdict.removeTree || !(await canRemove())) return { removed: false, why: verdict.why, files };
   // Only a folder git lists as a worktree of this repo is ever deleted: anything else at that path is left alone.
   if (exists && !mine) return { removed: false, why: ['unknown'] };
   let leftover = false;
-  const moved = await moveScratch(t, scratch);
+  const moved = await moveScratch(t, scratch, results);
   if (!moved.ok) return { removed: false, why: ['scratch'], scratch: moved.to() };
   if (exists) {
     try {
       // git removes ignored files without a word: looked for again at the last moment, one may have come meanwhile.
       const late = await onlyHere(t, passOver);
-      if (late.files.length > 0 || late.scratch.length > 0) {
+      if (late.files.length > 0 || late.scratch.length > 0 || late.results.length > 0) {
         await moved.undo();
         return { removed: false, why: ['ignored'], files: late.files, scratch: moved.to() };
       }
