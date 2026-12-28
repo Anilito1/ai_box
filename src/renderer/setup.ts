@@ -1375,7 +1375,8 @@ export class SetupView {
     const capable = this.providerList().some((p) => p.id === 'openai' && p.connected);
     const hint = capable ? 'setup.sessions.clientData.hint' : s.clientDataRule ? 'setup.sessions.clientData.locked' : 'setup.sessions.clientData.unavailable';
     box.checked = s.clientDataRule;
-    box.disabled = !capable;
+    // Turning it on needs OpenAI; turning it off never does.
+    box.disabled = !capable && !s.clientDataRule;
     box.addEventListener('change', () => void this.save({ clientDataRule: box.checked }));
     const text = h('span', 'setup-choice-text');
     text.append(h('span', 'setup-choice-title', t('setup.sessions.clientData')), h('span', 'setup-choice-hint', t(hint)));

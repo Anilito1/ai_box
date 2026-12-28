@@ -103,7 +103,7 @@ Your password may be asked once (git, or the security sandbox on Ubuntu 23.10+).
 | Reachable master | Optional (Settings › Sessions): the master stays reachable from your phone, even after a restart. |
 | Approvals | From the phone, ask the master to accept or refuse a worker's pending request; each answer is confirmed. |
 | Permission modes | From asking before each action to allowing everything; your own hooks still get their confirmation card. |
-| Client-data rule | Off by default, needs OpenAI: keeps client data away from Claude; only OpenAI workers read it, anonymized. |
+| Client-data rule | Off by default, turning it on needs OpenAI: keeps client data away from Claude; only OpenAI workers read it, anonymized. |
 
 **Reliability**
 

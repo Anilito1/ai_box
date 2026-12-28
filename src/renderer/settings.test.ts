@@ -18,18 +18,21 @@ before(async () => {
 });
 after(() => run?.quit());
 
-test('the client data rule is greyed without OpenAI, says why, and keeps the saved choice', async () => {
+test('the client data rule can always be turned off; turning it on needs OpenAI, and the page says why', async () => {
   const toggle = run.page.locator('.setup-toggle', { hasText: 'Tenir les données clients' });
   const box = toggle.locator('input');
   await section('Sessions');
   assert.ok(await box.isDisabled());
   assert.ok(await box.isChecked(), 'an existing install that never chose keeps it');
   assert.match(await toggle.innerText(), /OpenAI n'est pas connecté/);
+  await box.uncheck();
+  await run.page.locator('.setup-toggle', { hasText: "Connecte d'abord OpenAI" }).waitFor();
+  assert.ok(await box.isDisabled(), 'turning it on again needs OpenAI');
 
   await run.snapshot({ providers: [badge('anthropic', true), badge('openai', true)] });
   await section('Sessions');
   assert.ok(await box.isEnabled());
-  await box.uncheck();
+  assert.ok(!(await box.isChecked()), 'the choice is kept');
 
   await run.snapshot({ providers: [badge('anthropic', true), badge('openai', false)] });
   await section('Sessions');

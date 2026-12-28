@@ -48,7 +48,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Un message non envoyé ne fait plus abandonner la mise à jour automatique : elle réessaie plus tard et dit ce qu'elle attend.
 - Un fichier trop lourd (plus de 50 Mo) est refusé dès que tu l'ajoutes, et l'app te dit quoi faire à la place.
 - Sur Mac, la mémoire affichée ne compte plus comme occupée celle que le système rend à la demande.
-- Réglages, règle « données clients » : désactivée sur une nouvelle installation, et grisée tant qu'OpenAI n'est pas connecté. La tienne ne change pas.
+- Réglages, règle « données clients » : désactivée sur une nouvelle installation, et OpenAI doit être connecté pour l'activer. La tienne ne change pas, et tu peux toujours la désactiver.
 - Longues conversations : l'app travaille bien moins au repos et répond plus vite quand tu écris.
 - En changeant de sujet ou de conversation, tu retrouves l'endroit où tu lisais.
 - Chaque sujet garde le message que tu es en train d'y écrire, avec ses fichiers.
