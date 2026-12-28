@@ -1369,8 +1369,8 @@ export class SetupView {
 
   /**
    * The "client data" rule every session gets: on or off, and the exact text, as the master and the workers read it.
-   * Only OpenAI workers may read that data, so without OpenAI the switch is greyed and says why; it shows the saved
-   * choice, which still applies.
+   * Only OpenAI workers may read that data, so turning it on needs OpenAI (greyed until then, with the reason);
+   * turning it off never does.
    */
   private clientDataField(s: HubSettings): HTMLElement {
     const f = h('div', 'setup-field');

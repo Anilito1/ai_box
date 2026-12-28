@@ -40,8 +40,11 @@ test('the split between the panes is a width of the worker pane alone, kept for 
   assert.equal(await width('pane-worker'), '30.0%');
   await ui.page.evaluate(() => (document.getElementById('workspace') as HTMLElement).classList.add('expanded'));
   await ui.page.focus('#splitter');
+  assert.equal(await ui.page.getAttribute('#splitter', 'aria-valuenow'), '30');
+  const shown = () => ui.page.evaluate(() => (document.getElementById('pane-worker') as HTMLElement).getBoundingClientRect().width);
+  const before = await shown();
   await ui.page.keyboard.press('ArrowLeft');
-  assert.equal(await width('pane-worker'), '32.0%');
+  assert.ok((await shown()) > before, 'the first press moves what is shown');
   await ui.page.keyboard.press('ArrowRight');
   await ui.page.keyboard.press('ArrowRight');
   await ui.page.keyboard.press('ArrowRight');

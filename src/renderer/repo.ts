@@ -466,7 +466,7 @@ export class RepoPanel {
         sync.classList.toggle('active', tree.ahead + tree.behind > 0);
       } else sync.append(icon(ICONS.publish, 'ico small'));
       sync.classList.toggle('error', !!repo.fetchError);
-      sync.setAttribute('aria-label', t(own ? 'scm.sync' : 'scm.publish'));
+      sync.setAttribute('aria-label', [t(own ? 'scm.sync' : 'scm.publish'), sync.textContent].filter(Boolean).join(' '));
       sync.addEventListener('mouseenter', () => (sync.title = this.syncTitle()));
       sync.addEventListener('click', (e) => {
         e.stopPropagation();

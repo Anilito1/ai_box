@@ -724,7 +724,7 @@ const splitter = $('splitter');
 const workerPane = $('pane-worker');
 try {
   const saved = localStorage.getItem('dockWidth');
-  if (saved) workerPane.style.setProperty('--dock-width', saved);
+  if (saved) setDock(parseFloat(saved) || 42);
 } catch {
   // Storage unavailable: default split.
 }
@@ -746,7 +746,8 @@ splitter.addEventListener('keydown', (e) => {
   const step = e.key === 'ArrowLeft' ? 2 : e.key === 'ArrowRight' ? -2 : 0;
   if (!step) return;
   e.preventDefault();
-  setDock((parseFloat(workerPane.style.getPropertyValue('--dock-width')) || 42) + step);
+  // From the width shown: a small window may give less than the one kept.
+  setDock((workerPane.getBoundingClientRect().width / workspace.getBoundingClientRect().width) * 100 + step);
   keepDock();
 });
 splitter.addEventListener('pointerdown', (e) => {
