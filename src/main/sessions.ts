@@ -52,7 +52,7 @@ import { repoStates } from './handoverGit';
 import { DecisionQueue, DecisionStore } from './decisions';
 import { DecisionDesk, type DeskHost } from './decisionDesk';
 import { speedrunNote } from './decisionPrompt';
-import { ASK_KINDS, questionsOf } from '../shared/decisions';
+import { ASK_KINDS, questionsOf, type PastDecision } from '../shared/decisions';
 import { HookFailures } from './hookFailures';
 import { fetchRemote } from './scm';
 import { announcedCommits } from '../shared/pushCheck';
@@ -1882,6 +1882,10 @@ export class SessionManager extends EventEmitter {
   /** The long form of a card and the stat of its git links. */
   decisionDetail(id: unknown): Promise<DecisionDetail | null> {
     return this.decisions.detail(id);
+  }
+
+  pastDecisions(): PastDecision[] {
+    return this.decisions.past();
   }
 
   /** What the decisions desk may ask of the sessions, the topics and the memory. */

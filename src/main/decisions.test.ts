@@ -194,6 +194,25 @@ test('the window gets the cards that wait, without their detail, and what closed
   assert.equal(queue.closed().length, 500);
 });
 
+test('decisions are read again after a restart, the latest first: what was chosen, what was written, what was withdrawn', () =>
+  fixture((path) => {
+    let now = 1000;
+    const queue = new DecisionQueue(new DecisionStore(path, 0), () => {}, () => now++);
+    const [name, free, gone, ask] = [draft(), draft({ title: 'Quel ton ?', topic: 'site', topicTitle: 'Site' }), draft({ title: 'On publie ?' }), draft({ title: 'rm -r ?', source: 'permission' })].map((d) => queue.add(d).card);
+    queue.decide([{ card: name, answer: choose('yes') }], () => {});
+    queue.decide([{ card: free, answer: { kind: 'reply', text: 'Plus simple.' } }], () => {});
+    queue.expire((c) => c.id === gone.id, 'Réglé autrement.');
+    queue.decide([{ card: ask, answer: choose('yes') }], () => {});
+    queue.add(draft({ title: 'Encore ouverte ?' }));
+    const past = new DecisionQueue(new DecisionStore(path, 0)).past();
+    assert.deepEqual(past.map((d) => [d.title, d.decided, d.answer, d.reply, d.note]), [
+      ['On publie ?', false, '', '', 'Réglé autrement.'],
+      ['Quel ton ?', true, '', 'Plus simple.', ''],
+      ['Garder le nom actuel ?', true, 'Oui', '', ''],
+    ]);
+    assert.equal(past[1].topicTitle, 'Site');
+  }));
+
 test('a hundred cards, answered in two times, are all found as they were after a restart', () =>
   fixture((path) => {
     let store = new DecisionStore(path);

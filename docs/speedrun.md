@@ -187,6 +187,9 @@ Jamais de colonne renommée ou supprimée : une ancienne version de l'app rouvre
 `deferred` (reportée, dans l'ancienne version) se lit comme ouverte. Base illisible ou absente : la file vit en mémoire
 et le reste de l'app continue. Les cartes fermées depuis plus de 90 jours sont purgées au démarrage.
 
+L'écran « Décisions passées » (`src/renderer/past.ts`, Ctrl+K ou haut du tableau) relit les cartes fermées gardées en
+mémoire (les 500 dernières), sans les permissions : question, réponse, date, sujet.
+
 Une permission ne survit pas au programme qui l'attend : au démarrage, ses cartes sont périmées.
 
 ## Vérification

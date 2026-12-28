@@ -40,6 +40,8 @@ export interface SpeedrunHost {
   save(patch: { speedrun: boolean }): void;
   /** The conversation is in view again. */
   back(): void;
+  /** The decisions already taken. */
+  past(): void;
   /** Something is open over the window: the keys are not the questions'. */
   blocked(): boolean;
 }
@@ -814,7 +816,9 @@ export class SpeedrunView {
       const top = h('header', 'sr-top');
       const look = this.control('sr-link', 'peek', t('speedrun.peek'), () => this.peek(true), 'M');
       look.title = t('speedrun.peek.title');
-      top.append(h('h2', 'sr-title', n > 0 ? tn('speedrun.count', n) : ''), look);
+      const links = h('div', 'sr-top-links');
+      links.append(this.control('sr-link', 'past', t('past.title'), () => this.host.past()), look);
+      top.append(h('h2', 'sr-title', n > 0 ? tn('speedrun.count', n) : ''), links);
       return top;
     });
   }

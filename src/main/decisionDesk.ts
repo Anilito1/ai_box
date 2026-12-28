@@ -12,6 +12,7 @@ import {
   takes,
   wordsOf,
   type ClosedDecision,
+  type PastDecision,
   type DecisionAnswer,
   type DecisionCard,
   type DecisionLink,
@@ -176,6 +177,10 @@ export class DecisionDesk {
 
   closed(): ClosedDecision[] {
     return this.queue.closed();
+  }
+
+  past(): PastDecision[] {
+    return this.queue.past();
   }
 
   /** `ask_decision`: files one card and answers at once; the master goes on working. */

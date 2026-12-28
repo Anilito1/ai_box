@@ -9,6 +9,8 @@ interface Part {
   /** Where to go on, null for the start: what comes before the items the conversation holds. */
   next: number | null;
   state: 'more' | 'reading' | 'failed' | 'all';
+  /** The page being read. */
+  reading: Promise<void> | null;
 }
 
 /** Items kept above a conversation one is no longer reading there. */
@@ -59,6 +61,15 @@ export class Older {
     return this.part()?.state === 'all';
   }
 
+  /** Reads one more page of the conversation in view; false when there is none, or it cannot be read. */
+  async more(): Promise<boolean> {
+    const part = this.part();
+    if (part?.state === 'all') return false;
+    await (part?.reading ?? this.read(true));
+    const state = this.part()?.state;
+    return state !== undefined && state !== 'failed';
+  }
+
   /** Another conversation in view, or its stream changed: looks again whether more is needed. */
   watch(): void {
     window.clearTimeout(this.said);
@@ -76,16 +87,21 @@ export class Older {
     if (state !== 'reading' && state !== 'failed' && !this.root.hidden) this.near?.observe(this.root);
   }
 
-  private async read(again = false): Promise<void> {
+  private read(again = false): Promise<void> {
     const at = this.shown();
     const key = this.key();
-    if (!at || key === null) return;
-    const part = this.parts.get(key) ?? { items: [], next: null, state: 'more' };
-    if (part.state !== 'more' && !(again && part.state === 'failed')) return;
+    if (!at || key === null) return Promise.resolve();
+    const part: Part = this.parts.get(key) ?? { items: [], next: null, state: 'more', reading: null };
+    if (part.state !== 'more' && !(again && part.state === 'failed')) return Promise.resolve();
     part.state = 'reading';
     this.parts.set(key, part);
     this.watch();
+    return (part.reading = this.page(part, key, at));
+  }
+
+  private async page(part: Part, key: string, at: { id: string; topic: string | null }): Promise<void> {
     const page = await this.hub.older(at.id, at.topic, part.next).catch(() => null);
+    part.reading = null;
     if (this.parts.get(key) !== part) return; // Let go meanwhile.
     if (page) {
       const known = new Set(part.items.map((item) => item.id));

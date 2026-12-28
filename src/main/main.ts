@@ -1313,6 +1313,7 @@ class Hub {
     on('session:account', (id, account) => isStr(id) && (account === '' || isAccountRef(account)) && mgr.setAccount(id, account as string));
     handle('decisions:submit', (answers) => mgr.submitDecisions(answers));
     handle('decisions:detail', (id) => mgr.decisionDetail(id));
+    handle('decisions:past', () => mgr.pastDecisions());
     on('session:decide', (id, requestId, decision) => {
       const d = decision as PermissionDecision | null;
       if (isStr(id) && isStr(requestId) && d && DECISIONS.includes(d.behavior) && (d.message === undefined || isStr(d.message))) {

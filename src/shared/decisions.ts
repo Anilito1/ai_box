@@ -94,6 +94,32 @@ export interface GivenAnswer {
  */
 export type ClosedDecision = Pick<DecisionCard, 'id' | 'status' | 'note' | 'choice' | 'reply'>;
 
+/** A decision taken, or a question that went without one, to read again. `answer`: the option chosen, '' for the user's own words alone. */
+export interface PastDecision extends Pick<DecisionCard, 'id' | 'title' | 'context' | 'topic' | 'topicTitle' | 'worker' | 'reply' | 'note'> {
+  at: number;
+  decided: boolean;
+  answer: string;
+}
+
+/** The closed cards as the user reads them again, the latest first. A permission ends with its run: it is no decision to go back to. */
+export const pastOf = (cards: DecisionCard[]): PastDecision[] =>
+  cards
+    .filter((c) => !isActive(c) && c.source !== 'permission')
+    .map((c) => ({
+      id: c.id,
+      title: c.title,
+      context: c.context,
+      topic: c.topic,
+      topicTitle: c.topicTitle,
+      worker: c.worker,
+      reply: c.reply,
+      note: c.note,
+      at: c.decidedAt ?? c.createdAt,
+      decided: c.status === 'decided',
+      answer: c.options.find((o) => o.id === c.choice)?.label ?? '',
+    }))
+    .sort((a, b) => b.at - a.at || b.id - a.id);
+
 /** Enough of a reply to recognise it, so that long ones do not travel again with every state of the hub. */
 export const replyMark = (reply: string): string => (reply.length > 200 ? `${reply.slice(0, 200)}…${reply.length}` : reply);
 

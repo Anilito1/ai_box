@@ -23,7 +23,7 @@ import type { AgentDrop } from './team';
 import type { TeamFolderPrefs } from './teamFolders';
 import type { TopicGroupPrefs } from './topicGroups';
 import type { Topic } from './topics';
-import type { ClosedDecision, DecisionCard, GivenAnswer } from './decisions';
+import type { ClosedDecision, DecisionCard, GivenAnswer, PastDecision } from './decisions';
 import type { LifecycleSettings } from './lifecycle';
 import type { UltracodeAccess } from './ultracode';
 import type { UpdateChoice, UpdateMode, UpdateState } from './update';
@@ -1130,6 +1130,8 @@ export interface HubApi {
   decisionsSubmit(answers: GivenAnswer[]): Promise<DecisionSubmitResult>;
   /** The long form of a card and what its links show (a diff's stat). */
   decisionDetail(id: number): Promise<DecisionDetail | null>;
+  /** What was decided, the latest first. */
+  pastDecisions(): Promise<PastDecision[]>;
   stop(id: string): void;
   resume(id: string): void;
   /** Closed ad-hoc workers or instances, one or the whole "Done" group at once. */

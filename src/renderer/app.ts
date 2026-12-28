@@ -20,6 +20,7 @@ import { sessionMascot } from './mascot';
 import { isMod, paletteOpen, shortcut, showPalette, type Command } from './palette';
 import { RepoPanel } from './repo';
 import { PurgeView } from './purge';
+import { PastView } from './past';
 import { ServicesView, serviceLink, serviceOwner, serviceState, stopButton } from './services';
 import { SetupView } from './setup';
 import { TopicsView } from './topics';
@@ -107,6 +108,7 @@ const speedrun = new SpeedrunView($('pane-master'), hub, {
   },
   openUrl: (url) => hub.openExternal(url),
   back: () => masterView.focus(),
+  past: () => void pastView.open(),
   save: (patch) => void hub.saveSettings(patch),
   // Any dialog in view (the release notes, a subagent's detail, an update): its letters are not answers to a card.
   blocked: () =>
@@ -115,6 +117,7 @@ const speedrun = new SpeedrunView($('pane-master'), hub, {
     forumView.isOpen ||
     purgeView.isOpen ||
     servicesView.isOpen ||
+    pastView.isOpen ||
     paletteOpen() ||
     newConversationOpen() ||
     !$('menu').hidden ||
@@ -132,6 +135,7 @@ const capsView = new CapsView(hub);
 const forumView = new ForumView(hub);
 const purgeView = new PurgeView(hub);
 const servicesView = new ServicesView(hub);
+const pastView = new PastView(hub, { hasTopic: (id) => snapshot.topics.some((x) => x.id === id), openTopic });
 forumButton.addEventListener('click', () => void forumView.open());
 settingsButton.addEventListener('click', () => void setup.open('settings'));
 mcpButton.addEventListener('click', () => void capsView.open('mcp'));
@@ -762,12 +766,21 @@ function sidebarOrder(): { shown: SessionView[]; folded: SessionView[] } {
   return { shown: [...team.filter((s) => !folded.has(s)), ...active], folded: team.filter((s) => folded.has(s)) };
 }
 
+/** The master's conversation, on a topic. */
+function openTopic(id: string | null): void {
+  openWorker(null);
+  topicsView.show(id);
+  masterView.focus();
+}
+
 /** Everything the hub can do from the keyboard, with its shortcut when it has one. */
 function commands(): Command[] {
   const list: Command[] = [{ title: t('palette.master'), keys: shortcut('1'), run: () => openWorker(null) }];
   const { shown, folded } = sidebarOrder();
   shown.forEach((s, i) => list.push({ title: t('palette.openWorker', { name: displayName(s) }), hint: statusLabel(s), keys: i < 8 ? shortcut(String(i + 2)) : undefined, run: () => openWorker(s.id) }));
   for (const s of folded) list.push({ title: t('palette.openWorker', { name: displayName(s) }), hint: statusLabel(s), run: () => openWorker(s.id) });
+  if (topicsView.shown) list.push({ title: t('palette.topic', { title: t('topics.all') }), run: () => openTopic(null) });
+  for (const x of snapshot.topics) if (x.id !== topicsView.shown) list.push({ title: t('palette.topic', { title: x.title }), run: () => openTopic(x.id) });
   if (opened) list.push({ title: t('palette.hideWorker'), run: () => openWorker(null) });
   list.push({ title: t('side.newConversation'), keys: shortcut('N'), run: newConversation });
   list.push(
@@ -778,6 +791,11 @@ function commands(): Command[] {
     { title: t('purge.title'), run: () => void purgeView.open() },
     { title: t('palette.services'), run: () => servicesView.open() },
     { title: t('palette.cost'), run: () => document.querySelector<HTMLElement>('.sb-cost')?.click() },
+    { title: t('find.title'), keys: shortcut('F'), run: openFind },
+    { title: t('palette.speedrun'), run: () => speedrun.toggle() },
+    { title: t('past.title'), run: () => void pastView.open() },
+    { title: t('palette.sketch'), run: () => inConversation((view) => view.use('sketch')) },
+    { title: t('palette.dictation'), run: () => inConversation((view) => view.use('dictation')) },
     { title: t('palette.git'), keys: shortcut('G', true), run: () => repoPanel.toggle() },
     { title: t('palette.favorites'), keys: shortcut('M', true), run: openFavorites },
     { title: t('palette.repos'), run: () => void setup.open('settings', 'repos') },
@@ -787,17 +805,22 @@ function commands(): Command[] {
   return list;
 }
 
-/** The favourite models, for the conversation the focus is in, else the worker's beside the master, else the master's. */
-function openFavorites(): void {
+/** Does it in the conversation the focus is in, else the worker's beside the master, else the master's; `run`: false when it cannot. */
+function inConversation(run: (view: ChatView) => boolean): void {
   const focus = document.activeElement;
-  // Already open, its field typed in: it stays where it is.
-  if ($('menu').contains(focus)) return;
   const first = $('pane-worker').contains(focus) ? workerView : $('pane-master').contains(focus) ? masterView : opened ? workerView : masterView;
-  if (!first.openFavorites()) (first === masterView ? workerView : masterView).openFavorites();
+  if (!run(first)) run(first === masterView ? workerView : masterView);
 }
 
+function openFavorites(): void {
+  // Already open, its field typed in: it stays where it is.
+  if (!$('menu').contains(document.activeElement)) inConversation((view) => view.openFavorites());
+}
+
+const openFind = () => inConversation((view) => view.openFind());
+
 document.addEventListener('keydown', (e) => {
-  if (e.defaultPrevented || e.isComposing || setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || servicesView.isOpen) return;
+  if (e.defaultPrevented || e.isComposing || setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || servicesView.isOpen || pastView.isOpen) return;
   if (isMod(e) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     showPalette(commands());
@@ -806,6 +829,9 @@ document.addEventListener('keydown', (e) => {
   } else if (isMod(e) && e.key === ',') {
     e.preventDefault();
     void setup.open('settings');
+  } else if (isMod(e) && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    openFind();
   } else if (isMod(e, true) && e.code === 'KeyG') {
     e.preventDefault();
     repoPanel.toggle();
@@ -964,7 +990,7 @@ initSounds(hub);
 initCliUpdates(hub);
 hub.ready();
 // An unattended restart waits while a message is being written or the settings are open.
-const windowOpen = () => setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || servicesView.isOpen || paletteOpen() || newConversationOpen() || fileActionsOpen();
+const windowOpen = () => setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || servicesView.isOpen || pastView.isOpen || paletteOpen() || newConversationOpen() || fileActionsOpen();
 initUpdates(hub, () => (windowOpen() ? 'open' : [...document.querySelectorAll('textarea')].some((el) => el.value.trim() !== '') ? 'draft' : ''), updateSlot);
 masterView.focus();
 // A first run opens the setup; so does a language change made in the middle of it (the page reloads).

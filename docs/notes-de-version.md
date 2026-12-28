@@ -28,6 +28,9 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Coûts : un clic sur une mission dit aussi où elle en était à son dernier rapport (tests, types, build), d'après ce que l'app a vu passer. « Aucun contrôle vu » ne veut pas dire qu'il n'y en a pas eu.
 - Quand la conversation d'un worker est résumée pour gagner de la place, ses interdits, sa mission et les consignes reçues depuis lui sont redonnés mot pour mot (workers Claude, DeepSeek et Qwen par Claude Code).
 - Quand un worker rend son travail alors que ses derniers tests vus ont échoué, ou qu'il a changé des fichiers après eux, le maître le lit sous le rapport.
+- Ctrl+F cherche dans la conversation, y compris dans ce qui est replié et dans les messages anciens.
+- « Décisions passées » (Ctrl+K, ou en haut du mode Speedrun) : tes réponses des 90 derniers jours, avec une recherche.
+- Ctrl+K ouvre aussi un sujet, le mode Speedrun, un croquis ou la dictée.
 
 ### Modifié
 

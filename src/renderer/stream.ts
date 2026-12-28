@@ -41,6 +41,7 @@ export class Stream {
   private readonly rowOf = new Map<string, Row>();
   private wanted: Box[] = [];
   private idle = 0;
+  private bringing = 0;
   /** At the end: it stays there as the stream grows (see the ResizeObserver). */
   private pinned = true;
   private readonly near = new IntersectionObserver((entries) => entries.forEach((e) => e.isIntersecting && this.reach(e.target)), { root: this.root, rootMargin: '200% 0px' });
@@ -134,11 +135,43 @@ export class Stream {
     if (row) this.redraw(row);
   }
 
-  private redraw(row: Row): void {
+  /** An item's row, in the page; `again`: drawn again as it is to be now, open or not. */
+  show(id: string, again: boolean): HTMLElement | null {
+    const row = this.rowOf.get(id);
+    if (!row) return null;
+    const box = this.boxOf.get(row.key);
+    if (box) this.draw(box);
+    if (again) this.redraw(row, false);
+    return this.nodes.get(row.key) ?? null;
+  }
+
+  /**
+   * Scrolls to a place in the text, and what scrolls inside a message with it. Again at the next frames: messages that
+   * come in view take their real height, and it moves.
+   */
+  bring(range: Range, again = 3): void {
+    window.cancelAnimationFrame(this.bringing);
+    if (!range.startContainer.isConnected) return;
+    this.pin(false);
+    for (let el = range.startContainer.parentElement; el; el = el.parentElement) {
+      if (el === this.root || /auto|scroll/.test(getComputedStyle(el).overflow)) {
+        const at = range.getBoundingClientRect();
+        const view = el.getBoundingClientRect();
+        // The top of the column is under the search bar.
+        if (at.top < view.top + (el === this.root ? 56 : 0) || at.bottom > view.bottom) el.scrollTop += at.top - view.top - el.clientHeight / 3;
+        if (at.left < view.left || at.right > view.right) el.scrollLeft += at.left - view.left - el.clientWidth / 3;
+      }
+      if (el === this.root) break;
+    }
+    if (again > 0) this.bringing = window.requestAnimationFrame(() => this.bring(range, again - 1));
+    else this.pin(this.atEnd());
+  }
+
+  private redraw(row: Row, keepOpen = true): void {
     const old = this.nodes.get(row.key);
     if (!old) return;
     const node = this.render(row);
-    if (old instanceof HTMLDetailsElement && node instanceof HTMLDetailsElement) node.open = old.open;
+    if (keepOpen && old instanceof HTMLDetailsElement && node instanceof HTMLDetailsElement) node.open = old.open;
     old.replaceWith(node);
     this.nodes.set(row.key, node);
   }

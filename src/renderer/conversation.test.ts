@@ -352,3 +352,84 @@ test('a topic with nothing recent finds its older messages; "nothing" is said on
   await hasText('Message 4.');
   await older([], 50);
 });
+
+const found = () => ui.page.evaluate(() => {
+  const at = [...(CSS.highlights.get('find-at')?.values() ?? [])][0] as Range | undefined;
+  const pane = document.querySelector('#pane-master .chat') as HTMLElement;
+  if (!at) return null;
+  const [box, view] = [at.getBoundingClientRect(), pane.getBoundingClientRect()];
+  return { text: at.toString(), row: at.startContainer.parentElement?.closest('[data-key]:not(.run), .msg')?.textContent?.slice(0, 11) ?? '', seen: box.height > 0 && box.top >= view.top + 50 && box.bottom <= view.bottom };
+});
+const count = async (text: string) => {
+  await ui.page.waitForFunction((want) => document.querySelector('#pane-master .find-count')?.textContent === want, text);
+  await ui.page.waitForTimeout(80);
+};
+
+test('Ctrl+F finds what is folded and opens it, from the newest up, then in the older messages on the disk', async () => {
+  await ui.snapshot({ topics: [] });
+  await older([...many(0, 60), said(60, { text: 'Un vieux Déploiement.' } as Partial<ChatItem>), ...many(61, 120)], 40);
+  const output = `${'ligne\n'.repeat(200)}déploiement terminé\n${'ligne\n'.repeat(200)}`;
+  const report = `Export terminé.\n\n${'Le fichier est écrit et relu. '.repeat(60)}\n\nPuis **déploie**ment.`;
+  await ui.items('master', [], true);
+  await ui.items('master', [...many(120, 220), tool('a'), tool('b', { result: output }), tool('c'), ...many(221, 320), { kind: 'peer', id: 'r', from: 'hub-export', text: report } as ChatItem, ...many(321, 330)]);
+  await ui.page.focus('#pane-master .composer-input');
+  await ui.page.keyboard.press('Control+f');
+  assert.match(await focused(), /find-input/);
+  await ui.page.keyboard.type('deploiement');
+  await count('1 sur 2+');
+  assert.deepEqual(await found(), { text: 'déploiement', row: 'Message de ', seen: true });
+  assert.equal(await ui.page.locator(`${scroller} .msg-peer.folded`).count(), 0);
+  await ui.page.keyboard.press('Enter');
+  await count('2 sur 2+');
+  assert.deepEqual(await found(), { text: 'déploiement', row: 'Lecturea.ts', seen: true });
+  assert.ok(await ui.page.locator(`${scroller} .run[open] .step[data-key="b"][open]`).isVisible());
+  await ui.page.keyboard.press('Enter');
+  await count('3 sur 3+');
+  assert.deepEqual(await found(), { text: 'Déploiement', row: 'Un vieux Dé', seen: true });
+  await ui.page.keyboard.press('Enter');
+  await count('1 sur 3');
+  await ui.page.keyboard.press('Shift+Enter');
+  await count('3 sur 3');
+  await ui.page.fill('#pane-master .find-input', 'introuvable');
+  await count('Aucun résultat');
+  await ui.page.keyboard.press('Escape');
+  assert.ok(await ui.page.locator('#pane-master .find').isHidden());
+  assert.match(await focused(), /composer-input/);
+  // The last message, taller than the view: at its first lines, not at the end.
+  await ui.items('master', [...many(0, 40), { kind: 'peer', id: 'tall', from: 'hub-export', text: `Début du récit.\n\n${'- Un point.\n'.repeat(80)}` } as ChatItem], true);
+  await ui.page.keyboard.press('Control+f');
+  await ui.page.keyboard.type('récit');
+  await count('1 sur 1+');
+  await ui.page.waitForTimeout(200);
+  assert.deepEqual(await found(), { text: 'récit', row: 'Message de ', seen: true });
+  await ui.page.keyboard.press('Escape');
+  await older([], 50);
+});
+
+test('the palette leads to topics, Speedrun, a sketch and past decisions', async () => {
+  await ui.snapshot({ topics: [topic('export', 'Export'), topic('site', 'Site')] });
+  const past = (id: number, over: object) => ({ id, title: `Question ${id} ?`, context: [], topic: '', topicTitle: '', worker: '', reply: '', note: '', at: 1_700_000_000_000 + id, decided: true, answer: 'Oui', ...over });
+  await ui.answer('decisions:past', [past(2, { title: 'Quel ton ?', topic: 'site', topicTitle: 'Site', answer: '', reply: 'Plus simple.' }), past(1, { decided: false, answer: '', note: 'Réglé autrement.' })]);
+  const run = async (words: string) => {
+    await ui.page.keyboard.press('Control+k');
+    await ui.page.keyboard.type(words);
+    await ui.page.keyboard.press('Enter');
+  };
+  await run('sujet export');
+  assert.equal(await ui.page.getAttribute('.topic[aria-current="true"]', 'data-topic'), 'export');
+  await run('croquis');
+  await ui.page.waitForSelector('.sketch-overlay', { state: 'visible' });
+  await ui.page.keyboard.press('Escape');
+  await run('speedrun');
+  await ui.page.waitForSelector('.speedrun', { state: 'visible' });
+  await run('speedrun');
+  await ui.page.waitForSelector('.speedrun', { state: 'hidden' });
+  await run('décisions passées');
+  await ui.page.waitForSelector('.past-row');
+  assert.deepEqual(await ui.page.locator('.past-row .past-question').allTextContents(), ['Quel ton ?', 'Question 1 ?']);
+  await ui.page.keyboard.type('simple');
+  assert.equal(await ui.page.locator('.past-row').count(), 1);
+  await ui.page.click('.past-topic');
+  await ui.page.waitForSelector('#past', { state: 'hidden' });
+  assert.equal(await ui.page.getAttribute('.topic[aria-current="true"]', 'data-topic'), 'site');
+});

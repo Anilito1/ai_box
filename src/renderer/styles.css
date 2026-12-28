@@ -2663,6 +2663,60 @@ button.scm-file-label:focus-visible {
 .chat-top {
   display: contents;
 }
+/* The search in a conversation: over its top, without pushing it down. */
+.find {
+  position: relative;
+  z-index: 3;
+  height: 0;
+}
+.find-bar {
+  position: absolute;
+  top: var(--sp-2);
+  right: 14px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 28px);
+  padding: 4px 5px 4px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--elevated);
+  box-shadow: var(--shadow-sm);
+}
+.find-bar:focus-within {
+  border-color: var(--accent);
+}
+.find-input {
+  flex: 1 1 190px;
+  min-width: 60px;
+  width: 190px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+.find-count {
+  padding: 0 6px;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.find-count:empty {
+  display: none;
+}
+.find-up .ico {
+  transform: rotate(180deg);
+}
+::highlight(find) {
+  background-color: color-mix(in srgb, var(--warn) 30%, transparent);
+}
+::highlight(find-at) {
+  background-color: var(--warn);
+  color: var(--bg);
+}
 /* Says that older messages are being read; empty, it only marks the top. */
 .chat-more {
   display: flex;
@@ -8337,6 +8391,56 @@ input[type='radio']:focus-visible {
 
 /* ---------- Services panel (services.ts): the machine's gauges, then the services, their links, stops and logs.
    After the settings and MCP sheets, whose frame it takes: its own column and paddings win over theirs ---------- */
+/* The decisions already taken. */
+.services-card.past-card {
+  width: min(680px, 100%);
+}
+.past-row {
+  padding: var(--sp-3) var(--sp-2);
+  border-bottom: 1px solid var(--line);
+  user-select: text;
+}
+.past-row:last-child {
+  border-bottom: 0;
+}
+.past-row p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.past-question {
+  color: var(--text);
+  font-weight: 600;
+}
+.past-context {
+  color: var(--text-2);
+}
+.past-row .past-answer {
+  margin-top: 2px;
+  color: var(--accent-text);
+}
+.past-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--sp-3);
+  margin-top: 4px;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+.past-topic {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.past-topic:hover {
+  color: var(--text);
+}
 .services-card {
   grid-template-columns: minmax(0, 1fr);
   width: min(820px, 100%);
@@ -9360,6 +9464,10 @@ input[type='radio']:focus-visible {
   justify-content: space-between;
   gap: var(--sp-4);
   min-height: 56px;
+}
+.sr-top-links {
+  display: flex;
+  flex: none;
 }
 .sr-count {
   flex: 1;

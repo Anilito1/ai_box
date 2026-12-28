@@ -119,7 +119,8 @@ Your password may be asked once (git, or the security sandbox on Ubuntu 23.10+).
 | | |
 |---|---|
 | Interface | One window, English or French, follows your light or dark theme, background colour of your choice. |
-| Command palette | Ctrl+K for every action; Ctrl+, for Settings. |
+| Command palette | Ctrl+K for every action, topics included; Ctrl+, for Settings. |
+| Search | Ctrl+F in a conversation: folded steps and reports open on what is found, older messages are read from the disk. |
 | History | ↑ / ↓ in the composer recalls sent messages. |
 | Dictation | macOS 26+: Apple's on-device model, no audio leaves the Mac. Elsewhere: a transcription service of your choice (Groq, OpenAI, xAI…). |
 | Mascots | Each session wears its provider's 3D mascot and shows what it is doing. |

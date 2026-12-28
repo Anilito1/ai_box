@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import type { DatabaseSync } from 'node:sqlite';
-import { DECISION_LIMITS, dedupeKey, isActive, replyMark, riskOf, type ClosedDecision, type DecisionAnswer, type DecisionCard, type DecisionDraft, type DecisionStatus } from '../shared/decisions';
+import { DECISION_LIMITS, dedupeKey, isActive, pastOf, replyMark, riskOf, type ClosedDecision, type DecisionAnswer, type DecisionCard, type DecisionDraft, type DecisionStatus, type PastDecision } from '../shared/decisions';
 
 /** A card's row: without a permission's detail (a whole command, a file's content), whose card ends with the run anyway. */
 const body = (card: Omit<StoredCard, 'id'>) => JSON.stringify(card.source === 'permission' ? { ...card, detail: '' } : card);
@@ -160,6 +160,11 @@ export class DecisionQueue {
         .map(({ detail: _detail, dedupe: _dedupe, ...card }) => card),
       closed: this.store.all().flatMap((c) => (isActive(c) ? [] : [{ id: c.id, status: c.status, note: c.note, choice: c.choice, reply: replyMark(c.reply) }])),
     });
+  }
+
+  /** What was decided, to read again (asked on demand: the words are long). */
+  past(): PastDecision[] {
+    return pastOf(this.store.all());
   }
 
   /** Files a card, or gives back the open one that already asks the same thing. */

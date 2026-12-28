@@ -36,6 +36,7 @@ import { openFileActions, type FileOpener } from './fileActions';
 import { effortLabel, LANG, PLATFORM, t, tn } from './i18n';
 import { favoritePicker } from './favoritePicker';
 import { mascotMark, sessionMascot } from './mascot';
+import { FindBar } from './find';
 import { Older } from './older';
 import { shortcut } from './palette';
 import { openSketch } from './sketch';
@@ -161,6 +162,8 @@ export class ChatView {
   private readonly modelBtn: HTMLButtonElement;
   private readonly ctx: { root: HTMLSpanElement; arc: SVGCircleElement; text: HTMLSpanElement };
   private readonly sendBtn: HTMLButtonElement;
+  private readonly sketchBtn = h('button', 'cbtn cbtn-icon');
+  private readonly micBtn: HTMLButtonElement;
   private readonly attachStrip = h('div', 'attachments');
   private readonly attachNote = h('div', 'attach-note');
   private readonly fileInput = h('input');
@@ -190,6 +193,7 @@ export class ChatView {
   /** Where the arrow keys are in the messages sent here (see inputHistory). */
   private readonly history = new HistoryCursor();
   private readonly older: Older;
+  private readonly find: FindBar;
   private olderById = new Map<string, ChatItem>();
   /** The steps, runs and long reports the user opened, by their id. */
   private readonly opened = new Set<string>();
@@ -346,13 +350,12 @@ export class ChatView {
     attachBtn.setAttribute('aria-label', t('chat.attachShort'));
     attachBtn.append(icon(ICONS.attach));
     attachBtn.addEventListener('click', () => this.fileInput.click());
-    const sketchBtn = h('button', 'cbtn cbtn-icon');
-    sketchBtn.title = t('sketch.button');
-    sketchBtn.setAttribute('aria-label', t('sketch.title'));
-    sketchBtn.setAttribute('aria-haspopup', 'dialog');
-    sketchBtn.append(icon(ICONS.sketch));
+    this.sketchBtn.title = t('sketch.button');
+    this.sketchBtn.setAttribute('aria-label', t('sketch.title'));
+    this.sketchBtn.setAttribute('aria-haspopup', 'dialog');
+    this.sketchBtn.append(icon(ICONS.sketch));
     // The draft shown when the sketch is attached: the window is modal, so it is the one it was drawn for.
-    sketchBtn.addEventListener('click', () =>
+    this.sketchBtn.addEventListener('click', () =>
       openSketch((file) => {
         void this.addFiles([file]);
         this.input.focus();
@@ -433,7 +436,8 @@ export class ChatView {
       void this.hub.saveSettings({ autonomy: { enabled: next } });
     });
     const bar = h('div', 'composer-bar');
-    bar.append(attachBtn, sketchBtn, this.modeBtn, this.remote.chip, this.modelBtn, slashBtn, this.autonomyBtn, h('span', 'spacer'), ctxRoot, voice.button, this.sendBtn);
+    this.micBtn = voice.button;
+    bar.append(attachBtn, this.sketchBtn, this.modeBtn, this.remote.chip, this.modelBtn, slashBtn, this.autonomyBtn, h('span', 'spacer'), ctxRoot, voice.button, this.sendBtn);
     const box = h('div', 'composer-box');
     box.append(this.slash.root, this.remote.panel, this.attachStrip, this.attachNote, this.slash.confirmation, voice.field, bar, this.fileInput);
     box.addEventListener('mousedown', (e) => {
@@ -453,7 +457,14 @@ export class ChatView {
     this.asks.hidden = true;
     composer.append(this.jump, this.asks, box);
 
-    pane.append(head, this.stream.root, composer);
+    this.find = new FindBar({
+      items: () => this.listed(),
+      older: () => this.older.more(),
+      reveal: (id) => this.reveal(id),
+      bring: (range) => this.stream.bring(range),
+      leave: () => this.input.focus(),
+    });
+    pane.append(head, this.find.root, this.stream.root, composer);
   }
 
   get sessionId(): string | null {
@@ -648,6 +659,7 @@ export class ChatView {
 
   /** Another conversation or topic in view: where it was left, else at its end. */
   private open(items: Items | undefined): void {
+    this.find.close();
     this.items = items;
     this.live = null;
     this.stream.clear();
@@ -701,12 +713,15 @@ export class ChatView {
     setText(this.jump.lastElementChild as HTMLElement, t(this.unread ? 'chat.newMessages' : 'chat.toEnd'));
   }
 
-  /** What the stream shows of the conversation: the items of the topic in view. */
-  private rows(): ChatRow[] {
+  /** What the conversation shows: the items of the topic in view, those read from the disk first. */
+  private listed(): ChatItem[] {
     const held = [...(this.items?.values() ?? [])].filter((item) => this.shows(item));
-    const older = this.older.items.filter((item) => !this.items?.has(item.id));
-    this.olderById = new Map(older.map((item) => [item.id, item]));
-    return chatRows([...older, ...held]);
+    return [...this.older.items.filter((item) => !this.items?.has(item.id)), ...held];
+  }
+
+  private rows(): ChatRow[] {
+    this.olderById = new Map(this.older.items.map((item) => [item.id, item]));
+    return chatRows(this.listed());
   }
 
   /** Nothing to show, now that all there is has been read. */
@@ -1041,6 +1056,21 @@ export class ChatView {
     return true;
   }
 
+  /** A command of the message field, from elsewhere; false when this pane shows no conversation. */
+  use(what: 'sketch' | 'dictation'): boolean {
+    if (!this.session || this.modelBtn.offsetParent === null) return false;
+    this.input.focus();
+    (what === 'sketch' ? this.sketchBtn : this.micBtn).click();
+    return true;
+  }
+
+  /** The search in this conversation; false when this pane shows none. */
+  openFind(): boolean {
+    if (!this.session || this.stream.root.offsetParent === null) return false;
+    this.find.open();
+    return true;
+  }
+
   private openModelMenu(favorites = false): void {
     const s = this.session;
     if (!s) return;
@@ -1279,6 +1309,16 @@ export class ChatView {
     if (!el.open) return void this.opened.add(key);
     this.opened.delete(key);
     if (isRun(key)) for (const step of el.querySelectorAll<HTMLElement>('[data-key]')) this.opened.delete(step.dataset.key as string);
+  }
+
+  /** An item in the page, out of what folds it: its run, its own line, the end of a long report. */
+  private reveal(id: string): HTMLElement | null {
+    const item = this.items?.get(id) ?? this.olderById.get(id);
+    if (!item) return null;
+    const folded = (isStep(item) || item.kind === 'peer') && !this.opened.has(id);
+    if (folded) this.opened.add(id);
+    const node = this.stream.show(id, folded);
+    return node?.dataset.key && isRun(node.dataset.key) ? node.querySelector<HTMLElement>(`[data-key="${CSS.escape(id)}"]`) : node;
   }
 
   private render(item: ChatItem): HTMLElement {
