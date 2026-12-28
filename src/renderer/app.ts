@@ -834,6 +834,7 @@ hub.onSnapshot((wire) => {
   if (!next) return hub.ready(); // Never expected: all of it again rather than a sidebar with holes.
   snapshot = next;
   known = true;
+  setup.accountsChanged();
   if (pendingTopic) topicsView.restore(pendingTopic);
   pendingTopic = null;
   const now = performance.now();

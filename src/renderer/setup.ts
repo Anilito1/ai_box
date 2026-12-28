@@ -290,8 +290,9 @@ export class SetupView {
       const index = STEPS.indexOf(this.section);
       if (index > 0) foot.append(this.button(t('setup.back'), 'btn ghost', () => this.go(STEPS[index - 1])));
       foot.append(h('span', 'spacer'));
-      if (index < STEPS.length - 1) foot.append(this.button(t('setup.next'), 'btn primary', () => this.go(STEPS[index + 1])));
-      else foot.append(this.button(this.startAnyway ? t('setup.finish.anyway') : t('setup.finish'), 'btn primary', () => void this.finish()));
+      // "Start" sent here for an account: it stays at hand, whatever the step.
+      if (index < STEPS.length - 1 && !this.startAnyway) foot.append(this.button(t('setup.next'), 'btn primary', () => this.go(STEPS[index + 1])));
+      else foot.append(this.button(this.startAnyway && !this.masterReady() ? t('setup.finish.anyway') : t('setup.finish'), 'btn primary', () => void this.finish()));
     } else {
       foot.append(h('span', 'setup-hint', t('setup.appliesNext')), h('span', 'spacer'));
       foot.append(busyNote(this.hub, 'setup-hint'), this.button(t('setup.restart'), 'btn ghost', () => this.hub.relaunch()));
@@ -338,6 +339,17 @@ export class SetupView {
     return !!own && providerOfAccount(own) === null;
   }
 
+  /** The master's provider got connected while the setup asked for one: the warning goes, "Start" takes its name back. */
+  accountsChanged(): void {
+    if (this.root.hidden || !this.startAnyway || this.note?.tone !== 'error' || !this.masterReady()) return;
+    this.note = null;
+    this.render();
+  }
+
+  private masterReady(): boolean {
+    return this.usable(this.view?.settings.masterAccount ?? DEFAULT_ACCOUNT);
+  }
+
   /**
    * The master and the workers start on Anthropic. On a first run that connected other providers only, they move to the
    * first connected one (its default model), so the master does not stop at its first message. True when saved.
@@ -362,7 +374,7 @@ export class SetupView {
   private async finish(): Promise<void> {
     if (!(await this.flush(false))) return;
     await this.alignDefaults();
-    if (!this.startAnyway && !this.usable(this.view?.settings.masterAccount ?? DEFAULT_ACCOUNT)) {
+    if (!this.startAnyway && !this.masterReady()) {
       this.startAnyway = true;
       this.section = 'accounts';
       this.note = { text: t('setup.finish.noAccess'), tone: 'error' };

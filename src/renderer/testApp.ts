@@ -23,6 +23,13 @@ export interface TestApp {
   items(id: string, items: ChatItem[], reset?: boolean): Promise<void>;
   /** The hub takes items out of a conversation. */
   gone(id: string, ids: string[]): Promise<void>;
+  /** An event of the hub, on any channel. */
+  send(channel: string, ...args: unknown[]): Promise<void>;
+  /** What an invoke channel answers from now on, in the hub's place. */
+  answer(channel: string, value: unknown): Promise<void>;
+  /** Keeps what the window sends or asks on a channel, away from the hub; an invoke gets `reply` back. */
+  record(channel: string, reply?: unknown): Promise<void>;
+  recorded(channel: string): Promise<unknown[][]>;
   quit(): Promise<void>;
 }
 
@@ -44,7 +51,7 @@ export async function startApp(config: Record<string, unknown> = {}): Promise<Te
   await page.reload();
   await page.waitForSelector('.composer-input', { state: 'attached' });
   await app.evaluate(({ BrowserWindow }) => {
-    const said = { patch: {} };
+    const said = { patch: {}, calls: {} };
     (globalThis as unknown as { said: typeof said }).said = said;
     const win = BrowserWindow.getAllWindows()[0];
     win.setPosition(-4000, -4000);
@@ -76,6 +83,24 @@ export async function startApp(config: Record<string, unknown> = {}): Promise<Te
     },
     items: (id, items, reset = false) => say('hub:items', id, items, reset),
     gone: (id, ids) => say('hub:items-gone', id, ids),
+    send: (channel, ...args) => app.evaluate(({ BrowserWindow }, [name, values]) => BrowserWindow.getAllWindows()[0].webContents.send(name, ...values), [channel, args] as [string, unknown[]]),
+    answer: (channel, value) =>
+      app.evaluate(({ ipcMain }, [name, v]) => {
+        ipcMain.removeHandler(name);
+        ipcMain.handle(name, () => v);
+      }, [channel, value] as [string, unknown]),
+    record: (channel, reply) =>
+      app.evaluate(({ ipcMain }, [name, v]) => {
+        const calls = ((globalThis as unknown as { said: { calls: Record<string, unknown[][]> } }).said.calls[name] = [] as unknown[][]);
+        ipcMain.removeHandler(name);
+        ipcMain.removeAllListeners(name);
+        ipcMain.handle(name, (_e, ...args) => {
+          calls.push(args);
+          return v;
+        });
+        ipcMain.on(name, (_e, ...args) => void calls.push(args));
+      }, [channel, reply] as [string, unknown]),
+    recorded: (channel) => app.evaluate((_e, name) => (globalThis as unknown as { said: { calls: Record<string, unknown[][]> } }).said.calls[name] ?? [], channel),
     async quit() {
       const child = app.process();
       await Promise.race([app.close().catch(() => undefined), new Promise((r) => setTimeout(r, 5000))]);
