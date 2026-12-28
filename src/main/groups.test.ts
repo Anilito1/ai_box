@@ -18,6 +18,7 @@ const CODEX = 'a-cdx00001';
 interface Fake {
   id: string;
   name: string;
+  mission: string;
   roleId: string | null;
   instanceOf: string | null;
   inbox: Inbox<unknown> | null;
@@ -35,7 +36,8 @@ interface Inner {
   listGroups(): string;
   listWorkers(lead?: Fake, opts?: { detail?: boolean; name?: string }): string;
   messageWorker(args: { name: string; message: string }, by?: Fake): Promise<string>;
-  workerReport(name: string, lead?: Fake): Promise<string>;
+  workerReport(name: string, lead?: Fake, wholeMission?: boolean): Promise<string>;
+  updateRole(args: Record<string, unknown>, signal: AbortSignal): Promise<string>;
   messageLead(s: Fake, message: string): string;
   deleteRole(id: string): boolean;
 }
@@ -172,6 +174,39 @@ test('a group refuses a worker that does not exist, a lead among its members, a 
     assert.throws(() => inner.groupAsked(null, { name: 'x', lead: 'other', members: ['other'] }), /cannot hold the lead itself/);
     inner.groupAsked(null, { name: 'lbc', lead: 'sous-chef-lbc', members: ['openai-lbc1'] });
     assert.throws(() => inner.groupAsked(null, { name: 'y', lead: 'other', members: ['openai-lbc1'] }), /already in another group/);
+  } finally {
+    done();
+  }
+});
+
+test('a worker report gives the start of the mission, and all of it when asked', async () => {
+  const { inner, session, done } = await hub();
+  try {
+    session('other').mission = `Do the first thing. ${'More. '.repeat(100)}The very end.`;
+    const short = await inner.workerReport('hub-other');
+    assert.match(short, /Mission: Do the first thing\./);
+    assert.doesNotMatch(short, /The very end/);
+    assert.match(await inner.workerReport('hub-other', undefined, true), /The very end/);
+  } finally {
+    done();
+  }
+});
+
+test('a changed post answers with what changed, and gives back the instructions it replaced', async () => {
+  const { inner, post, done } = await hub();
+  const { signal } = new AbortController();
+  try {
+    await inner.updateRole({ name: 'other', instructions: 'Rule one.' }, signal);
+    const added = await inner.updateRole({ name: 'other', append_instructions: 'Rule two.' }, signal);
+    assert.match(added, /your text was added at the end/);
+    assert.doesNotMatch(added, /Rule one|folders:/);
+    assert.equal(post('other').instructions, 'Rule one.\nRule two.');
+    const replaced = await inner.updateRole({ name: 'other', instructions: 'Rule three.' }, signal);
+    assert.match(replaced, /they were:[\s\S]*Rule one\.\nRule two\./);
+    assert.doesNotMatch(replaced, /Rule three/);
+    const described = await inner.updateRole({ name: 'other', description: 'New scope' }, signal);
+    assert.match(described, /description: "other" → "New scope"/);
+    assert.doesNotMatch(described, /Rule three/);
   } finally {
     done();
   }

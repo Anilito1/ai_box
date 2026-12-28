@@ -212,7 +212,7 @@ const en = {
   'tool.message.message': 'Precise, self-contained message',
   'tool.message.interrupt': 'true = cuts its turn in progress before handing it the message (urgent course correction)',
   'tool.message.retry': 'true = its last delivery failed (red tests, a push that is not there, a wrong result) and this message sends it back to it. The hub then moves it one step up by itself (effort first, then the model): leave model and effort out',
-  'tool.report': "A worker's mission, state, recent activity (tools, messages) and full last message.",
+  'tool.report': "A worker's state, start of its mission, recent activity (tools, messages) and full last message.",
   'tool.close':
     'Closes a worker that is done (frees its session). Its conversation stays on disk: message_worker restarts it. If it is still finishing its turn or background tasks, it closes as soon as it stops. A permanent worker falls asleep instead: nothing is erased.',
   'tool.close.force': 'true = cuts it right away, even in the middle of its work, and closes it with uncommitted work in its folder',
@@ -220,7 +220,7 @@ const en = {
   'tool.createRole':
     'Creates a post (a permanent worker), only when the user asks. Refused if the name is taken: change an existing post with update_role. It may run on any connected provider: provider + a model of it. Its permission mode is the one of the other sessions; only the user changes it, in the settings.',
   'tool.updateRole':
-    'Changes the fields given of a post, only when the user asks; the others stay. provider + model move it to another connected provider. Returns each change with its former value (the former instructions in full). Its name and folders change while its worker sleeps; the folders of a post with a permission mode of its own are the user’s to change.',
+    'Changes the fields given of a post, only when the user asks; the others stay. provider + model move it to another connected provider. Returns the changed fields only, with their former value (replaced instructions in full). Its name and folders change while its worker sleeps; the folders of a post with a permission mode of its own are the user’s to change.',
   'tool.deleteRole':
     'Deletes a post, only when the user asks. The user confirms it in the hub before anything happens. Its conversation stays on disk but the post and its handoff note are gone.',
   'tool.role.byName': 'Name of the post (e.g. "backend")',
@@ -335,6 +335,7 @@ const en = {
   'report.awaiting': '⚠ awaiting approval: {tool} {text}',
   'report.background': 'Background tasks: {text}',
   'report.mission': '\nMission:\n{text}',
+  'report.missionShort': 'Mission: {text}',
   'report.activity': '\nRecent activity:\n{text}',
   'report.nothing': '(nothing)',
   'report.last': '\nLast message:\n{text}',
@@ -362,6 +363,7 @@ const en = {
   'role.line.instructions': '  standing instructions:\n<post-instructions>\n{text}\n</post-instructions>',
   'role.created': 'Post created: {name} (worker "{session}"), asleep until its first mission.',
   'role.updated': 'Post {name} changed:',
+  'role.instructionsAdded': '- instructions: your text was added at the end, the rest is unchanged',
   'role.unchanged': 'Nothing changed in {name}.',
   'role.instructionsWere': '- instructions changed; they were:\n<post-instructions>\n{text}\n</post-instructions>',
   'role.deleteRefused': 'The user refused to delete {name}{reason}. Nothing changed.',
@@ -725,7 +727,8 @@ const en = {
   'tool.lead.listWorkers': 'The workers of your group(s), you first, one line each: status, model, effort, context, mission. detail=true adds post, account, cost and the preview of their last message.',
   'tool.lead.message':
     'Writes to a member of your group: precise instruction, answer to its question. It receives it as an instruction from you, its lead. A sleeping or closed member is woken or restarted with its whole conversation, on its own provider; a working one reads it at the end of its current step. Its report comes back to you as a message. Only your members.',
-  'tool.lead.report': "A member's mission, state, recent activity (tools, messages) and full last message. Only your members.",
+  'tool.report.mission': 'true = the whole mission, instead of its start.',
+  'tool.lead.report': "A member's state, start of its mission, recent activity (tools, messages) and full last message. Only your members.",
   'tool.messageLead':
     'Writes to the lead of your group: final report, question, progress update for a turn your lead started. It reaches your lead even when it sleeps.',
   'tool.messageLead.message': 'Self-contained message',
@@ -1138,7 +1141,7 @@ const fr: Record<Key, string> = {
   'tool.message.message': 'Message autonome et précis',
   'tool.message.interrupt': 'true = coupe son tour en cours avant de lui remettre le message (correction de cap urgente)',
   'tool.message.retry': "true = sa dernière livraison a échoué (tests rouges, push absent, résultat faux) et ce message la lui renvoie. Le hub le monte alors d'un cran de lui-même (l'effort d'abord, puis le modèle) : omets model et effort",
-  'tool.report': "Mission, état, activité récente (outils, messages) et dernier message complet d'un worker.",
+  'tool.report': "État, début de la mission, activité récente (outils, messages) et dernier message complet d'un worker.",
   'tool.close':
     "Ferme un worker qui a fini (libère sa session). Sa conversation reste sur disque : message_worker le relance. S'il termine encore son tour ou des tâches de fond, il se ferme dès qu'il s'arrête. Un permanent s'endort au lieu de se fermer : rien n'est effacé.",
   'tool.close.force': 'true = le coupe tout de suite, même au milieu de son travail, et le ferme même avec du travail non commité dans son dossier',
@@ -1147,7 +1150,7 @@ const fr: Record<Key, string> = {
   'tool.createRole':
     "Crée un poste (un worker permanent), seulement à la demande de l'utilisateur. Refusé si le nom est pris : modifie un poste existant avec update_role. Il peut tourner chez n'importe quel fournisseur connecté : provider + un modèle de celui-ci. Son mode de permission est celui des autres sessions ; seul l'utilisateur le change, dans les Réglages.",
   'tool.updateRole':
-    "Change les champs donnés d'un poste, seulement à la demande de l'utilisateur ; les autres restent. provider + model le passent chez un autre fournisseur connecté. Renvoie chaque changement avec l'ancienne valeur (les anciennes consignes en entier). Son nom et ses dossiers changent pendant que son worker dort ; les dossiers d’un poste qui a son propre mode de permission reviennent à l’utilisateur.",
+    "Change les champs donnés d'un poste, seulement à la demande de l'utilisateur ; les autres restent. provider + model le passent chez un autre fournisseur connecté. Renvoie seulement les champs changés, avec leur ancienne valeur (consignes remplacées en entier). Son nom et ses dossiers changent pendant que son worker dort ; les dossiers d’un poste qui a son propre mode de permission reviennent à l’utilisateur.",
   'tool.deleteRole':
     "Supprime un poste, seulement à la demande de l'utilisateur. L'utilisateur le confirme dans le hub avant que rien ne se passe. Sa conversation reste sur le disque mais le poste et sa note de passation disparaissent.",
   'tool.role.byName': 'Nom du poste (ex. "backend")',
@@ -1263,6 +1266,7 @@ const fr: Record<Key, string> = {
   'report.awaiting': '⚠ attend une validation : {tool} {text}',
   'report.background': 'Tâches de fond : {text}',
   'report.mission': '\nMission :\n{text}',
+  'report.missionShort': 'Mission : {text}',
   'report.activity': '\nActivité récente :\n{text}',
   'report.nothing': '(rien)',
   'report.last': '\nDernier message :\n{text}',
@@ -1290,6 +1294,7 @@ const fr: Record<Key, string> = {
   'role.line.instructions': '  consignes permanentes :\n<post-instructions>\n{text}\n</post-instructions>',
   'role.created': 'Poste créé : {name} (worker "{session}"), endormi jusqu’à sa première mission.',
   'role.updated': 'Poste {name} modifié :',
+  'role.instructionsAdded': '- consignes : ton texte est ajouté à la fin, le reste est inchangé',
   'role.unchanged': 'Rien de changé dans {name}.',
   'role.instructionsWere': '- consignes modifiées ; elles étaient :\n<post-instructions>\n{text}\n</post-instructions>',
   'role.deleteRefused': "L'utilisateur a refusé de supprimer {name}{reason}. Rien n'a changé.",
@@ -1659,7 +1664,8 @@ const fr: Record<Key, string> = {
   'tool.lead.listWorkers': "Les workers de ton ou tes groupes, toi d'abord, une ligne chacun : état, modèle, effort, contexte, mission. detail=true ajoute poste, compte, coût et aperçu de leur dernier message.",
   'tool.lead.message':
     "Écrit à un membre de ton groupe : consigne précise, réponse à sa question. Il la reçoit comme une consigne de toi, son chef. Un membre endormi ou fermé est réveillé ou relancé avec toute sa conversation, sur son propre fournisseur ; un membre au travail la lit à la fin de son étape. Son rapport te revient en message. Tes membres seulement.",
-  'tool.lead.report': "Mission, état, activité récente (outils, messages) et dernier message complet d'un membre. Tes membres seulement.",
+  'tool.report.mission': "true = la mission entière, au lieu de son début.",
+  'tool.lead.report': "État, début de la mission, activité récente (outils, messages) et dernier message complet d'un membre. Tes membres seulement.",
   'tool.messageLead':
     "Écrit au chef de ton groupe : rapport final, question, point d'étape d'un tour lancé par ton chef. Il atteint ton chef même endormi.",
   'tool.messageLead.message': 'Message autonome',

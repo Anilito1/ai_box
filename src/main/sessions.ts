@@ -5002,6 +5002,7 @@ export class SessionManager extends EventEmitter {
       }
     };
     const byName = z.string().describe(t('tool.byName'));
+    const wholeMission = z.boolean().nullish().describe(t('tool.report.mission'));
     const listShape = { detail: z.boolean().nullish().describe(t('tool.listWorkers.detail')), name: z.string().nullish().describe(t('tool.listWorkers.name')), all: z.boolean().nullish().describe(t('tool.listWorkers.all')) };
     const listWorkers = tool('list_workers', t('tool.listWorkers'), listShape, (a) => run(() => this.listWorkers(undefined, a as ListOptions)));
     const teamStatus = tool('team_status', t('tool.teamStatus'), {}, () => run(() => this.teamStatus()));
@@ -5112,7 +5113,7 @@ export class SessionManager extends EventEmitter {
               },
               (args) => run(() => this.messageWorker(args, s)),
             ),
-            tool('worker_report', t('tool.lead.report'), { name: byName }, ({ name }) => run(() => this.workerReport(name, s))),
+            tool('worker_report', t('tool.lead.report'), { name: byName, mission: wholeMission }, ({ name, mission }) => run(() => this.workerReport(name, s, !!mission))),
           ]
         : [listWorkers];
       const toLead = this.groupOf(s)
@@ -5205,7 +5206,7 @@ export class SessionManager extends EventEmitter {
         listCapabilities,
         ...services,
         ...masterSearch,
-        tool('worker_report', t('tool.report'), { name: byName }, ({ name }) => run(() => this.workerReport(name))),
+        tool('worker_report', t('tool.report'), { name: byName, mission: wholeMission }, ({ name, mission }) => run(() => this.workerReport(name, undefined, !!mission))),
         tool(
           'close_worker',
           t('tool.close'),
@@ -6052,10 +6053,12 @@ export class SessionManager extends EventEmitter {
       .filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]))
       .map((k) => `- ${k}: ${JSON.stringify(before[k])} → ${JSON.stringify(after[k])}`);
     if (before.account !== after.account) changed.unshift(`- provider: ${JSON.stringify(postProvider(this.opts.cfg, before))} → ${JSON.stringify(postProvider(this.opts.cfg, after))}`);
-    // The former instructions in full: nothing the master replaces is lost.
-    if (before.instructions !== after.instructions) changed.push(t('role.instructionsWere', { text: inside(before.instructions) || t('report.none') }));
+    // Replaced: the former instructions in full, so nothing is lost. Only added to: they are all still there.
+    if (before.instructions !== after.instructions) {
+      changed.push(args.instructions == null ? t('role.instructionsAdded') : t('role.instructionsWere', { text: inside(before.instructions) || t('report.none') }));
+    }
     if (changed.length === 0) return t('role.unchanged', { name: after.name });
-    return [t('role.updated', { name: after.name }), ...changed, ...this.choiceNotes(r.notes), this.roleText(after)].join('\n');
+    return [t('role.updated', { name: after.name }), ...changed, ...this.choiceNotes(r.notes)].join('\n');
   }
 
   /** The user confirms a deletion the master asks for, in the master's conversation, whatever the permission mode. */
@@ -6796,7 +6799,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       .slice(-n);
   }
 
-  private async workerReport(name: string, lead?: Session): Promise<string> {
+  private async workerReport(name: string, lead?: Session, wholeMission = false): Promise<string> {
     const s = lead ? this.memberNamed(lead, name) : this.findWorker(name);
     if (!s.inbox && s.started) await this.loadHistory(s);
     const steps = this.stepLines(s, REPORT_ITEMS);
@@ -6805,7 +6808,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       this.workerLine(s),
       s.background.length > 0 ? t('report.background', { text: s.background.join(' ; ') }) : '',
       subs.length > 0 ? t('report.subagents', { text: subs.map((a) => `- ${subagentLine(a, 160)}${a.status !== 'running' && a.result ? ` · ${t('subagent.result', { text: oneLine(a.result, 200) })}` : ''}`).join('\n') }) : '',
-      t('report.mission', { text: s.mission }),
+      wholeMission ? t('report.mission', { text: s.mission }) : t('report.missionShort', { text: oneLine(s.mission, 160) }),
       t('report.activity', { text: steps.join('\n') || t('report.nothing') }),
       t('report.last', { text: s.lastMessage || t('report.none') }),
     ]
