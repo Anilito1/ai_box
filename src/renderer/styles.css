@@ -2735,7 +2735,7 @@ button.scm-file-label:focus-visible {
 }
 .find-input {
   flex: 1 1 190px;
-  min-width: 60px;
+  min-width: 40px;
   width: 190px;
   border: 0;
   outline: 0;
@@ -2744,7 +2744,12 @@ button.scm-file-label:focus-visible {
   font: inherit;
   font-size: var(--fs-sm);
 }
+/* In a narrow column the count gives way first, then the field: never the buttons. */
 .find-count {
+  flex: 0 10 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0 6px;
   color: var(--text-3);
   font-size: var(--fs-sm);

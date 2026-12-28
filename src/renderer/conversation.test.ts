@@ -517,3 +517,23 @@ test('the palette leads to topics, Speedrun, a sketch and past decisions', async
   await ui.page.waitForSelector('#past', { state: 'hidden' });
   assert.equal(await ui.page.getAttribute('.topic[aria-current="true"]', 'data-topic'), 'site');
 });
+
+test('the search bar keeps its buttons in the narrowest column', async () => {
+  await ui.snapshot({ topics: [topic('compta', 'Compta')] });
+  await ui.items('master', many(0, 30), true);
+  await ui.page.click('#pane-master .composer-input');
+  await ui.page.keyboard.press('Control+f');
+  await ui.page.keyboard.type('Message');
+  await ui.page.waitForFunction(() => /\d/.test(document.querySelector('#pane-master .find-count')?.textContent ?? ''));
+  const out = await ui.page.evaluate(() => {
+    const over = document.querySelector('#pane-master .find') as HTMLElement;
+    over.style.width = '205px';
+    const bar = over.querySelector('.find-bar') as HTMLElement;
+    const { right } = bar.getBoundingClientRect();
+    const cut = [...bar.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().right > right || b.getBoundingClientRect().width < 20).length;
+    over.style.width = '';
+    return cut;
+  });
+  assert.equal(out, 0);
+  await ui.page.keyboard.press('Escape');
+});
