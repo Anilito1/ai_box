@@ -4,6 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const DATA = process.env.CACHE_STUDY_DATA ?? path.join(process.env.AIBOX_SCRATCH_DIR ?? os.tmpdir(), 'cache-study', 'requests.json');
+/** The app's data folder (main.ts: <appData>/claude-hub), read only here. */
+export const APP_DATA = path.join(
+  process.env.APPDATA ?? (process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support') : (process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), '.config'))),
+  'claude-hub',
+);
 export const load = () => JSON.parse(fs.readFileSync(DATA, 'utf8'));
 
 /**
@@ -32,7 +37,7 @@ export function costOf(model, u) {
 
 function teamNames() {
   try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(process.env.APPDATA ?? '', 'claude-hub', 'config.json'), 'utf8'));
+    const cfg = JSON.parse(fs.readFileSync(path.join(APP_DATA, 'config.json'), 'utf8'));
     return (cfg.team ?? []).map((r) => r.name).sort((a, b) => b.length - a.length);
   } catch {
     return [];

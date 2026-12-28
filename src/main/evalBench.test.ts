@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { staticChecks } from '../../scripts/eval/static.mjs';
+import { refused } from '../../scripts/routing-study/guard.mjs';
 import * as team from '../shared/team';
 import { fullWindow, launchSettings, WORKER_WINDOW } from './providers/claude/adapter';
 
@@ -28,6 +29,41 @@ test('every scenario of the bench has its own name, messages and readable expect
     }
     if (expect.text) new RegExp(expect.text);
   }
+});
+
+test('a replayed mission cannot read the answer in the repo or its worktrees, and works freely in its folder', () => {
+  const root = '/home/u/hub';
+  const dir = `${root}/.aibox/scratch/w/replay/T1`;
+  const where = { dir, roots: [root, '/home/u/hub-other'] };
+  const bash = (command: string) => refused('Bash', { command }, where);
+  for (const cmd of [
+    `cat ${root}/src/main/sessions.ts`,
+    `git -C ${root} show HEAD`,
+    `git --git-dir=${root}/.git log`,
+    `GIT_DIR=${root}/.git git log -p`,
+    'cat ../../../../../src/main/a.ts',
+    'grep -rn "answer" /home/u',
+    'grep -rn answer /home/u/hub-other/src',
+    `sed -n '1,20p' "${root}/src/a.ts"`,
+    'cd .. && ls',
+    'cat $PWD/../T2/src/a.ts',
+    'git push origin main',
+    'npm install x',
+  ]) assert.equal(bash(cmd), true, cmd);
+  for (const cmd of [
+    'node run-tests.mjs src/main/a.test.ts',
+    'npx tsc --noEmit 2>/dev/null | head -20',
+    `cat ${dir}/src/a.ts`,
+    'cat $PWD/src/a.ts',
+    'git diff HEAD -- src/main',
+    'sed -i "s/a/b/" src/a.ts',
+    'grep -rn "from \'../shared" src',
+    'cp src/a.ts /tmp/a.ts',
+  ]) assert.equal(bash(cmd), false, cmd);
+  assert.equal(refused('Read', { file_path: `${root}/src/a.ts` }, where), true);
+  assert.equal(refused('Read', { file_path: 'src/a.ts' }, where), false);
+  assert.equal(refused('Grep', {}, where), false);
+  assert.equal(refused('WebSearch', { query: 'x' }, where), true);
 });
 
 interface Spec {

@@ -11,10 +11,10 @@
 //   node scripts/cache-study/limits.mjs [--dir <usage dir>] [--account a-xxxx] [--hours 2] [--turns] [--detail]
 import fs from 'node:fs';
 import path from 'node:path';
-import { costOf, DATA } from './common.mjs';
+import { APP_DATA, costOf, DATA } from './common.mjs';
 
 const arg = (name, d) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : d);
-const dir = arg('dir', path.join(process.env.APPDATA ?? '', 'claude-hub', 'usage'));
+const dir = arg('dir', path.join(APP_DATA, 'usage'));
 const minHours = Number(arg('hours', 2));
 const lines = (prefix) => fs.readdirSync(dir).filter((f) => f.startsWith(prefix)).sort()
   .flatMap((f) => fs.readFileSync(path.join(dir, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)));

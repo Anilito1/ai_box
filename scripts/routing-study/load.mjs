@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { costOf } from '../cache-study/common.mjs';
+import { APP_DATA, costOf } from '../cache-study/common.mjs';
 
 const arg = (name, dflt) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -43,7 +43,7 @@ const CORRECTIVE = /(toujours pas|encore|ne marche|ne fonctionne|pas (ça|bon|co
 // The posts of the installed hub: which worker is a post, an instance of one, or ad hoc, and whether the user fixed its model.
 const TEAM = (() => {
   try {
-    return (JSON.parse(fs.readFileSync(path.join(process.env.APPDATA ?? '', 'claude-hub', 'config.json'), 'utf8')).team ?? []).sort((a, b) => b.name.length - a.name.length);
+    return (JSON.parse(fs.readFileSync(path.join(APP_DATA, 'config.json'), 'utf8')).team ?? []).sort((a, b) => b.name.length - a.name.length);
   } catch {
     return [];
   }

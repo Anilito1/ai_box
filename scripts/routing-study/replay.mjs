@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { refused } from './guard.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const arg = (name, d) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : d);
@@ -101,23 +102,18 @@ if (process.argv.includes('--verify')) {
   process.exit(0);
 }
 
+// This checkout and the repo's other worktrees, whose trees and history hold the answers.
+const roots = [root, ...git(root, 'worktree', 'list', '--porcelain').stdout.split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9))];
+
 const { query } = await import('@anthropic-ai/claude-agent-sdk');
 
 async function run(task, i) {
   const dir = path.join(base, `${task.id}-${model.replace(/^claude-/, '')}-${effort}-${i}`);
   prepare(task, dir, `${task.commit}^`);
-  const inside = (p) => !p || !path.relative(dir, path.resolve(dir, String(p))).startsWith('..');
   let denied = 0;
-  // Nothing leaves the run's folder, and nothing outside it is read (the checkout above holds the answer).
+  // Nothing leaves the run's folder, and nothing outside it is read (the checkouts hold the answer).
   const guard = async (input) => {
-    const name = input.tool_name ?? '';
-    const a = input.tool_input ?? {};
-    const cmd = String(a.command ?? '');
-    const bad =
-      (/^(Read|Edit|Write|NotebookEdit|Grep|Glob|LS)$/.test(name) && !inside(a.file_path ?? a.path ?? a.notebook_path)) ||
-      (name === 'Bash' && (/\bgit\b[^|;&]*\b(push|commit|clone|remote|fetch|pull)\b|\bnpm\s+(test|ci|i|install|run\s+(build|ui|test))\b|\bgh\s|\.\.[\\/]\.\.|claude-hub-aibox-routage[\\/](src|scripts)\b/.test(cmd) || /^\s*cd\s+(\/|[a-zA-Z]:|~|\.\.)/.test(cmd))) ||
-      /^(WebFetch|WebSearch)$/.test(name);
-    if (!bad) return {};
+    if (!refused(input.tool_name ?? '', input.tool_input ?? {}, { dir, roots })) return {};
     denied++;
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Outside this mission: work in the current folder only, with node run-tests.mjs and npx tsc --noEmit.' } };
   };

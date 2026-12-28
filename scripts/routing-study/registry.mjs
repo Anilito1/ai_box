@@ -5,10 +5,10 @@
 //   node scripts/routing-study/registry.mjs [--since 2026-11-17] [--dir <usage folder>]
 import fs from 'node:fs';
 import path from 'node:path';
-import { table } from '../cache-study/common.mjs';
+import { APP_DATA, table } from '../cache-study/common.mjs';
 
 const arg = (name, d) => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : d);
-const dir = arg('dir', path.join(process.env.APPDATA ?? '', 'claude-hub', 'usage'));
+const dir = arg('dir', path.join(APP_DATA, 'usage'));
 const since = Date.parse(arg('since', '2026-11-01'));
 const lines = (re) => fs.readdirSync(dir).filter((f) => re.test(f)).flatMap((f) => fs.readFileSync(path.join(dir, f), 'utf8').split('\n').filter(Boolean)).flatMap((l) => {
   try {
