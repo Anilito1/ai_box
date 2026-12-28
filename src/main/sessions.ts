@@ -4737,7 +4737,7 @@ export class SessionManager extends EventEmitter {
 
   /** `detail`: the raw message behind it (an error), folded under "Details" in the conversation. */
   private notice(s: Session, text: string, tone: 'info' | 'error', detail = ''): void {
-    this.upsert(s, { kind: 'notice', id: `notice-${randomUUID()}`, text, tone, ...(detail ? { detail } : {}) });
+    this.upsert(s, { kind: 'notice', id: `notice-${randomUUID()}`, text, tone, ...(detail ? { detail } : {}), ...(text.includes(t('error.auth')) ? { action: 'accounts-settings' as const } : {}) });
     this.changed();
   }
 

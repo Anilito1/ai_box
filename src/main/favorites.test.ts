@@ -7,6 +7,7 @@ import { modelsText } from '../shared/favorites';
 import type { ProviderBadge } from '../shared/types';
 import { applyPatch, loadConfig } from './config';
 import type { CostLog } from './costLog';
+import { assistantError, humanError } from './errors';
 import type { McpHub } from './mcpHub';
 import { rosterBlock } from './prompts';
 import { SessionManager } from './sessions';
@@ -121,6 +122,12 @@ test('a favourite of another provider picked in a conversation moves it there wi
     assert.equal(notice.kind, 'notice');
     assert.equal(notice.action, 'accounts-settings');
     assert.match(notice.text, /^Gemini is not connected: connect it in Settings › Providers/);
+
+    // A sign-in refused, in a turn or at the program's start: the same way out. Another failure has none.
+    const said = (text: string) => ((m as unknown as { notice(s: object, text: string, tone: string): void }).notice(idle, text, 'error'), [...idle.items.values()].at(-1).action);
+    assert.equal(said(assistantError('authentication_failed')), 'accounts-settings');
+    assert.equal(said(`Stopped: ${humanError('API Error: 401 authentication_error')}`), 'accounts-settings');
+    assert.equal(said(humanError('API Error: 529')), undefined);
   } finally {
     done();
   }
