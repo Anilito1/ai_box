@@ -4,9 +4,13 @@ export interface ViewState {
   opened: string | null;
   /** The master's topic shown alone. */
   topic: string | null;
-  /** The text being written, by session. */
+  /** The text being written, by session and topic (draftKeyOf). */
   drafts: Record<string, string>;
 }
+
+/** What is written in a topic is kept apart from the rest of its conversation, whose own draft is under the session alone. */
+export const draftKeyOf = (session: string, topic: string | null): string => (topic ? `${session}\n${topic}` : session);
+export const draftSession = (key: string): string => key.split('\n', 1)[0];
 
 const KEY = 'viewState';
 const DELAY_MS = 300;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseViewState, readViewState, viewStateKeeper } from './viewState';
+import { draftKeyOf, draftSession, parseViewState, readViewState, viewStateKeeper } from './viewState';
 
 test('what the page showed comes back; anything unreadable is left out', () => {
   assert.deepEqual(parseViewState(JSON.stringify({ opened: 'w-1', topic: 'site', drafts: { master: 'Bonjour', 'w-1': '' } })), { opened: 'w-1', topic: 'site', drafts: { master: 'Bonjour' } });
@@ -21,4 +21,9 @@ test('a reload brings back what the page showed, a restart of the app the text b
   assert.deepEqual(readViewState(), view);
   Object.assign(globalThis, { sessionStorage: store() });
   assert.deepEqual(readViewState(), { opened: null, topic: null, drafts: { master: 'Bonjour' } });
+});
+
+test('a draft saved before topics had their own is the one of the whole conversation', () => {
+  assert.equal(draftKeyOf('master', null), 'master');
+  assert.deepEqual([draftKeyOf('master', 'export'), draftKeyOf('w-1', null)].map(draftSession), ['master', 'w-1']);
 });

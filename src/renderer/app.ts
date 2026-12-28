@@ -38,7 +38,7 @@ import { onPresence, presence, sinceActed } from './presence';
 import { Unshown } from './unshown';
 import { SnapshotReceiver } from '../shared/snapshotWire';
 import { splitBackground } from '../shared/subagentList';
-import { readViewState, viewStateKeeper } from './viewState';
+import { draftSession, readViewState, viewStateKeeper } from './viewState';
 
 declare global {
   interface Window {
@@ -194,9 +194,9 @@ const shown = readViewState();
 pendingOpen = shown.opened;
 /** The topic shown before: known from the first snapshot only, and anything may draw the window before it. */
 let pendingTopic = shown.topic;
-const { master: masterDraft = '', ...workerDrafts } = shown.drafts;
-if (masterDraft) masterView.restoreDrafts({ master: masterDraft });
-workerView.restoreDrafts(workerDrafts);
+const draftsOf = (master: boolean) => Object.fromEntries(Object.entries(shown.drafts).filter(([key]) => (draftSession(key) === 'master') === master));
+masterView.restoreDrafts(draftsOf(true));
+workerView.restoreDrafts(draftsOf(false));
 const keepView = viewStateKeeper(() => ({ opened: opened ?? pendingOpen, topic: pendingTopic ?? topicsView.shown, drafts: { ...workerView.draftTexts(), ...masterView.draftTexts() } }));
 document.addEventListener('input', keepView);
 

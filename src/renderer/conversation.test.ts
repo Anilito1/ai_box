@@ -213,3 +213,35 @@ test('a click on a notification opens the topic it is about', async () => {
   await open(null);
   assert.equal(await shown(), null);
 });
+
+const input = '#pane-master .composer-input';
+const files = '#pane-master .attach';
+const open = (id: string | null) => ui.page.click(id ? `.topic[data-topic="${id}"]` : '.topic[data-nav="all"]');
+const field = () => ui.page.inputValue(input);
+
+test('each topic keeps what is being written in it, files too, through a reload; a topic that goes gives its text back', async () => {
+  const topics = [topic('export', 'Export'), topic('entretien', 'Entretien')];
+  await ui.snapshot({ topics });
+  await open(null);
+  await ui.page.fill(input, 'Pour tous');
+  await open('export');
+  assert.equal(await field(), '');
+  await ui.page.fill(input, "Pour l'export");
+  await ui.page.setInputFiles('#pane-master input[type="file"]', { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes') });
+  await ui.page.waitForSelector(files);
+  await open('entretien');
+  assert.deepEqual([await field(), await ui.page.locator(files).count()], ['', 0]);
+  await open(null);
+  assert.equal(await field(), 'Pour tous');
+  await open('export');
+  assert.deepEqual([await field(), await ui.page.locator(files).count()], ["Pour l'export", 1]);
+  await ui.page.waitForTimeout(400);
+  await ui.page.reload();
+  await ui.page.waitForSelector(input);
+  await ui.snapshot({ topics });
+  await open('export');
+  assert.equal(await field(), "Pour l'export");
+  await ui.snapshot({ topics: [topics[1]] });
+  assert.equal(await field(), "Pour tous\n\nPour l'export");
+  await ui.page.fill(input, '');
+});

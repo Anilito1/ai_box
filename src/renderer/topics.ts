@@ -53,11 +53,13 @@ export class TopicsView {
 
   /** The master's topics (most recent first) and the cards that wait for the user. */
   update(topics: Topic[], cards: DecisionCard[]): void {
+    const gone = this.topics.filter((x) => !topics.some((y) => y.id === x.id));
     this.topics = topics;
     this.cards = waitingOf(cards);
     const current = topics.find((x) => x.id === this.selected);
     if (this.selected && !current) this.select(null);
     else if (current) this.view.setTopic({ id: current.id, title: current.title });
+    for (const { id } of gone) this.view.topicGone(id);
     this.render();
   }
 

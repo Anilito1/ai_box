@@ -39,6 +39,7 @@ import { openSketch } from './sketch';
 import { RemoteControl } from './remote';
 import { SlashMenu } from './slash';
 import { Stream, type Place, type Row } from './stream';
+import { draftKeyOf, draftSession } from './viewState';
 import { activityOf, lastOf, WorkingLine } from './working';
 
 const linkRenderer = new Renderer();
@@ -435,21 +436,21 @@ export class ChatView {
     return this.session?.id ?? null;
   }
 
-  /** The text being written, by session. */
+  /** The text being written, by session and topic (draftKey). */
   draftTexts(): Record<string, string> {
-    const texts = Object.fromEntries([...this.drafts].map(([id, d]) => [id, d.text]));
-    if (this.session) texts[this.session.id] = this.input.value;
+    const texts = Object.fromEntries([...this.drafts].map(([key, d]) => [key, d.text]));
+    if (this.session) texts[this.draftKey()] = this.input.value;
     return Object.fromEntries(Object.entries(texts).filter(([, text]) => text !== ''));
   }
 
   /** The drafts of a page that was loaded again: before its first session shows. */
   restoreDrafts(texts: Record<string, string>): void {
-    for (const [id, text] of Object.entries(texts)) this.drafts.set(id, { text, attachments: [] });
+    for (const [key, text] of Object.entries(texts)) this.drafts.set(key, { text, attachments: [] });
   }
 
-  /** Releases the draft (and its images) of a session that no longer exists. */
+  /** Releases the drafts (and their images) of a session that no longer exists. */
   forget(id: string): void {
-    this.drafts.delete(id);
+    for (const key of this.drafts.keys()) if (draftSession(key) === id) this.drafts.delete(key);
     for (const key of this.places.keys()) if (key.startsWith(`${id}\n`)) this.places.delete(key);
     for (const key of htmlCache.keys()) if (key.startsWith(`${id}\n`)) htmlCache.delete(key);
   }
@@ -461,12 +462,15 @@ export class ChatView {
   /** Shows only the items of one of the master's topics (null: all of them); what is sent then is written in it. */
   setTopic(topic: { id: string; title: string } | null): void {
     const changed = topic?.id !== this.topic?.id;
-    if (changed) this.keepPlace();
+    if (changed) {
+      this.keepPlace();
+      this.keepDraft();
+    }
     this.topic = topic;
+    if (changed) this.openDraft();
     this.renderChrome();
     this.renderAsks();
     if (!changed) return;
-    this.history.reset();
     this.empty.textContent = topic ? t('topics.empty', { title: topic.title }) : this.emptyText;
     this.open(this.items);
   }
@@ -521,29 +525,63 @@ export class ChatView {
     this.accounts = accounts;
     const switched = (session?.id ?? null) !== this.sessionId;
     const previous = this.session;
-    // A dictation belongs to the conversation it began in.
     if (switched) {
-      cancelDictation(this.input);
       this.keepPlace();
+      this.keepDraft();
     }
-    if (switched && previous) this.drafts.set(previous.id, { text: this.input.value, attachments: this.attachments });
     this.session = session ?? null;
     this.items = items;
     if (!session) this.mascot?.dispose(); // Hidden panel: its Clawd leaves the stage.
     if (switched) {
       // Another conversation in the same panel: it fades in rather than replacing the last one in a flash.
       if (session && previous && !reducedMotion.matches) this.stream.root.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
-      const draft = session ? this.drafts.get(session.id) : undefined;
-      this.input.value = draft?.text ?? '';
-      this.attachments = draft?.attachments ?? [];
-      this.renderAttachments();
-      this.slash.reset();
-      this.history.reset();
+      this.openDraft();
       this.open(items);
     }
     this.renderChrome();
     this.remote.update(this.session, switched);
     this.syncWorking();
+  }
+
+  private draftKey(): string {
+    return draftKeyOf(this.sessionId ?? '', this.topic?.id ?? null);
+  }
+
+  /** Puts aside what is being written, before its conversation or its topic leaves the composer. A dictation ends with them. */
+  private keepDraft(): void {
+    cancelDictation(this.input);
+    // A menu opened by its button holds the text it found: closed, it gives it back.
+    this.slash.close();
+    if (!this.session) return;
+    if (this.input.value || this.attachments.length || this.preparing) this.drafts.set(this.draftKey(), { text: this.input.value, attachments: this.attachments });
+    else this.drafts.delete(this.draftKey());
+  }
+
+  /** Back in the composer: what was being written in the conversation and the topic now in view. */
+  private openDraft(): void {
+    const draft = this.session ? this.drafts.get(this.draftKey()) : undefined;
+    this.input.value = draft?.text ?? '';
+    this.attachments = draft?.attachments ?? [];
+    this.renderAttachments();
+    this.slash.reset();
+    this.history.reset();
+    this.syncSend();
+  }
+
+  /** One of the topics is gone (deleted, or its conversation cleared): what was being written in it joins the draft of all of them. */
+  topicGone(topic: string): void {
+    if (!this.session) return;
+    const from = draftKeyOf(this.session.id, topic);
+    const draft = this.drafts.get(from);
+    if (!draft) return;
+    this.drafts.delete(from);
+    if (!this.topic) this.keepDraft();
+    const to = draftKeyOf(this.session.id, null);
+    const all = this.drafts.get(to);
+    const attachments = all?.attachments.length ? [...all.attachments, ...draft.attachments] : draft.attachments;
+    if (attachments.length > ATTACH_LIMITS.count) this.attachError(t('chat.maxAttachments', { n: ATTACH_LIMITS.count }));
+    this.drafts.set(to, { text: [all?.text, draft.text].filter(Boolean).join('\n\n'), attachments: attachments.slice(0, ATTACH_LIMITS.count) });
+    if (!this.topic) this.openDraft();
   }
 
   private placeKey(): string {
@@ -756,6 +794,7 @@ export class ChatView {
   private submit(): void {
     if (!this.sendable() || !this.session || this.submitting) return;
     const id = this.session.id;
+    const draft = this.draftKey();
     const text = this.input.value;
     const attachments = [...this.attachments];
     const topic = this.topic?.id ?? null;
@@ -764,15 +803,15 @@ export class ChatView {
     void this.slash
       .intercept(text.trim())
       .then(async (r) => {
-        // Another conversation was opened while the commands loaded: the draft stays where it was.
-        if (r.handled || this.session?.id !== id) return;
+        // Another conversation or topic was opened while the commands loaded: the draft stays where it was.
+        if (r.handled || this.draftKey() !== draft) return;
         let files: FileInput[];
         try {
           files = await Promise.all(attachments.flatMap((a) => (a.kind === 'file' ? [fileInput(a)] : [])));
         } catch (err) {
           return this.attachError(err instanceof Error ? err.message : String(err));
         }
-        if (this.session?.id !== id) return;
+        if (this.draftKey() !== draft) return;
         this.hub.send(
           id,
           r.text,
