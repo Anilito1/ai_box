@@ -21,6 +21,9 @@ node scripts/test-instance.mjs --real-agents # avec les vrais agents, sur le com
   `--reset` : les questions d'essai de `scripts/ui-fixtures/speedrun-seed.mjs`, le mode Speedrun allumé, les règles de
   `scripts/ui-fixtures/plugin-governance.json` et leurs deux postes (`front`, `back`), les mises à jour sur
   « demander ». Ensuite, le dossier est rouvert tel quel.
+- **Jamais l'état réel, même copié** : n'ouvre ni l'app ni `SessionManager` sur une copie du dossier de données de la vraie
+  instance (`state.json`). À l'ouverture, `restore()` arrête les programmes que cet état note comme restés du lancement
+  précédent, donc toutes les sessions en cours de la vraie AI Box (arrivé le 28/12/2026).
 - **Bac à sable** : `~/aibox-test-sandbox`, seul dossier de travail du maître et des postes. Le `config.json` est au
   format courant (`version: 2`) ; sans ce champ, l'app le lirait comme une première version : toutes les sessions en
   bypass, sur le Bureau.
