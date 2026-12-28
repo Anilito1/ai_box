@@ -169,6 +169,12 @@ const stayAwake = new StayAwake(powerSaveBlocker);
 /** The background colour of the settings ("#rrggbb"), empty for the system's appearance. */
 let background = '';
 
+/** The page's own light and dark parts (ticks, tones, menus) follow the tone of the chosen background, not the system's. */
+function setBackground(colour: string): void {
+  background = colour;
+  nativeTheme.themeSource = colour ? backgroundTokens(colour).tone : 'system';
+}
+
 /** The renderer gets its language, platform and background in the URL: it builds its whole UI from them before any IPC. */
 function loadRenderer(lang: Lang): void {
   void win?.loadFile(join(here, 'renderer', 'index.html'), { query: { lang, platform: process.platform, bg: background } });
@@ -1432,7 +1438,7 @@ class Hub {
       // The page is built in one language: it is reloaded in the new one.
       if (before.lang !== this.cfg.language) setImmediate(() => loadRenderer(this.cfg.language));
       if (background !== this.cfg.background) {
-        background = this.cfg.background;
+        setBackground(this.cfg.background);
         paintWindow();
       }
       return { ...this.view(), ok: true, error: '' };
@@ -1855,7 +1861,7 @@ async function start(): Promise<void> {
     // Run from source, the Dock would show Electron's icon.
     if (!app.isPackaged) app.dock?.setIcon(join(here, '..', 'assets', 'icon-macos.png'));
   }
-  background = hub.cfg.background;
+  setBackground(hub.cfg.background);
   createWindow(mgr, hub.cfg.language);
   if (built?.kind === 'failed') {
     // The hub runs on its previous build; the raw output is not shown, a button copies it.

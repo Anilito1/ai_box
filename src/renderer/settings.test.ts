@@ -37,3 +37,22 @@ test('the client data rule is greyed without OpenAI, says why, and keeps the sav
   assert.ok(!(await box.isChecked()));
   assert.match(await toggle.innerText(), /Connecte d'abord OpenAI/);
 });
+
+test('a chosen background gives its tone to the light and dark parts of the page', async () => {
+  // Read from the main process: the test driver sets the page's own colour scheme.
+  const tone = () => run.app.evaluate(({ nativeTheme }) => nativeTheme.themeSource);
+  const until = async (want: string) => {
+    for (let i = 0; i < 40 && (await tone()) !== want; i++) await run.page.waitForTimeout(50);
+    assert.equal(await tone(), want);
+  };
+  await section('Général');
+  const hex = run.page.getByLabel('Code hexadécimal');
+  await hex.fill('#fdf6e3');
+  await hex.press('Enter');
+  await until('light');
+  await hex.fill('#101820');
+  await hex.press('Enter');
+  await until('dark');
+  await run.page.locator('.setup-bg .btn').click();
+  await until('system');
+});
