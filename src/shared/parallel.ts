@@ -114,8 +114,11 @@ const REINSTALLED =
   /(?:^|\/)(?:(?:node_modules|bower_components|\.pnpm-store|\.yarn\/(?:cache|unplugged)|__pycache__|\.?venv|\.(?:next|nuxt|svelte-kit|astro|angular|vite|turbo|parcel-cache|tox|gradle|pytest_cache|mypy_cache|ruff_cache))(?:\/|$)|(?:[^/]+\.(?:tsbuildinfo|pyc)|next-env\.d\.ts|\.DS_Store|Thumbs\.db|\.(?:eslint|stylelint)cache|\.pnp\.[^/]+|install-state\.gz)$)/;
 export const isReinstalled = (path: string) => REINSTALLED.test(path);
 
-/** Of a build's output, the names a worker also gives to what it was asked for: a report in out/, a trace in a .log. */
-export const mayBeResult = (path: string) => !isReinstalled(path) && /(?:^|\/)(?:out|build|[^/]+\.log)$/.test(path);
+/**
+ * Of a build's output, the names a worker also gives to what it was asked for: a report in out/, a trace in a .log. Git
+ * names what is in such a folder rather than the folder when it tracks some of it (out/* with a kept .gitkeep).
+ */
+export const mayBeResult = (path: string) => !isReinstalled(path) && /(?:^|\/)(?:(?:out|build)(?:\/|$)|[^/]+\.log$)/.test(path);
 
 /**
  * Removes a worktree only when nothing would be lost: nothing uncommitted, nothing left in progress, no ignored file

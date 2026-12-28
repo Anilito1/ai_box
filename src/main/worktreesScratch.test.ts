@@ -416,6 +416,21 @@ test('a closed worker leaves its results in out/, build/ and logs in the main sc
     assert.deepEqual(readdirSync(kept).sort(), ['app', 'out'], 'neither the same build nor a dependency');
   }));
 
+test('a result in an out/ or build/ folder git tracks a part of is kept too', () =>
+  inRepo(async (repo) => {
+    put(join(repo, '.git', 'info', 'exclude'), 'out/*\n!out/.gitkeep\nbuild/*\n');
+    for (const file of ['out/.gitkeep', 'build/tracked.txt']) put(join(repo, file), '');
+    run(repo, 'add', '-f', 'out/.gitkeep', 'build/tracked.txt');
+    run(repo, 'commit', '-q', '-m', 'Track a part');
+    const { tree } = await makeTree(repo, 'post', 'part');
+    put(join(tree.path, 'out', 'report.md'), 'ONLY HERE');
+    put(join(tree.path, 'build', 'deep', 'figures.csv'), 'ONLY HERE');
+    assert.equal((await retireTree(tree, yes)).removed, true);
+    const kept = join(repo, '.aibox', 'scratch', `${basename(tree.path)}-results`);
+    assert.equal(readFileSync(join(kept, 'out', 'report.md'), 'utf8'), 'ONLY HERE');
+    assert.equal(readFileSync(join(kept, 'build', 'deep', 'figures.csv'), 'utf8'), 'ONLY HERE');
+  }));
+
 test('results that cannot be moved keep the worktree, whole', { skip: process.platform === 'win32' }, () =>
   inRepo(async (repo, tree) => {
     put(join(repo, '.git', 'info', 'exclude'), 'out/\n');
