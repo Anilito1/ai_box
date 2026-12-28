@@ -4,7 +4,7 @@
 // The instance never touches the installed app nor its data: its own user-data-dir in /tmp, removed at the end.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -97,7 +97,9 @@ if (builtStamp(root) !== sourceStamp(root)) {
 
 // ---------- the isolated instance ----------
 const dataDir = opts.data ? resolve(opts.data) : mkdtempSync(join(tmpdir(), 'hub-ui-'));
-if (!opts.data) writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ onboarded: true, language: 'fr', masterRemote: false, ...opts.config }));
+// With a version: without one the app takes it for its first format, and puts French over any other language.
+const base = { version: 3, onboarded: true, language: 'fr', masterRemote: false, workspaces: [join(homedir(), 'Desktop')], permissionMode: 'bypassPermissions' };
+if (!opts.data) writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ ...base, ...opts.config }));
 const electronPath = require('electron');
 const display = opts.show ? null : await privateDisplay();
 const env = { ...process.env, AI_BOX_REBUILT: '1', AI_BOX_REAL_AGENTS: opts['real-agents'] ? '1' : '' };
