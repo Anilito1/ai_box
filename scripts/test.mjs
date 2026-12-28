@@ -1,6 +1,7 @@
 // Unit tests: each src/**/*.test.ts is bundled with esbuild into a temporary folder, then run by node --test.
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join, relative, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { builtStamp, sourceStamp } from './sourceStamp.mjs';
@@ -10,6 +11,10 @@ if (builtStamp('.') !== sourceStamp('.')) {
   const built = spawnSync(process.execPath, ['build.mjs'], { stdio: 'inherit' });
   if (built.status !== 0) process.exit(built.status ?? 1);
 }
+
+// After a fresh install the package downloads the app's binary when first asked for: once, here, rather than by several
+// test files at a time, one of them starting what another still writes.
+createRequire(import.meta.url)('electron');
 
 const find = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? find(join(dir, e.name)) : e.name.endsWith('.test.ts') ? [join(dir, e.name)] : []));
 const tests = find('src');

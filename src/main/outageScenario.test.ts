@@ -33,18 +33,20 @@ function hub(t: TestContext, code: string, text: string) {
     sessionEnv: () => ({ set: {}, unset: [] }), persist: () => undefined, costLog: { today: () => 0, turn: () => undefined, mission: () => undefined } as unknown as CostLog,
     capabilities: async () => '', network: { interfaces: () => ({}), online: () => true } };
   const world: World = { down: false, code, text, turns: [] };
+  const managers: Internal[] = [];
   const open = (): Internal => {
     const m: Internal = new SessionManager(options);
     m.launch = async (s: Internal, _resume: boolean, first?: Internal) => {
       agent(m, s, world);
       if (first) m.pushUser(s, m.withNote(s, first));
     };
-    t.after(() => m.killAll());
+    managers.push(m);
     return m;
   };
   t.after(() => {
+    for (const m of managers) m.killAll();
     t.mock.timers.reset();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
   const pass = async (min: number) => { for (let i = 0; i < min * 12; i++) { t.mock.timers.tick(5000); await flush(); } };
   return { work, world, open, pass };

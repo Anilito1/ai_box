@@ -35,6 +35,8 @@ export async function privateDisplay() {
     // -nolisten unix: only an abstract socket, no file in /tmp/.X11-unix to replace or remove. Not -terminate: the
     // server would end with the first client that leaves, before the app's own.
     const server = spawn('Xvfb', [`:${n}`, '-screen', '0', '2560x1600x24', '-nolisten', 'tcp', '-nolisten', 'unix'], { stdio: 'ignore' });
+    // A test whose app did not start ends all the same, instead of waiting for this server for ever.
+    server.unref();
     const up = await new Promise((done) => {
       server.once('error', () => done(false));
       server.once('exit', () => done(false));
