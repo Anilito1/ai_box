@@ -149,3 +149,20 @@ test('a report carries the line to the master and its figures to the log; a new 
   assert.deepEqual(old.inner.sessions.get('w-1').facts, newFacts());
   old.m.killAll();
 });
+
+test('a check refused, or never reached, neither ran nor failed', () => {
+  const f = newFacts();
+  seeStep(f, 'npm test', OK);
+  seeStep(f, null, OK, ['/p/a.ts']);
+  const said = gapLine({ ...f, changed: [...f.changed] });
+  seeStep(f, 'npm test', { failed: true, exit: null, output: 'The user refused this command.' });
+  assert.equal(gapLine(f), said, 'the change is still told');
+  seeStep(f, 'npm run typecheck && npm test', { failed: true, exit: 2, output: 'src/a.ts(1,1): error TS2322: no' });
+  assert.deepEqual(seenOf(f).checks, { types: 'failed' });
+  for (const [command, output] of [['cd /nope && npm test', 'cd:cd:1: no such file or directory: /nope'], ['npm run test:unit', 'npm error Missing script: "test:unit"']]) {
+    const g = newFacts();
+    seeStep(g, command, { failed: true, exit: 1, output });
+    assert.deepEqual(seenOf(g).checks, {}, command);
+  }
+  for (const command of ['tsc --version', 'npm run test:unit -- --listTests', 'npx vitest --help']) assert.deepEqual(checksIn(command), [], command);
+});

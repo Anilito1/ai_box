@@ -26,6 +26,10 @@ const BUILD_CMD = new RegExp(`^(?:${RUN}build(?![-:\\w])|(?:vite|next|astro|nuxt
 const TYPES_FAILED = /\berror TS\d+:|^Found [1-9]\d* errors?\b|\b[1-9]\d* errors?, /m;
 /** A test report that says so itself, on a line that would say the failures too: what `tail` left of it is enough. */
 const TESTS_PASSED = /^\s*Tests:?\s.*\b[1-9]\d* passed\b|\b[1-9]\d* passed\b.* in [\d.]+s|^\s*[1-9]\d* passing\b|^(?:#|ℹ) fail 0\b|^test result: ok\b/m;
+/** The command never got to the check. */
+const NOT_REACHED = /\bMissing script\b|\bERR_PNPM_NO_SCRIPT\b|\bcd:.*no such file or directory/i;
+/** Asks the program about itself, checks nothing. */
+const ASKS = /\s--(?:version|help|list-?tests|collect-only|showConfig|init)\b/i;
 const IN_BACKGROUND = /\brunning in (?:the )?background\b/i;
 /** The program kept part of the output for itself. */
 const CUT = /\b(?:lines|characters|chars) truncated\b|\boutput too large\b/i;
@@ -36,7 +40,7 @@ const EDITS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'ApplyPatch
 
 /** The checks a command runs. */
 export function checksIn(command: string): Check[] {
-  const commands = commandsOf(command);
+  const commands = commandsOf(command).filter((c) => !ASKS.test(c));
   const has = (re: RegExp) => commands.some((c) => re.test(c));
   return CHECKS.filter((c) => has(c === 'tests' ? TEST_CMD : c === 'types' ? TYPES_CMD : BUILD_CMD));
 }
@@ -56,7 +60,7 @@ export function exitOf(block: { is_error?: unknown; exit_code?: unknown }, outpu
  */
 export function checkResult(check: Check, command: string, exit: number | null, raw: string): CheckResult {
   const output = raw.replace(ANSI, '');
-  if (IN_BACKGROUND.test(output)) return 'ran';
+  if (IN_BACKGROUND.test(output) || (exit !== 0 && NOT_REACHED.test(output))) return 'ran';
   const line = bareLine(command).replace(/\d?>&\d|&>/g, '');
   const alone = !/\|\||[;|\n]|(?<!&)&(?!&)/.test(line) && commandsOf(command).filter((c) => !/^(?:cd|export|source|\.)\s/.test(c)).length === 1;
   if (alone && exit === 0) return 'passed';
@@ -77,7 +81,13 @@ export function filesOf(name: string, input: unknown): string[] {
 export function seeStep(f: MissionFacts, command: string | null, end: { failed: boolean; exit: number | null; output: string }, files: string[] = []): void {
   if (command !== null) {
     for (const check of checksIn(command)) {
-      f.checks[check] = checkResult(check, command, end.exit, end.output);
+      const result = checkResult(check, command, end.exit, end.output);
+      if (result === 'ran' && end.failed) {
+        // Refused or stopped (no exit code): nothing changes. Failed before or at the check: how it stands is not known.
+        if (end.exit !== null) delete f.checks[check];
+        continue;
+      }
+      f.checks[check] = result;
       f.changed = [];
       f.told = '';
     }
