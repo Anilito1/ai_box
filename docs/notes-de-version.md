@@ -35,6 +35,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Modifié
 
+- L'app s'ouvre plus vite : elle n'attend plus la réponse de ton terminal, sauf au tout premier lancement.
 - Réglages : des noms plus clairs, comme « Dictée », « Compte de secours » ou « Garder le maître prêt pendant une pause ».
 - Réglages : « au prochain lancement » n'est plus écrit partout, seulement sous les réglages concernés.
 - Réglages : une valeur refusée dit pourquoi, sous son champ, et rappelle que l'ancienne est gardée.

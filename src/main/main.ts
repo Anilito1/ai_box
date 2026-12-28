@@ -5,7 +5,7 @@ import { TOOL_IMAGE_EXT } from './toolImages';
 import { VideoService } from './video/service';
 import { textModels, videoAmong } from '../shared/video';
 import { isModelName, toggleFavorite } from '../shared/favorites';
-import './shellPath';
+import { onShellPathChanged } from './shellPath';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { homedir, networkInterfaces, tmpdir } from 'node:os';
@@ -132,12 +132,6 @@ const MODEL = /^[\w.:[\]-]{1,80}$/;
 /** list_capabilities asks Claude Code again for the servers' state once the last check is this old. */
 const CAPS_MAX_AGE = 10 * 60_000;
 const GITHUB_TOKEN = /^(gh[pousr]_[A-Za-z0-9_]{20,255}|github_pat_[A-Za-z0-9_]{20,255})$/;
-
-// One folder whatever the build is named (a packaged build takes its productName): settings and conversations follow.
-app.setPath(
-  'userData',
-  app.commandLine.hasSwitch('user-data-dir') ? app.commandLine.getSwitchValue('user-data-dir') : join(app.getPath('appData'), 'claude-hub'),
-);
 
 // The images and videos a conversation shows: served by main (media.ts), read by range, never by a file:// address.
 protocol.registerSchemesAsPrivileged([{ scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, stream: true } }]);
@@ -589,6 +583,16 @@ class Hub {
       this.bridge.start(),
       this.mcpHub.start(),
     ]);
+  }
+
+  /** The programs again, once the login shell gave another PATH than the one this start began with. */
+  async pathChanged(): Promise<void> {
+    const [claude, codex, gemini, gh] = await Promise.all([claudeExecutable(this.cfg), codexExecutable(this.cfg.codexPath), geminiExecutable(), this.cfg.github.source === 'gh' ? ghPath() : '']);
+    this.executable = claude || this.executable;
+    this.codex = codex || this.codex;
+    this.gemini = gemini || this.gemini;
+    this.gh = gh || this.gh;
+    await this.providerViews();
   }
 
   private bridgeAccount(id: string): BridgeAccount | null {
@@ -1798,6 +1802,7 @@ async function start(): Promise<void> {
   winJobs.warm();
   await hub.init();
   hub.warmProviders();
+  onShellPathChanged(() => void hub.pathChanged().catch(() => undefined));
   const mgr = hub.mgr;
   manager = mgr;
   bridge = hub.bridge;
