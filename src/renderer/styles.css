@@ -1854,6 +1854,7 @@ button.scm-file-label:focus-visible {
 .topics[hidden] {
   display: none;
 }
+.pane-master.has-topics > .find,
 .pane-master.has-topics > .chat,
 .pane-master.has-topics > .composer {
   margin-left: var(--topics-w);
@@ -3228,7 +3229,8 @@ button.scm-file-label:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-bottom: var(--sp-2);
+  max-width: 800px;
+  margin: 0 auto var(--sp-2);
   padding: 8px 8px 8px 14px;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);

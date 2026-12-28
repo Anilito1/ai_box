@@ -44,6 +44,8 @@ export class Stream {
   private bringing = 0;
   /** At the end: it stays there as the stream grows (see the ResizeObserver). */
   private pinned = true;
+  /** The one its messages were last laid out at. */
+  private width = 0;
   private readonly near = new IntersectionObserver((entries) => entries.forEach((e) => e.isIntersecting && this.reach(e.target)), { root: this.root, rootMargin: '200% 0px' });
 
   constructor(
@@ -58,11 +60,19 @@ export class Stream {
     this.root.append(this.inner);
     // Pinned to the end while the stream grows (a reply streaming, an image loading, messages laid out as they
     // scroll into view), measured after layout: no script forces one.
-    this.root.addEventListener('scroll', () => this.pin(this.atEnd()), { passive: true });
+    this.root.addEventListener('scroll', () => (this.rewrapped() && this.pinned ? this.toEnd() : this.pin(this.atEnd())), { passive: true });
     new ResizeObserver(() => {
+      this.rewrapped();
       if (this.pinned) this.root.scrollTop = this.root.scrollHeight;
       else this.pin(this.atEnd()); // It shrank to where one is: no scroll says so.
     }).observe(this.inner);
+  }
+
+  /** The width changed (a pane opened beside): the scroll that comes of it is not the user's. */
+  private rewrapped(): boolean {
+    const { width } = this;
+    this.width = this.inner.clientWidth;
+    return this.width !== width;
   }
 
   get size(): number {

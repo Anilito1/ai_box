@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { FILE_LIMITS } from '../shared/attachments';
-import type { SessionView } from '../shared/types';
+import type { ChatItem, SessionView } from '../shared/types';
 import { startApp, type TestApp } from './testApp';
 
 // The master's empty view and the bar at the bottom, in the built app.
@@ -55,6 +55,20 @@ test('"to approve" opens the workers that wait, one after the other', async () =
   assert.equal(new Set(names.slice(0, 2)).size, 2, names.join());
   assert.equal(names[2], names[0]);
   assert.ok(names.every((n) => /un|deux/.test(n)), names.join());
+});
+
+test('a worker that opens beside does not take the master\'s conversation off its end', async () => {
+  const { page } = run;
+  const words = 'Une phrase qui passe à la ligne quand la place vient à manquer. ';
+  const items = Array.from({ length: 240 }, (_, i): ChatItem => (i % 4 === 0 ? { kind: 'user', id: `r${i}`, text: words.repeat(2), images: [] } : { kind: 'assistant', id: `r${i}`, text: `## Étape ${i}\n\n${words.repeat(5)}\n\n- **Point**`, live: false }));
+  if (await page.locator('#pane-worker .ph-close').isVisible()) await page.locator('#pane-worker .ph-close').click();
+  await run.items('master', items, true);
+  await page.waitForTimeout(400);
+  await page.locator('#sb-left .sb-button').click();
+  await page.waitForTimeout(400);
+  const left = await page.locator('#pane-master .chat').evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  assert.ok(left < 2, `${left} px from the end`);
+  assert.ok(await page.locator('#pane-master .chat-jump').isHidden());
 });
 
 test('a file the message could not carry is refused when added, not once the message is gone', async (t) => {
