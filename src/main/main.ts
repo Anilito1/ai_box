@@ -63,6 +63,7 @@ import {
   type Mode,
   type NewConversation,
   type NewConversationResult,
+  type OlderFrom,
   type PermissionDecision,
   type SettingsPatch,
   type Result,
@@ -1399,8 +1400,11 @@ class Hub {
       return this.media.resolve(cwd, path, [videosDir(), join(this.dataDir, 'attachments'), ...sessions.map((s) => s.cwd).filter(Boolean)]);
     });
     handle('hub:older', (id, topic, from) => {
-      if (!isStr(id) || !(topic === null || isStr(topic)) || !(from === null || (Number.isSafeInteger(from) && (from as number) > 0))) return null;
-      return mgr.older(id, topic, from as number | null);
+      if (!isStr(id) || !(topic === null || isStr(topic))) return null;
+      if (from === null) return mgr.older(id, topic, null);
+      const { conversation, before } = (from ?? {}) as Partial<OlderFrom>;
+      if (!isStr(conversation) || !Number.isSafeInteger(before) || (before as number) <= 0) return null;
+      return mgr.older(id, topic, { conversation, before: before as number });
     });
     // A tool result's image: only a file main put on that step (the bytes the model saw, or the image the call read),
     // whatever folder it is in, an image extension and not too large. "missing" when it has gone since.

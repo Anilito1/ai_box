@@ -1,4 +1,4 @@
-import type { ChatItem, HubApi } from '../shared/types';
+import type { ChatItem, HubApi, OlderFrom } from '../shared/types';
 import { h, setHidden } from './dom';
 import { t } from './i18n';
 
@@ -7,7 +7,7 @@ interface Part {
   /** The oldest first. */
   items: ChatItem[];
   /** Where to go on, null for the start: what comes before the items the conversation holds. */
-  next: number | null;
+  next: OlderFrom | null;
   state: 'more' | 'reading' | 'failed' | 'all';
   /** The page being read. */
   reading: Promise<void> | null;

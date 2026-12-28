@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import type { OlderFrom } from '../shared/types';
 import { loadConfig } from './config';
 import type { CostLog } from './costLog';
 import type { McpHub } from './mcpHub';
@@ -572,6 +573,34 @@ test('a message the agent has not read waits, in the thread again after a restar
   } finally { claudeAdapter.history = history; next?.killAll(); done(); }
 });
 
+test('a command the program runs itself does not wait once it is sent', async () => {
+  const { inner, s, done } = fixture();
+  const waiting = () => inner.snapshot().sessions.find((x: Internal) => x.id === s.id).waiting;
+  try {
+    inner.markBusy(s, true);
+    inner.pushUser(s, prompt('/context'));
+    assert.deepEqual(waiting(), [s.deliveries.at(-1).id]);
+    await s.inbox[Symbol.asyncIterator]().next();
+    assert.equal(s.deliveries.at(-1).state, 'sent');
+    assert.equal(waiting(), undefined);
+  } finally { done(); }
+});
+
+test('the first message of a session that never started is in its thread after a restart', () => {
+  const { manager, inner, s, options, done } = fixture();
+  let next: Internal;
+  try {
+    inner.markBusy(s, true);
+    inner.pushUser(s, prompt('PREMIER'));
+    s.started = false;
+    manager.killAll();
+    next = reopen(options).next;
+    const back = next.sessions.get(s.id);
+    assert.equal(back.started, false);
+    assert.deepEqual([...back.items.values()].filter((i: Internal) => i.kind === 'user').map((i) => i.text), ['PREMIER']);
+  } finally { next?.killAll(); done(); }
+});
+
 test('older messages of a conversation that changed program are read where each part is written; a whole history is read once for all its pages', async () => {
   const { inner, s, done } = fixture();
   const real = { history: claudeAdapter.history, older: claudeAdapter.older };
@@ -588,22 +617,29 @@ test('older messages of a conversation that changed program are read where each 
     assert.deepEqual(asked.at(-1), [first, [...s.items.keys()][0]]);
     tools('c', 1200);
     await inner.older(s.id, null, null);
-    assert.deepEqual(asked.at(-1), ['second-conversation', [...s.items.keys()][0]]);
+    assert.deepEqual(asked.slice(-2), [['second-conversation', [...s.items.keys()][0]], [first, Number.MAX_SAFE_INTEGER]], 'then the end of the one it goes on from');
+
+    // A place in the first conversation stays in it, though the oldest items held are now of the second.
+    asked.length = 0;
+    await inner.older(s.id, null, { conversation: first, before: 700 });
+    assert.deepEqual(asked, [[first, 700]]);
+    assert.equal(await inner.older(s.id, null, { conversation: 'unknown', before: 700 }), null);
 
     const [before] = s.items.keys();
     claudeAdapter.older = undefined;
-    claudeAdapter.history = async () => {
+    claudeAdapter.history = async (id) => {
+      if (id === first) return [{ role: 'user' as const, id: 'z0', blocks: [{ type: 'text', text: 'first' }] }];
       reads++;
       return [...Array.from({ length: 700 }, (_, i) => ({ role: 'user' as const, id: `h${i}`, blocks: [{ type: 'text', text: `m${i}` }] })), { role: 'assistant' as const, id: 'x', blocks: [{ type: 'tool_use', id: before, name: 'Bash', input: {} }] }];
     };
-    let from: number | null = null;
+    let from: OlderFrom | null = null;
     const got: string[] = [];
     do {
       const page: Internal = await inner.older(s.id, null, from);
       got.unshift(...page.items.map((i: Internal) => i.id));
       from = page.next;
     } while (from !== null);
-    assert.deepEqual([got.length, got[0], reads], [700, 'h0', 1]);
+    assert.deepEqual([got.length, got[0], got[1], reads], [701, 'z0', 'h0', 1]);
   } finally { Object.assign(claudeAdapter, real); done(); }
 });
 

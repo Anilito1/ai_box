@@ -852,10 +852,16 @@ export type ChatItem = (
     }
 ) & { topic?: string; also?: string[] };
 
+/** Where to go on reading older messages: a session may have changed conversation with its provider. */
+export interface OlderFrom {
+  conversation: string;
+  before: number;
+}
+
 /** `next`: what to ask from for the ones before them, null when there are none. */
 export interface OlderItems {
   items: ChatItem[];
-  next: number | null;
+  next: OlderFrom | null;
 }
 
 export interface PermissionDecision {
@@ -1064,7 +1070,7 @@ export interface HubApi {
   onSnapshot(cb: (snapshot: SnapshotWire) => void): void;
   onItems(cb: (sessionId: string, items: ChatItem[], reset: boolean) => void): void;
   /** Items older than those in view, all or a topic's; `from`: the last answer's `next`. Null when they cannot be read. */
-  older(sessionId: string, topic: string | null, from: number | null): Promise<OlderItems | null>;
+  older(sessionId: string, topic: string | null, from: OlderFrom | null): Promise<OlderItems | null>;
   /** Items that left a conversation: the oldest of a long one, or a reply that was no reply. */
   /** `oldest`: the first ones of a long conversation, which can be read again (`older`). */
   onItemsGone(cb: (sessionId: string, ids: string[], oldest: boolean) => void): void;

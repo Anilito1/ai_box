@@ -83,6 +83,7 @@ import {
   type AccountBadge,
   type AccountKind,
   type ChatItem,
+  type OlderFrom,
   type OlderItems,
   type ConversationChoices,
   type Effort,
@@ -3901,7 +3902,9 @@ export class SessionManager extends EventEmitter {
   /** What an idle session waits for before it can go on; null when it is ready. */
   /** The user's messages the agent has not read yet. One it may have read before it stopped is not known to wait. */
   private waitingOf(s: Session): Pick<SessionView, 'waiting'> {
-    const waiting = s.deliveries.filter((e) => (e.state === 'queued' || e.state === 'sent') && e.id.startsWith('user-')).map((e) => e.id);
+    // A command the program runs itself gives no receipt: sent is all that is known of it.
+    const waits = (e: InboxEntry<AgentInput>) => e.state === 'queued' || (e.state === 'sent' && !parseSlash(this.inputText(e.value)));
+    const waiting = s.deliveries.filter((e) => e.id.startsWith('user-') && waits(e)).map((e) => e.id);
     return waiting.length > 0 ? { waiting } : {};
   }
 
@@ -5031,6 +5034,17 @@ export class SessionManager extends EventEmitter {
     return (s.historyLoad ??= this.readHistory(s));
   }
 
+  /** The user's messages that waited when the hub stopped: no record holds them yet. */
+  private unreadItems(s: Session): ChatItem[] {
+    return s.deliveries.flatMap(({ id, state, value }) => {
+      const item = state === 'queued' && id.startsWith('user-') && !s.items.has(id) ? userTextItem(blocksOf(value), id) : null;
+      if (!item) return [];
+      const text = this.inputText(value);
+      const topic = s.id === MASTER_ID ? this.topics.shown(id, userInput(text, null), true, text) : null;
+      return [{ ...item, ...(topic ? { topic } : {}) }];
+    });
+  }
+
   private async readHistory(s: Session): Promise<void> {
     // Its process may be replaced meanwhile: only another conversation makes this reading useless.
     const conversation = s.sessionId;
@@ -5047,7 +5061,8 @@ export class SessionManager extends EventEmitter {
       messages.splice(0, unanswered(messages));
       const at = { conversation, cwd: s.cwd, account, harness };
       if (messages.length > 0) this.olderFrom.set(s.id, { ...at, before: messages[0].id });
-      this.written.set(s.id, [{ ...at, from: '' }, ...(this.written.get(s.id) ?? []).filter((w) => w.conversation !== conversation)]);
+      const written = this.written.get(s.id) ?? [];
+      if (!written.some((w) => w.conversation === conversation)) this.written.set(s.id, [{ ...at, from: '' }, ...written]);
       ({ items: history, steps } = this.replayed(messages, master, (_id, content, detail) => this.toolImages.paths(content, detail)));
     } catch {
       if (s.sessionId === conversation) s.historyLoad = null; // Unreadable transcript (locked, missing): the view stays as is until the next try.
@@ -5062,14 +5077,7 @@ export class SessionManager extends EventEmitter {
       }
       this.changed();
     }
-    // What waited when the hub stopped is in no record yet.
-    for (const { id, state, value } of s.deliveries) {
-      const item = state === 'queued' && id.startsWith('user-') && !s.items.has(id) ? userTextItem(blocksOf(value), id) : null;
-      if (!item) continue;
-      const text = this.inputText(value);
-      const topic = master ? this.topics.shown(id, userInput(text, null), true, text) : null;
-      history.set(id, { ...item, ...(topic ? { topic } : {}) });
-    }
+    for (const item of this.unreadItems(s)) history.set(item.id, item);
     // History goes first; anything sent while it was loading stays after it.
     s.items = new Map([...history, ...s.items]);
     this.emit('items', s.id, [...s.items.values()], true);
@@ -5109,33 +5117,43 @@ export class SessionManager extends EventEmitter {
    * Read from the program's own record, page by page, and kept by the window alone. A topic may be far back: it looks
    * for a moment, then gives what it found and where to go on.
    */
-  async older(id: string, topic: string | null, from: number | null): Promise<OlderItems | null> {
+  async older(id: string, topic: string | null, from: OlderFrom | null): Promise<OlderItems | null> {
     const mark = this.olderFrom.get(id);
     if (!mark) return { items: [], next: null };
-    const adapter = adapterFor(mark.harness);
-    const ctx = { executable: this.executableOf(mark.harness), env: this.environment(mark.account) };
+    const parts = this.written.get(id) ?? [];
     const found: ChatItem[] = [];
     const until = Date.now() + OLDER_MS;
-    let before: string | number | null = from ?? mark.before;
+    let at: Written | undefined = from ? parts.find((w) => w.conversation === from.conversation) : mark;
+    let before: string | number = from?.before ?? mark.before;
+    let next: OlderFrom | null = null;
     try {
       do {
-        const page: HistoryPage | null = adapter.older
-          ? await adapter.older(mark.conversation, mark.cwd, ctx, before, OLDER_PAGE)
-          : pageOf(await this.whole(mark, () => adapter.history(mark.conversation, mark.cwd, ctx)), before, OLDER_PAGE);
-        if (!page) return null;
+        const page: HistoryPage | null = at ? await this.page(at, before) : null;
+        if (!at || !page) return null;
         found.unshift(...this.olderItems(id, page.messages, topic));
-        before = page.next;
-      } while (before !== null && found.length < OLDER_MIN && Date.now() < until);
+        // At the start of a conversation, the end of the one it goes on from.
+        if (page.next === null) at = parts[parts.findIndex((w) => w.conversation === at?.conversation) - 1];
+        before = page.next ?? Number.MAX_SAFE_INTEGER;
+        next = at ? { conversation: at.conversation, before } : null;
+      } while (next && found.length < OLDER_MIN && Date.now() < until);
     } catch {
       return null;
     }
-    return { items: found, next: before };
+    return { items: found, next };
   }
 
-  private whole(mark: Written & { before: string }, read: () => Promise<HistoryMessage[]>): Promise<HistoryMessage[]> {
-    const of = [mark.harness, mark.account, mark.conversation, mark.before].join('\n');
+  private async page(at: Written, before: string | number): Promise<HistoryPage | null> {
+    const adapter = adapterFor(at.harness);
+    const ctx = { executable: this.executableOf(at.harness), env: this.environment(at.account) };
+    if (adapter.older) return adapter.older(at.conversation, at.cwd, ctx, before, OLDER_PAGE);
+    return pageOf(await this.whole(at, before, () => adapter.history(at.conversation, at.cwd, ctx)), before, OLDER_PAGE);
+  }
+
+  /** Read again when the pages start over (`before`: an item): the conversation went on meanwhile. */
+  private whole(at: Written, before: string | number, read: () => Promise<HistoryMessage[]>): Promise<HistoryMessage[]> {
+    const of = [at.harness, at.account, at.conversation].join('\n');
     clearTimeout(this.wholeHistory?.timer);
-    const messages = this.wholeHistory?.of === of ? this.wholeHistory.messages : read();
+    const messages = this.wholeHistory?.of === of && typeof before === 'number' ? this.wholeHistory.messages : read();
     const kept = { of, messages, timer: setTimeout(() => (this.wholeHistory = null), WHOLE_MS) };
     kept.timer.unref();
     this.wholeHistory = kept;
@@ -5173,17 +5191,14 @@ export class SessionManager extends EventEmitter {
   /** The oldest items leave; cut before a tool call, which tells where the rest is in the program's own record. */
   private trim(s: Session): void {
     const items = [...s.items.values()];
-    const cut = trimAt(items, ITEMS_TRIM);
-    // No tool call so far: they stay until one comes, or there are far too many.
-    if (cut < 0 && items.length < ITEMS_MAX * 2) return;
-    this.dropAll(s, items.slice(0, cut < 0 ? ITEMS_TRIM : cut).map((item) => item.id), true);
+    const found = trimAt(items, ITEMS_TRIM);
+    // No tool call so far: they stay until one comes, or there are far too many (what is above cannot be read then).
+    if (found < 0 && items.length < ITEMS_MAX * 2) return;
+    const cut = found < 0 ? ITEMS_TRIM : found;
+    this.dropAll(s, items.slice(0, cut).map((item) => item.id), true);
     const place = new Map(items.map((item, i) => [item.id, i]));
-    const written = this.written.get(s.id) ?? [];
-    const at = written.filter((w) => (place.get(w.from) ?? -1) <= cut).length - 1;
-    if (cut < 0 || at < 0) return void this.olderFrom.delete(s.id);
-    this.written.set(s.id, written.slice(at));
-    const { from: _from, ...where } = written[at];
-    this.olderFrom.set(s.id, { ...where, before: items[cut].id });
+    const where = (this.written.get(s.id) ?? []).filter((w) => (place.get(w.from) ?? -1) <= cut).at(-1);
+    if (where) this.olderFrom.set(s.id, { ...where, before: items[cut].id });
   }
 
   /** The first tool call of a conversation says where its items start among the session's. */
@@ -8128,6 +8143,15 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       this.topics.restore(saved.topics, this.sessions.get(MASTER_ID)?.sessionId ?? '');
     } catch {
       damaged.push(defaultMasterName());
+    }
+    // What waits for a session that never started: it has no history to come back with.
+    for (const s of this.sessions.values()) {
+      if (s.started) continue;
+      try {
+        for (const item of this.unreadItems(s)) this.upsert(s, item);
+      } catch {
+        damaged.push(s.name);
+      }
     }
     if (typeof saved.memoryTopic === 'string') this.memoryTopic = saved.memoryTopic;
     return damaged;

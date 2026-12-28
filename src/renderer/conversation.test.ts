@@ -305,12 +305,12 @@ const older = (items: ChatItem[], size: number, misses = 0) =>
   ui.app.evaluate(({ ipcMain }, [all, n, fails]) => {
     let left = fails as number;
     ipcMain.removeHandler('hub:older');
-    ipcMain.handle('hub:older', async (_e, _id: string, about: string | null, from: number | null) => {
+    ipcMain.handle('hub:older', async (_e, _id: string, about: string | null, from: { before: number } | null) => {
       await new Promise((r) => setTimeout(r, 150));
       if (left-- > 0) return null;
-      const mine = (all as { topic?: string }[]).slice(0, from ?? undefined);
+      const mine = (all as { topic?: string }[]).slice(0, from?.before);
       const at = Math.max(0, mine.length - (n as number));
-      return { items: mine.slice(at).filter((i) => !about || i.topic === about), next: at || null };
+      return { items: mine.slice(at).filter((i) => !about || i.topic === about), next: at ? { conversation: 'c', before: at } : null };
     });
   }, [items, size, misses] as const);
 
