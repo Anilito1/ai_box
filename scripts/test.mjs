@@ -36,7 +36,8 @@ try {
       }),
     ),
   );
-  const run = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit' });
+  // A test that never ends is named, instead of holding the whole run.
+  const run = spawnSync(process.execPath, ['--test', '--test-timeout=240000', ...files], { stdio: 'inherit' });
   process.exitCode = run.status ?? 1;
 } finally {
   rmSync(out, { recursive: true, force: true });

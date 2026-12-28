@@ -13,7 +13,7 @@ let run: TestApp;
 let repo = '';
 
 before(async () => {
-  repo = realpathSync(mkdtempSync(join(tmpdir(), 'hub-panel-')));
+  repo = realpathSync.native(mkdtempSync(join(tmpdir(), 'hub-panel-')));
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo, stdio: 'ignore' });
   git('init', '-b', 'main');
   for (const name of ['notes.md', 'gone.txt']) writeFileSync(join(repo, name), 'a\n');

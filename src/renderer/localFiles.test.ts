@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import type { ElectronApplication } from 'playwright-core';
+import { privateDisplay } from '../../scripts/privateDisplay.mjs';
 import type { HubApi } from '../shared/types';
 
 /** Its own Electron, always ended: closed if it answers within 5 s, else its process tree killed by the PID it got. */
@@ -29,7 +30,8 @@ const within = <T>(ms: number, work: Promise<T>) =>
 test('final-message local links use the real preload/IPC with workspace validation', { timeout: 120_000 }, async () => {
   const root = resolve('.');
   const load = createRequire(join(root, 'package.json'));
-  const data = mkdtempSync(join(tmpdir(), 'hub-files-ui-'));
+  // The long name of the temporary folder, as the app resolves it (RUNNER~1 on Windows, /private on a Mac).
+  const data = realpathSync.native(mkdtempSync(join(tmpdir(), 'hub-files-ui-')));
   const workspace = join(data, 'workspace');
   mkdirSync(workspace);
   for (const name of ['read me.md', 'image.png', 'paper.pdf', 'video.mp4']) writeFileSync(join(workspace, name), 'synthetic fixture');
@@ -40,11 +42,12 @@ test('final-message local links use the real preload/IPC with workspace validati
   writeFileSync(join(data, 'config.json'), JSON.stringify({ version: 2, onboarded: true, language: 'fr', workspaces: [workspace], claudePath: '/usr/bin/false' }));
   const env = { ...process.env, HOME: data, CODEX_HOME: join(data, 'codex'), CLAUDE_CONFIG_DIR: join(data, 'claude'), AI_BOX_REBUILT: '1' } as Record<string, string>;
   delete env.ELECTRON_RUN_AS_NODE;
+  const display = await privateDisplay();
   let app: ElectronApplication | undefined;
   let launching: Promise<ElectronApplication> | undefined;
   try {
     await within(90_000, (async () => {
-    launching = (load('playwright-core') as typeof import('playwright-core'))._electron.launch({ executablePath: load('electron') as unknown as string, args: ['scripts/ui-entry.cjs', `--user-data-dir=${data}`], cwd: root, env, timeout: 30_000 });
+    launching = (load('playwright-core') as typeof import('playwright-core'))._electron.launch({ executablePath: load('electron') as unknown as string, args: ['scripts/ui-entry.cjs', `--user-data-dir=${data}`, ...(display?.args ?? [])], cwd: root, env: (display ? display.env(env) : env) as Record<string, string>, timeout: 30_000 });
     app = await launching;
     const page = await app.firstWindow();
     page.setDefaultTimeout(10_000);
@@ -103,6 +106,7 @@ test('final-message local links use the real preload/IPC with workspace validati
     // Stuck before the launch answered: the app it is still starting is ended too, once it answers (30 s at most).
     await end(app ?? (await launching?.catch(() => undefined)));
     // Its helper processes may hold the data folder a moment after it ends (Windows).
+    display?.stop();
     rmSync(data, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
 });

@@ -57,7 +57,11 @@ export async function startApp(config: Record<string, unknown> = {}): Promise<Te
     win.setPosition(-4000, -4000);
     win.setContentSize(1300, 800);
     const send = win.webContents.send.bind(win.webContents);
-    win.webContents.send = (channel: string, ...args: unknown[]) => send(channel, ...(channel === 'hub:snapshot' ? [{ ...(args[0] as object), ...said.patch }] : args));
+    win.webContents.send = (channel: string, ...args: unknown[]) => send(channel, ...(channel === 'hub:snapshot' ? [{ ...(args[0] as object), ...said.patch }] : channel === 'hub:focus' ? [true] : args));
+    // Seen as focused, as in scripts/ui.mjs: a window a script starts may never be activated (macOS, Windows), and out
+    // of focus the page shows what the hub sends once a second, long after a test looks.
+    win.isFocused = () => true;
+    win.webContents.send('hub:focus', true);
   });
   const say = async (channel: string, ...args: unknown[]) => {
     await app.evaluate(({ BrowserWindow }, [to, a]) => BrowserWindow.getAllWindows()[0].webContents.send(to, ...a), [channel, args] as [string, unknown[]]);

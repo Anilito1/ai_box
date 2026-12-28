@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { crc32, deflateSync } from 'node:zlib';
 import type { ElectronApplication } from 'playwright-core';
+import { privateDisplay } from '../../scripts/privateDisplay.mjs';
 
 /** Its own Electron, always ended: closed if it answers within 5 s, else its process tree killed by the PID it got. */
 async function end(app: ElectronApplication | undefined): Promise<void> {
@@ -49,7 +50,8 @@ const PNG = png(2, 2);
 test('media in messages: shown through main, by range, saved through main; broken and outside links stay links', { timeout: 120_000 }, async () => {
   const root = resolve('.');
   const load = createRequire(join(root, 'package.json'));
-  const data = mkdtempSync(join(tmpdir(), 'hub-media-ui-'));
+  // The long name of the temporary folder, as the app resolves it (RUNNER~1 on Windows, /private on a Mac).
+  const data = realpathSync.native(mkdtempSync(join(tmpdir(), 'hub-media-ui-')));
   const workspace = join(data, 'workspace');
   mkdirSync(workspace);
   writeFileSync(join(workspace, 'shot.png'), PNG);
@@ -60,11 +62,12 @@ test('media in messages: shown through main, by range, saved through main; broke
   writeFileSync(join(data, 'config.json'), JSON.stringify({ version: 2, onboarded: true, language: 'fr', workspaces: [workspace], claudePath: '/usr/bin/false' }));
   const env = { ...process.env, HOME: data, CODEX_HOME: join(data, 'codex'), CLAUDE_CONFIG_DIR: join(data, 'claude'), AI_BOX_REBUILT: '1' } as Record<string, string>;
   delete env.ELECTRON_RUN_AS_NODE;
+  const display = await privateDisplay();
   let app: ElectronApplication | undefined;
   let launching: Promise<ElectronApplication> | undefined;
   try {
     await within(90_000, (async () => {
-      launching = (load('playwright-core') as typeof import('playwright-core'))._electron.launch({ executablePath: load('electron') as unknown as string, args: ['scripts/ui-entry.cjs', `--user-data-dir=${data}`], cwd: root, env, timeout: 30_000 });
+      launching = (load('playwright-core') as typeof import('playwright-core'))._electron.launch({ executablePath: load('electron') as unknown as string, args: ['scripts/ui-entry.cjs', `--user-data-dir=${data}`, ...(display?.args ?? [])], cwd: root, env: (display ? display.env(env) : env) as Record<string, string>, timeout: 30_000 });
       app = await launching;
       const page = await app.firstWindow();
       page.setDefaultTimeout(10_000);
@@ -129,6 +132,7 @@ test('media in messages: shown through main, by range, saved through main; broke
     })());
   } finally {
     await end(app ?? (await launching?.catch(() => undefined)));
+    display?.stop();
     rmSync(data, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
 });

@@ -334,7 +334,8 @@ test('a long report shows its first lines and opens; one that asks something is 
   const height = () => ui.page.evaluate((s) => (document.querySelector(`${s} .msg-peer`) as HTMLElement).offsetHeight, scroller);
   const before = await height();
   await ui.page.click(`${scroller} .peer-more`);
-  assert.ok((await height()) > before + 50);
+  const opened = await height();
+  assert.ok(opened > before + 50, `${before} px folded, ${opened} px opened`);
   assert.equal(await ui.page.getAttribute(`${scroller} .peer-more`, 'aria-expanded'), 'true');
   assert.match((await lines()).at(-1) ?? '', /^Ronde de \d\d:\d\d$/);
 });
@@ -453,7 +454,7 @@ test('Ctrl+F finds what is folded and opens it, from the newest up, then in the 
   await ui.items('master', [], true);
   await ui.items('master', [...many(120, 220), tool('a'), tool('b', { result: output }), tool('c'), ...many(221, 320), { kind: 'peer', id: 'r', from: 'hub-export', text: report } as ChatItem, ...many(321, 330)]);
   await ui.page.focus('#pane-master .composer-input');
-  await ui.page.keyboard.press('Control+f');
+  await ui.page.keyboard.press('ControlOrMeta+f');
   assert.match(await focused(), /find-input/);
   await ui.page.keyboard.type('deploiement');
   await count('1 sur 2+');
@@ -481,7 +482,7 @@ test('Ctrl+F finds what is folded and opens it, from the newest up, then in the 
   assert.match(await focused(), /composer-input/);
   // The last message, taller than the view: at its first lines, not at the end.
   await ui.items('master', [...many(0, 40), { kind: 'peer', id: 'tall', from: 'hub-export', text: `Début du récit.\n\n${'- Un point.\n'.repeat(80)}` } as ChatItem], true);
-  await ui.page.keyboard.press('Control+f');
+  await ui.page.keyboard.press('ControlOrMeta+f');
   await ui.page.keyboard.type('récit');
   await count('1 sur 1+');
   await ui.page.waitForTimeout(200);
@@ -495,7 +496,7 @@ test('the palette leads to topics, Speedrun, a sketch and past decisions', async
   const past = (id: number, over: object) => ({ id, title: `Question ${id} ?`, context: [], topic: '', topicTitle: '', worker: '', reply: '', note: '', at: 1_700_000_000_000 + id, decided: true, answer: 'Oui', ...over });
   await ui.answer('decisions:past', [past(2, { title: 'Quel ton ?', topic: 'site', topicTitle: 'Site', answer: '', reply: 'Plus simple.' }), past(1, { decided: false, answer: '', note: 'Réglé autrement.' })]);
   const run = async (words: string) => {
-    await ui.page.keyboard.press('Control+k');
+    await ui.page.keyboard.press('ControlOrMeta+k');
     await ui.page.keyboard.type(words);
     await ui.page.keyboard.press('Enter');
   };
@@ -522,7 +523,7 @@ test('the search bar keeps its buttons in the narrowest column', async () => {
   await ui.snapshot({ topics: [topic('compta', 'Compta')] });
   await ui.items('master', many(0, 30), true);
   await ui.page.click('#pane-master .composer-input');
-  await ui.page.keyboard.press('Control+f');
+  await ui.page.keyboard.press('ControlOrMeta+f');
   await ui.page.keyboard.type('Message');
   await ui.page.waitForFunction(() => /\d/.test(document.querySelector('#pane-master .find-count')?.textContent ?? ''));
   const out = await ui.page.evaluate(() => {

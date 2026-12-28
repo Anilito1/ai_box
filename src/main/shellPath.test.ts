@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathFrom, shellQuestion, storedPath, usualFolders } from './shellPathLogic';
 
@@ -11,8 +12,8 @@ test('the PATH of a former start serves the next one, for the same shell only', 
 
 test('the shell order wins, the usual folders come last, each folder once', () => {
   const usual = usualFolders('darwin', '/Users/x');
-  assert.equal(pathFrom(['/node'], '/a:/usr/bin', '/usr/bin:/bin', usual), '/node:/a:/usr/bin:/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/Users/x/.local/bin');
-  assert.equal(pathFrom([], '', '/usr/bin', usualFolders('linux', '/home/x')), '/usr/bin:/home/x/.local/bin', 'a shell that did not answer');
+  assert.equal(pathFrom(['/node'], '/a:/usr/bin', '/usr/bin:/bin', usual), '/node:/a:/usr/bin:/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:' + join('/Users/x', '.local', 'bin'));
+  assert.equal(pathFrom([], '', '/usr/bin', usualFolders('linux', '/home/x')), '/usr/bin:' + join('/home/x', '.local', 'bin'), 'a shell that did not answer');
 });
 
 test('the answer is read among what the startup files print', () => {

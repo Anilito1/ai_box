@@ -56,6 +56,8 @@ export async function privateDisplay() {
       continue;
     }
     const stop = () => server.kill();
+    // It never keeps the script running: a test that fails before its clean-up ends, and says so.
+    server.unref();
     // Gone with the script, even one that fails before its own clean-up.
     process.once('exit', stop);
     return {
