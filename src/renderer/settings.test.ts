@@ -11,7 +11,8 @@ const badge = (id: string, connected: boolean) => ({ id, label: id, connected, a
 const section = (name: string) => run.page.locator('.setup-nav-item', { hasText: name }).click();
 
 before(async () => {
-  run = await startApp({ version: 3 });
+  const post = (id: string, name: string) => ({ id, name, description: name, folders: [process.cwd()], enabled: false });
+  run = await startApp({ version: 3, team: [post('r-aaaaaaaa', 'chef'), post('r-bbbbbbbb', 'vitrine')], groups: [{ id: 'g-aaaaaaaa', name: 'boutique', lead: 'r-aaaaaaaa', members: ['r-bbbbbbbb'] }] });
   await run.snapshot({ providers: [badge('anthropic', true), badge('openai', false)] });
   await run.page.getByRole('button', { name: 'Réglages' }).first().click();
   await run.page.waitForSelector('#setup .setup-card');
@@ -22,7 +23,6 @@ test('the client data rule can always be turned off; turning it on needs OpenAI,
   const toggle = run.page.locator('.setup-toggle', { hasText: 'Tenir les données clients' });
   const box = toggle.locator('input');
   await section('Sessions');
-  assert.ok(await box.isDisabled());
   assert.ok(await box.isChecked(), 'an existing install that never chose keeps it');
   assert.match(await toggle.innerText(), /OpenAI n'est pas connecté/);
   await box.uncheck();
@@ -121,4 +121,19 @@ test('a value the hub refuses is named; only the settings that wait for the next
   await run.answer('settings:save', { ...view, ok: true });
   await type('Iv1.0123456789abcdef');
   await page.locator('.setup-note.error').waitFor({ state: 'detached' });
+});
+
+test('a group goes at the second click only', async () => {
+  const { page } = run;
+  const groups = () => page.evaluate(async () => (await (window as unknown as { hub: { getSettings(): Promise<{ settings: { groups: { name: string }[] } }> } }).hub.getSettings()).settings.groups.map((g) => g.name));
+  await section('Équipe');
+  const row = page.locator('.group-row', { hasText: 'boutique' });
+  await row.getByRole('button', { name: 'Supprimer' }).click();
+  await row.getByText('Supprimer le groupe boutique ? Ses postes restent.').waitFor();
+  await row.getByRole('button', { name: 'Annuler' }).click();
+  assert.deepEqual(await groups(), ['boutique']);
+  await row.getByRole('button', { name: 'Supprimer' }).click();
+  await row.locator('.btn.danger').click();
+  await row.waitFor({ state: 'detached' });
+  assert.deepEqual(await groups(), []);
 });

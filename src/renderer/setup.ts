@@ -171,6 +171,8 @@ export class SetupView {
   /** The providers' blocks of Settings › Accounts. */
   private readonly providers: ProvidersPanel;
   private confirmAccountDelete = '';
+  /** Group whose deletion waits for its second click. */
+  private confirmGroupDelete = '';
   /** The key of a transcription service being typed, kept across renders; never shown back once saved. */
   private sttKey = '';
   /** A key is saved and the user asked to type another. */
@@ -348,6 +350,7 @@ export class SetupView {
     this.agents = null;
     this.confirmDelete = '';
     this.confirmAccountDelete = '';
+    this.confirmGroupDelete = '';
     this.providers.reset();
     void this.flush(false);
     if (this.device) this.hub.githubCancel();
@@ -1908,10 +1911,24 @@ export class SetupView {
       title.append(h('b', '', g.name), h('span', 'team-row-session', t('group.leadIs', { name: name(g.lead) })));
       text.append(title, h('div', 'team-row-desc', t('group.membersAre', { list: g.members.map(name).join(', ') })));
       const actions = h('div', 'team-row-actions');
-      actions.append(
-        this.button(t('team.edit'), 'btn ghost small', () => this.editGroup(structuredClone(g)), !!this.groupDraft),
-        this.button(t('team.delete'), 'btn ghost small', () => void this.deleteGroup(g)),
-      );
+      if (this.confirmGroupDelete === g.id) {
+        actions.append(
+          h('span', 'setup-hint', t('group.deleteAsk', { name: g.name })),
+          this.button(t('team.delete'), 'btn danger small', () => void this.deleteGroup(g)),
+          this.button(t('setup.cancel'), 'btn ghost small', () => {
+            this.confirmGroupDelete = '';
+            this.render();
+          }),
+        );
+      } else {
+        actions.append(
+          this.button(t('team.edit'), 'btn ghost small', () => this.editGroup(structuredClone(g)), !!this.groupDraft),
+          this.button(t('team.delete'), 'btn ghost small', () => {
+            this.confirmGroupDelete = g.id;
+            this.render();
+          }),
+        );
+      }
       row.append(text, actions);
       list.append(row);
     }
@@ -2020,7 +2037,8 @@ export class SetupView {
   private async deleteGroup(g: TeamGroup): Promise<void> {
     const r = await this.run(() => this.hub.deleteGroup(g.id));
     this.view = r;
-    this.flash(t('group.deleted', { name: g.name }), r.ok ? 'ok' : 'error');
+    this.confirmGroupDelete = '';
+    this.flash(t(r.ok ? 'group.deleted' : 'group.notDeleted', { name: g.name }), r.ok ? 'ok' : 'error');
     this.render();
   }
 
