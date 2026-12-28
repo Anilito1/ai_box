@@ -62,6 +62,13 @@ test('older messages are drawn by boxes as they come near, in order, and the con
   assert.equal(await ui.page.evaluate((s) => document.querySelectorAll(`${s}-inner > .msg`).length, scroller), 60);
 });
 
+test('a conversation emptied after a message came leaves no blank behind', async () => {
+  await ui.items('master', many(0, 400), true);
+  await ui.items('master', [said(400)]);
+  await ui.items('master', [], true);
+  assert.equal(await ui.page.evaluate((s) => document.querySelectorAll(`${s} .chat-older`).length, scroller), 0);
+});
+
 test('messages that arrive one by one join boxes too; a changed one is drawn again in its place, with new ones', async () => {
   await ui.items('master', [], true);
   await ui.items('master', many(0, 10));

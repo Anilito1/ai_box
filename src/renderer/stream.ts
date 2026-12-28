@@ -219,7 +219,7 @@ export class Stream {
     const box = this.boxOf.get(row.key);
     if (!box) return;
     this.boxOf.delete(row.key);
-    box.rows = box.rows.filter((r) => r !== row);
+    box.rows = box.rows.filter((r) => r.key !== row.key); // The same rows are new objects at each set().
     if (box.rows.length > 0) return;
     this.near.unobserve(box.root);
     box.root.remove();
