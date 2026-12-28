@@ -410,7 +410,7 @@ export class ChatView {
     this.autonomyBtn.append(icon(ICONS.autonomy));
     this.autonomyBtn.addEventListener('click', () => {
       const next = this.autonomyBtn.getAttribute('aria-pressed') !== 'true';
-      this.setAutonomy({ enabled: next, minutes: this.autonomyMinutes, nextAt: null, pending: false });
+      this.setAutonomy({ enabled: next, minutes: this.autonomyMinutes, nextAt: null, pending: false, latest: false });
       void this.hub.saveSettings({ autonomy: { enabled: next } });
     });
     const bar = h('div', 'composer-bar');
@@ -702,7 +702,7 @@ export class ChatView {
     this.autonomyBtn.setAttribute('aria-pressed', String(on));
     this.autonomyBtn.setAttribute('aria-label', t('autonomy.button'));
     const title = t('autonomy.title', { minutes: a.minutes });
-    const next = !on ? '' : a.pending ? t('autonomy.pending') : a.nextAt ? t('autonomy.next', { time: new Date(a.nextAt).toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' }) }) : '';
+    const next = !on ? '' : a.pending ? t('autonomy.pending') : a.nextAt ? t(a.latest ? 'autonomy.latest' : 'autonomy.next', { time: new Date(a.nextAt).toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' }) }) : '';
     this.autonomyBtn.title = next ? `${title} · ${next}` : title;
   }
 

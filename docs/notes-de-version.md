@@ -40,6 +40,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Réglages : les champs et les listes retrouvent leur vrai dessin.
 - Connexion d'un compte : l'état est relu à chaque retour sur l'écran, et après cinq minutes d'attente l'app vérifie une dernière fois puis propose de recommencer.
 - Premier lancement : sans compte connecté, le bouton « Lancer quand même » apparaît enfin sur l'écran des fournisseurs, et l'avertissement disparaît dès qu'un compte est connecté.
+- Rondes automatiques : quand rien ne change dans l'équipe, elles s'espacent (40 puis 60 minutes), et aucune ne part hors ligne ; la prod reste contrôlée.
 - Recherche web : les fournisseurs ajoutés (dont DeepSeek par un autre service) et OpenAI par clé API répondaient de mémoire ; ils cherchent maintenant avec ton compte Claude, environ 1 à 2 centimes la recherche (maximum réglable).
 - Déplacer la séparation entre les deux volets suit la souris sans à-coups.
 - Après un clic sur un sujet, tu peux écrire tout de suite : le curseur est déjà dans la zone de message.

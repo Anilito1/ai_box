@@ -164,7 +164,7 @@ const repoPanel = new RepoPanel(hub);
 const store = new Map<string, Map<string, ChatItem>>();
 /** The hub sent its state: before it, an empty queue only means that nothing is known yet. */
 let known = false;
-let snapshot: HubSnapshot = { sessions: [], costToday: { day: 0, cost: 0 }, models: [], catalogs: {}, usage: null, spend: null, topics: [], accounts: [], providers: [], decisions: [], closedDecisions: [], services: [], autonomy: { enabled: false, minutes: 20, nextAt: null, pending: false } };
+let snapshot: HubSnapshot = { sessions: [], costToday: { day: 0, cost: 0 }, models: [], catalogs: {}, usage: null, spend: null, topics: [], accounts: [], providers: [], decisions: [], closedDecisions: [], services: [], autonomy: { enabled: false, minutes: 20, nextAt: null, pending: false, latest: false } };
 // Worker whose conversation is open beside the master; null = the master alone.
 let opened: string | null = null;
 /** A conversation the user just opened: shown beside the master as soon as a snapshot has it. */

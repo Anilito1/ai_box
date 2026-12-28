@@ -790,6 +790,8 @@ export class SessionManager extends EventEmitter {
   private masterRang = false;
   /** When such a turn last looked at the whole team (team_status): that was a round, whatever the task is called. */
   private ownRoundAt = 0;
+  /** The team as the last round found it (teamMark), null before the first one. */
+  private roundMark: string | null = null;
   /** Keep-alives whose process is running: ended with the hub. */
   private readonly pingsInFlight = new Set<AbortController>();
   private quitting = false;
@@ -877,6 +879,7 @@ export class SessionManager extends EventEmitter {
     this.autonomy = new AutonomyRounds(
       {
         settings: () => this.opts.cfg.autonomy,
+        moved: () => this.roundMark !== this.teamMark(),
         round: () => this.autonomyRound(),
         onChanged: () => this.changed(),
       },
@@ -1639,15 +1642,35 @@ export class SessionManager extends EventEmitter {
     this.autonomy.sync();
   }
 
-  /** A check round for the master: delivered now when it is between turns, else left pending for the end of its turn. */
+  /** What a round would act on: the workers at work, stopped on an error or awaiting an approval, the topics waiting, the services. */
+  private teamMark(): string {
+    const workers = this.visible()
+      .filter((s) => s.role === 'worker' && !this.ended(s))
+      .map((s) => [s.name, this.briefState(s), s.error])
+      // Idle, then asleep: the hub's own doing, nothing for the master.
+      .filter(([, state]) => state !== 'ready' && state !== 'asleep');
+    return JSON.stringify([workers, this.topics.list().filter((topic) => topic.awaiting).map((topic) => topic.id), this.services.active().map((v) => [v.id, v.state])]);
+  }
+
+  /** A check round for the master: delivered now when it is between turns and online, else left pending. */
   private autonomyRound(): boolean {
     const master = this.sessions.get(MASTER_ID);
-    if (!master || this.quitting || Date.now() - this.ownRoundAt < OWN_ROUND_MS) return true;
+    if (!master || this.quitting) return true;
+    if (!this.online()) return false;
+    const mark = this.teamMark();
+    if (Date.now() - this.ownRoundAt < OWN_ROUND_MS) {
+      this.roundMark = mark;
+      return true;
+    }
     // Mid-turn (or holding background work): the round waits for the master to be free. A closed master is woken.
     if (master.status !== 'exited' && (this.turnUnderWay(master) || !this.settled(master) || master.transitioning)) return false;
     const { cfg } = this.opts;
-    const text = autonomyText(cfg.autonomy, lang());
-    this.deliver(master, { text: `${tags().hub} ${text}`, images: [], from: 'hub', round: true });
+    this.roundMark = mark;
+    const text = `${tags().hub} ${autonomyText(cfg.autonomy, lang())}`;
+    // One round is enough: the master hears of its own recurring tasks, and drops the one that does the same.
+    const own = master.reminders.filter((r) => r.recurring);
+    const twice = own.length > 0 ? `\n<hub-note>\n${t('autonomy.own', { list: inside(own.map((r) => `${r.id} (${r.cron}) : ${oneLine(r.prompt, 120)}`).join(' ; ')) })}\n</hub-note>` : '';
+    this.deliver(master, { text: text + twice, images: [], from: 'hub', round: true });
     return true;
   }
 

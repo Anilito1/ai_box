@@ -15,15 +15,21 @@ export interface AutonomySettings {
 export interface AutonomyState {
   enabled: boolean;
   minutes: number;
-  /** Epoch ms of the next round, null when off or when a round waits for the master's turn to end. */
+  /** Epoch ms of the next round, null when off or when a round waits. */
   nextAt: number | null;
-  /** One round is waiting for the master's current turn to end. */
+  /** One round is waiting for the master's current turn to end, or for the network. */
   pending: boolean;
+  /** `nextAt` is the latest: a change in the team brings the round sooner. */
+  latest: boolean;
 }
 
 export const AUTONOMY_DEFAULT_MINUTES = 20;
 export const AUTONOMY_MINUTES_LIMITS = { min: 5, max: 1440 } as const;
 export const AUTONOMY_PROMPT_MAX = 4000;
+/** While nothing moves in the team, rounds go no further apart than this (or the interval the user set, if longer). */
+export const AUTONOMY_QUIET_MAX = 60;
+/** Minutes from a round to the next while nothing moves, `quiet` rounds in a row having found nothing new: 40, then 60 for an interval of 20. */
+export const quietGap = (minutes: number, quiet: number) => Math.min(Math.max(AUTONOMY_QUIET_MAX, minutes), minutes * (quiet + 2));
 /** A round the master did from a scheduled task of its own stands for the hub's this long. */
 export const OWN_ROUND_MS = 15 * 60_000;
 

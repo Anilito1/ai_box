@@ -145,6 +145,7 @@ const en = {
   'restart.missed.own': 'Reminders you had set, dropped because their time went by while you were stopped: do now what still matters, or set them again.',
   'hub.remindersAsleep': 'Its reminders live in its program and ring only while it runs. If one still matters, write to it before that time or set it yourself; otherwise nothing to do. Full text:',
   'restart.note': 'Startup report only. Leave stopped workers alone until a new explicit request.',
+  'autonomy.own': 'You also have recurring tasks of your own: {list}. The hub already does the check rounds: delete (CronDelete) any that is a check round, keep the others.',
   'hub.restarted':
     'The hub restarted while you were working: check where you were (files, commands or background tasks that were cut), finish your mission and send me your report.',
   'hub.crashed': '{name} stopped on an error: {error}',
@@ -1068,6 +1069,7 @@ const fr: Record<Key, string> = {
   'restart.missed.own': "Rappels que tu avais programmés, supprimés parce que leur heure est passée pendant ton arrêt : fais maintenant ce qui compte encore, ou reprogramme-les.",
   'hub.remindersAsleep': "Ses rappels vivent dans son programme et ne sonnent que s'il tourne. Si l'un compte encore, écris-lui avant l'heure ou programme-le toi-même ; sinon, rien à faire. Texte complet :",
   'restart.note': 'Bilan de démarrage uniquement. Laisse les workers arrêtés jusqu’à une nouvelle demande explicite.',
+  'autonomy.own': 'Tu as aussi tes propres tâches récurrentes : {list}. Le hub fait déjà les rondes de contrôle : supprime (CronDelete) celle qui en est une, garde les autres.',
   'hub.restarted':
     'Le hub a redémarré pendant ton travail : vérifie où tu en étais (fichiers, commandes ou tâches de fond coupées), termine ta mission et fais-moi ton rapport.',
   'hub.crashed': "{name} s'est arrêté sur une erreur : {error}",

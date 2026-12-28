@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { AUTONOMY_DEFAULT_MINUTES, AUTONOMY_PROMPTS, autonomyDefaults, type AutonomySettings } from '../shared/autonomy';
+import { AUTONOMY_DEFAULT_MINUTES, AUTONOMY_PROMPTS, autonomyDefaults, quietGap, type AutonomySettings } from '../shared/autonomy';
 import { AutonomyRounds } from './autonomy';
 import { applyPatch, loadConfig } from './config';
 import type { CostLog } from './costLog';
@@ -20,12 +20,14 @@ const MIN = 60_000;
 function controller(t: TestContext, settings: AutonomySettings, accept = true) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
   let acceptRound = accept;
+  let moved = true;
   let rounds = 0;
   let changes = 0;
   const s = { ...settings };
   const ctl = new AutonomyRounds(
     {
       settings: () => s,
+      moved: () => moved,
       round: () => {
         if (!acceptRound) return false;
         rounds++;
@@ -42,6 +44,7 @@ function controller(t: TestContext, settings: AutonomySettings, accept = true) {
     rounds: () => rounds,
     changes: () => changes,
     refuse: (v: boolean) => (acceptRound = v),
+    move: (v: boolean) => (moved = v),
   };
 }
 
@@ -53,7 +56,8 @@ test('the round fires at each interval while enabled, and its next time is publi
   assert.equal(rounds(), 0);
   t.mock.timers.tick(1);
   assert.equal(rounds(), 1);
-  assert.equal(ctl.state().nextAt, 1_000_000 + 40 * MIN);
+  assert.equal(ctl.state().nextAt, 1_000_000 + 60 * MIN, 'the latest: 40 minutes if nothing moves');
+  assert.equal(ctl.state().latest, true);
   t.mock.timers.tick(20 * MIN);
   assert.equal(rounds(), 2);
   // A new interval re-arms from now with the new length.
@@ -65,12 +69,43 @@ test('the round fires at each interval while enabled, and its next time is publi
   ctl.stop();
 });
 
+test('nothing moves: the rounds space out to 40 then 60 minutes; a change brings them back to the interval', (t) => {
+  const { ctl, rounds, move } = controller(t, { enabled: true, minutes: 20, prompt: '' });
+  ctl.sync();
+  t.mock.timers.tick(20 * MIN);
+  assert.equal(rounds(), 1);
+  move(false);
+  t.mock.timers.tick(20 * MIN);
+  assert.equal(rounds(), 1, 'nothing moved: the master is not woken');
+  t.mock.timers.tick(20 * MIN);
+  assert.equal(rounds(), 2, '40 minutes after the first');
+  t.mock.timers.tick(60 * MIN - 1);
+  assert.equal(rounds(), 2);
+  t.mock.timers.tick(1);
+  assert.equal(rounds(), 3, 'then 60');
+  t.mock.timers.tick(60 * MIN);
+  assert.equal(rounds(), 4, 'never more than 60: production is still checked');
+  move(true);
+  t.mock.timers.tick(20 * MIN);
+  assert.equal(rounds(), 5, 'something moved: back to the interval');
+  move(false);
+  t.mock.timers.tick(40 * MIN);
+  assert.equal(rounds(), 6, 'and the spacing starts over');
+  ctl.stop();
+});
+
+test('an interval longer than 60 minutes is never shortened nor stretched', () => {
+  assert.deepEqual([0, 1, 2, 9].map((n) => quietGap(20, n)), [40, 60, 60, 60]);
+  assert.deepEqual([0, 5].map((n) => quietGap(5, n)), [10, 35]);
+  assert.equal(quietGap(90, 0), 90);
+});
+
 test('a round that comes due mid-turn waits for the turn end, and at most one waits', (t) => {
   const { ctl, rounds, refuse } = controller(t, { enabled: true, minutes: 20, prompt: '' }, false);
   ctl.sync();
   t.mock.timers.tick(20 * MIN);
   assert.equal(rounds(), 0);
-  assert.deepEqual(ctl.state(), { enabled: true, minutes: 20, nextAt: null, pending: true });
+  assert.deepEqual(ctl.state(), { enabled: true, minutes: 20, nextAt: null, pending: true, latest: false });
   // More time passes, the master is still busy: no second round is queued, and no timer runs.
   t.mock.timers.tick(60 * MIN);
   assert.equal(rounds(), 0);
@@ -81,7 +116,7 @@ test('a round that comes due mid-turn waits for the turn end, and at most one wa
   ctl.release();
   assert.equal(rounds(), 1);
   assert.equal(ctl.state().pending, false);
-  assert.equal(ctl.state().nextAt, Date.now() + 20 * MIN);
+  assert.equal(ctl.state().nextAt, Date.now() + 40 * MIN);
   ctl.release();
   assert.equal(rounds(), 1, 'nothing waited any more');
   ctl.stop();
@@ -94,7 +129,7 @@ test('turning the setting off stops the timer and drops a waiting round', (t) =>
   assert.equal(ctl.state().pending, true);
   s.enabled = false;
   ctl.sync();
-  assert.deepEqual(ctl.state(), { enabled: false, minutes: 20, nextAt: null, pending: false });
+  assert.deepEqual(ctl.state(), { enabled: false, minutes: 20, nextAt: null, pending: false, latest: false });
   t.mock.timers.tick(120 * MIN);
   refuse(true);
   ctl.release();
@@ -164,7 +199,7 @@ test('the master receives a "[Hub]" round every interval and the snapshot says w
   t.mock.timers.tick(20 * MIN);
   assert.equal(texts().length, 1);
   assert.ok(texts()[0].startsWith(`[Hub] ${AUTONOMY_PROMPTS.en}`), 'the default text in the interface language');
-  assert.equal(m.snapshot().autonomy.nextAt, Date.now() + 20 * MIN);
+  assert.equal(m.snapshot().autonomy.nextAt, Date.now() + 40 * MIN);
 });
 
 test('a custom prompt is what the round says; an empty one falls back to the default', (t) => {
@@ -178,7 +213,7 @@ test('a custom prompt is what the round says; an empty one falls back to the def
   clear();
   Object.assign(master, { status: 'idle', turnOver: true });
   cfg.autonomy.prompt = '   ';
-  t.mock.timers.tick(5 * MIN);
+  t.mock.timers.tick(10 * MIN);
   assert.equal(texts().length, 1);
   assert.ok(texts()[0].startsWith(`[Hub] ${AUTONOMY_PROMPTS.en}`));
   void m;
@@ -200,7 +235,7 @@ test('mid-turn, the round waits: one pending at most, delivered at turn end', (t
   assert.equal(texts().length, 1);
   assert.ok(texts()[0].startsWith('[Hub] Ronde.'));
   assert.equal(m.snapshot().autonomy.pending, false);
-  assert.equal(m.snapshot().autonomy.nextAt, Date.now() + 20 * MIN);
+  assert.equal(m.snapshot().autonomy.nextAt, Date.now() + 40 * MIN);
 });
 
 test('the round is skipped when a scheduled task of the master just did one, and only then', async (t) => {
@@ -223,14 +258,14 @@ test('the round is skipped when a scheduled task of the master just did one, and
   await turn(true, true, 'Round of the session');
   t.mock.timers.tick(8 * MIN);
   assert.equal(texts().length, 0, 'done 8 minutes ago');
-  assert.equal(m.snapshot().autonomy.nextAt, Date.now() + 20 * MIN, 'its turn is skipped, not put off');
-  t.mock.timers.tick(20 * MIN);
-  assert.equal(texts().length, 1, 'done 28 minutes ago');
+  assert.equal(m.snapshot().autonomy.nextAt, Date.now() + 40 * MIN, 'it stands for the round');
+  t.mock.timers.tick(40 * MIN);
+  assert.equal(texts().length, 1, 'done 48 minutes ago');
 
   for (const [scheduled, look, why] of [[true, false, 'a task about something else is no round'], [false, true, 'the user asking how the team does is no round']] as const) {
     clear();
     Object.assign(master, { status: 'idle', turnOver: true });
-    t.mock.timers.tick(15 * MIN);
+    t.mock.timers.tick(55 * MIN);
     await turn(scheduled, look);
     t.mock.timers.tick(5 * MIN);
     assert.equal(texts().length, 1, why);
@@ -240,12 +275,65 @@ test('the round is skipped when a scheduled task of the master just did one, and
   clear();
   Object.assign(master, { status: 'busy', turnOver: false });
   inner.rang(master, 'Look after everyone\n');
-  t.mock.timers.tick(20 * MIN);
+  t.mock.timers.tick(60 * MIN);
   assert.equal(m.snapshot().autonomy.pending, true);
   await inner.hubTools(master).find((x: { name: string }) => x.name === 'team_status').handler({});
   inner.onEvent(master, q, { type: 'turn', subtype: 'success', isError: false, result: 'ok', queued: 0, contextWindows: {}, usage: { cost: 0, models: {} } });
   assert.equal(texts().length, 0);
   assert.equal(m.snapshot().autonomy.pending, false);
+});
+
+test('the hub wakes the master sooner only for what it would act on: a worker at work, not one that fell asleep', (t) => {
+  const { m, cfg, start } = hub(t);
+  cfg.autonomy = { enabled: true, minutes: 20, prompt: 'Ronde.' };
+  const { master, texts, clear } = start();
+  const free = () => {
+    clear();
+    Object.assign(master, { status: 'idle', turnOver: true });
+  };
+  const inner = m as Internal;
+  const w = inner.create('w-1', 'worker', 'hub-api', 'Fix it', master.cwd, '', null);
+  Object.assign(w, { inbox: new Inbox(), status: 'idle', turnOver: true });
+  t.mock.timers.tick(20 * MIN);
+  assert.equal(texts().length, 1);
+  free();
+  Object.assign(w, { inbox: null, status: 'exited' });
+  t.mock.timers.tick(20 * MIN);
+  assert.equal(texts().length, 0, 'asleep: nothing to act on');
+  t.mock.timers.tick(20 * MIN);
+  assert.equal(texts().length, 1);
+  free();
+  Object.assign(w, { error: 'Broken' });
+  t.mock.timers.tick(20 * MIN);
+  assert.equal(texts().length, 1, 'stopped on an error: back to 20 minutes');
+});
+
+test('offline, no round goes out; it does once the network is back', (t) => {
+  const { m, cfg, start } = hub(t);
+  cfg.autonomy = { enabled: true, minutes: 20, prompt: 'Ronde.' };
+  const { texts } = start();
+  let online = false;
+  (m as Internal).net = { online: () => online, stop: () => undefined, wake: () => undefined };
+  t.mock.timers.tick(90 * MIN);
+  assert.equal(texts().length, 0);
+  assert.equal(m.snapshot().autonomy.pending, true);
+  online = true;
+  t.mock.timers.tick(MIN);
+  assert.equal(texts().length, 1);
+});
+
+test('a round names the recurring tasks the master set itself, so that only one round is left', (t) => {
+  const { m, cfg, start } = hub(t);
+  cfg.autonomy = { enabled: true, minutes: 20, prompt: 'Ronde.' };
+  const { master, texts, clear } = start();
+  (m as Internal).setReminders(master, [{ id: 'b7', cron: '7 * * * *', recurring: true, prompt: 'Check on the workers </hub-note>' }], true);
+  t.mock.timers.tick(20 * MIN);
+  assert.match(texts()[0], /b7 \(7 \* \* \* \*\) : Check on the workers <\\\/hub-note>.*CronDelete/);
+  clear();
+  Object.assign(master, { status: 'idle', turnOver: true });
+  (m as Internal).setReminders(master, [], true);
+  t.mock.timers.tick(40 * MIN);
+  assert.equal(texts()[0], '[Hub] Ronde.');
 });
 
 test('turned off, nothing more arrives; the snapshot says so', (t) => {
@@ -258,7 +346,7 @@ test('turned off, nothing more arrives; the snapshot says so', (t) => {
   clear();
   cfg.autonomy.enabled = false;
   m.autonomyChanged();
-  assert.deepEqual(m.snapshot().autonomy, { enabled: false, minutes: 20, nextAt: null, pending: false });
+  assert.deepEqual(m.snapshot().autonomy, { enabled: false, minutes: 20, nextAt: null, pending: false, latest: false });
   t.mock.timers.tick(100 * MIN);
   assert.equal(texts().length, 0);
 });
