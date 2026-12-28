@@ -8,7 +8,7 @@ import { normalizeRole } from '../shared/team';
 import type { TeamRole } from '../shared/types';
 import { claudeModels, loadConfig } from './config';
 import { setLang } from './i18n';
-import { masterPrompt, workerPrompt } from './prompts';
+import { conversationPrompt, masterPrompt, workerPrompt } from './prompts';
 
 // The hub's instructions are reread on every request of every session: each section keeps a size budget, and the two
 // languages say the same things (same sections, same rules). A change past a budget is a choice, made here on purpose.
@@ -86,4 +86,20 @@ test("another provider's model saved among the allowed ones is no Claude model t
   assert.deepEqual(claudeModels(cfg), ['us.anthropic.claude-opus-4-1-v1:0', 'arn:aws:bedrock:us-east-1:0:application-inference-profile/x']);
   cfg.workerModels = ['qwen4-max'];
   assert.deepEqual(claudeModels(cfg), ['opus', 'sonnet']);
+});
+
+test('a worker that does not run in Claude Code is never told to use a tool it does not have', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-prompts-'));
+  for (const l of ['fr', 'en'] as Lang[]) {
+    setLang(l);
+    const cfg = loadConfig(dir, l);
+    for (const harness of ['codex', 'gemini'] as const) {
+      for (const text of [workerPrompt(cfg, undefined, undefined, undefined, 'guarded', harness), conversationPrompt(cfg, 'talk', '', 'guarded', harness)]) {
+        assert.doesNotMatch(text, /`Agent`|`explore`|haiku|Sonnet|head_limit|\bRead\b|\bGrep\b|skill/, `${l} ${harness}`);
+        assert.match(text, l === 'fr' ? /fais-les toi-même/ : /do them yourself/);
+      }
+    }
+    assert.match(workerPrompt(cfg), /`explore`/);
+  }
+  rmSync(dir, { recursive: true, force: true });
 });

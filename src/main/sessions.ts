@@ -2848,8 +2848,8 @@ export class SessionManager extends EventEmitter {
     const base = isMaster
       ? masterPrompt(cfg)
       : s.userOpened
-        ? conversationPrompt(cfg, s.name, this.workNote(s), clientDataVariant(cfg, account))
-        : workerPrompt(cfg, post ?? undefined, post && s.instanceOf ? this.instanceInfo(s, post) : undefined, groupInfo(cfg, this.groupsLed(s), this.groupOf(s)), clientDataVariant(cfg, account));
+        ? conversationPrompt(cfg, s.name, this.workNote(s), clientDataVariant(cfg, account), harness)
+        : workerPrompt(cfg, post ?? undefined, post && s.instanceOf ? this.instanceInfo(s, post) : undefined, groupInfo(cfg, this.groupsLed(s), this.groupOf(s)), clientDataVariant(cfg, account), harness);
     s.scratch = !isMaster && !s.readOnly ? this.prepareScratch(s) : null;
     const scratchRules = s.scratch ? scratchSection(s.scratch, SCRATCH_ENV) : '';
     const memoryRules = this.memoryRules(s);
