@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { z, type ZodRawShape } from 'zod';
 import { ContextWindows } from '../shared/contextWindow';
-import { addUsage, sumUsage, turnDelta, ZERO, type AccountSpend, type CostRole, type MissionEvent, type Totals, type TurnRecord, type Usage } from '../shared/costs';
+import { addUsage, impossiblePing, sumUsage, turnDelta, ZERO, type AccountSpend, type CostRole, type MissionEvent, type Totals, type TurnRecord, type Usage } from '../shared/costs';
 import { capReached, isSafeBranch, KEEP_REASONS, topicOf } from '../shared/parallel';
 import { pruneFolders } from '../shared/teamFolders';
 import { resolveTopicRepo } from '../shared/topicGroups';
@@ -4569,7 +4569,7 @@ export class SessionManager extends EventEmitter {
         .then(
           (result) => {
             const delta = before ? turnDelta(before, result.totals) : null;
-            if (delta) {
+            if (delta && !impossiblePing({ kind: 'keepAlive', models: delta })) {
               const at = Date.now();
               this.opts.costLog.append({ at, id: s.id, name: s.name, role, ...this.spending(s.runAccount || this.accountOf(s), delta, at), repo: this.repoOfDir(s.cwd) ?? '', kind: 'keepAlive' });
             }

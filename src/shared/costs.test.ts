@@ -4,7 +4,7 @@ import { test } from 'node:test';
 // The periods follow the computer's time zone: these tests pin one with a change of time (25 Oct 2026, 03:00 → 02:00).
 process.env.TZ = 'Europe/Paris';
 
-const { byProvider, decodeMission, decodeRecord, encodeMission, encodeRecord, missionRows, modelName, ofProvider, periodRange, recordProvider, summarize, totalsOf, turnDelta } = await import('./costs');
+const { byProvider, decodeMission, decodeRecord, encodeMission, encodeRecord, impossiblePing, missionRows, modelName, ofProvider, periodRange, recordProvider, summarize, totalsOf, turnDelta } = await import('./costs');
 type TurnRecord = import('./costs').TurnRecord;
 
 const u = (cost: number, input = 0, output = 0, cacheRead = 0, cacheWrite = 0) => ({ cost, input, output, cacheRead, cacheWrite });
@@ -35,12 +35,26 @@ test('turnDelta: difference of running totals', () => {
   assert.deepEqual(d.b, u(0.3, 3, 3, 3, 3));
 });
 
-test('turnDelta: nothing spent is null, a reset counts from zero', () => {
+test('turnDelta: nothing spent is null, and totals that went down count nothing', () => {
   const t = { cost: 1, models: { a: u(1, 10) } };
   assert.equal(turnDelta(t, t), null);
   assert.equal(turnDelta(null, { cost: 0, models: {} }), null);
-  // A new conversation in the same process: the totals went down.
-  assert.deepEqual(turnDelta(t, { cost: 0.2, models: { a: u(0.2, 2) } }), { a: u(0.2, 2) });
+  // 89.8 then 89.7: another reading of the same history, not 89.7 spent again.
+  assert.equal(turnDelta({ cost: 89.8, models: { a: u(89.8, 10, 900) } }, { cost: 89.7, models: { a: u(89.7, 10, 899) } }), null);
+  // One figure of one model lower than before: the others still count, the history does not.
+  assert.deepEqual(turnDelta({ cost: 1, models: { a: u(1, 10, 900) } }, { cost: 1.5, models: { a: u(1.5, 9, 904) } }), { a: u(0.5, 0, 4) });
+});
+
+test('an old keep-alive line that counted the whole conversation again is left out of every sum', () => {
+  const ping = (usage: ReturnType<typeof u>): TurnRecord => ({ at: 1, id: 'w', name: 'hub-w', role: 'worker', models: { 'claude-opus-5-5': usage }, kind: 'keepAlive' });
+  const good = ping(u(0.2, 3, 4, 400_000, 2_000));
+  const history = ping(u(257, 1000, 1_500_000, 875_000_000, 0));
+  const rereads = ping(u(3, 3, 4, 5_000_000, 0));
+  assert.deepEqual([good, history, rereads].map(impossiblePing), [false, true, true]);
+  assert.ok(decodeRecord(encodeRecord(good)));
+  assert.equal(decodeRecord(encodeRecord(history)), null);
+  // A turn of real work may be as large as it wants.
+  assert.ok(decodeRecord(encodeRecord({ ...history, kind: undefined })));
 });
 
 test('a record survives the file, a torn line does not', () => {

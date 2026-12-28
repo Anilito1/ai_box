@@ -104,18 +104,31 @@ export function totalsOf(cost: number, modelUsage: Record<string, unknown> | und
 
 /**
  * What a turn spent: its result's running totals minus the previous ones of the same conversation (null: none yet).
- * Totals that went down were reset (a new conversation in the same process): the turn counts from zero. Null when
- * nothing was spent (a local command such as /context).
+ * Null when nothing was spent (a local command such as /context), or when nothing certain can be said: totals that went
+ * down are another reading of the same history, and counting them from zero would log that history again.
  */
 export function turnDelta(prev: Totals | null, cur: Totals): Record<string, Usage> | null {
-  const base = prev && cur.cost + 1e-9 >= prev.cost ? prev.models : {};
+  if (prev && cur.cost + 1e-9 < prev.cost) return null;
+  const base = prev?.models ?? {};
   const out: Record<string, Usage> = {};
   for (const [model, u] of Object.entries(cur.models)) {
     const p = base[model];
-    const d = p && FIELDS.every((f) => u[f] + 1e-9 >= p[f]) ? (Object.fromEntries(FIELDS.map((f) => [f, u[f] - p[f]])) as unknown as Usage) : u;
+    const d = p ? (Object.fromEntries(FIELDS.map((f) => [f, Math.max(0, u[f] - p[f])])) as unknown as Usage) : u;
     if (FIELDS.some((f) => d[f] > 1e-9)) out[model] = d;
   }
   return Object.keys(out).length > 0 ? out : null;
+}
+
+/**
+ * A keep-alive that no single request can have spent: it answers one word, and reads one context at most. Lines written
+ * before the fix counted the whole conversation again; they stay in the files and out of every sum.
+ */
+const PING_OUTPUT_MAX = 1000;
+const PING_CONTEXT_MAX = 1_100_000;
+export function impossiblePing(r: Pick<TurnRecord, 'kind' | 'models'>): boolean {
+  if (r.kind !== 'keepAlive') return false;
+  const u = sumUsage(r.models);
+  return u.output > PING_OUTPUT_MAX || u.input + u.cacheRead + u.cacheWrite > PING_CONTEXT_MAX;
 }
 
 // ---------- storage: one JSON line per turn ----------
@@ -127,7 +140,7 @@ export function encodeRecord(r: TurnRecord): string {
   return JSON.stringify({ t: r.at, id: r.id, n: r.name, r: r.role, m, ...(r.repo === undefined ? {} : { w: r.repo }), ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v !== undefined)) });
 }
 
-/** A line written by encodeRecord(), or null for anything else (a torn last line, a hand-edited file). */
+/** A line written by encodeRecord(), or null for anything else (a torn last line, a hand-edited file, an impossible keep-alive). */
 export function decodeRecord(line: string): TurnRecord | null {
   let v: unknown;
   try {
@@ -155,7 +168,8 @@ export function decodeRecord(line: string): TurnRecord | null {
     provider: typeof o.p === 'string' && o.p ? o.p : undefined,
     unpriced: unpriced.length > 0 ? unpriced : undefined,
   };
-  return { at: o.t, id: o.id, name: o.n, role: o.r as CostRole, models, ...(typeof o.w === 'string' ? { repo: o.w } : {}), ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v !== undefined)) };
+  const r: TurnRecord = { at: o.t, id: o.id, name: o.n, role: o.r as CostRole, models, ...(typeof o.w === 'string' ? { repo: o.w } : {}), ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v !== undefined)) };
+  return impossiblePing(r) ? null : r;
 }
 
 // ---------- providers: where a turn was spent ----------

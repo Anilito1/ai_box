@@ -58,6 +58,11 @@ test('a ping logs its own delta, not the forked conversation\'s cumulative total
     const [ping] = records;
     assert.equal(ping.kind, 'keepAlive');
     assert.deepEqual(ping.models['claude-opus-5-5'], { cost: 0.02, input: 0, output: 20, cacheRead: 10_000, cacheWrite: 0 }, 'the ping alone: not 310k of cache and $5.02 again');
+    // The fork counts a little less than the session did: nothing certain, so nothing is logged.
+    Object.assign(s, { usageSeen: { cost: 5.1, models: { 'claude-opus-5-5': { cost: 5.1, input: 100_000, output: 10_100, cacheRead: 300_000, cacheWrite: 0 } } }, warmAt: Date.now() - KEEP_ALIVE_EVERY_MS - 1000, pings: 0, heardAt: Date.now(), askedAt: Date.now() });
+    inner.keepWarm();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal((await log.read(0, Date.now() + 1)).length, 1, 'lower totals: the history is not counted again');
     // Nothing known of the conversation's totals: nothing is logged rather than the whole history.
     Object.assign(s, { usageSeen: null, warmAt: Date.now() - KEEP_ALIVE_EVERY_MS - 1000, pings: 0, heardAt: Date.now(), askedAt: Date.now() });
     inner.keepWarm();
