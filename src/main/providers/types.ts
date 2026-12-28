@@ -125,7 +125,8 @@ export type AgentEvent =
   | { type: 'limit'; signal: LimitSignal }
   /** A fragment of the reply being written: a text block starts, or text is added to it. */
   | { type: 'stream'; textStart: boolean; delta: string }
-  | { type: 'assistant'; id: string; blocks: Block[]; error: string; contextTokens: number }
+  /** `local`: written by the program itself (its answer to /context...), no model was asked. */
+  | { type: 'assistant'; id: string; blocks: Block[]; error: string; contextTokens: number; local?: boolean }
   /** One of the hub's prompts reached the model (the program replays it as it takes it). */
   | { type: 'promptTaken'; text: string }
   /** A message from another session, delivered by the program's own messaging. */

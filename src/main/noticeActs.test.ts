@@ -173,3 +173,27 @@ test('a turn without a sign for ten minutes is told, never one with a tool at wo
   assert.match(mute.items.get(line).text, /then went on/);
   assert.equal(mute.items.get(line).action, undefined);
 });
+
+test('a program started again under a message it had not confirmed: the button sends that one, not older ones', async (t) => {
+  const { open, add } = hub(t);
+  const m = open();
+  const s = add(m, 'w1');
+  run(m, s);
+  const lose = async (text: string, again: () => void) => {
+    m.send('w1', text);
+    await tick();
+    again();
+    await tick();
+    return offers(s, 'resend').at(-1);
+  };
+  const first = await lose('OLD question', () => m.relaunch(s));
+  assert.match(first.text, /“OLD question”/);
+  const second = await lose('NEW question', () => m.restartOnConversation(s, s.query, { text: 'go on', images: [], from: 'hub' }));
+  assert.match(second.text, /“NEW question”/);
+  const third = await lose('LAST question', () => m.switchProcess(s, '', s.sessionId));
+  assert.match(third.text, /“LAST question”/);
+  m.act('w1', second.id);
+  await tick();
+  assert.deepEqual(got.get(s)!.filter((x) => /question/.test(x)), ['NEW question']);
+  assert.equal(offers(s, 'resend').length, 2, 'the others keep their button');
+});

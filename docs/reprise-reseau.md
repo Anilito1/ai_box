@@ -10,10 +10,15 @@ la requête en cours d'une session. AI Box reprend le tour coupé tout seul :
 - pendant l'attente, les messages du hub et des workers sont gardés et partent à la reprise ; un message de
   l'utilisateur part tout de suite, en premier. Au bout de 10 min, le maître l'apprend une fois, s'il travaille encore ;
 - une session coupée plusieurs fois alors que son compte répond aux autres (3 fois pour le fournisseur, 5 pour la
-  connexion) a un problème à elle : AI Box abandonne et le dit (au maître aussi, pour un worker) ;
+  connexion) a un problème à elle : AI Box abandonne et le dit (au maître aussi, pour un worker). De même après une
+  journée entière de coupures, car seule sur son compte, rien d'autre ne le montre ;
+- changer le compte d'une session qui attend la fait reprendre tout de suite sur l'autre ;
+- une commande que le programme traite seul (`/context`) ne met pas fin à l'attente : aucun modèle n'a répondu ;
 - un tour coupé par une limite d'usage attend l'heure donnée par le fournisseur (sans heure : un essai toutes les
   30 min), puis reprend, une session par minute et par compte. Endormie entre-temps ou après un redémarrage de l'app,
-  la session reprend aussi ; arrêtée exprès ou passée sur un autre compte, non ;
+  la session reprend aussi ; arrêtée exprès ou passée sur un autre compte, non.
+  Toujours refusée au bout d'une journée, sans heure donnée, elle s'arrête et le dit. Un compte sans crédit
+  n'attend rien : l'erreur est dite tout de suite ;
 - pendant qu'une session travaille, AI Box regarde le réseau toutes les 3 s (rien quand aucune session ne travaille).
   Un changement de réseau ou une sortie de veille relance tout de suite les tours en attente ;
 - un programme resté accroché à l'ancienne connexion est relancé sur la même conversation : si le modèle ne répond

@@ -96,6 +96,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Disque plein ou dossier de l'app protégé : tes messages partent quand même, et une carte te dit que plus rien n'est enregistré.
 - Un enregistrement abîmé ne vide plus la liste des sessions : tout revient, et l'app dit ce qui a pu manquer.
 - Le mode choisi à la main pour une session (« Manuel », par exemple) reste le sien après son sommeil et un redémarrage.
+- Changer le compte d'un worker pendant une panne de son fournisseur le remet au travail tout de suite.
 
 ## 2026-12-24
 

@@ -249,3 +249,95 @@ test('a session stopped, or moved to another account, while its quota is used up
   assert.equal(world.turns.filter((x) => x.ok).length, 0);
   assert.deepEqual([a.quota, b.quota], [null, null]);
 });
+
+/** The answer of a command the program runs alone, like /context: no model is asked. */
+function command(m: Internal, s: Internal): void {
+  m.pushUser(s, { text: '/context', images: [], command: true });
+  const [e] = s.deliveries.splice(s.deliveries.findIndex((x: Internal) => x.value.content === '/context'), 1);
+  e.state = 'acknowledged';
+  s.queued = 0;
+  m.onEvent(s, s.query, { type: 'assistant', id: 'local', blocks: [{ type: 'text', text: '40% used' }], error: '', contextTokens: 0, local: true });
+  m.onEvent(s, s.query, { type: 'turn', subtype: 'success', isError: false, result: '', queued: 0, contextWindows: {}, usage: { cost: 0, models: {} } });
+}
+
+test('a command that asks no model, meanwhile, leaves the cut turn waiting: outage or quota', async (t) => {
+  const { work, world, open, pass } = hub(t, 'overloaded', 'API Error: 529 Overloaded');
+  const m = open();
+  const { workers: [a, b] } = team(m, work);
+  for (const s of [a, b]) agent(m, s, world);
+  world.down = true;
+  m.deliver(a, { text: 'MISSION A', images: [], from: 'hub-master' });
+  await pass(6);
+  assert.ok(a.outage);
+  command(m, a);
+  assert.ok(a.outage, 'it still waits for its provider');
+  Object.assign(world, { code: LIMIT[0], text: LIMIT[1], limit: { kind: 'quota', resetsAt: Date.now() / 1000 + 3600 } });
+  m.deliver(b, { text: 'MISSION B', images: [], from: 'hub-master' });
+  await pass(1);
+  assert.ok(b.quota);
+  command(m, b);
+  assert.ok(b.quota, 'it still waits for its quota');
+  assert.ok(b.quota.line);
+});
+
+test('moved to another account during an outage: its cut turn goes on there at once', async (t) => {
+  const { work, world, open, pass } = hub(t, 'overloaded', 'API Error: 529 Overloaded');
+  const m = open();
+  const { workers: [a] } = team(m, work);
+  agent(m, a, world);
+  a.runAccount = m.accountOf(a);
+  world.down = true;
+  m.deliver(a, { text: 'MISSION A', images: [], from: 'hub-master' });
+  await pass(6);
+  assert.ok(a.outage);
+  m.deliver(a, { text: 'KEPT', images: [], from: 'hub-master' });
+  world.down = false;
+  const before = a.query;
+  a.runAccount = 'another'; // As if its account had just been changed.
+  m.applyAccount(a);
+  assert.notEqual(a.query, before);
+  await pass(0.5);
+  const said = world.turns.filter((x) => x.ok).flatMap((x) => x.prompts).join('\n');
+  assert.match(said, /Take up exactly/);
+  assert.match(said, /KEPT/);
+  assert.match(items(a, 'notice').join('\n'), /goes on on another account/);
+});
+
+test('no money left on the account is not waited out; a limit without a time is, for a day', async (t) => {
+  const { work, world, open, pass } = hub(t, 'billing_error', 'Credit balance is too low');
+  const m = open();
+  const { workers: [a, b] } = team(m, work);
+  for (const s of [a, b]) agent(m, s, world);
+  Object.assign(world, { down: true, limit: { kind: 'quota', resetsAt: null } });
+  m.deliver(a, { text: 'MISSION A', images: [], from: 'hub-master' });
+  await pass(1);
+  assert.equal(a.quota, null);
+  assert.equal(a.turnError.code, 'billing_error');
+  Object.assign(world, { code: LIMIT[0], text: LIMIT[1] });
+  m.deliver(b, { text: 'MISSION B', images: [], from: 'hub-master' });
+  await pass(1);
+  assert.ok(b.quota);
+  const { cuts } = b.quota;
+  Object.assign(b.quota, { since: Date.now() - 25 * 60 * MIN, at: 0 });
+  m.cooldowns.clear(b.quota.account);
+  const again = async () => { m.cooldowns.clear(b.quota.account); b.quota.at = 0; m.resumeQuotas(); await pass(1); };
+  await again();
+  assert.equal(b.quota?.cuts, cuts + 1, 'long, but hardly tried: the computer may have been off');
+  b.quota.cuts = 10;
+  await again();
+  assert.equal(b.quota, null);
+  assert.equal(items(b, 'notice').length, 1);
+  assert.match(items(b, 'notice')[0], /refused this work for over a day/);
+});
+
+test('an outage told by a turn that another message follows has a true start', async (t) => {
+  const { work, world, open } = hub(t, 'overloaded', 'API Error: 529 Overloaded');
+  const m = open();
+  const { workers: [a] } = team(m, work);
+  agent(m, a, world);
+  m.onEvent(a, a.query, { type: 'assistant', id: 'x', blocks: [{ type: 'text', text: world.text }], error: world.code, contextTokens: 0 });
+  a.queued = 1;
+  m.onEvent(a, a.query, { type: 'turn', subtype: 'success', isError: true, result: world.text, queued: null, contextWindows: {}, usage: { cost: 0, models: {} } });
+  assert.equal(a.cutSince, Date.now());
+  assert.equal(a.outage, null);
+});

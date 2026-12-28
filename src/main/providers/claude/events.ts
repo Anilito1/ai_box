@@ -120,6 +120,7 @@ export function translate(msg: SDKMessage): AgentEvent[] {
           blocks: blocksOf(msg.message),
           error: msg.error ?? '',
           contextTokens: (u?.input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0),
+          ...(msg.message.model === '<synthetic>' && !msg.error ? { local: true } : {}),
         },
       ];
     }

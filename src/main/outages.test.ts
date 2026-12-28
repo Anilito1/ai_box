@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { FAULT_WAITS_MS, type FaultKind } from '../shared/providerFault';
-import { Outages, TRY_EVERY_MS, type CutSession } from './outages';
+import { GIVE_UP_MS, Outages, TRY_EVERY_MS, type CutSession } from './outages';
 
 // One outage per account: a single session tries, all the others wait for it and go on once the provider answers.
 
 interface S extends CutSession { name: string }
 const MIN = 60_000;
-const session = (name: string): S => ({ name, outage: null, ownFaults: 0, cutAt: 0, resumedAt: 0, heardAt: 0 });
+const session = (name: string): S => ({ name, faults: 0, cutSince: 0, outage: null, ownFaults: 0, cutAt: 0, resumedAt: 0, heardAt: 0 });
 
 function setup(t: TestContext, online = true) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
@@ -147,4 +147,24 @@ test('a session that worked for long since it went on starts its count again', (
     s.heardAt = Date.now();
     out.heard(s, 'claude', 'opus', Date.now());
   }
+});
+
+test('alone on its account and cut for a whole day, a session gives up: nobody else can tell whether the provider answers', (t) => {
+  const { cut, pass, went } = setup(t);
+  const a = session('a');
+  const since = Date.now();
+  a.cutSince = since;
+  while (Date.now() - since <= GIVE_UP_MS) {
+    a.faults++;
+    assert.ok(cut(a), `cut ${a.faults}`);
+    pass(TRY_EVERY_MS * 1.25);
+    assert.equal(went.length, a.faults);
+  }
+  a.faults++;
+  assert.equal(cut(a), null);
+  assert.equal(a.outage, null);
+  // A computer off for a weekend: long, but hardly tried.
+  const b = session('b');
+  Object.assign(b, { cutSince: Date.now() - 2 * GIVE_UP_MS, faults: 3 });
+  assert.ok(cut(b));
 });

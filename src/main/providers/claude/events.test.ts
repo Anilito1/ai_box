@@ -158,3 +158,10 @@ test('a failed hook run is said with its name and the end of its error; a run th
   // A guard that blocks a command on purpose (exit 2) works as designed.
   assert.deepEqual(translate(msg({ type: 'system', subtype: 'hook_response', hook_name: 'PreToolUse:Bash', hook_event: 'PreToolUse', output: '', stdout: '', stderr: 'blocked', exit_code: 2, outcome: 'error' })), []);
 });
+
+test('a reply the program wrote itself is told apart from the model\'s', () => {
+  const frame = (model: string, error?: string) => translate(msg({ type: 'assistant', uuid: 'a', parent_tool_use_id: null, message: { model, content: [{ type: 'text', text: 'x' }] }, ...(error ? { error } : {}) }))[0] as { local?: boolean };
+  assert.equal(frame('<synthetic>').local, true);
+  assert.equal(frame('claude-x').local, undefined);
+  assert.equal(frame('<synthetic>', 'server_error').local, undefined);
+});

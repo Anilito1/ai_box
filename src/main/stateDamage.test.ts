@@ -69,7 +69,7 @@ test('a state that cannot be read gives way to the last one that could, at rest;
   writeFileSync(file, readFileSync(file, 'utf8').slice(0, 900));
   const b = open();
   assert.equal(b.sessions.size, 21);
-  assert.equal(b.sessions.get('w3').deliveries[0].state, 'unknown', 'a message that may have gone since is not sent again');
+  assert.equal(b.sessions.get('w3').deliveries[0].state, 'failed', 'a message that may have gone since is not sent again');
   b.startMaster();
   assert.match(notices(b.sessions.get('master')), /comes back as it was at/);
   b.killAll();
@@ -99,4 +99,17 @@ test('a folder that cannot be written: the message goes all the same, the user i
   await m.stateWriter.idle();
   assert.deepEqual(said, ['EACCES', 'saved']);
   assert.ok(existsSync(file) && readFileSync(file, 'utf8').includes('ANOTHER'));
+});
+
+test('a state gone from the disk comes back from its copy', (t) => {
+  const { file, open, team } = hub(t);
+  const a = open();
+  team(a);
+  a.killAll();
+  open().killAll();
+  rmSync(file);
+  const b = open();
+  assert.equal(b.sessions.size, 21);
+  b.startMaster();
+  assert.match(notices(b.sessions.get('master')), /comes back as it was at/);
 });

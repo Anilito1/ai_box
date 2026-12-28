@@ -9,6 +9,9 @@ export interface CutSession {
   cutAt: number;
   resumedAt: number;
   heardAt: number;
+  /** Turns cut in a row, whoever's fault, and since when. */
+  faults: number;
+  cutSince: number;
 }
 
 /** A provider account that stopped answering, and the sessions that wait for it. */
@@ -40,6 +43,9 @@ interface Open<S> extends Outage<S> {
 
 /** Tries go on for as long as the outage lasts, about this far apart at most. */
 export const TRY_EVERY_MS = 5 * 60_000;
+/** Cut for this long, this many times: the turn itself may be what the provider refuses. */
+export const GIVE_UP_MS = 24 * 3_600_000;
+const GIVE_UP_CUTS = 20;
 /** A try still without an answer after this: the next session tries too. */
 const TRY_LASTS_MS = 15 * 60_000;
 const SPREAD_MS = 5_000;
@@ -53,8 +59,8 @@ const WORKED_MS = 10 * 60_000;
 
 /**
  * Turns the providers cut. One outage per account: a single session tries for all the others, which wait instead of
- * failing one by one, and all go on once the provider answers. A session gives up only on cuts of its own, those that
- * come while its provider answers.
+ * failing one by one, and all go on once the provider answers. A session gives up on cuts of its own, those that come
+ * while its provider answers, or after a whole day of cuts: alone on its account, nothing else tells the two apart.
  */
 export class Outages<S extends CutSession> {
   private readonly all = new Map<string, Open<S>>();
@@ -72,7 +78,7 @@ export class Outages<S extends CutSession> {
     },
   ) {}
 
-  /** A turn was cut: the session waits for its provider. Null: cut too many times while it answers, the hub gives up. */
+  /** A turn was cut: the session waits for its provider. Null: cut too many times while it answers, or for too long: the hub gives up. */
   cut(s: S, key: string, model: string, kind: FaultKind): Outage<S> | null {
     const now = Date.now();
     const waits = waitsOf(kind);
@@ -80,7 +86,7 @@ export class Outages<S extends CutSession> {
     else if (this.lastAnswer(key, model) > s.cutAt) s.ownFaults++;
     s.cutAt = now;
     const tried = this.all.get(key)?.tester === s;
-    if (s.ownFaults > waits.length) {
+    if (s.ownFaults > waits.length || (s.faults >= GIVE_UP_CUTS && now - s.cutSince > GIVE_UP_MS)) {
       this.leave(s);
       return null;
     }
