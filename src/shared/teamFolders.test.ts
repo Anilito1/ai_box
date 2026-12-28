@@ -12,7 +12,7 @@ const shown = (prefs: TeamFolderPrefs, posts = team) => {
   return { folders: a.folders.map((f) => [f.folder.name, f.posts]), root: a.root };
 };
 const rootOf = (prefs: TeamFolderPrefs) => arrangeTeam(team, (p) => p, prefs).root;
-const three = () => addFolder(addFolder(addFolder(NO_FOLDERS, F1, 'Coiffissimo'), F2, 'École'), F3, 'Perso');
+const three = () => addFolder(addFolder(addFolder(NO_FOLDERS, F1, 'Atelier'), F2, 'École'), F3, 'Perso');
 
 test('no folder: the posts in the team order, as before', () => {
   assert.deepEqual(shown(NO_FOLDERS), { folders: [], root: team });
@@ -23,7 +23,7 @@ test('a folder is created last, open and empty; a blank, duplicate-id or malform
   assert.deepEqual(
     p.folders.map((f) => [f.id, f.name, f.collapsed, f.posts]),
     [
-      [F1, 'Coiffissimo', false, []],
+      [F1, 'Atelier', false, []],
       [F2, 'École', false, []],
       [F3, 'Perso', false, []],
     ],
@@ -37,9 +37,9 @@ test('a folder is created last, open and empty; a blank, duplicate-id or malform
 
 test('rename keeps the posts; a blank name changes nothing', () => {
   let p = placePost(three(), rootOf(three()), A, F1, null);
-  p = renameFolder(p, F1, '  Coiffissimo pro ');
-  assert.deepEqual(p.folders[0], { id: F1, name: 'Coiffissimo pro', collapsed: false, posts: [A] });
-  assert.equal(renameFolder(p, F1, ' ').folders[0]?.name, 'Coiffissimo pro');
+  p = renameFolder(p, F1, '  Atelier pro ');
+  assert.deepEqual(p.folders[0], { id: F1, name: 'Atelier pro', collapsed: false, posts: [A] });
+  assert.equal(renameFolder(p, F1, ' ').folders[0]?.name, 'Atelier pro');
 });
 
 test('posts go into folders, in order, and leave the root', () => {
@@ -49,7 +49,7 @@ test('posts go into folders, in order, and leave the root', () => {
   p = placePost(p, rootOf(p), C, F2, null);
   assert.deepEqual(shown(p), {
     folders: [
-      ['Coiffissimo', [D, B]],
+      ['Atelier', [D, B]],
       ['École', [C]],
       ['Perso', []],
     ],
@@ -58,7 +58,7 @@ test('posts go into folders, in order, and leave the root', () => {
   // From one folder to another.
   p = placePost(p, rootOf(p), D, F3, null);
   assert.deepEqual(shown(p).folders, [
-    ['Coiffissimo', [B]],
+    ['Atelier', [B]],
     ['École', [C]],
     ['Perso', [D]],
   ]);

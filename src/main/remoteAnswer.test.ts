@@ -59,7 +59,7 @@ function hub(t: { after: (fn: () => void) => void }) {
   const master = inner.create('master', 'master', 'maitre', '', work, '', null);
   const masterInbox = open(master);
   master.mode = 'bypassPermissions';
-  const worker = inner.create('w-brain', 'worker', 'hub-brain', '', work, '', null);
+  const worker = inner.create('w-crm', 'worker', 'hub-crm', '', work, '', null);
   const workerInbox = open(worker);
   const workerAsks = (command: string) =>
     inner.askPermission(worker, { tool: 'Bash', input: { command }, reason: '', canAlways: true, signal: new AbortController().signal }, workerInbox);
@@ -75,7 +75,7 @@ function hub(t: { after: (fn: () => void) => void }) {
 }
 
 const settled = (p: Promise<unknown>) => Promise.race([p, new Promise((r) => setTimeout(() => r('still waiting'), 100))]);
-const push = { id: 1, choice: 'yes', from: 'hub-brain', request: 'Command: git push origin main' };
+const push = { id: 1, choice: 'yes', from: 'hub-crm', request: 'Command: git push origin main' };
 
 test('the master alone gets the two tools, on Claude Code only, and the answer is never allowed by name', (t) => {
   const { inner, master, worker, tools } = hub(t);
@@ -156,7 +156,7 @@ test('answered on the computer while the phone is asked: the phone\'s question g
   const c = call(push);
   assert.equal(master.pending.size, 1);
   const [requestId] = worker.pending.keys();
-  m.decide('w-brain', requestId, { behavior: 'deny' });
+  m.decide('w-crm', requestId, { behavior: 'deny' });
   assert.equal(((await asked) as { behavior: string }).behavior, 'deny');
   inner.remoteSweep();
   assert.deepEqual(await c.request, { behavior: 'deny', message: 'Request #1 was answered elsewhere. Nothing was done.' });

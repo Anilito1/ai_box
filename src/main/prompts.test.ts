@@ -19,7 +19,7 @@ function prompts(l: Lang) {
   setLang(l);
   const dir = mkdtempSync(join(tmpdir(), 'hub-prompts-'));
   const cfg = loadConfig(dir, l);
-  for (const name of ['brain', 'supabase', 'ai-box', 'etudiant']) {
+  for (const name of ['crm', 'supabase', 'ai-box', 'etudiant']) {
     cfg.team.push(normalizeRole({ id: `r-${name}`, name, description: `Post ${name}, a description of average length.`, instructions: 'Standing rule.', folders: [join(dir, name)] }) as TeamRole);
   }
   const out = { master: masterPrompt(cfg), worker: workerPrompt(cfg, cfg.team[0]) };

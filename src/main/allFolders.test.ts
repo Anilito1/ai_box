@@ -79,9 +79,9 @@ test('a master in "Allow everything" gives a folder anywhere without a question;
 
 test('allowing every folder answers yes to the folder questions still waiting, never to a deletion', async (t) => {
   const { m, inner, cfg, master, outside, signal } = hub(t);
-  await inner.createRole({ name: 'brain', description: 'brain', folders: [cfg.workspaces[0]] }, signal);
+  await inner.createRole({ name: 'crm', description: 'crm', folders: [cfg.workspaces[0]] }, signal);
   const asked = inner.allowCwd({ name: 'audit-interface', mission: 'x', cwd: outside }, signal);
-  const deletion = inner.deleteAsked('brain', signal);
+  const deletion = inner.deleteAsked('crm', signal);
   assert.equal(master.pending.size, 2);
 
   cfg.allowAllFolders = true;
@@ -90,8 +90,8 @@ test('allowing every folder answers yes to the folder questions still waiting, n
   assert.equal(master.pending.size, 1);
   // The deletion keeps its question: the user still answers it.
   [...master.pending.values()][0]({ behavior: 'deny' });
-  assert.match(await deletion, /brain/);
-  assert.ok(cfg.team.some((r) => r.name === 'brain'));
+  assert.match(await deletion, /crm/);
+  assert.ok(cfg.team.some((r) => r.name === 'crm'));
 });
 
 test('the setting is off by default, saved with the settings and read back', (t) => {

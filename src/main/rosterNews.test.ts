@@ -17,7 +17,7 @@ const plan = (connected: boolean): ProviderLine => ({ id: 'qwen', label: 'alibab
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'hub-roster-'));
   const cfg = loadConfig(dir, 'fr');
-  cfg.team.push(role('site'), role('brain'));
+  cfg.team.push(role('site'), role('crm'));
   rmSync(dir, { recursive: true, force: true });
   let seen = '';
   /** What the master is told now, given what it was told last. */
@@ -27,7 +27,7 @@ function fixture() {
     return text;
   };
   setProviderLines([openai(['a', 'b']), plan(true)]);
-  assert.match(news(), /POST_site[\s\S]*POST_brain/, 'the whole list the first time');
+  assert.match(news(), /POST_site[\s\S]*POST_crm/, 'the whole list the first time');
   return { cfg, news };
 }
 
@@ -58,12 +58,12 @@ test('limits, allowed models and groups are told alone; a post added, removed or
   const text = news();
   assert.match(text, /modèles autorisés : .*effort maximal high ; en parallèle : .*7 workers actifs en tout/);
   assert.doesNotMatch(text, /POST_/);
-  cfg.groups.push({ id: 'g-1', name: 'web', lead: 'r-site', members: ['r-brain'] } as (typeof cfg.groups)[number]);
-  assert.match(news(), /web : hub-site → hub-brain/);
+  cfg.groups.push({ id: 'g-1', name: 'web', lead: 'r-site', members: ['r-crm'] } as (typeof cfg.groups)[number]);
+  assert.match(news(), /web : hub-site → hub-crm/);
   cfg.groups.length = 0;
   assert.match(news(), /plus aucun groupe/);
   cfg.team[0] = { ...cfg.team[0], description: 'REDEFINED' };
-  assert.match(news(), /REDEFINED[\s\S]*POST_brain/);
+  assert.match(news(), /REDEFINED[\s\S]*POST_crm/);
   cfg.team.pop();
   assert.match(news(), /REDEFINED/);
   cfg.accounts = [{ id: 'a-openai01', name: 'OpenAI', kind: 'codex' }] as unknown as typeof cfg.accounts;

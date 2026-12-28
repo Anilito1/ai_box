@@ -60,7 +60,7 @@ const write = (file: string, text: string, time: number) => {
 };
 
 test("Power Box's file: its last switch, and the internet back after an outage, count as changes", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'power-box-'));
+  const dir = mkdtempSync(join(tmpdir(), 'network-watch-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'network-state.json');
   const read = powerBoxSwitch(file);
@@ -78,7 +78,7 @@ test("Power Box's file: its last switch, and the internet back after an outage, 
 });
 
 test("Power Box's file is optional and may be of another shape: the file's time stands in", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'power-box-'));
+  const dir = mkdtempSync(join(tmpdir(), 'network-watch-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'network-state.json');
   const read = powerBoxSwitch(file);

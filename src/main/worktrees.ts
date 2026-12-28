@@ -97,7 +97,7 @@ export async function makeTree(folder: string, post: string, topic: string): Pro
   const baseOid = base?.oid ?? (await git(where.checkout, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])).trim();
   const refs = (await git(repo, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes/origin'])).split('\n').filter(Boolean);
   const names = treeNames(basename(repo), post, topic);
-  // A branch named like the prefix ("brain", "hub") makes "<prefix>/…" impossible: a flat "hub-…" name instead.
+  // A branch named like the prefix ("crm", "hub") makes "<prefix>/…" impossible: a flat "hub-…" name instead.
   const prefix = names.branch.split('/')[0];
   const flat = refs.some((r) => r === `refs/heads/${prefix}` || r === `refs/remotes/origin/${prefix}`);
   const branch = firstFree(flat ? `hub-${post ? `${post}-` : ''}${topic || 'work'}` : names.branch, (b) => collides(refs, b));

@@ -400,7 +400,7 @@ function renderCard(s: SessionView): void {
   const resting = isClosed(s) && (s.post !== null || asleep(s));
   c.root.classList.toggle('closed', isClosed(s) && s.role === 'worker' && !resting);
   c.root.classList.toggle('asleep', resting);
-  // Under its post the job is enough ("agenda"); elsewhere the post goes with it ("brain · agenda").
+  // Under its post the job is enough ("agenda"); elsewhere the post goes with it ("crm · agenda").
   const inTeam = nested(s);
   c.root.classList.toggle('instance', inTeam);
   c.root.classList.toggle('member', inGroup(s));

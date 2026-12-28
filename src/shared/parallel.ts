@@ -45,7 +45,7 @@ export function capReached(i: { maxWorkers: number; running: number; perPost?: n
   return null;
 }
 
-/** Subject of a worktree as a slug, without the post's own name in front ("brain-agenda" → "agenda" for brain). */
+/** Subject of a worktree as a slug, without the post's own name in front ("crm-agenda" → "agenda" for crm). */
 export function topicOf(raw: string, post = ''): string {
   const slug = slugify(raw, 40);
   const bare = post && slug.startsWith(`${post}-`) ? slug.slice(post.length + 1) : slug === post ? '' : slug;

@@ -18,7 +18,7 @@ function withDir(run: (dir: string) => void): void {
   }
 }
 
-const team = (dir: string) => [post('r-aaaaaaaa', 'brain', dir), post('r-bbbbbbbb', 'ecole', dir), post('r-cccccccc', 'perso', dir)];
+const team = (dir: string) => [post('r-aaaaaaaa', 'crm', dir), post('r-bbbbbbbb', 'ecole', dir), post('r-cccccccc', 'perso', dir)];
 
 test('the folders survive a restart, and an older config without them has none', () => {
   withDir((dir) => {
@@ -27,7 +27,7 @@ test('the folders survive a restart, and an older config without them has none',
     assert.deepEqual(cfg.teamFolders, { folders: [], root: [] });
     const folders = {
       folders: [
-        { id: 'f-00000001', name: 'Coiffissimo', collapsed: false, posts: ['r-aaaaaaaa'] },
+        { id: 'f-00000001', name: 'Atelier', collapsed: false, posts: ['r-aaaaaaaa'] },
         { id: 'f-00000002', name: 'École', collapsed: true, posts: ['r-bbbbbbbb'] },
       ],
       root: ['r-cccccccc'],
@@ -40,10 +40,10 @@ test('the folders survive a restart, and an older config without them has none',
 
 test('a post gone from the team leaves its folder, on load and on save', () => {
   withDir((dir) => {
-    const folders = { folders: [{ id: 'f-00000001', name: 'Coiffissimo', collapsed: false, posts: ['r-aaaaaaaa', 'r-zzzzzzzz'] }], root: ['r-zzzzzzzz', 'r-cccccccc'] };
+    const folders = { folders: [{ id: 'f-00000001', name: 'Atelier', collapsed: false, posts: ['r-aaaaaaaa', 'r-zzzzzzzz'] }], root: ['r-zzzzzzzz', 'r-cccccccc'] };
     writeFileSync(join(dir, 'config.json'), JSON.stringify({ version: 2, onboarded: true, team: team(dir), teamFolders: folders }));
     const cfg = loadConfig(dir, 'fr');
-    assert.deepEqual(cfg.teamFolders, { folders: [{ id: 'f-00000001', name: 'Coiffissimo', collapsed: false, posts: ['r-aaaaaaaa'] }], root: ['r-cccccccc'] });
+    assert.deepEqual(cfg.teamFolders, { folders: [{ id: 'f-00000001', name: 'Atelier', collapsed: false, posts: ['r-aaaaaaaa'] }], root: ['r-cccccccc'] });
     // A sidebar that missed a deletion sends the old id back: it does not come back.
     assert.equal(applyPatch(cfg, { teamFolders: folders }), null);
     assert.deepEqual(cfg.teamFolders.folders[0]?.posts, ['r-aaaaaaaa']);

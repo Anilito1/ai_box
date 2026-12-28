@@ -26,14 +26,14 @@ test('parseTopicCall keeps a clean id, one line of title and question, and worke
     title: 'Paiements\u202e · niveau\nA\u0007',
     awaiting_user: true,
     question: 'Go pour la migration ?',
-    workers: ['db-audit', 'hub-brain', 'HUB-Brain', '', 42],
+    workers: ['db-audit', 'hub-crm', 'HUB-Crm', '', 42],
   });
   assert.deepEqual(parsed, {
     id: 'paiements-niveau-a',
     title: 'Paiements · niveau A',
     awaiting: true,
     question: 'Go pour la migration ?',
-    workers: ['hub-db-audit', 'hub-brain'],
+    workers: ['hub-db-audit', 'hub-crm'],
   });
   assert.equal(parseTopicCall({ id: '!!!' }), null);
   assert.equal(parseTopicCall(null), null);
@@ -47,8 +47,8 @@ test('parseTopicCall keeps a clean id, one line of title and question, and worke
 
 test('isTopicId accepts slugs and worker topics only', () => {
   assert.ok(isTopicId('paiements-niveau-a'));
-  assert.ok(isTopicId('worker:hub-brain'));
-  assert.ok(!isTopicId('worker:brain'));
+  assert.ok(isTopicId('worker:hub-crm'));
+  assert.ok(!isTopicId('worker:crm'));
   assert.ok(!isTopicId('a"><img'));
   assert.ok(!isTopicId(''));
   assert.ok(!isTopicId(3));
@@ -59,15 +59,15 @@ test('a reply that names its topic files the message before it, the reply and th
   file('u1', tracker.shown('u1', { user: true }, true));
   tracker.taken();
   file('t1', tracker.reply('t1'));
-  tracker.declare(call('colis', { title: 'Colis découverte · power dialer' }));
-  tracker.wrote('hub-brain');
+  tracker.declare(call('colis', { title: 'Colis · suivi des envois' }));
+  tracker.wrote('hub-crm');
   file('a1', tracker.reply('a1'));
   tracker.end();
   assert.deepEqual(Object.fromEntries(filed), { u1: 'colis', t1: 'colis', a1: 'colis' });
-  assert.equal(tracker.linkOf('hub-brain'), 'colis');
-  assert.deepEqual(tracker.get('colis')?.workers, ['hub-brain']);
+  assert.equal(tracker.linkOf('hub-crm'), 'colis');
+  assert.deepEqual(tracker.get('colis')?.workers, ['hub-crm']);
   // Its report then goes to that topic at once.
-  assert.equal(tracker.shown('p1', { worker: 'hub-brain' }, true), 'colis');
+  assert.equal(tracker.shown('p1', { worker: 'hub-crm' }, true), 'colis');
 });
 
 test('the badge stays until the user answers on that topic', () => {
@@ -184,11 +184,11 @@ test('a worker no topic was named for gets its own, made from its name', () => {
   const { tracker, filed, file } = setup();
   file('u1', tracker.shown('u1', { user: true }, false));
   tracker.reply('a1');
-  tracker.wrote('hub-brain');
+  tracker.wrote('hub-crm');
   tracker.end();
-  assert.equal(filed.get('u1'), 'worker:hub-brain');
-  assert.equal(filed.get('a1'), 'worker:hub-brain');
-  assert.equal(tracker.get('worker:hub-brain')?.title, 'brain');
+  assert.equal(filed.get('u1'), 'worker:hub-crm');
+  assert.equal(filed.get('a1'), 'worker:hub-crm');
+  assert.equal(tracker.get('worker:hub-crm')?.title, 'crm');
 });
 
 test('a topic keeps every worker named for it, past forty', () => {
@@ -245,16 +245,16 @@ test('messages taken without a replay join the turn that ends', () => {
 test("a worker's own topic gives way to the topic the master names for it", () => {
   const { tracker, filed, file } = setup();
   tracker.shown('u0', { user: true }, false);
-  tracker.wrote('hub-brain');
+  tracker.wrote('hub-crm');
   tracker.end();
-  assert.equal(tracker.linkOf('hub-brain'), 'worker:hub-brain');
-  file('p1', tracker.shown('p1', { worker: 'hub-brain' }, false));
-  assert.equal(filed.get('p1'), 'worker:hub-brain');
+  assert.equal(tracker.linkOf('hub-crm'), 'worker:hub-crm');
+  file('p1', tracker.shown('p1', { worker: 'hub-crm' }, false));
+  assert.equal(filed.get('p1'), 'worker:hub-crm');
   tracker.declare(call('colis', { title: 'Colis' }));
   tracker.end();
   assert.equal(filed.get('p1'), 'colis');
-  assert.equal(tracker.linkOf('hub-brain'), 'colis');
-  assert.deepEqual(tracker.get('worker:hub-brain')?.workers, []);
+  assert.equal(tracker.linkOf('hub-crm'), 'colis');
+  assert.deepEqual(tracker.get('worker:hub-crm')?.workers, []);
 });
 
 test('notices follow the topic of the reply in progress', () => {

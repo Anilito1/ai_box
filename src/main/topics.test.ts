@@ -24,7 +24,7 @@ test("a worker's words inside a hub note never pick the topic", () => {
 
 test('stored messages: the user, a worker, the hub, and a direct message that cannot carry a topic', () => {
   assert.deepEqual(replayInput('user', '', `hi\n${topicBlock(topic(), 'user')}`), { user: true, topic: 'pay-a' });
-  assert.deepEqual(replayInput('peer', 'hub-brain', 'report'), { worker: 'hub-brain', topic: null });
+  assert.deepEqual(replayInput('peer', 'hub-crm', 'report'), { worker: 'hub-crm', topic: null });
   assert.deepEqual(replayInput('peer', 'hub', `[Hub] x\n${topicBlock(topic(), 'hub')}`), { topic: 'pay-a' });
   const direct = `<cross-session-message from="hub-x">${topicBlock(topic(), 'hub')}</cross-session-message>`;
   assert.deepEqual(replayInput('peer', 'hub-x', direct), { worker: 'hub-x', topic: null });
@@ -65,7 +65,7 @@ test('a frame of the master: text first, then its calls in order, workers named 
     { type: 'tool_use', id: 't1', name: 'mcp__hub__topic', input: { id: 'Alpha Job', title: 'Alpha', workers: ['alpha'] } },
     { type: 'tool_use', id: 't2', name: 'mcp__hub__spawn_worker', input: { name: 'Alpha', mission: 'x' } },
     { type: 'tool_use', id: 't3', name: 'mcp__hub__spawn_worker', input: { name: 'agenda api', role: 'Backend', mission: 'x' } },
-    { type: 'tool_use', id: 't4', name: 'mcp__hub__message_worker', input: { name: 'hub-brain', message: 'go' } },
+    { type: 'tool_use', id: 't4', name: 'mcp__hub__message_worker', input: { name: 'hub-crm', message: 'go' } },
     { type: 'tool_use', id: 't5', name: 'mcp__hub__list_workers', input: {} },
     { type: 'tool_use', id: 't6', name: 'mcp__hub__topic', input: { id: '!!!' } },
   ];
@@ -76,8 +76,8 @@ test('a frame of the master: text first, then its calls in order, workers named 
     { kind: 'item', id: 't2', tool: true, worker: 'hub-alpha' },
     { kind: 'wrote', worker: 'hub-backend-agenda-api', spawn: true },
     { kind: 'item', id: 't3', tool: true, worker: 'hub-backend-agenda-api' },
-    { kind: 'wrote', worker: 'hub-brain' },
-    { kind: 'item', id: 't4', tool: true, worker: 'hub-brain' },
+    { kind: 'wrote', worker: 'hub-crm' },
+    { kind: 'item', id: 't4', tool: true, worker: 'hub-crm' },
     { kind: 'item', id: 't5', tool: true },
   ]);
 });

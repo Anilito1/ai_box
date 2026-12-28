@@ -3,7 +3,7 @@ main = "src/index.ts"
 compatibility_date = "2026-08-15"
 workers_dev = true
 preview_urls = false
-# braunanil@gmail.com's Account (personal). Deploy only through the npm scripts (isolated login, see README.md):
+# The maintainer's personal account. Deploy only through the npm scripts (isolated login, see README.md):
 # every remote command first checks that the ai-box profile sees this account (scripts/cloudflare.mjs --guard).
 account_id = "5c23f99edf8734dce0a1176009f283cf"
 

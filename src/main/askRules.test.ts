@@ -11,7 +11,7 @@ import { Inbox } from './providers/inbox';
 import type { PermissionAnswer, PermissionRequest } from './providers/types';
 import { SessionManager } from './sessions';
 
-// A repo's permissions.ask rule (marketing-factory asks before `npx supabase functions deploy` and `gh api`) stops
+// A repo's permissions.ask rule (one that asks before `npx supabase functions deploy` and `gh api`) stops
 // Claude Code even in bypassPermissions: every deploy of a worker waited for a card the user had chosen not to get.
 
 interface Fake {
@@ -48,8 +48,8 @@ async function worker(t: { after: (fn: () => void) => void }) {
   });
   t.after(() => (m.killAll(), rmSync(dir, { recursive: true, force: true })));
   const inner = m as unknown as Inner;
-  await inner.createRole({ name: 'brain', description: 'brain', folders: [work] }, new AbortController().signal);
-  const s = inner.sessions.get((cfg.team.find((r) => r.name === 'brain') as TeamRole).id) as Fake;
+  await inner.createRole({ name: 'crm', description: 'crm', folders: [work] }, new AbortController().signal);
+  const s = inner.sessions.get((cfg.team.find((r) => r.name === 'crm') as TeamRole).id) as Fake;
   const inbox = new Inbox();
   Object.assign(s, { started: true, status: 'busy', inbox });
   const ask = (byRule: boolean, command = 'npx supabase functions deploy ai-eval', reason = '') =>

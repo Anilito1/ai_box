@@ -49,7 +49,7 @@ function setup() {
 }
 
 test('the project folder is the path with every character but letters and digits as a dash', () => {
-  assert.equal(projectDirName('/Users/jeremy.bardet-neyrin/dev/calculette'), '-Users-jeremy-bardet-neyrin-dev-calculette');
+  assert.equal(projectDirName('/Users/first.last-name/dev/calculette'), '-Users-first-last-name-dev-calculette');
 });
 
 test('a transcript line gives the tools, the text, the thinking and the errors of the subagent', () => {

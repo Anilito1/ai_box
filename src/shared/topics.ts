@@ -71,7 +71,7 @@ export const isTopicId = (v: unknown): v is string =>
 
 export const isImplicit = (id: string) => id.startsWith(IMPLICIT);
 
-/** The worker a worker's own topic is about ("brain" for "worker:hub-brain"), else ''. */
+/** The worker a worker's own topic is about ("crm" for "worker:hub-crm"), else ''. */
 export const implicitWorker = (id: string) => (isImplicit(id) ? id.slice(IMPLICIT.length).replace(/^hub-/, '') : '');
 
 /** The `topic` tool's input as the hub keeps it; null without a usable id. */
