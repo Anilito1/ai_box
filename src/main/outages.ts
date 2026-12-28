@@ -167,9 +167,12 @@ export class Outages<S extends CutSession> {
     return faultWait(1, (this.opts.random ?? Math.random)(), [Math.min(waits[tries - 1] ?? TRY_EVERY_MS, TRY_EVERY_MS)])!;
   }
 
-  /** Cut several times while its provider answers, a session waits longer each time, whatever the others do. */
+  /**
+   * Cut several times while its provider answers, a session waits longer each time, whatever the others do. `kind` is the
+   * outage's last cut, maybe another session's: its waits may be fewer than the cuts counted here, the longest then counts.
+   */
   private readyAt(s: S, kind: FaultKind): number {
-    return s.ownFaults < 2 || s.cutAt === 0 ? 0 : s.cutAt + waitsOf(kind)[s.ownFaults - 1]!;
+    return s.ownFaults < 2 || s.cutAt === 0 ? 0 : s.cutAt + (waitsOf(kind)[s.ownFaults - 1] ?? waitsOf(kind).at(-1)!);
   }
 
   private schedule(o: Open<S>): void {

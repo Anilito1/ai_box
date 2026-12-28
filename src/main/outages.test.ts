@@ -168,3 +168,26 @@ test('alone on its account and cut for a whole day, a session gives up: nobody e
   Object.assign(b, { cutSince: Date.now() - 2 * GIVE_UP_MS, faults: 3 });
   assert.ok(cut(b));
 });
+
+test('cut by the network more often than the provider has waits, then an outage of the provider: every wait is still a time', (t) => {
+  const { out, cut, pass, names } = setup(t);
+  const [flaky, other] = [session('flaky'), session('other')];
+  // Cut four times by the network while its provider answered in between: past the number of waits of the other kind.
+  for (let i = 0; i < 4; i++) {
+    assert.ok(cut(flaky, 'network'));
+    pass(1000);
+    out.heard(flaky, 'claude', 'opus', Date.now());
+  }
+  assert.ok(cut(flaky, 'network'));
+  assert.ok(cut(other, 'provider'));
+  assert.ok(Number.isFinite(other.outage!.at), 'a time that can be told');
+  const before = names().length;
+  for (let i = 0; i < 10; i++) {
+    pass(60_000);
+    if (names().length > before) cut(other, 'provider');
+  }
+  assert.ok(names().length - before <= 5, `${names().length - before} tries in ten minutes`);
+  // The other one leaves: the wait of the one that stays is still a wait.
+  out.leave(other);
+  assert.ok(Number.isFinite(flaky.outage!.at));
+});
