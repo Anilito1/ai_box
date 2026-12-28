@@ -85,6 +85,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Une panne tient en une seule ligne dans la conversation, et ton message part en premier, avant ceux des workers.
 - Disque plein ou dossier de l'app protégé : tes messages partent quand même, et une carte te dit que plus rien n'est enregistré.
 - Un enregistrement abîmé ne vide plus la liste des sessions : tout revient, et l'app dit ce qui a pu manquer.
+- Le mode choisi à la main pour une session (« Manuel », par exemple) reste le sien après son sommeil et un redémarrage.
 
 ## 2026-12-24
 

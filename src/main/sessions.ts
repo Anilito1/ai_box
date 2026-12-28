@@ -60,6 +60,7 @@ import { requireAppliedPolicy } from './providers/capabilities';
 import { projectDirName, projectsRoot, SubagentTails } from './subagentTail';
 import { ultracodeAccess, type UltracodeAccess } from '../shared/ultracode';
 import {
+  ROLE_MODES,
   decidedBy,
   capEffort,
   escalate,
@@ -383,6 +384,8 @@ export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post'
   launchSeen: string;
   /** The user picked its model or effort by hand: the master's choices leave them alone. */
   userModel: boolean;
+  /** The permission mode the user picked for this session: it outlives its program, before its post's and the settings'. */
+  userMode: Mode | null;
   userEffort: boolean;
   /** A failed delivery took its post's worker above the post's own settings: its next mission returns to them. */
   raised: boolean;
@@ -493,6 +496,7 @@ type Persisted = {
   | 'activeAt'
   | 'noteSentTo'
   | 'userModel'
+  | 'userMode'
   | 'userEffort'
   | 'raised'
   | 'askedModel'
@@ -1742,14 +1746,16 @@ export class SessionManager extends EventEmitter {
     this.relaunch(s, 'notice.ultracodeRestarted');
   }
 
-  setMode(id: string, mode: Mode): void {
+  /** `byUser`: picked for this session, not the mode of its post that changed. */
+  setMode(id: string, mode: Mode, byUser = true): void {
     const s = this.sessions.get(id);
     if (!s) return;
+    const picked = byUser ? mode : null;
     // Claude Code holds a cross-session message whose sender runs in another permission class (bypass vs prompting).
     const bypasses = (m: Mode | null) => m === 'bypassPermissions';
     if (bypasses(mode) !== bypasses(this.hubMode())) this.notice(s, t('notice.modeMismatch'), 'info');
     const q = s.query;
-    if (!q) s.mode = mode;
+    if (!q) Object.assign(s, { mode, userMode: picked });
     else {
       const inbox = s.inbox;
       inbox?.pause();
@@ -1759,7 +1765,7 @@ export class SessionManager extends EventEmitter {
         await q.setMode(mode);
         if (s.query !== q || s.inbox !== inbox) return;
         requireAppliedPolicy(q.policy);
-        s.mode = mode;
+        Object.assign(s, { mode, userMode: picked });
         this.changed();
       }).catch((err: unknown) => {
         if (s.query !== q || s.inbox !== inbox) return;
@@ -3014,8 +3020,8 @@ export class SessionManager extends EventEmitter {
 
     const isMaster = s.role === 'master';
     const post = this.postOf(s);
-    // Every launch starts in the configured mode (a composer change lasts as long as the process). None configured:
-    // the program picks its own default, which its first event reports.
+    // Every launch starts in the mode picked for the session, else the configured one. None configured: the program
+    // picks its own default, which its first event reports.
     const mode = this.modeOf(s);
     const defaultMode = mode ?? await adapter.defaultMode(s.cwd);
     if (this.quitting || s.inbox !== inbox) return;
@@ -3432,6 +3438,8 @@ export class SessionManager extends EventEmitter {
         if (s.contextBase?.id === s.sessionId) s.contextBase.id = ev.id;
         s.sessionId = ev.id;
         s.mode = ev.mode;
+        // Its plan was accepted: it works from there, and does not wake up planning.
+        if (s.userMode === 'plan' && ev.mode !== 'plan') s.userMode = null;
         if (ev.effort) s.effort = ev.effort;
         this.applyModel(s, ev.model);
         break;
@@ -4076,7 +4084,7 @@ export class SessionManager extends EventEmitter {
   }
 
   private modeOf(s: Session): Mode | null {
-    return this.postOf(s)?.mode || this.hubMode();
+    return s.userMode ?? (this.postOf(s)?.mode || this.hubMode());
   }
 
   /** `frame`: a frame of the process says so, and the turn it opens starts on that signal, whichever clock read came first. */
@@ -6456,7 +6464,10 @@ export class SessionManager extends EventEmitter {
       }
     }
     const mode = role.mode || this.hubMode();
-    if (role.mode !== before.mode && s.query && mode) this.setMode(s.id, mode);
+    if (role.mode !== before.mode) {
+      if (s.query && mode) this.setMode(s.id, mode, false);
+      else s.userMode = null;
+    }
     return notes;
   }
 
@@ -7841,6 +7852,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       seen: '',
       launchSeen: '',
       userModel: false,
+      userMode: null,
       userEffort: false,
       raised: false,
       askedModel: '',
@@ -7973,6 +7985,9 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     // Said once, for the inputs the last quit or crash left without receipt; a stop before said it then.
     if (deliveries.some(e => e.state === 'sent')) this.notice(s, t('notice.unconfirmed'), 'info');
     if (!validQuota(s.quota)) s.quota = null;
+    // Asleep, it says the mode it wakes up in.
+    s.userMode = ROLE_MODES.includes(s.userMode as Mode) ? s.userMode : null;
+    if (s.userMode) s.mode = s.userMode;
     s.extraTrees = s.extraTrees.filter(validTree);
     // Saved before the master's choice was kept: a value that is not the settings' counts as that choice.
     if (p.askedModel === undefined && s.role === 'worker' && !s.userOpened) {
@@ -8123,6 +8138,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       awaitsJobs: s.inbox ? !s.closeWhenDone && jobs.has(s.name) : s.awaitsJobs,
       noteSentTo: s.noteSentTo,
       userModel: s.userModel,
+      userMode: s.userMode,
       userEffort: s.userEffort,
       raised: s.raised,
       askedModel: s.askedModel,

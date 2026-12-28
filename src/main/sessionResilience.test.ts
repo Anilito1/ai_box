@@ -65,6 +65,39 @@ test('a refused mode keeps the old displayed mode and queued delivery', async ()
   } finally { done(); }
 });
 
+test('a permission mode picked for a session outlives its program and the app; an accepted plan, its post\'s new mode do not wait for it', () => {
+  const { dir, manager, inner, s, q, options, done } = fixture();
+  let restored: SessionManager | undefined;
+  try {
+    options.cfg.permissionMode = 'bypassPermissions';
+    assert.equal(inner.modeOf(s), 'bypassPermissions');
+    Object.assign(s, { query: null, inbox: null, status: 'exited' });
+    manager.setMode(s.id, 'default');
+    assert.equal(inner.modeOf(s), 'default', 'picked asleep: it wakes up in it');
+    manager.killAll();
+    restored = new SessionManager(options);
+    const back: Internal = (restored as Internal).sessions.get(s.id);
+    assert.deepEqual([back.mode, (restored as Internal).modeOf(back)], ['default', 'default']);
+    restored.setMode(s.id, 'plan');
+    back.query = q;
+    (restored as Internal).onEvent(back, q, { type: 'conversation', id: back.sessionId, mode: 'acceptEdits', effort: null, model: '' });
+    assert.equal((restored as Internal).modeOf(back), 'bypassPermissions', 'the plan accepted, it does not go back to planning');
+    back.query = null;
+    restored.setMode(s.id, 'default');
+    restored.killAll();
+    const file = join(dir, 'state.json');
+    const state = JSON.parse(readFileSync(file, 'utf8'));
+    const entry = state.sessions.find((e: Internal) => e.id === s.id);
+    for (const saved of ['anything', undefined]) {
+      entry.userMode = saved;
+      writeFileSync(file, JSON.stringify(state));
+      const next = new SessionManager(options) as Internal;
+      assert.equal(next.modeOf(next.sessions.get(s.id)), 'bypassPermissions', 'a value that is no mode, or a state from before');
+      next.killAll();
+    }
+  } finally { restored?.killAll(); done(); }
+});
+
 test('state survives stop/restart with queued and sent inputs; provider queue counts do not replace receipts', async () => {
   const { dir, manager, inner, s, q, options, done } = fixture();
   let restored: SessionManager | undefined;
