@@ -33,3 +33,36 @@ test('without an account, "Start" leads to the accounts with "Start anyway" at h
   assert.equal(await foot().textContent(), 'Lancer le maître');
   await run.snapshot({ providers: badge(false) });
 });
+
+test('a sign-in that ended on another step shows on the way back', async () => {
+  await nav(0).click();
+  await nav(1).click();
+  await row().getByText('Non connecté').waitFor();
+  await nav(0).click();
+  await run.answer('providers:state', view(true));
+  await nav(1).click();
+  await row().getByText('Déconnecter').waitFor();
+});
+
+test('a sign-in longer than five minutes: read once more, then offered again', async () => {
+  await run.answer('providers:state', view(false));
+  await run.answer('providers:login', true);
+  await nav(0).click();
+  await nav(1).click();
+  const connect = row().getByText('Se connecter');
+  await connect.click();
+  await row().getByText('Annuler').waitFor();
+  const later = (ms: number) => run.page.evaluate((by) => {
+    const real = Date.now;
+    Date.now = () => real.call(Date) + by;
+  }, ms);
+  await later(6 * 60_000);
+  await connect.waitFor();
+  // Signed in at last, after the wait: the last read sees it.
+  await connect.click();
+  await row().getByText('Annuler').waitFor();
+  await run.answer('providers:state', view(true));
+  await later(6 * 60_000);
+  await row().getByText('Déconnecter').waitFor();
+  await later(-12 * 60_000);
+});
