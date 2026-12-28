@@ -13,11 +13,12 @@ const row = () => run.page.locator('[data-provider="anthropic"]');
 const nav = (n: number) => run.page.locator('.setup-nav-item').nth(n);
 
 before(async () => {
-  run = await startApp({ onboarded: false });
+  // Without a version, a config is read as an early one, whose user has been through the first run.
+  run = await startApp({ version: 3, onboarded: false });
   await run.answer('providers:state', view(false));
   await run.snapshot({ providers: badge(false) });
   await run.record('setup:finish');
-  await run.page.waitForSelector('.setup-card');
+  await run.page.waitForSelector('#setup .setup-card');
 });
 after(() => run?.quit());
 
