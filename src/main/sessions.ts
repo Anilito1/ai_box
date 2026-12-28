@@ -7205,6 +7205,8 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
   /** A queue, warm process, install or handoff alone is never permission to run a mission. */
   private restartState(s: Session): Restart {
     if (s.stoppedOn) return s.stoppedOn;
+    // A cut turn the hub was about to take up again is a turn in progress, whatever its last try ended on.
+    if (s.faultTimer && s.inbox && !s.closeWhenDone) return 'turn';
     if (s.error || s.turnFailed || s.fault || s.limit) return 'failed';
     if (!s.inbox || s.status === 'exited' || s.closeWhenDone || s.handoff || s.handoffDone || s.noteFresh) return 'closed';
     if (!s.query || !s.started || s.status === 'starting') return 'pending';
@@ -7249,7 +7251,8 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       noteFresh: s.noteFresh,
       noteDue: s.noteDue,
       contextBase: s.contextBase,
-      activeAt: s.activeAt,
+      // Waiting for its provider is not being left alone: its age counts from the app's stop, however long the wait.
+      activeAt: s.faultTimer ? Date.now() : s.activeAt,
       noteSentTo: s.noteSentTo,
       userModel: s.userModel,
       userEffort: s.userEffort,

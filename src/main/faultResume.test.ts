@@ -23,8 +23,9 @@ function fixture(t: TestContext, net?: { online: boolean }) {
   const cfg = loadConfig(dir, 'en');
   cfg.workspaces = [work];
   const network = net && { interfaces: () => ({}), online: () => net.online };
-  const manager = new SessionManager({ cfg, dataDir: dir, executable: () => '', codexExecutable: () => '', geminiExecutable: () => '', mcpHub: {} as McpHub,
-    sessionEnv: () => ({ set: {}, unset: [] }), persist: () => undefined, costLog: { today: () => 0 } as unknown as CostLog, capabilities: async () => '', ...(network ? { network } : {}) });
+  const options = { cfg, dataDir: dir, executable: () => '', codexExecutable: () => '', geminiExecutable: () => '', mcpHub: {} as McpHub,
+    sessionEnv: () => ({ set: {}, unset: [] }), persist: () => undefined, costLog: { today: () => 0 } as unknown as CostLog, capabilities: async () => '', ...(network ? { network } : {}) };
+  const manager = new SessionManager(options);
   const inner: Internal = manager;
   const s = inner.create('w-fault', 'worker', 'hub-fault', 'TASK_001', work, '', null);
   const q = { closed: 0, close() { this.closed++; }, interrupt: async () => undefined, context: never, totals: never, rateLimits: never };
@@ -41,7 +42,19 @@ function fixture(t: TestContext, net?: { online: boolean }) {
   };
   const queued = () => s.deliveries.filter((e: Internal) => e.state === 'queued').map((e: Internal) => String(e.value.content));
   const notices = () => [...s.items.values()].filter((i: Internal) => i.kind === 'notice').map((i: Internal) => String(i.text));
-  return { manager, inner, s, q, cut, queued, notices };
+  const reopen = () => {
+    manager.killAll();
+    const next: Internal = new SessionManager(options);
+    const prompts: Record<string, string> = {};
+    next.launch = async (x: Internal, _resume: boolean, first?: { text: string }) => {
+      if (first) prompts[x.name] = first.text;
+      Object.assign(x, { inbox: next.deliveryInbox(x), status: 'idle' });
+    };
+    next.startMaster();
+    t.after(() => next.killAll());
+    return { next, prompts };
+  };
+  return { manager, inner, s, q, cut, queued, notices, reopen };
 }
 
 test('a turn cut by an overload is taken up again by the hub, and the worker counts as working until then', (t) => {
@@ -282,4 +295,20 @@ test('a reply proves its account works; an error frame proves nothing', (t) => {
   inner.onEvent(s, q, { type: 'assistant', id: 'reply', blocks: [{ type: 'text', text: 'OK' }], error: '', contextTokens: 0 });
   assert.ok(Date.now() - manager.answeredAt(account) < 1000);
   manager.killAll();
+});
+
+test('the app restarted during the wait: the cut turn is taken up, however long the provider had been down', (t) => {
+  const { s, cut, reopen } = fixture(t);
+  cut();
+  assert.ok(s.faultTimer);
+  s.activeAt = Date.now() - 24 * 3_600_000;
+  const { prompts } = reopen();
+  assert.match(prompts['hub-fault'], /The hub restarted while you were working/);
+});
+
+test('the app restarted after a worker the master closed during the wait: it stays closed', (t) => {
+  const { s, cut, reopen } = fixture(t);
+  cut();
+  s.closeWhenDone = true;
+  assert.deepEqual(Object.keys(reopen().prompts), []);
 });

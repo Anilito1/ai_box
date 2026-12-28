@@ -23,6 +23,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Une conversation vidée avec /clear pendant un passage sur un autre compte ne réapparaît plus au retour sur son compte.
 - Coûts : le maintien du cache comptait parfois une conversation entière une seconde fois. C'est corrigé, et les anciennes lignes fausses ne sont plus additionnées : tes totaux passés baissent.
 - Au lancement, le maître et les longues conversations s'ouvrent beaucoup plus vite, avec bien moins de mémoire.
+- Si tu redémarres ou mets à jour l'app pendant qu'un worker attend le retour de son fournisseur, il reprend son travail au lancement au lieu de rester arrêté sur une erreur.
 
 ## 2026-12-24
 
