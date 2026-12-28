@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -7,6 +7,7 @@ import { SCRATCH_DIR, SCRATCH_IGNORE, SCRATCH_PARENT } from '../shared/purge';
 import { contentOnRemote, git } from './git';
 import { realPath, repoOf, samePath } from './repos';
 import { parseStatus, repoState, STATUS_ARGS } from './scm';
+import { shareCommand } from './sharedDeps';
 
 // Worktrees the hub makes for workers that would otherwise write in a folder another worker writes in: next to the
 // repo's main folder, on a new branch from origin's default branch, removed when the worker closes if nothing is lost.
@@ -457,22 +458,35 @@ export function installPlan(t: WorkTree): InstallPlan | null {
 export const planText = (p: InstallPlan) => `${p.tool} ${p.args.join(' ')}`;
 
 /**
- * Runs an install plan in the worktree, its output kept to the last lines. On Windows the package managers are .cmd
- * scripts, which only run through the shell: the command line is the plan's own constant words, never a path or a name.
+ * Installs a worktree's dependencies: the source's own copied when that gives the same (sharedDeps.ts), else the plan,
+ * its output kept to the last lines. On Windows the package managers are .cmd scripts, which only run through the
+ * shell: the command line is the plan's own constant words, never a path or a name.
  */
 export function runInstall(t: WorkTree, plan: InstallPlan, env: Record<string, string>): { done: Promise<{ ok: boolean; ms: number; output: string }>; kill: () => void } {
   const started = Date.now();
   const win = process.platform === 'win32';
-  // cmd.exe would run an npm.cmd sitting in the worktree itself before the real one: never from the current folder.
-  const child = win
-    ? spawn(planText(plan), { cwd: t.path, env: { ...env, NoDefaultCurrentDirectoryInExePath: '1' }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], shell: true })
-    : spawn(plan.tool, plan.args, { cwd: t.path, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   let output = '';
-  const keep = (chunk: Buffer) => (output = (output + chunk.toString()).slice(-4000));
-  child.stdout?.on('data', keep);
-  child.stderr?.on('data', keep);
+  let ended = false;
+  let child: ChildProcess | null = null;
+  const run = (command: string, args: string[]) =>
+    new Promise<boolean>((resolveRun) => {
+      // cmd.exe would run an npm.cmd sitting in the worktree itself before the real one: never from the current folder.
+      child = win
+        ? spawn([command, ...args].join(' '), { cwd: t.path, env: { ...env, NoDefaultCurrentDirectoryInExePath: '1' }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], shell: true })
+        : spawn(command, args, { cwd: t.path, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+      const keep = (chunk: Buffer) => (output = (output + chunk.toString()).slice(-4000));
+      child.stdout?.on('data', keep);
+      child.stderr?.on('data', keep);
+      // A tool that cannot start may report only its error, without a close.
+      child.on('error', (err) => {
+        output += `\n${err.message}`;
+        resolveRun(false);
+      });
+      child.on('close', (code) => resolveRun(code === 0));
+    });
   const kill = () => {
-    if (child.exitCode !== null || !child.pid) return;
+    ended = true;
+    if (!child || child.exitCode !== null || !child.pid) return;
     // The whole tree: npm starts node, which starts the packages' scripts.
     if (win) execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => undefined);
     else {
@@ -484,17 +498,28 @@ export function runInstall(t: WorkTree, plan: InstallPlan, env: Record<string, s
     }
   };
   const timer = setTimeout(kill, INSTALL_MS);
-  const done = new Promise<{ ok: boolean; ms: number; output: string }>((resolveDone) => {
-    const finish = (code: number | null) => {
+  const install = async () => {
+    const copy = plan.tool === 'npm' ? await shareCommand(t.source, t.path) : null;
+    if (copy && !ended) {
+      const modules = join(t.path, 'node_modules');
+      if (await run(copy.command, copy.args)) {
+        // Caches name the folder they were made in.
+        await Promise.all(['.cache', '.vite'].map((name) => rm(join(modules, name), { recursive: true, force: true })));
+        return true;
+      }
+      await rm(modules, { recursive: true, force: true });
+      output = '';
+    }
+    return !ended && (await run(plan.tool, plan.args));
+  };
+  const done = install()
+    .catch((err: unknown) => {
+      output += `\n${err instanceof Error ? err.message : String(err)}`;
+      return false;
+    })
+    .then((ok) => {
       clearTimeout(timer);
-      resolveDone({ ok: code === 0, ms: Date.now() - started, output: output.trim() });
-    };
-    // A tool that cannot start may report only its error, without a close.
-    child.on('error', (err) => {
-      output += `\n${err.message}`;
-      finish(null);
+      return { ok, ms: Date.now() - started, output: output.trim() };
     });
-    child.on('close', finish);
-  });
   return { done, kill };
 }

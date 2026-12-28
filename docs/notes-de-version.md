@@ -26,6 +26,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Les sujets et le bouton Speedrun affichent maintenant le même nombre de questions en attente.
 - Écrire dans un sujet n'efface plus sa question : elle reste affichée jusqu'à ce que le maître ait ta réponse.
 - Alertes : l'app te prévient quand le maître te pose une question, et seulement quand il répond à un de tes messages. Un clic ouvre le bon sujet.
+- Un worker lancé dans sa propre copie d'un projet démarre plus vite : ses dépendances sont copiées de ton dossier en une seconde, sans prendre de place, quand le disque le permet.
 - Fermer un worker ne perd plus les résultats qu'il avait rangés dans « out », « build » ou un fichier log : ils vont dans les brouillons du projet.
 - « Mettre à jour quand elles auront fini » ne couvre plus l'app : tu continues à travailler, et seul le bouton « Annuler » arrête l'attente.
 - Réglages : les champs et les listes retrouvent leur vrai dessin.
