@@ -1181,15 +1181,15 @@ export class SessionManager extends EventEmitter {
   }
 
   /** A new conversation that takes nothing over from the last one. */
-  private blank(): Pick<Session, 'sessionId' | 'started' | 'historyLoad' | 'convOn' | 'orders' | 'reminders' | 'backNote'> {
-    return { sessionId: randomUUID(), started: false, historyLoad: null, convOn: null, orders: [], reminders: [], backNote: '' };
+  private blank(): Pick<Session, 'sessionId' | 'started' | 'historyLoad' | 'convs' | 'fallbackMark' | 'convOn' | 'orders' | 'reminders' | 'backNote'> {
+    return { sessionId: randomUUID(), started: false, historyLoad: null, convs: {}, fallbackMark: 0, convOn: null, orders: [], reminders: [], backNote: '' };
   }
 
   /** A worker that wrote its handoff note: its next launch is a new conversation, seeded with the note. */
   private freshStart(s: Session): void {
     // It did not ask for a new conversation: it hears of the reminders it loses.
     const backNote = s.reminders.length > 0 ? this.remindersNote('hub.remindersLost', s.reminders) : '';
-    Object.assign(s, { ...this.blank(), backNote, noteFresh: false });
+    Object.assign(s, { ...this.blank(), convs: s.convs, fallbackMark: s.fallbackMark, backNote, noteFresh: false });
     if (s.metrics) s.metrics = { ...s.metrics, contextTokens: 0, contextPct: 0 };
     this.notice(s, t('notice.freshStart'), 'info');
   }
@@ -2259,9 +2259,10 @@ export class SessionManager extends EventEmitter {
       if (home === null) return;
       const target = this.accountOf(s, home);
       const from = s.runAccount || this.accountOf(s);
-      const note = await this.handoffNote(s, 'back', from, target, 'ready');
-      if (!current() || s.home !== home) return;
+      // Emptied (/clear) while it was away: the account has no conversation of it any more, the summary says so.
       const conversation = s.convs[target] ?? null;
+      const note = conversation ? await this.handoffNote(s, 'back', from, target, 'ready') : await this.handoffNote(s, 'away', from, target, 'moved');
+      if (!current() || s.home !== home) return;
       Object.assign(s, { home: null, fallbackAt: 0, fallbackModel: '', fallbackPending: null });
       this.notice(s, t('notice.fallbackBack', { to: this.accountName(target) }), 'info');
       if (s.role === 'worker') this.notifyMaster(t('hub.fallbackBack', { name: displayName(s), to: this.accountName(target) }), t('hub.fallbackBack.note'), s);

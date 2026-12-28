@@ -20,6 +20,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Un worker dont le poste a un modèle ou un effort réglé monte lui aussi d'un cran quand son travail est refusé ; il reprend le réglage du poste à la mission suivante.
 - L'exploration rapide du code ne s'arrête plus en route avec les modèles d'autres fournisseurs.
 - Changer l'effort du maître dans les réglages ne remplace plus le modèle choisi dans sa conversation.
+- Une conversation vidée avec /clear pendant un passage sur un autre compte ne réapparaît plus au retour sur son compte.
 
 ## 2026-12-24
 

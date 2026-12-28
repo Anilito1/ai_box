@@ -25,8 +25,8 @@ const MISSION = 'Write the copy window, worktree <DIR>. Rules: pause, resume, ca
 const FOLLOW_UP = 'Keep the KDE interface V3 first, then V2.';
 const MOVE = 'The Codex limit is reached: go on right away on Opus.';
 
-/** A program that takes the hub's prompts and answers nothing: what it was given is read in its input. */
-function silence(adapter: ProviderAdapter, launches: { harness: string; spec: LaunchSpec }[]) {
+/** A program that takes the hub's prompts and answers nothing: what it was given is read in its input. Unless `alive`, it ends at once. */
+function silence(adapter: ProviderAdapter, launches: { harness: string; spec: LaunchSpec }[], alive: boolean) {
   const never = () => new Promise<never>(() => undefined);
   const was = { start: adapter.start, hasConversation: adapter.hasConversation, history: adapter.history, defaultMode: adapter.defaultMode };
   Object.assign(adapter, {
@@ -35,7 +35,7 @@ function silence(adapter: ProviderAdapter, launches: { harness: string; spec: La
     defaultMode: async () => 'default',
     start: (spec: LaunchSpec) => {
       launches.push({ harness: adapter.harness, spec });
-      return { ready: never, close: () => undefined, interrupt: async () => undefined, context: never, totals: never, rateLimits: never, [Symbol.asyncIterator]: () => ({ next: never }) };
+      return { ready: never, close: () => undefined, interrupt: async () => undefined, context: never, totals: never, rateLimits: never, ...(alive ? { events: { [Symbol.asyncIterator]: () => ({ next: never }) } } : {}) };
     },
   });
   return () => Object.assign(adapter, was);
@@ -53,7 +53,7 @@ function repo(dir: string, name: string): string {
   return path;
 }
 
-async function hub() {
+async function hub(alive = false) {
   const dir = mkdtempSync(join(tmpdir(), 'hub-handover-'));
   const desk = join(dir, 'desk'); // No repository, like the Desktop these workers were opened in.
   mkdirSync(desk);
@@ -68,7 +68,7 @@ async function hub() {
     costLog: { today: () => 0, append: () => undefined } as unknown as CostLog, capabilities: async () => '',
   };
   const launches: { harness: string; spec: LaunchSpec }[] = [];
-  const restore = [silence(codexAdapter, launches), silence(claudeAdapter, launches)];
+  const restore = [silence(codexAdapter, launches, alive), silence(claudeAdapter, launches, alive)];
   const open = () => {
     const m = new SessionManager(options);
     const inner: Internal = m;
@@ -313,6 +313,27 @@ test('/clear while messages wait: they stay part of what the session was asked, 
     h.inner.pushUser(s, { text: 'Port the settings page', images: [] });
     h.m.clear(h.id, true);
     assert.deepEqual(s.orders.map((o: { text: string }) => o.text), ['Port the settings page']);
+  } finally {
+    h.done();
+  }
+});
+
+test('/clear while the session is away on another account: back home, it does not find the emptied conversation again', async () => {
+  const h = await hub(true);
+  try {
+    const s = await h.onCodex();
+    const before = s.sessionId;
+    s.fallbackPending = { step: { account: 'default', model: '' }, signal: { kind: 'quota', resetsAt: null } };
+    await h.inner.runFallback(s, s.query);
+    await h.at(h.inner, 2);
+    h.m.clear(h.id, true);
+    await h.at(h.inner, 3);
+    await h.inner.goHome(s);
+    await h.at(h.inner, 4);
+    assert.equal(h.launches[3].harness, 'codex');
+    assert.notEqual(s.sessionId, before);
+    assert.equal(h.launches[3].spec.conversation.resume, false);
+    assert.doesNotMatch(s.backNote, /with your earlier conversation/);
   } finally {
     h.done();
   }
