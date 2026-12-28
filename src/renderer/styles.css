@@ -2647,6 +2647,22 @@ kbd,
     transform: translateY(6px);
   }
 }
+.chat-top {
+  display: contents;
+}
+/* Says that older messages are being read; empty, it only marks the top. */
+.chat-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-height: 1px;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+.chat-more[hidden] {
+  display: none;
+}
 .chat-empty {
   margin: 18vh auto 0;
   max-width: 360px;

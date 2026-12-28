@@ -36,6 +36,7 @@ import { openFileActions } from './fileActions';
 import { effortLabel, LANG, PLATFORM, t, tn } from './i18n';
 import { favoritePicker } from './favoritePicker';
 import { mascotMark, sessionMascot } from './mascot';
+import { Older } from './older';
 import { shortcut } from './palette';
 import { openSketch } from './sketch';
 import { RemoteControl } from './remote';
@@ -188,6 +189,8 @@ export class ChatView {
   private live: { id: string; stable: HTMLElement; tail: HTMLElement; source: string } | null = null;
   /** Where the arrow keys are in the messages sent here (see inputHistory). */
   private readonly history = new HistoryCursor();
+  private readonly older: Older;
+  private olderById = new Map<string, ChatItem>();
   /** The steps, runs and long reports the user opened, by their id. */
   private readonly opened = new Set<string>();
   private readonly drafts = new Map<string, { text: string; attachments: Attachment[] }>();
@@ -244,8 +247,19 @@ export class ChatView {
 
     this.empty = h('div', 'chat-empty');
     this.fillEmpty();
-    this.stream = new Stream(this.empty, this.working.root, (row) => this.renderRow(row), () => this.syncJump());
+    this.older = new Older(
+      hub,
+      () => this.session && { id: this.session.id, topic: this.topic?.id ?? null },
+      () => {
+        this.stream.hold(() => this.stream.set(this.rows()));
+        this.syncEmpty();
+      },
+    );
+    const top = h('div', 'chat-top');
+    top.append(this.older.root, this.empty);
+    this.stream = new Stream(top, this.working.root, (row) => this.renderRow(row), () => this.syncJump());
     // The click rather than its "toggle" event, which comes later: the step may have been drawn again meanwhile.
+    this.older.within(this.stream.root);
     this.stream.root.addEventListener('click', (e) => this.onToggle((e.target as HTMLElement).closest('summary')?.parentElement));
     this.stream.root.addEventListener('click', (e) => {
       const a = (e.target as HTMLElement).closest('a');
@@ -461,6 +475,7 @@ export class ChatView {
   forget(id: string): void {
     for (const key of this.drafts.keys()) if (draftSession(key) === id) this.drafts.delete(key);
     for (const key of this.places.keys()) if (key.startsWith(`${id}\n`)) this.places.delete(key);
+    this.older.forget(id);
     for (const key of htmlCache.keys()) if (key.startsWith(`${id}\n`)) htmlCache.delete(key);
   }
 
@@ -624,7 +639,10 @@ export class ChatView {
   keepPlace(): void {
     const place = this.session && this.stream.place();
     if (place) this.places.set(this.placeKey(), place);
-    else if (place === null) this.places.delete(this.placeKey());
+    else if (place === null) {
+      this.places.delete(this.placeKey());
+      this.older.letGo();
+    }
   }
 
   /** Another conversation or topic in view: where it was left, else at its end. */
@@ -633,12 +651,13 @@ export class ChatView {
     this.live = null;
     this.stream.clear();
     this.stream.set(this.rows());
-    this.empty.hidden = this.stream.size > 0;
+    this.syncEmpty();
     this.syncWorking();
     const place = this.places.get(this.placeKey());
     this.unread = !!place && this.newsAfter(place.ids[place.ids.length - 1]);
     if (!place || !this.stream.goTo(place)) this.stream.toEnd();
     this.syncJump();
+    this.older.watch();
   }
 
   /** The conversation in view, sent whole again: what did not change stays as it is, opened steps and place included. */
@@ -648,16 +667,24 @@ export class ChatView {
     this.live = null;
     this.stream.hold(() => this.stream.set(this.rows()));
     for (const item of items?.values() ?? []) if (this.shows(item) && JSON.stringify(before?.get(item.id)) !== JSON.stringify(item)) this.stream.update(item.id);
-    setHidden(this.empty, this.stream.size > 0);
+    this.syncEmpty();
     this.syncWorking();
     this.syncJump();
+    this.older.watch();
+  }
+
+  /** The conversation (in view or not) was sent whole again: what was read before it may not be its own any more. */
+  startsOver(id: string): void {
+    this.older.forget(id);
   }
 
   /** Items left the conversation (the oldest of a long one), already out of its map. */
-  remove(ids: string[]): void {
-    if (this.live && ids.includes(this.live.id)) this.live = null;
+  remove(items: ChatItem[]): void {
+    if (this.live && items.some((item) => item.id === this.live?.id)) this.live = null;
+    this.older.left(this.sessionId ?? '', items.filter((item) => this.shows(item)), !this.stream.following);
     this.stream.hold(() => this.stream.set(this.rows()));
-    setHidden(this.empty, this.stream.size > 0);
+    this.syncEmpty();
+    this.older.watch();
   }
 
   /** Messages, not steps, after this item in the conversation in view. */
@@ -675,7 +702,15 @@ export class ChatView {
 
   /** What the stream shows of the conversation: the items of the topic in view. */
   private rows(): ChatRow[] {
-    return chatRows([...(this.items?.values() ?? [])].filter((item) => this.shows(item)));
+    const held = [...(this.items?.values() ?? [])].filter((item) => this.shows(item));
+    const older = this.older.items.filter((item) => !this.items?.has(item.id));
+    this.olderById = new Map(older.map((item) => [item.id, item]));
+    return chatRows([...older, ...held]);
+  }
+
+  /** Nothing to show, now that all there is has been read. */
+  private syncEmpty(): void {
+    setHidden(this.empty, this.stream.size > 0 || !this.older.over);
   }
 
   upsert(items: ChatItem[]): void {
@@ -699,7 +734,7 @@ export class ChatView {
     if (this.stream.following) {
       if (moved || folded) this.stream.set(this.rows(), true);
     } else if (moved || folded) this.stream.hold(() => this.stream.set(this.rows(), true));
-    setHidden(this.empty, this.stream.size > 0);
+    this.syncEmpty();
     this.syncWorking();
     this.syncJump();
   }
@@ -1207,7 +1242,7 @@ export class ChatView {
   // ---------- stream ----------
 
   private renderRow(row: ChatRow): HTMLElement {
-    const items = row.ids.map((id) => this.items?.get(id) as ChatItem);
+    const items = row.ids.map((id) => (this.items?.get(id) ?? this.olderById.get(id)) as ChatItem);
     return isRun(row.key) ? this.renderRun(row, items) : this.render(items[0]);
   }
 

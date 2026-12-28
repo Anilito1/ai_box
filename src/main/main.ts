@@ -1380,6 +1380,10 @@ class Hub {
       const cwd = isStr(id) ? sessions.find((s) => s.id === id)?.cwd : undefined;
       return this.media.resolve(cwd, path, [videosDir(), join(this.dataDir, 'attachments'), ...sessions.map((s) => s.cwd).filter(Boolean)]);
     });
+    handle('hub:older', (id, topic, from) => {
+      if (!isStr(id) || !(topic === null || isStr(topic)) || !(from === null || (Number.isSafeInteger(from) && (from as number) > 0))) return null;
+      return mgr.older(id, topic, from as number | null);
+    });
     // A tool result's image: only a file main put on that step (the bytes the model saw, or the image the call read),
     // whatever folder it is in, an image extension and not too large. "missing" when it has gone since.
     handle('media:tool-image', async (id, toolId, index): Promise<MediaResult> => {

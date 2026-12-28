@@ -12,7 +12,8 @@ const SESSION_ID = /^[A-Za-z0-9-]+$/;
 
 const sizeOf = (path: string) => stat(path).then((s) => (s.isFile() ? s.size : 0), () => 0);
 
-async function transcriptOf(id: string, cwd: string, root: string): Promise<{ path: string; size: number } | null> {
+/** The file of a conversation, null when none or several are found. */
+export async function transcriptOf(id: string, cwd: string, root: string): Promise<{ path: string; size: number } | null> {
   const direct = join(root, projectDirName(cwd), `${id}.jsonl`);
   const size = await sizeOf(direct);
   if (size > 0) return { path: direct, size };

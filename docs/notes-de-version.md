@@ -23,6 +23,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Réglages › Équipe, « Quel modèle pour quel travail » : écris ta règle en une phrase, le maître la suit pour chaque mission. Vide, rien ne change.
 - Le menu du modèle dit qui l'a choisi, ainsi que l'effort : toi, le poste, le maître ou tes réglages. Un clic revient au réglage habituel, aussi depuis Réglages › Équipe.
 - Fichiers éphémères : « Dossiers de travail » liste les copies de projets laissées par des workers partis, avec leur taille et ce qui les retient. Elles sont revérifiées chaque jour, et celles des versions précédentes ne partent qu'avec ton accord, dans la corbeille.
+- En remontant dans une conversation, les messages plus anciens reviennent, même après un redémarrage. Un sujet retrouve aussi les siens.
 
 ### Modifié
 

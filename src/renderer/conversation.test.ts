@@ -299,3 +299,56 @@ test('a long report shows its first lines and opens; one that asks something is 
   assert.equal(await ui.page.getAttribute(`${scroller} .peer-more`, 'aria-expanded'), 'true');
   assert.match((await lines()).at(-1) ?? '', /^Ronde de \d\d:\d\d$/);
 });
+
+/** Main's answer to a request for older messages: pages of this list, `size` at a time, the last `misses` requests aside. */
+const older = (items: ChatItem[], size: number, misses = 0) =>
+  ui.app.evaluate(({ ipcMain }, [all, n, fails]) => {
+    let left = fails as number;
+    ipcMain.removeHandler('hub:older');
+    ipcMain.handle('hub:older', async (_e, _id: string, about: string | null, from: number | null) => {
+      await new Promise((r) => setTimeout(r, 150));
+      if (left-- > 0) return null;
+      const mine = (all as { topic?: string }[]).slice(0, from ?? undefined);
+      const at = Math.max(0, mine.length - (n as number));
+      return { items: mine.slice(at).filter((i) => !about || i.topic === about), next: at || null };
+    });
+  }, [items, size, misses] as const);
+
+test('older messages come as one scrolls up to them, in order, and what one reads stays in place', async () => {
+  await ui.snapshot({ topics: [] });
+  await older(many(0, 300), 100);
+  await ui.items('master', many(300, 400), true);
+  assert.ok(!(await drawn()).includes(299));
+  await wheel(0);
+  await hasText('Message 300.');
+  const top = () => ui.page.evaluate((s) => [...document.querySelectorAll(`${s} .msg-assistant`)].find((el) => el.textContent?.includes('Message 300.'))?.getBoundingClientRect().top ?? 0, scroller);
+  const before = await top();
+  assert.ok(!(await drawn()).includes(299));
+  await hasText('Message 299.');
+  assert.ok(Math.abs((await top()) - before) < 2, `moved from ${before} to ${await top()}`);
+  for (let i = 0; i < 6; i++) {
+    await wheel(0);
+    await ui.page.waitForTimeout(200);
+  }
+  await hasText('Message 0.');
+  const all = await drawn();
+  assert.equal(new Set(all).size, all.length);
+  assert.deepEqual(all, [...all].sort((a, b) => a - b));
+  assert.ok(await ui.page.locator('#pane-master .chat-more').isHidden());
+});
+
+test('a topic with nothing recent finds its older messages; "nothing" is said once all was read; a failure can be tried again', async () => {
+  await ui.snapshot({ topics: [topic('export', 'Export'), topic('vide', 'Vide')] });
+  await older(many(0, 200).map((item, i) => (i < 5 ? { ...item, topic: 'export' } : item)), 50);
+  await ui.items('master', many(200, 210), true);
+  await open('export');
+  await hasText('Message 0.');
+  assert.deepEqual(await drawn(), [0, 1, 2, 3, 4]);
+  await open('vide');
+  await ui.page.waitForSelector('#pane-master .chat-empty', { state: 'visible' });
+  await older(many(0, 5).map((item) => ({ ...item, topic: 'vide' })), 50, 1);
+  await ui.items('master', many(200, 210), true);
+  await ui.page.click('#pane-master .chat-more button');
+  await hasText('Message 4.');
+  await older([], 50);
+});

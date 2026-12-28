@@ -261,7 +261,7 @@ export function userTextItem(blocks: Block[], id: string, round = ''): Extract<C
     .join('\n')
     .trim();
   const images = imagesOf(blocks);
-  if ((!text && images.length === 0) || /^(<system-reminder>|<command-|<local-command|Caveat:)/.test(text)) return null;
+  if ((!text && images.length === 0) || /^(<system-reminder>|<command-|<local-command|Caveat:|This session is being continued from a previous conversation)/.test(text)) return null;
   const peer = PEER.exec(text);
   if (peer) return { kind: 'peer', id, from: attr(peer[1], 'from-name') || attr(peer[1], 'from'), text: peer[2].trim() };
   const task = TASK_ENDED.exec(text);

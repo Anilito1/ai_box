@@ -472,6 +472,45 @@ test('a process replaced while the history is read: the conversation still shows
   } finally { claudeAdapter.history = real; done(); }
 });
 
+test('older messages are read from where the conversation starts, filed by topic, and leave the live state alone', async () => {
+  const { inner, options, done } = fixture();
+  const real = { history: claudeAdapter.history, older: claudeAdapter.older };
+  const text = (role: 'user' | 'assistant', id: string, said: string) => ({ role, id, blocks: [{ type: 'text', text: said }] });
+  const call = (id: string, name: string, input: object) => ({ role: 'assistant' as const, id: `f-${id}`, blocks: [{ type: 'tool_use', id, name, input }] });
+  const asked: (string | number)[] = [];
+  try {
+    const master = inner.create('master', 'master', 'Master', '', options.cfg.workspaces[0], '', null);
+    inner.topics.declare({ id: 'export', title: 'Export du jour', workers: [], awaiting: false });
+    claudeAdapter.history = async () => [text('user', 'u9', 'La suite')];
+    claudeAdapter.older = async (_id, _cwd, _ctx, before) => {
+      asked.push(before);
+      return before === 'u9'
+        ? { messages: [text('user', 'u5', 'Et le ménage ?'), call('t5', 'Bash', { command: 'ls' }), text('assistant', 'a5', 'Fait.')], next: 700 }
+        : { messages: [text('user', 'u1', "L'export ?"), call('d1', 'mcp__hub__topic', { id: 'export', title: 'Vieux titre', workers: [] }), text('assistant', 'a1', 'Prêt.')], next: null };
+    };
+    await inner.loadHistory(master);
+    const all = await inner.older(master.id, null, null);
+    assert.deepEqual([all.items.map((i: Internal) => i.id), all.next], [['u1', 'a1:0', 'u5', 't5', 'a5:0'], null]);
+    assert.equal(all.items[3].result, '', 'a step of long ago is not running');
+    asked.length = 0;
+    const filed = await inner.older(master.id, 'export', null);
+    assert.deepEqual(filed.items.map((i: Internal) => i.id), ['u1', 'a1:0']);
+    assert.deepEqual(asked, ['u9', 700], 'it looks further back when a page has little of the topic');
+    assert.equal(inner.topics.list()[0].title, 'Export du jour');
+    assert.equal(master.items.size, 1);
+
+    // The oldest items leave a long conversation: it goes on from the first step it still holds.
+    for (let i = 0; i < 1600; i++) inner.upsert(master, { kind: i % 3 ? 'assistant' : 'tool', id: `n${i}`, name: 'Bash', summary: '', detail: '', diff: false, result: 'ok', isError: false, text: 'x', live: false });
+    asked.length = 0;
+    await inner.older(master.id, null, null);
+    assert.equal(asked[0], [...master.items.keys()][0]);
+    assert.equal(master.items.get(asked[0]).kind, 'tool');
+    claudeAdapter.older = async () => { throw new Error('locked'); };
+    assert.equal(await inner.older(master.id, null, null), null);
+    assert.deepEqual(await inner.older('unknown', null, null), { items: [], next: null });
+  } finally { Object.assign(claudeAdapter, real); done(); }
+});
+
 for (const [label, cut] of [['during a turn of the master', true], ['while the master was idle', false]] as const) {
   test(`restarted ${label}: its next message ${cut ? 'says its reply was cut' : 'says nothing of it'}`, () => {
     const { manager, inner, options, done } = fixture();

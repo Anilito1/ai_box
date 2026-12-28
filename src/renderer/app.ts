@@ -883,6 +883,7 @@ function showItems(): void {
 hub.onItems((id, items, reset) => {
   let map = store.get(id);
   const fresh = !map || reset;
+  if (reset) for (const view of [masterView, workerView]) view.startsOver(id);
   if (!map || reset) store.set(id, (map = new Map()));
   for (const item of items) map.set(item.id, item);
   unshown.add(id, items, fresh);
@@ -898,8 +899,9 @@ hub.onItemsGone((id, ids) => {
   showItems();
   const map = store.get(id);
   if (!map) return;
-  for (const gone of ids) map.delete(gone);
-  viewFor(id)?.remove(ids);
+  const gone = ids.flatMap((item) => map.get(item) ?? []);
+  for (const item of gone) map.delete(item.id);
+  viewFor(id)?.remove(gone);
 });
 onPresence(() => {
   if (!presence.focused) return;

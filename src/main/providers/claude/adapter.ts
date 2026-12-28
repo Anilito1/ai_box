@@ -24,6 +24,7 @@ import { blocksOf } from '../blocks';
 import { policyOf, PROVIDER_CAPABILITIES, refusedPolicy, type EffectivePolicy, type PolicySpec } from '../capabilities';
 import type { AgentEvent, AgentModel, AgentProcess, HistoryMessage, KeepAliveResult, LaunchSpec, ProviderAdapter } from '../types';
 import { toCommands, translate } from './events';
+import { pageBefore } from './historyPages';
 import { lastMessages } from './historyTail';
 
 /** The largest autoCompactWindow the CLI accepts: the master and the user's own conversations compact only at the model's own limit. */
@@ -445,6 +446,8 @@ export const claudeAdapter: ProviderAdapter = {
     }
     return out;
   },
+
+  older: (id, cwd, _ctx, before, want) => pageBefore(id, cwd, before, want),
 
   async defaultMode(cwd): Promise<Mode | null> {
     try {

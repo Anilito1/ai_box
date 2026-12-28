@@ -50,3 +50,9 @@ test('a check round and the end of a background task are not the words of the us
   assert.deepEqual(task('<status>failed</status>\n<summary>Essais : échec</summary>'), { kind: 'peer', id: 'u', from: 'hub', text: 'Essais : échec', auto: 'task' });
   assert.deepEqual(task(''), { kind: 'peer', id: 'u', from: 'hub', text: '', auto: 'task' });
 });
+
+test('the summary a compaction leaves for the model is not a message of the user', () => {
+  const read = (text: string) => userTextItem([{ type: 'text', text }], 'u');
+  assert.equal(read('This session is being continued from a previous conversation that ran out of context. The summary below covers…'), null);
+  assert.equal(read('Reprends la session.')?.kind, 'user');
+});

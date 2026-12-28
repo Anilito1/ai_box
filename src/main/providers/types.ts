@@ -264,6 +264,12 @@ export interface HistoryMessage {
   blocks: Block[];
 }
 
+/** Some messages of a stored conversation, the oldest first; `next`: where the ones before them end, null when there are none. */
+export interface HistoryPage {
+  messages: HistoryMessage[];
+  next: number | null;
+}
+
 /** How to reach the program outside a session: its path and the environment of the account. */
 export interface AdapterContext {
   executable: string;
@@ -291,6 +297,11 @@ export interface ProviderAdapter {
   hasConversation(id: string, cwd: string, ctx: AdapterContext): Promise<boolean>;
   /** The stored conversation, oldest first; throws when it cannot be read. `last`: its last messages are enough, that many at least. */
   history(id: string, cwd: string, ctx: AdapterContext, last?: number): Promise<HistoryMessage[]>;
+  /**
+   * About `want` messages that come before `before` (a message, a tool call or a page's `next`), compactions included;
+   * null when it is not found. Without it, the hub cuts pages out of history().
+   */
+  older?(id: string, cwd: string, ctx: AdapterContext, before: string | number, want: number): Promise<HistoryPage | null>;
   /** The permission mode the program would start in, before it says (from its own settings). */
   defaultMode(cwd: string): Promise<Mode | null>;
   /** The effort its settings give a model, when the program does not report it; undefined when they cannot be read. */

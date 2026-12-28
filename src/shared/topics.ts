@@ -579,6 +579,18 @@ export class TopicTracker {
     return filed;
   }
 
+  /**
+   * Files messages older than those this tracker followed, for the window alone: nothing here changes (an old title, a
+   * topic that left the list). [] for an item that was only in topics the user deleted.
+   */
+  fileOlder(steps: ReplayStep[]): Map<string, string[]> {
+    const apart = new TopicTracker(() => undefined);
+    apart.restore(this.state('older'), 'older');
+    const filed = apart.replay(steps);
+    for (const [id, topics] of filed) filed.set(id, topics.filter((t) => this.topics.has(t) || !this.removed.has(t)));
+    return filed;
+  }
+
   state(conversation: string): TopicState {
     return { conversation, topics: this.list(), links: [...this.links], removed: [...this.removed].map(([id, items]) => [id, [...items]]) };
   }

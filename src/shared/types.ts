@@ -839,6 +839,12 @@ export type ChatItem = (
     }
 ) & { topic?: string; also?: string[] };
 
+/** `next`: what to ask from for the ones before them, null when there are none. */
+export interface OlderItems {
+  items: ChatItem[];
+  next: number | null;
+}
+
 export interface PermissionDecision {
   behavior: 'allow' | 'always' | 'deny';
   message?: string;
@@ -1044,6 +1050,8 @@ export interface SketchPicture {
 export interface HubApi {
   onSnapshot(cb: (snapshot: SnapshotWire) => void): void;
   onItems(cb: (sessionId: string, items: ChatItem[], reset: boolean) => void): void;
+  /** Items older than those in view, all or a topic's; `from`: the last answer's `next`. Null when they cannot be read. */
+  older(sessionId: string, topic: string | null, from: number | null): Promise<OlderItems | null>;
   /** Items that left a conversation: the oldest of a long one, or a reply that was no reply. */
   onItemsGone(cb: (sessionId: string, ids: string[]) => void): void;
   onPulse(cb: (pulses: [string, SessionPulse][]) => void): void;

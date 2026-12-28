@@ -80,6 +80,7 @@ import {
   type AccountBadge,
   type AccountKind,
   type ChatItem,
+  type OlderItems,
   type ConversationChoices,
   type Effort,
   type HarnessId,
@@ -163,6 +164,7 @@ import { installPlan, makeTrees, NAMED_FILES, planText, retireTree, runInstall, 
 import { adapterFor } from './providers';
 import { claudeLimit } from './providers/claude/events';
 import { Inbox, type InboxEntry } from './providers/inbox';
+import { pageOf } from './providers/page';
 import { builtinRate, priceTurn, type Rate } from './providers/pricing';
 import { ClearedWorkers } from './clearedWorkers';
 import { cgroupOf, detachedBusy, detachedProcs, endJobs, EXIT_WAIT_MS, JOB_ENV, leftBehind, listProcs, markedProcs, reapTrees, uptimeMs, type CliProc, type Sample } from './procTree';
@@ -185,6 +187,8 @@ import type {
   AgentProcess,
   ElicitationAnswer,
   ElicitationRequest,
+  HistoryMessage,
+  HistoryPage,
   HubTool,
   HubToolResult,
   LaunchSpec,
@@ -595,6 +599,10 @@ const PENDING_MAX = 60_000;
 const ITEMS_MAX = 1500;
 const ITEMS_TRIM = 300;
 const HISTORY_MAX = 400;
+/** Older messages: how many are read at once, and how long it looks for `OLDER_MIN` items of a topic before it answers. */
+const OLDER_PAGE = 300;
+const OLDER_MIN = 40;
+const OLDER_MS = 1000;
 const REPORT_ITEMS = 12;
 // A queued message starts its turn within this delay; only a worker still idle after it has really stopped.
 const SILENCE_MS = 5_000;
@@ -851,6 +859,10 @@ export class SessionManager extends EventEmitter {
   /** Programs being cleared now: out of their sessions, still to end if the hub quits meanwhile (Linux). */
   private readonly reaping = new Set<CliProc>();
   /** Topics of the master's conversation; items a later call settles are filed again with theirs. */
+  /** Where what a conversation no longer holds, or did not read, ends in the program's own record. */
+  private readonly olderFrom = new Map<string, { conversation: string; cwd: string; account: string; harness: HarnessId; before: string }>();
+  /** The images of the older steps a window showed, by session and tool call. */
+  private readonly olderImages = new Map<string, string[]>();
   private readonly topics = new TopicTracker((ids, topic, also) => this.refile(ids, topic, also));
   /** Watches the network while a session works or waits on it; none in tests unless given. */
   private readonly net: NetworkWatch | null;
@@ -1097,6 +1109,7 @@ export class SessionManager extends EventEmitter {
     if (running) this.stop(s.id);
     Object.assign(s, { cwd, ...this.blank(), metrics: null, lastMessage: '' });
     s.items.clear();
+    this.olderFrom.delete(s.id);
     this.topics.reset();
     this.emit('items', s.id, [], true);
     if (running) void this.launch(s, false);
@@ -1311,6 +1324,7 @@ export class SessionManager extends EventEmitter {
     this.cleared.add(gone);
     for (const s of gone) {
       this.leaveTrees(s);
+      this.olderFrom.delete(s.id);
       this.sessions.delete(s.id);
       this.missions.delete(s.id);
       s.subagentTails.stop();
@@ -2621,6 +2635,7 @@ export class SessionManager extends EventEmitter {
     Object.assign(s, { ...this.blank(), orders: carried, lastMessage: '', noteFresh: false, handoffDone: false, error: '' });
     if (s.metrics) s.metrics = { ...s.metrics, contextTokens: 0, contextPct: 0 };
     s.items.clear();
+    this.olderFrom.delete(s.id);
     if (s.id === MASTER_ID) this.topics.reset();
     this.pendingItems.delete(s.id);
     this.emit('items', s.id, [], true);
@@ -2726,8 +2741,9 @@ export class SessionManager extends EventEmitter {
 
   /** The file of a tool step's result image: only one main itself put on the step. */
   toolImage(id: unknown, toolId: unknown, index: unknown): string | undefined {
-    const item = typeof id === 'string' && typeof toolId === 'string' ? this.sessions.get(id)?.items.get(toolId) : undefined;
-    return item?.kind === 'tool' && typeof index === 'number' ? item.images?.[index] : undefined;
+    if (typeof id !== 'string' || typeof toolId !== 'string' || typeof index !== 'number') return undefined;
+    const item = this.sessions.get(id)?.items.get(toolId);
+    return (item?.kind === 'tool' ? item.images : this.olderImages.get(`${id}\n${toolId}`))?.[index];
   }
 
   allItems(): [string, ChatItem[]][] {
@@ -4622,39 +4638,18 @@ export class SessionManager extends EventEmitter {
   private async readHistory(s: Session): Promise<void> {
     // Its process may be replaced meanwhile: only another conversation makes this reading useless.
     const conversation = s.sessionId;
-    const history = new Map<string, ChatItem>();
+    let history = new Map<string, ChatItem>();
     const master = s.id === MASTER_ID;
     // The master's conversation is filed by topic again, from its own calls (shared/topics.ts).
-    const steps: ReplayStep[] = [];
+    let steps: ReplayStep[] = [];
     try {
       // The program that holds it, not the one it moves to.
       const { account, harness } = s.convOn ?? this.holder(this.accountOf(s));
       const ctx = { executable: this.executableOf(harness), env: this.environment(account) };
       const messages = (await adapterFor(harness).history(s.sessionId, s.cwd, ctx, HISTORY_MAX)).slice(-HISTORY_MAX);
       if (s.sessionId !== conversation) return;
-      for (const m of messages) {
-        const { blocks } = m;
-        if (m.role === 'assistant') {
-          const items = assistantItems(master ? blocks.filter((b) => b.name !== TOPIC_TOOL) : blocks, m.id);
-          for (const item of items) history.set(item.id, item);
-          if (master) steps.push(...frameSteps(blocks, items.filter((i) => i.kind !== 'tool')));
-        } else {
-          for (const b of blocks) {
-            if (b.type !== 'tool_result') continue;
-            const item = history.get(String(b.tool_use_id));
-            if (item?.kind !== 'tool') continue;
-            const images = this.toolImages.paths(b.content, item.detail);
-            history.set(item.id, { ...item, result: resultText(b.content), isError: b.is_error === true, ...(images ? { images } : {}) });
-          }
-          const text = userTextItem(blocks, m.id, this.opts.cfg.autonomy.prompt);
-          if (!text) continue;
-          history.set(text.id, text);
-          if (master) {
-            const raw = blocks.map((b) => (b.type === 'text' && typeof b.text === 'string' ? b.text : '')).join('\n');
-            steps.push({ kind: 'input', id: text.id, input: replayInput(text.kind, text.kind === 'peer' ? text.from : '', raw) });
-          }
-        }
-      }
+      if (messages.length > 0) this.olderFrom.set(s.id, { conversation, cwd: s.cwd, account, harness, before: messages[0].id });
+      ({ items: history, steps } = this.replayed(messages, master, (_id, content, detail) => this.toolImages.paths(content, detail)));
     } catch {
       if (s.sessionId === conversation) s.historyLoad = null; // Unreadable transcript (locked, missing): the view stays as is until the next try.
       return;
@@ -4673,11 +4668,98 @@ export class SessionManager extends EventEmitter {
     this.emit('items', s.id, [...s.items.values()], true);
   }
 
+  /** The items of stored messages, and for the master what files them by topic. */
+  private replayed(messages: HistoryMessage[], master: boolean, images: (id: string, content: unknown, detail: string) => string[] | undefined): { items: Map<string, ChatItem>; steps: ReplayStep[] } {
+    const items = new Map<string, ChatItem>();
+    const steps: ReplayStep[] = [];
+    for (const { id, role, blocks } of messages) {
+      if (role === 'assistant') {
+        const said = assistantItems(master ? blocks.filter((b) => b.name !== TOPIC_TOOL) : blocks, id);
+        for (const item of said) items.set(item.id, item);
+        if (master) steps.push(...frameSteps(blocks, said.filter((i) => i.kind !== 'tool')));
+        continue;
+      }
+      for (const b of blocks) {
+        if (b.type !== 'tool_result') continue;
+        const item = items.get(String(b.tool_use_id));
+        if (item?.kind !== 'tool') continue;
+        const paths = images(item.id, b.content, item.detail);
+        items.set(item.id, { ...item, result: resultText(b.content), isError: b.is_error === true, ...(paths ? { images: paths } : {}) });
+      }
+      const text = userTextItem(blocks, id, this.opts.cfg.autonomy.prompt);
+      if (!text) continue;
+      items.set(text.id, text);
+      if (master) {
+        const raw = blocks.map((b) => (b.type === 'text' && typeof b.text === 'string' ? b.text : '')).join('\n');
+        steps.push({ kind: 'input', id: text.id, input: replayInput(text.kind, text.kind === 'peer' ? text.from : '', raw) });
+      }
+    }
+    return { items, steps };
+  }
+
+  /**
+   * What came before the items a conversation holds, for its window to show: all of it or one of the master's topics.
+   * Read from the program's own record, page by page, and kept by the window alone. A topic may be far back: it looks
+   * for a moment, then gives what it found and where to go on.
+   */
+  async older(id: string, topic: string | null, from: number | null): Promise<OlderItems | null> {
+    const mark = this.olderFrom.get(id);
+    if (!mark) return { items: [], next: null };
+    const adapter = adapterFor(mark.harness);
+    const ctx = { executable: this.executableOf(mark.harness), env: this.environment(mark.account) };
+    const found: ChatItem[] = [];
+    const until = Date.now() + OLDER_MS;
+    let before: string | number | null = from ?? mark.before;
+    try {
+      do {
+        const page: HistoryPage | null = adapter.older
+          ? await adapter.older(mark.conversation, mark.cwd, ctx, before, OLDER_PAGE)
+          : pageOf(await adapter.history(mark.conversation, mark.cwd, ctx), before, OLDER_PAGE);
+        if (!page) return null;
+        found.unshift(...this.olderItems(id, page.messages, topic));
+        before = page.next;
+      } while (before !== null && found.length < OLDER_MIN && Date.now() < until);
+    } catch {
+      return null;
+    }
+    return { items: found, next: before };
+  }
+
+  private olderItems(id: string, messages: HistoryMessage[], topic: string | null): ChatItem[] {
+    const master = id === MASTER_ID;
+    const results = new Map<string, unknown>();
+    const { items, steps } = this.replayed(messages, master, (tool, content) => void results.set(tool, content));
+    if (master) for (const [item, topics] of this.topics.fileOlder(steps)) {
+      const found = items.get(item);
+      if (found && topics.length === 0) items.delete(item);
+      else if (found) items.set(item, withTopics(found, topics));
+    }
+    const held = this.sessions.get(id)?.items;
+    return [...items.values()].flatMap((item): ChatItem[] => {
+      if (held?.has(item.id) || (topic && item.topic !== topic && !item.also?.includes(topic))) return [];
+      if (item.kind !== 'tool') return [item];
+      const images = this.toolImages.paths(results.get(item.id), item.detail);
+      if (images) this.olderImages.set(`${id}\n${item.id}`, images);
+      // It ended long ago, its result beyond the page.
+      return [{ ...item, result: item.result ?? '', ...(images ? { images } : {}) }];
+    });
+  }
+
   // ---------- chat items ----------
 
   /** Takes an item out of the conversation (a streamed reply that turned out to be an error's wording). */
   private drop(s: Session, id: string): void {
     if (s.items.has(id)) this.dropAll(s, [id]);
+  }
+
+  /** The oldest items leave; cut before a tool call, which tells where the rest is in the program's own record. */
+  private trim(s: Session): void {
+    const items = [...s.items.values()];
+    const cut = items.findIndex((item, i) => i >= ITEMS_TRIM && item.kind === 'tool' && items[i - 1].kind !== 'tool');
+    this.dropAll(s, items.slice(0, cut < 0 ? ITEMS_TRIM : cut).map((item) => item.id));
+    const { account, harness } = s.convOn ?? this.holder(this.accountOf(s));
+    if (cut < 0) this.olderFrom.delete(s.id);
+    else this.olderFrom.set(s.id, { conversation: s.sessionId, cwd: s.cwd, account, harness, before: items[cut].id });
   }
 
   private dropAll(s: Session, ids: string[]): void {
@@ -4697,7 +4779,7 @@ export class SessionManager extends EventEmitter {
       item = kept;
     }
     s.items.set(item.id, item);
-    if (s.items.size > ITEMS_MAX) this.dropAll(s, [...s.items.keys()].slice(0, ITEMS_TRIM));
+    if (s.items.size > ITEMS_MAX) this.trim(s);
     let batch = this.pendingItems.get(s.id);
     if (!batch) this.pendingItems.set(s.id, (batch = new Map()));
     batch.set(item.id, item);
@@ -5970,8 +6052,11 @@ export class SessionManager extends EventEmitter {
       if (!role || !role.enabled) {
         if (s.inbox) this.stop(s.id);
         this.shownPosts.delete(s.id);
-        if (!role) this.leaveTrees(s);
-        if (!role) this.sessions.delete(s.id);
+        if (!role) {
+          this.leaveTrees(s);
+          this.sessions.delete(s.id);
+          this.olderFrom.delete(s.id);
+        }
         continue;
       }
       // Hidden while its post was off: its conversation is sent again.
