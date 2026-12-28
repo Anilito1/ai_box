@@ -323,7 +323,7 @@ export class SetupView {
       if (index < STEPS.length - 1 && !this.startAnyway) foot.append(this.button(t('setup.next'), 'btn primary', () => this.go(STEPS[index + 1])));
       else foot.append(this.button(this.startAnyway && !this.masterReady() ? t('setup.finish.anyway') : t('setup.finish'), 'btn primary', () => void this.finish()));
     } else {
-      foot.append(h('span', 'setup-hint', t('setup.appliesNext')), h('span', 'spacer'));
+      foot.append(h('span', 'spacer'));
       foot.append(busyNote(this.hub, 'setup-hint'), this.button(t('setup.restart'), 'btn ghost', () => this.hub.relaunch()));
       foot.append(this.button(t('setup.close'), 'btn primary', () => void this.close()));
     }
@@ -624,7 +624,7 @@ export class SetupView {
   private general(el: HTMLElement, v: SettingsView): void {
     if (this.mode === 'onboarding') this.head(el, t('setup.welcome'), t('setup.welcome.lead'));
     else this.head(el, t('setup.nav.general'), t('setup.general.lead'));
-    const f = this.field(t('setup.language'));
+    const f = this.field(t('setup.language'), this.mode === 'onboarding' ? undefined : t('setup.language.hint'));
     const seg = h('div', 'segmented setup-seg');
     for (const lang of LANGS) {
       const b = h('button', lang === v.settings.language ? 'seg active' : 'seg', LANG_NAMES[lang]);
@@ -1126,7 +1126,7 @@ export class SetupView {
 
   private sessions(el: HTMLElement, s: HubSettings): void {
     this.head(el, t('setup.sessions.title'), t('setup.sessions.lead'));
-    const modes = this.field(t('setup.sessions.mode'));
+    const modes = this.field(t('setup.sessions.mode'), t('setup.nextStart'));
     const choices = h('div', 'setup-choices');
     for (const mode of HUB_MODES) {
       const key = mode || 'inherit';
