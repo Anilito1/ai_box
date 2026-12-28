@@ -98,7 +98,8 @@ if (builtStamp(root) !== sourceStamp(root)) {
 // ---------- the isolated instance ----------
 const dataDir = opts.data ? resolve(opts.data) : mkdtempSync(join(tmpdir(), 'hub-ui-'));
 // With a version: without one the app takes it for its first format, and puts French over any other language.
-const base = { version: 3, onboarded: true, language: 'fr', masterRemote: false, workspaces: [join(homedir(), 'Desktop')], permissionMode: 'bypassPermissions' };
+// The stand-in asks for nothing; the real agents keep the permission mode the user gave their program.
+const base = { version: 3, onboarded: true, language: 'fr', masterRemote: false, workspaces: [join(homedir(), 'Desktop')], ...(opts['real-agents'] ? {} : { permissionMode: 'bypassPermissions' }) };
 if (!opts.data) writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ ...base, ...opts.config }));
 const electronPath = require('electron');
 const display = opts.show ? null : await privateDisplay();
