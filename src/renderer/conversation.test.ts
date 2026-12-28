@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import type { ChatItem } from '../shared/types';
 import { startApp, topic, type TestApp } from './testApp';
 
 // The conversation's window in the built app: where one is in it, and where the keyboard goes.
@@ -37,4 +38,124 @@ test('the split between the panes is a width of the worker pane alone, kept for 
   await ui.page.reload();
   await ui.page.waitForSelector('.composer-input', { state: 'attached' });
   assert.equal(await width('pane-worker'), '30.0%');
+});
+
+const said = (n: number, over: Partial<ChatItem> = {}): ChatItem => ({ kind: 'assistant', id: `m${n}`, text: `Message ${n}. ${'Le serveur garde un index par langue. '.repeat(1 + (n % 5))}`, live: false, ...over }) as ChatItem;
+const many = (from: number, to: number, over: Partial<ChatItem> = {}) => Array.from({ length: to - from }, (_, i) => said(from + i, over));
+const scroller = '#pane-master .chat';
+/** The numbers of the messages in the page, in its order. */
+const drawn = () => ui.page.evaluate((s) => [...document.querySelectorAll(`${s} .msg-assistant`)].map((el) => Number(/Message (\d+)/.exec(el.textContent ?? '')?.[1])), scroller);
+const hasText = (text: string) => ui.page.waitForFunction(([s, want]) => document.querySelector(s)?.textContent?.includes(want), [scroller, text] as const);
+const wheel = (top: number) => ui.page.evaluate(([s, y]) => void ((document.querySelector(s as string) as HTMLElement).scrollTop = y as number), [scroller, top] as const);
+
+test('older messages are drawn by boxes as they come near, in order, and the conversation opens at its end', async () => {
+  await ui.snapshot({ topics: [] });
+  await ui.items('master', many(0, 1500), true);
+  const first = await drawn();
+  assert.ok(first.length < 1000, `${first.length} drawn at once`);
+  assert.equal(first.at(-1), 1499);
+  assert.ok(await ui.page.evaluate((s) => { const c = document.querySelector(s) as HTMLElement; return c.scrollHeight - c.scrollTop - c.clientHeight < 2; }, scroller));
+  await wheel(0);
+  await hasText('Message 0.');
+  const all = await drawn();
+  assert.deepEqual(all, [...all].sort((a, b) => a - b));
+  assert.equal(await ui.page.evaluate((s) => document.querySelectorAll(`${s}-inner > .msg`).length, scroller), 60);
+});
+
+test('messages that arrive one by one join boxes too; a changed one is drawn again in its place, with new ones', async () => {
+  await ui.items('master', [], true);
+  await ui.items('master', many(0, 10));
+  for (let n = 10; n < 210; n += 20) await ui.items('master', many(n, n + 20));
+  const loose = await ui.page.evaluate((s) => document.querySelectorAll(`${s}-inner > .msg`).length, scroller);
+  assert.ok(loose <= 100, `${loose} outside a box`);
+  await ui.items('master', [said(210), said(3, { text: 'Message 3. Corrigé.' } as Partial<ChatItem>), said(211)]);
+  assert.deepEqual(await drawn(), Array.from({ length: 212 }, (_, i) => i));
+  assert.match((await ui.page.locator(`${scroller} .msg-assistant`).nth(3).textContent()) ?? '', /Corrigé/);
+});
+
+test('a message filed late under the topic in view takes its place among the older ones', async () => {
+  await ui.snapshot({ topics: [topic('export', 'Export')] });
+  await ui.items('master', many(0, 300).map((item, i) => (i === 20 ? item : { ...item, topic: 'export' })), true);
+  await ui.page.click('.topic[data-topic="export"]');
+  await wheel(0);
+  await hasText('Message 0.');
+  assert.equal((await drawn()).includes(20), false);
+  await ui.items('master', [said(20, { topic: 'export' })]);
+  assert.deepEqual((await drawn()).slice(18, 23), [18, 19, 20, 21, 22]);
+  await ui.items('master', [said(20)]);
+  assert.deepEqual((await drawn()).slice(18, 22), [18, 19, 21, 22]);
+  await ui.page.click('.topic-all');
+});
+
+/** The message at the top of the view, and how far from the top it starts. */
+const reading = () =>
+  ui.page.evaluate((s) => {
+    const box = document.querySelector(s) as HTMLElement;
+    const { top } = box.getBoundingClientRect();
+    const first = [...box.querySelectorAll('.msg-assistant')].find((el) => el.getBoundingClientRect().bottom > top) as HTMLElement;
+    return { n: Number(/Message (\d+)/.exec(first.textContent ?? '')?.[1]), offset: Math.round(first.getBoundingClientRect().top - top) };
+  }, scroller);
+/** Two frames: the scroll event has come and the boxes near are drawn. */
+const settled = () => ui.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 60)))));
+const near = (a: { n: number; offset: number }, b: { n: number; offset: number }) => assert.ok(a.n === b.n && Math.abs(a.offset - b.offset) <= 1, `${JSON.stringify(a)} then ${JSON.stringify(b)}`);
+const jump = () => ui.page.evaluate(() => { const b = document.querySelector('#pane-master .chat-jump') as HTMLElement; return b.hidden ? '' : (b.textContent ?? ''); });
+
+test('one finds the place one was reading again: another topic and back, whole conversation sent again, oldest gone', async () => {
+  await ui.snapshot({ topics: [topic('export', 'Export')] });
+  await ui.items('master', many(0, 600).map((item, i) => (i % 2 ? item : { ...item, topic: 'export' })), true);
+  await wheel(9000);
+  await settled();
+  const all = await reading();
+  await ui.page.click('.topic[data-topic="export"]');
+  await wheel(3000);
+  await settled();
+  const filed = await reading();
+  await ui.page.click('.topic-all');
+  await settled();
+  near(all, await reading());
+  await ui.page.click('.topic[data-topic="export"]');
+  await settled();
+  near(filed, await reading());
+  await ui.page.click('.topic-all');
+  await ui.items('master', many(0, 620).map((item, i) => (i % 2 ? item : { ...item, topic: 'export' })), true);
+  await settled();
+  near(all, await reading());
+  await ui.gone('master', many(0, 60).map((m) => m.id));
+  await settled();
+  near(all, await reading());
+  // At the very top, where the browser holds nothing: older ones that come back push nothing.
+  await wheel(0);
+  await settled();
+  const top = await reading();
+  assert.equal(top.n, 60);
+  const offset = () => ui.page.evaluate((s) => {
+    const el = [...document.querySelectorAll(`${s} .msg-assistant`)].find((m) => m.textContent?.startsWith('Message 60.')) as HTMLElement;
+    return Math.round(el.getBoundingClientRect().top - (document.querySelector(s) as HTMLElement).getBoundingClientRect().top);
+  }, scroller);
+  await ui.items('master', many(0, 620), true);
+  await settled();
+  near(top, { n: 60, offset: await offset() });
+});
+
+test('the button says when messages came while one reads higher up, not for steps, and leads to them', async () => {
+  await ui.snapshot({ topics: [topic('compta', 'Compta'), topic('autre', 'Autre')] });
+  await ui.items('master', many(0, 200, { topic: 'compta' }), true);
+  await ui.page.click('.topic[data-topic="compta"]');
+  await settled();
+  assert.equal(await jump(), '');
+  await wheel(1000);
+  await settled();
+  assert.equal(await jump(), 'Aller à la fin');
+  await ui.items('master', [{ kind: 'tool', id: 't1', name: 'Commande', summary: 'ls', detail: '', diff: false, result: 'ok', isError: false, topic: 'compta' }]);
+  assert.equal(await jump(), 'Aller à la fin');
+  await ui.page.click('.topic[data-topic="autre"]');
+  await ui.items('master', [said(200, { topic: 'compta' })]);
+  await ui.page.click('.topic[data-topic="compta"]');
+  await settled();
+  assert.equal(await jump(), 'Nouveaux messages');
+  await ui.page.click('#pane-master .chat-jump');
+  await settled();
+  assert.equal(await jump(), '');
+  assert.ok(await ui.page.evaluate((s) => { const c = document.querySelector(s) as HTMLElement; return c.scrollHeight - c.scrollTop - c.clientHeight < 2; }, scroller));
+  await ui.page.click('.topic-all');
 });

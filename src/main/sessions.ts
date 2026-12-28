@@ -4400,9 +4400,16 @@ export class SessionManager extends EventEmitter {
 
   /** Takes an item out of the conversation (a streamed reply that turned out to be an error's wording). */
   private drop(s: Session, id: string): void {
-    if (!s.items.delete(id)) return;
-    this.pendingItems.get(s.id)?.delete(id);
-    this.emit('items', s.id, [...s.items.values()], true);
+    if (s.items.has(id)) this.dropAll(s, [id]);
+  }
+
+  private dropAll(s: Session, ids: string[]): void {
+    const waiting = this.pendingItems.get(s.id);
+    for (const id of ids) {
+      s.items.delete(id);
+      waiting?.delete(id);
+    }
+    this.emit('itemsGone', s.id, ids);
   }
 
   private upsert(s: Session, item: ChatItem): void {
@@ -4413,12 +4420,7 @@ export class SessionManager extends EventEmitter {
       item = kept;
     }
     s.items.set(item.id, item);
-    if (s.items.size > ITEMS_MAX) {
-      for (const key of [...s.items.keys()].slice(0, ITEMS_TRIM)) s.items.delete(key);
-      this.pendingItems.delete(s.id);
-      this.emit('items', s.id, [...s.items.values()], true);
-      return;
-    }
+    if (s.items.size > ITEMS_MAX) this.dropAll(s, [...s.items.keys()].slice(0, ITEMS_TRIM));
     let batch = this.pendingItems.get(s.id);
     if (!batch) this.pendingItems.set(s.id, (batch = new Map()));
     batch.set(item.id, item);

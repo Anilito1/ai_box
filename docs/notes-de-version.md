@@ -12,8 +12,14 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ## 2026-12-28
 
+### Ajouté
+
+- Quand tu lis plus haut, un bouton ramène à la fin et signale les nouveaux messages.
+
 ### Modifié
 
+- Longues conversations : l'app travaille bien moins au repos et répond plus vite quand tu écris.
+- En changeant de sujet ou de conversation, tu retrouves l'endroit où tu lisais.
 - Recherche web : les fournisseurs ajoutés (dont DeepSeek par un autre service) et OpenAI par clé API répondaient de mémoire ; ils cherchent maintenant avec ton compte Claude, environ 1 à 2 centimes la recherche (maximum réglable).
 - Déplacer la séparation entre les deux volets suit la souris sans à-coups.
 - Après un clic sur un sujet, tu peux écrire tout de suite : le curseur est déjà dans la zone de message.

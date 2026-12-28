@@ -678,6 +678,7 @@ function render(): void {
   setHidden($('worker-empty'), active.length > 0 || team.length > posts);
   setText($('worker-count'), active.length ? String(active.length) : '');
 
+  if (workerView.sessionId !== opened) workerView.keepPlace(); // Read before its panel closes.
   workspace.classList.toggle('expanded', opened !== null);
   const master = sessions.find((s) => s.role === 'master');
   masterView.show(master, master && store.get(master.id), models, snapshot.accounts, snapshot.catalogs, snapshot.providers);
@@ -874,6 +875,13 @@ hub.onItems((id, items, reset) => {
   const writing = items.every((i) => i.kind === 'thinking' || (i.kind === 'assistant' && i.live));
   if (writing) atBeat(showItems, nextBeat(now, BEATS));
   else showFrame ||= window.requestAnimationFrame(showItems);
+});
+hub.onItemsGone((id, ids) => {
+  showItems();
+  const map = store.get(id);
+  if (!map) return;
+  for (const gone of ids) map.delete(gone);
+  viewFor(id)?.remove(ids);
 });
 onPresence(() => {
   if (!presence.focused) return;

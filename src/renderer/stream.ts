@@ -1,0 +1,289 @@
+import { h } from './dom';
+
+/** What the stream shows as one block, in the order of the conversation. */
+export interface Row {
+  key: string;
+  /** The items it stands for. */
+  ids: string[];
+}
+
+/** Where one was reading: the first item in view, how far below the top of the view it starts, and what followed it. */
+export interface Place {
+  /** The item in view, then those after it, for when it goes. */
+  ids: string[];
+  offset: number;
+}
+
+/** Older rows, kept in one element the browser skips as a whole while it is off screen. */
+interface Box {
+  root: HTMLElement;
+  rows: Row[];
+  /** Its rows are in the page; before that it only holds their place. */
+  drawn: boolean;
+}
+
+/** The newest rows are drawn at once and stand alone; the older ones go by boxes. */
+const TAIL = 60;
+const BOX = 40;
+/** Boxes drawn ahead of the one being read, while the page has nothing better to do: scrolling meets them ready. */
+const AHEAD = 8;
+/** Height a row is given until it is laid out. */
+const ROW_PX = 80;
+
+/**
+ * The scrolling column of a conversation. The browser watches each element that may be skipped off screen, at every
+ * frame: a thousand messages one by one cost a third of a core at rest, so the older ones are watched by boxes of
+ * `BOX`, drawn when they come near. It stays at the end as it grows when it was there, and holds its place otherwise
+ * (the browser's scroll anchoring).
+ */
+export class Stream {
+  readonly root = h('div', 'chat');
+  private readonly inner = h('div', 'chat-inner');
+  private rows: Row[] = [];
+  private boxes: Box[] = [];
+  /** The box of a row, by its key; none: it stands alone at the end. */
+  private readonly boxOf = new Map<string, Box>();
+  private readonly nodes = new Map<string, HTMLElement>();
+  private readonly rowOf = new Map<string, Row>();
+  private wanted: Box[] = [];
+  private idle = 0;
+  /** At the end: it stays there as the stream grows (see the ResizeObserver). */
+  private pinned = true;
+  private readonly near = new IntersectionObserver((entries) => entries.forEach((e) => e.isIntersecting && this.reach(e.target)), { root: this.root, rootMargin: '200% 0px' });
+
+  constructor(
+    /** Always the first and the last things in it. */
+    private readonly first: HTMLElement,
+    private readonly last: HTMLElement,
+    private readonly render: (row: Row) => HTMLElement,
+    /** It came to its end, or left it. */
+    private readonly moved: () => void,
+  ) {
+    this.inner.append(first, last);
+    this.root.append(this.inner);
+    // Pinned to the end while the stream grows (a reply streaming, an image loading, messages laid out as they
+    // scroll into view), measured after layout: no script forces one.
+    this.root.addEventListener('scroll', () => this.pin(this.atEnd()), { passive: true });
+    new ResizeObserver(() => {
+      if (this.pinned) this.root.scrollTop = this.root.scrollHeight;
+      else this.pin(this.atEnd()); // It shrank to where one is: no scroll says so.
+    }).observe(this.inner);
+  }
+
+  get size(): number {
+    return this.rows.length;
+  }
+
+  has(id: string): boolean {
+    return this.rowOf.has(id);
+  }
+
+  get following(): boolean {
+    return this.pinned;
+  }
+
+  private pin(pinned: boolean): void {
+    if (pinned === this.pinned) return;
+    this.pinned = pinned;
+    this.moved();
+  }
+
+  private atEnd(): boolean {
+    return this.root.scrollHeight - this.root.scrollTop - this.root.clientHeight < 48;
+  }
+
+  toEnd(): void {
+    this.pin(true);
+    this.root.scrollTop = this.root.scrollHeight;
+  }
+
+  /** Where one is reading; null at the end, undefined while the conversation is not on screen. */
+  place(): Place | null | undefined {
+    if (this.pinned) return null;
+    if (this.root.clientHeight === 0) return undefined;
+    const { top } = this.root.getBoundingClientRect();
+    const below = (el: Element | undefined) => !!el && el.getBoundingClientRect().bottom > top;
+    const box = this.boxes.find((b) => below(b.root));
+    const from = box ? this.rows.indexOf(box.rows[0]) : this.boxOf.size;
+    const at = this.rows.findIndex((row, i) => i >= from && below(this.nodes.get(row.key)));
+    if (at < 0) return null;
+    const node = this.nodes.get(this.rows[at].key) as HTMLElement;
+    return { ids: this.rows.slice(at).map((row) => row.ids[0]), offset: node.getBoundingClientRect().top - top };
+  }
+
+  /** Back where one was reading; false when nothing of it is left. */
+  goTo(place: Place): boolean {
+    const row = place.ids.map((id) => this.rowOf.get(id)).find((r) => r !== undefined);
+    if (!row) return false;
+    const box = this.boxOf.get(row.key);
+    if (box) this.draw(box);
+    this.pin(false);
+    const node = this.nodes.get(row.key) as HTMLElement;
+    this.root.scrollTop += node.getBoundingClientRect().top - this.root.getBoundingClientRect().top - place.offset;
+    return true;
+  }
+
+  /** Older rows come or go: what one is reading stays where it is, also at the very top, which no anchor holds. */
+  hold(change: () => void): void {
+    const place = this.place();
+    change();
+    if (place) this.goTo(place);
+  }
+
+  clear(): void {
+    this.set([]);
+  }
+
+  /** An item changed: its row is drawn again, if it is in the page. */
+  update(id: string): void {
+    const row = this.rowOf.get(id);
+    if (row) this.redraw(row);
+  }
+
+  private redraw(row: Row): void {
+    const old = this.nodes.get(row.key);
+    if (!old) return;
+    const node = this.render(row);
+    if (old instanceof HTMLDetailsElement && node instanceof HTMLDetailsElement) node.open = old.open;
+    old.replaceWith(node);
+    this.nodes.set(row.key, node);
+  }
+
+  /** The rows as they are now; only those that came, went or grew are touched. `arriving`: the new ones settle in. */
+  set(next: Row[], arriving = false): void {
+    const old = this.rows;
+    const shared = Math.min(old.length, next.length);
+    let start = 0;
+    while (start < shared && old[start].key === next[start].key) start++;
+    let end = 0;
+    while (end < shared - start && old[old.length - 1 - end].key === next[next.length - 1 - end].key) end++;
+    const grown = next.filter((row, i) => {
+      const was = i < start ? old[i] : i >= next.length - end ? old[old.length - next.length + i] : undefined;
+      return was && (was.ids.length !== row.ids.length || was.ids.some((id, j) => id !== row.ids[j]));
+    });
+    for (const row of old.slice(start, old.length - end)) this.take(row);
+    this.rows = next;
+    this.rowOf.clear();
+    for (const row of next) for (const id of row.ids) this.rowOf.set(id, row);
+    for (const row of grown) this.regrow(row);
+    const added = next.slice(start, next.length - end);
+    const after = next[next.length - end];
+    if (start === 0 && added.length > (after ? BOX : TAIL)) {
+      const loose = after ? [] : added.splice(-TAIL);
+      this.putFirst(added);
+      for (const row of loose) this.put(row, undefined, false);
+    } else for (const row of added) this.put(row, after, arriving);
+    this.settle();
+  }
+
+  private regrow(row: Row): void {
+    const box = this.boxOf.get(row.key);
+    if (box) box.rows[box.rows.findIndex((r) => r.key === row.key)] = row;
+    this.redraw(row);
+  }
+
+  /** A row goes before `after`, else at the end. */
+  private put(row: Row, after: Row | undefined, arriving: boolean): void {
+    const box = after && this.boxOf.get(after.key);
+    if (box) {
+      box.rows.splice(box.rows.findIndex((r) => r.key === after.key), 0, row);
+      this.boxOf.set(row.key, box);
+      if (!box.drawn) return this.sized(box);
+    }
+    const node = this.render(row);
+    if (arriving) node.classList.add('enter');
+    const before = after ? (this.nodes.get(after.key) as HTMLElement) : this.last;
+    before.before(node);
+    this.nodes.set(row.key, node);
+  }
+
+  /** Many rows ahead of all the others: by boxes, not drawn yet. */
+  private putFirst(rows: Row[]): void {
+    const boxes: Box[] = [];
+    for (let to = rows.length; to > 0; to -= BOX) boxes.unshift(this.box(rows.slice(Math.max(0, to - BOX), to), false));
+    this.first.after(...boxes.map((b) => b.root));
+    this.boxes.unshift(...boxes);
+  }
+
+  private box(rows: Row[], drawn: boolean): Box {
+    const box: Box = { root: h('div', drawn ? 'chat-older' : 'chat-older undrawn'), rows, drawn };
+    for (const row of rows) this.boxOf.set(row.key, box);
+    this.sized(box);
+    this.near.observe(box.root);
+    return box;
+  }
+
+  /** The height it holds until it has been laid out once. */
+  private sized(box: Box): void {
+    box.root.style.setProperty('contain-intrinsic-height', `auto ${box.rows.length * ROW_PX}px`);
+  }
+
+  private take(row: Row): void {
+    this.nodes.get(row.key)?.remove();
+    this.nodes.delete(row.key);
+    const box = this.boxOf.get(row.key);
+    if (!box) return;
+    this.boxOf.delete(row.key);
+    box.rows = box.rows.filter((r) => r !== row);
+    if (box.rows.length > 0) return;
+    this.near.unobserve(box.root);
+    box.root.remove();
+    this.boxes.splice(this.boxes.indexOf(box), 1);
+  }
+
+  private draw(box: Box): void {
+    if (box.drawn) return;
+    box.drawn = true;
+    for (const row of box.rows) {
+      const node = this.render(row);
+      this.nodes.set(row.key, node);
+      box.root.append(node);
+    }
+    box.root.classList.remove('undrawn');
+  }
+
+  /** A box comes near: drawn now, and those around it soon. */
+  private reach(root: Element): void {
+    const at = this.boxes.findIndex((b) => b.root === root);
+    if (at < 0) return;
+    this.draw(this.boxes[at]);
+    this.want(at);
+  }
+
+  private want(at: number): void {
+    const around = this.boxes.slice(Math.max(0, at - AHEAD), at + AHEAD + 1).filter((b) => !b.drawn);
+    // The nearest last: taken first.
+    this.wanted = around.sort((a, b) => Math.abs(this.boxes.indexOf(b) - at) - Math.abs(this.boxes.indexOf(a) - at));
+    this.drawWanted();
+  }
+
+  private drawWanted(): void {
+    if (this.idle || this.wanted.length === 0) return;
+    this.idle = window.requestIdleCallback(
+      () => {
+        this.idle = 0;
+        const box = this.wanted.pop();
+        // Gone meanwhile (another conversation, a topic): nothing to draw.
+        if (box?.root.isConnected) this.draw(box);
+        this.drawWanted();
+      },
+      { timeout: 1000 },
+    );
+  }
+
+  /**
+   * Rows that arrived one by one join a box in their turn: a conversation open all day stays as light as one just
+   * opened. Only at the end of the stream, where none of those that move is in view.
+   */
+  private settle(): void {
+    while (this.pinned && this.rows.length - this.boxOf.size > TAIL + BOX) {
+      const at = this.boxOf.size;
+      const box = this.box(this.rows.slice(at, at + BOX), true);
+      const nodes = box.rows.map((row) => this.nodes.get(row.key) as HTMLElement);
+      for (const node of nodes) node.classList.remove('enter');
+      nodes[0].before(box.root);
+      box.root.append(...nodes);
+      this.boxes.push(box);
+    }
+  }
+}

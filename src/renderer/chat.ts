@@ -37,6 +37,7 @@ import { shortcut } from './palette';
 import { openSketch } from './sketch';
 import { RemoteControl } from './remote';
 import { SlashMenu } from './slash';
+import { Stream, type Place, type Row } from './stream';
 import { activityOf, lastOf, WorkingLine } from './working';
 
 const linkRenderer = new Renderer();
@@ -123,11 +124,9 @@ function stableEnd(text: string): number {
   }
 }
 
-/** The newest items render at once; older ones follow in batches, so opening a long conversation never freezes. */
-const FIRST_BATCH = 60;
-const LATER_BATCH = 40;
-
 type Items = Map<string, ChatItem>;
+
+const isMessage = (item: ChatItem) => item.kind !== 'tool' && item.kind !== 'thinking';
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -147,8 +146,7 @@ const modeHint = (mode: Mode) => (mode === 'dontAsk' ? '' : t(`modeHint.${mode}`
 /** One conversation panel: header, message stream and composer (VS Code extension layout). */
 export class ChatView {
   private readonly head: { dot: HTMLSpanElement; name: HTMLSpanElement; status: HTMLSpanElement; mission: HTMLSpanElement; cwd: HTMLSpanElement };
-  private readonly scroller: HTMLDivElement;
-  private readonly stream: HTMLDivElement;
+  private readonly stream: Stream;
   private readonly empty: HTMLDivElement;
   private readonly input: HTMLTextAreaElement;
   private readonly modeBtn: HTMLButtonElement;
@@ -167,17 +165,13 @@ export class ChatView {
   private autonomyMinutes = 20;
   /** The session's Clawd, large, in the header of a panel that asks for one. */
   private readonly mascot: Avatar | null;
-  private readonly nodes = new Map<string, HTMLElement>();
-  /** Older items not drawn yet, oldest first (see FIRST_BATCH). */
-  private pending: string[] = [];
-  private pendingSet = new Set<string>();
-  private pendingTimer = 0;
-  /** At the end of the stream: it stays there as the stream grows (see the ResizeObserver). */
-  private pinned = true;
+  /** Where one was reading, by conversation and topic; none: at its end. */
+  private readonly places = new Map<string, Place>();
+  /** Goes to the end of the conversation; says when messages came there meanwhile. */
+  private readonly jump = h('button', 'chat-jump');
+  private unread = false;
   /** The reply being streamed: its finished blocks stay put, only the block being written is redrawn. */
   private live: { id: string; stable: HTMLElement; tail: HTMLElement; source: string } | null = null;
-  /** Rebuilding the stream (a conversation opens): its items appear without the arrival animation. */
-  private resetting = false;
   /** Where the arrow keys are in the messages sent here (see inputHistory). */
   private readonly history = new HistoryCursor();
   private readonly drafts = new Map<string, { text: string; attachments: Attachment[] }>();
@@ -230,18 +224,9 @@ export class ChatView {
       head.append(close);
     }
 
-    this.scroller = h('div', 'chat');
-    this.stream = h('div', 'chat-inner');
     this.empty = h('div', 'chat-empty', emptyText);
-    this.stream.append(this.empty, this.working.root);
-    this.scroller.append(this.stream);
-    // Pinned to the end while the stream grows (a reply streaming, an image loading, messages laid out as they
-    // scroll into view), measured after layout: no script forces one.
-    this.scroller.addEventListener('scroll', () => (this.pinned = this.atBottom()), { passive: true });
-    new ResizeObserver(() => {
-      if (this.pinned) this.scroller.scrollTop = this.scroller.scrollHeight;
-    }).observe(this.stream);
-    this.scroller.addEventListener('click', (e) => {
+    this.stream = new Stream(this.empty, this.working.root, (row) => this.render(this.items?.get(row.key) as ChatItem), () => this.syncJump());
+    this.stream.root.addEventListener('click', (e) => {
       const a = (e.target as HTMLElement).closest('a');
       if (!a) return;
       e.preventDefault();
@@ -422,9 +407,16 @@ export class ChatView {
       if (e.target === box) this.input.focus();
     });
     const composer = h('div', 'composer');
-    composer.append(box);
+    this.jump.type = 'button';
+    this.jump.hidden = true;
+    this.jump.append(icon(ICONS.chevron, 'ico small'), h('span'));
+    this.jump.addEventListener('click', () => {
+      this.stream.toEnd();
+      this.input.focus();
+    });
+    composer.append(this.jump, box);
 
-    pane.append(head, this.scroller, composer);
+    pane.append(head, this.stream.root, composer);
   }
 
   get sessionId(): string | null {
@@ -446,6 +438,7 @@ export class ChatView {
   /** Releases the draft (and its images) of a session that no longer exists. */
   forget(id: string): void {
     this.drafts.delete(id);
+    for (const key of this.places.keys()) if (key.startsWith(`${id}\n`)) this.places.delete(key);
     for (const key of htmlCache.keys()) if (key.startsWith(`${id}\n`)) htmlCache.delete(key);
   }
 
@@ -456,12 +449,13 @@ export class ChatView {
   /** Shows only the items of one of the master's topics (null: all of them); what is sent then is written in it. */
   setTopic(topic: { id: string; title: string } | null): void {
     const changed = topic?.id !== this.topic?.id;
+    if (changed) this.keepPlace();
     this.topic = topic;
     this.renderChrome();
     if (!changed) return;
     this.history.reset();
     this.empty.textContent = topic ? t('topics.empty', { title: topic.title }) : this.emptyText;
-    this.reset(this.items);
+    this.open(this.items);
   }
 
   private shows(item: ChatItem): boolean {
@@ -477,76 +471,109 @@ export class ChatView {
     const switched = (session?.id ?? null) !== this.sessionId;
     const previous = this.session;
     // A dictation belongs to the conversation it began in.
-    if (switched) cancelDictation(this.input);
+    if (switched) {
+      cancelDictation(this.input);
+      this.keepPlace();
+    }
     if (switched && previous) this.drafts.set(previous.id, { text: this.input.value, attachments: this.attachments });
     this.session = session ?? null;
     this.items = items;
     if (!session) this.mascot?.dispose(); // Hidden panel: its Clawd leaves the stage.
     if (switched) {
       // Another conversation in the same panel: it fades in rather than replacing the last one in a flash.
-      if (session && previous && !reducedMotion.matches) this.scroller.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
+      if (session && previous && !reducedMotion.matches) this.stream.root.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
       const draft = session ? this.drafts.get(session.id) : undefined;
       this.input.value = draft?.text ?? '';
       this.attachments = draft?.attachments ?? [];
       this.renderAttachments();
       this.slash.reset();
       this.history.reset();
-      this.reset(items);
+      this.open(items);
     }
     this.renderChrome();
     this.remote.update(this.session, switched);
     this.syncWorking();
   }
 
-  reset(items: Items | undefined): void {
-    this.items = items;
-    for (const node of this.nodes.values()) node.remove();
-    this.nodes.clear();
-    this.live = null;
-    window.clearTimeout(this.pendingTimer);
-    const all = [...(items?.values() ?? [])].filter((item) => this.shows(item));
-    const first = all.slice(-FIRST_BATCH);
-    this.pending = all.slice(0, all.length - first.length).map((item) => item.id);
-    this.pendingSet = new Set(this.pending);
-    this.resetting = true;
-    for (const item of first) this.place(item);
-    this.resetting = false;
-    this.empty.hidden = all.length > 0;
-    this.syncWorking();
-    this.scrollToEnd();
-    if (this.pending.length > 0) this.pendingTimer = window.setTimeout(() => this.drawOlder(), 0);
+  private placeKey(): string {
+    return `${this.sessionId ?? ''}\n${this.topic?.id ?? ''}`;
   }
 
-  /** Draws the next batch of older items above the ones shown; scroll anchoring keeps the view where it is. */
-  private drawOlder(): void {
-    const batch = this.pending.splice(Math.max(0, this.pending.length - LATER_BATCH));
-    let before = this.empty.nextElementSibling;
-    for (let i = batch.length - 1; i >= 0; i--) {
-      this.pendingSet.delete(batch[i]);
-      const item = this.items?.get(batch[i]);
-      // Filed under another topic since the view opened: out of it.
-      if (!item || !this.shows(item)) continue;
-      const node = this.render(item);
-      this.stream.insertBefore(node, before);
-      this.nodes.set(item.id, node);
-      before = node;
-    }
-    if (this.pending.length > 0) this.pendingTimer = window.setTimeout(() => this.drawOlder(), 16);
+  /** Remembers where one is reading, before the conversation, its topic or its panel leaves the screen. */
+  keepPlace(): void {
+    const place = this.session && this.stream.place();
+    if (place) this.places.set(this.placeKey(), place);
+    else if (place === null) this.places.delete(this.placeKey());
+  }
+
+  /** Another conversation or topic in view: where it was left, else at its end. */
+  private open(items: Items | undefined): void {
+    this.items = items;
+    this.live = null;
+    this.stream.clear();
+    this.stream.set(this.rows());
+    this.empty.hidden = this.stream.size > 0;
+    this.syncWorking();
+    const place = this.places.get(this.placeKey());
+    this.unread = !!place && this.newsAfter(place.ids[place.ids.length - 1]);
+    if (!place || !this.stream.goTo(place)) this.stream.toEnd();
+    this.syncJump();
+  }
+
+  /** The conversation in view, sent whole again: what did not change stays as it is, opened steps and place included. */
+  reset(items: Items | undefined): void {
+    const before = this.items;
+    this.items = items;
+    this.live = null;
+    this.stream.hold(() => this.stream.set(this.rows()));
+    for (const item of items?.values() ?? []) if (this.shows(item) && JSON.stringify(before?.get(item.id)) !== JSON.stringify(item)) this.stream.update(item.id);
+    setHidden(this.empty, this.stream.size > 0);
+    this.syncWorking();
+    this.syncJump();
+  }
+
+  /** Items left the conversation (the oldest of a long one), already out of its map. */
+  remove(ids: string[]): void {
+    if (this.live && ids.includes(this.live.id)) this.live = null;
+    this.stream.hold(() => this.stream.set(this.rows()));
+    setHidden(this.empty, this.stream.size > 0);
+  }
+
+  /** Messages, not steps, after this item in the conversation in view. */
+  private newsAfter(id: string): boolean {
+    const shown = [...(this.items?.values() ?? [])].filter((item) => this.shows(item));
+    return shown.slice(shown.findIndex((item) => item.id === id) + 1).some(isMessage);
+  }
+
+  private syncJump(): void {
+    if (this.stream.following) this.unread = false;
+    setHidden(this.jump, this.stream.following);
+    setClass(this.jump, this.unread ? 'chat-jump unread' : 'chat-jump');
+    setText(this.jump.lastElementChild as HTMLElement, t(this.unread ? 'chat.newMessages' : 'chat.toEnd'));
+  }
+
+  /** What the stream shows of the conversation: the items of the topic in view. */
+  private rows(): Row[] {
+    return [...(this.items?.values() ?? [])].flatMap((item) => (this.shows(item) ? [{ key: item.id, ids: [item.id] }] : []));
   }
 
   upsert(items: ChatItem[]): void {
-    for (const item of items) this.place(item);
-    setHidden(this.empty, this.nodes.size + this.pending.length > 0);
+    let moved = false;
+    for (const item of items) {
+      const shown = this.shows(item);
+      if (shown !== this.stream.has(item.id)) {
+        moved = true;
+        if (shown && !this.stream.following && isMessage(item)) this.unread = true;
+        // Filed under another topic (or not yet): out of this view.
+        if (!shown && this.live?.id === item.id) this.live = null;
+      } else if (!shown) continue;
+      else if (item.kind === 'assistant' && item.live && this.live?.id === item.id) this.streamLive(item.text);
+      else this.stream.update(item.id);
+    }
+    if (moved) this.stream.set(this.rows(), true);
+    setHidden(this.empty, this.stream.size > 0);
     this.syncWorking();
-  }
-
-  private atBottom(): boolean {
-    return this.scroller.scrollHeight - this.scroller.scrollTop - this.scroller.clientHeight < 48;
-  }
-
-  private scrollToEnd(): void {
-    this.pinned = true;
-    this.scroller.scrollTop = this.scroller.scrollHeight;
+    this.syncJump();
   }
 
   /** Working line at the end of the stream, driven by the session status and its latest item. */
@@ -711,7 +738,7 @@ export class ChatView {
         }
         this.renderAttachments();
         this.syncSend();
-        this.scrollToEnd();
+        this.stream.toEnd();
       })
       .finally(() => (this.submitting = false));
   }
@@ -1038,39 +1065,6 @@ export class ChatView {
   }
 
   // ---------- stream ----------
-
-  private place(item: ChatItem): void {
-    if (this.pendingSet.has(item.id)) return; // Drawn with its latest state when its batch comes.
-    if (!this.shows(item)) {
-      // Filed under another topic (or not yet): out of this view.
-      this.nodes.get(item.id)?.remove();
-      this.nodes.delete(item.id);
-      if (this.live?.id === item.id) this.live = null;
-      return;
-    }
-    if (item.kind === 'assistant' && item.live && this.live?.id === item.id) return this.streamLive(item.text);
-    const old = this.nodes.get(item.id);
-    const node = this.render(item);
-    if (old instanceof HTMLDetailsElement && node instanceof HTMLDetailsElement) node.open = old.open;
-    if (old) old.replaceWith(node);
-    else {
-      if (!this.resetting) node.classList.add('enter');
-      // In a topic's view, an earlier message filed into it late takes its place in the conversation.
-      this.stream.insertBefore(node, this.topic && !this.resetting ? this.nodeAfter(item.id) : this.working.root);
-    }
-    this.nodes.set(item.id, node);
-  }
-
-  /** The drawn node of the first item after this one, else the end of the stream. */
-  private nodeAfter(id: string): Node {
-    let after = false;
-    for (const key of this.items?.keys() ?? []) {
-      const node = after ? this.nodes.get(key) : undefined;
-      if (node) return node;
-      if (key === id) after = true;
-    }
-    return this.working.root;
-  }
 
   private render(item: ChatItem): HTMLElement {
     switch (item.kind) {

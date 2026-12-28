@@ -20,6 +20,8 @@ export interface TestApp {
   snapshot(patch: Partial<HubSnapshot>): Promise<void>;
   /** What the hub sends of a conversation: `reset`, all of it. */
   items(id: string, items: ChatItem[], reset?: boolean): Promise<void>;
+  /** The hub takes items out of a conversation. */
+  gone(id: string, ids: string[]): Promise<void>;
   quit(): Promise<void>;
 }
 
@@ -49,6 +51,14 @@ export async function startApp(config: Record<string, unknown> = {}): Promise<Te
     const send = win.webContents.send.bind(win.webContents);
     win.webContents.send = (channel: string, ...args: unknown[]) => send(channel, ...(channel === 'hub:snapshot' ? [{ ...(args[0] as object), ...said.patch }] : args));
   });
+  const say = async (channel: string, ...args: unknown[]) => {
+    await app.evaluate(({ BrowserWindow }, [to, a]) => BrowserWindow.getAllWindows()[0].webContents.send(to, ...a), [channel, args] as [string, unknown[]]);
+    // Its messages travel in order: once this answer is back, the page has them; two frames later they are drawn.
+    await page.evaluate(async () => {
+      await (window as unknown as { hub: { getSettings(): Promise<unknown> } }).hub.getSettings();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+  };
   return {
     app,
     page,
@@ -63,14 +73,8 @@ export async function startApp(config: Record<string, unknown> = {}): Promise<Te
           }),
       );
     },
-    async items(id, items, reset = false) {
-      await app.evaluate(({ BrowserWindow }, args) => BrowserWindow.getAllWindows()[0].webContents.send('hub:items', ...args), [id, items, reset] as [string, unknown[], boolean]);
-      // Its messages travel in order: once this answer is back, the page has them; two frames later they are drawn.
-      await page.evaluate(async () => {
-        await (window as unknown as { hub: { getSettings(): Promise<unknown> } }).hub.getSettings();
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      });
-    },
+    items: (id, items, reset = false) => say('hub:items', id, items, reset),
+    gone: (id, ids) => say('hub:items-gone', id, ids),
     async quit() {
       const child = app.process();
       await Promise.race([app.close().catch(() => undefined), new Promise((r) => setTimeout(r, 5000))]);

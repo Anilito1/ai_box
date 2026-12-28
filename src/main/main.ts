@@ -1743,6 +1743,7 @@ async function start(): Promise<void> {
   mcpHubRef = hub.mcpHub;
   mgr.on('changed', () => send('hub:snapshot', snapshots.changed(mgr.snapshot())));
   mgr.on('items', (id: string, items: ChatItem[], reset: boolean) => send('hub:items', id, items, reset));
+  mgr.on('itemsGone', (id: string, ids: string[]) => send('hub:items-gone', id, ids));
   mgr.on('pulse', (pulses: [string, SessionPulse][]) => send('hub:pulse', pulses));
   // The master's answer is worth a sound; the workers' turns end too often for one.
   mgr.on('event', (id: string, kind: HubEventKind) => {

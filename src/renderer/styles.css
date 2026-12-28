@@ -2615,6 +2615,20 @@ kbd,
   font-size: var(--fs-lg);
   line-height: var(--lh-read);
 }
+/* Older messages, by boxes (stream.ts): off screen, the browser skips each as a whole. What a box clips goes past its
+   messages on every side: their hover toolbar overhangs them. */
+.chat-older {
+  --over: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin: calc(-1 * var(--over)) -28px;
+  padding: var(--over) 28px;
+  content-visibility: auto;
+}
+.chat-older.undrawn {
+  content-visibility: hidden;
+}
 /* Off-screen messages skip layout and paint: a conversation of a thousand items scrolls like a short one. (On the
    Markdown body rather than the message, so the message's hover toolbar may overhang it.) */
 .chat-inner > .msg:not(.live) > .md,
@@ -3036,7 +3050,34 @@ kbd,
 
 /* ---------- composer ---------- */
 .composer {
+  position: relative;
   padding: 0 28px var(--sp-4);
+}
+/* Over the end of the conversation while one reads higher up. */
+.chat-jump {
+  position: absolute;
+  bottom: calc(100% + var(--sp-2));
+  left: 50%;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px 5px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-sm);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.chat-jump:hover {
+  color: var(--text);
+}
+.chat-jump.unread {
+  border-color: var(--accent);
+  color: var(--text);
 }
 /* The composer's own width decides what its bar drops: the topics' column takes room the pane's width does not show. */
 .composer-box {

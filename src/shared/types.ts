@@ -1033,6 +1033,8 @@ export interface SketchPicture {
 export interface HubApi {
   onSnapshot(cb: (snapshot: SnapshotWire) => void): void;
   onItems(cb: (sessionId: string, items: ChatItem[], reset: boolean) => void): void;
+  /** Items that left a conversation: the oldest of a long one, or a reply that was no reply. */
+  onItemsGone(cb: (sessionId: string, ids: string[]) => void): void;
   onPulse(cb: (pulses: [string, SessionPulse][]) => void): void;
   onRepo(cb: (status: RepoStatus) => void): void;
   onEvent(cb: (sessionId: string, kind: HubEventKind) => void): void;
