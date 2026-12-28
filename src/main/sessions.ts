@@ -944,6 +944,8 @@ export class SessionManager extends EventEmitter {
   private readonly resumeOnStart = new Map<string, Restart>();
   /** The app stopped during a turn of the master, which nothing takes up by itself. */
   private masterCut = false;
+  /** The notice that offers to take the master's cut turn up, until the user writes. */
+  private goOnNotice = '';
   private spawnQueue: Promise<unknown> = Promise.resolve();
   /** The master's questions about a folder outside the user's folders that wait for an answer. */
   private readonly folderQuestions = new Set<string>();
@@ -1054,6 +1056,7 @@ export class SessionManager extends EventEmitter {
     setMasterName(master.name);
     // It hears of its own cut turn with whatever comes next (the startup report, the user's message), like its workers.
     if (this.masterCut) master.backNote = [master.backNote, `<hub-note>\n${t('hub.restartedMaster')}\n</hub-note>`].filter(Boolean).join('\n\n');
+    if (this.masterCut) this.offerGoOn(master);
     this.masterCut = false;
     this.redeliver(master);
     if (master.backNote && this.prefixQueued(master, master.backNote)) master.backNote = '';
@@ -1146,6 +1149,13 @@ export class SessionManager extends EventEmitter {
       .then(() => this.tellUncommitted(cut))
       .then(() => this.opts.oldTrees?.look());
     void this.tellEndedAway();
+  }
+
+  /** The master is not set to work by itself after a restart, as the workers are: the user has a button for it. */
+  private offerGoOn(master: Session): void {
+    const last = master.deliveries.filter((e) => e.state === 'acknowledged').at(-1);
+    this.goOnNotice = `notice-${randomUUID()}`;
+    this.upsert(master, { kind: 'notice', id: this.goOnNotice, text: t(last?.id.startsWith('user-') ? 'notice.cutAsk' : 'notice.cutWork'), tone: 'info', action: 'goOn' });
   }
 
   private tellDamaged(master: Session, { copyOf, names }: { copyOf: number | null; names: string[] }): void {
@@ -1618,6 +1628,11 @@ export class SessionManager extends EventEmitter {
   /** A session running on this account is in the middle of something. */
   workingOn(account: string): boolean {
     return [...this.sessions.values()].some((s) => s.query && s.runAccount === account && this.isWorking(s));
+  }
+
+  /** Past this, a cut turn is not taken up by itself at the next start. */
+  get resumeHours(): number {
+    return this.opts.cfg.lifecycle.staleHours;
   }
 
   /** Sessions whose work a close would cut: a turn in progress, or background tasks left running after one. */
@@ -3985,10 +4000,18 @@ export class SessionManager extends EventEmitter {
     const s = this.sessions.get(id);
     const item = s?.items.get(itemId);
     if (!s || item?.kind !== 'notice' || !isNoticeAct(item.action) || this.ended(s) || this.orphan(s)) return;
-    const { action, ...said } = item;
-    this.upsert(s, said);
+    const { action } = item;
+    this.dropAct(s, itemId);
     if (action === 'resend') this.resend(s);
+    else if (action === 'goOn') this.deliver(s, { text: `${tags().hub} ${t('hub.goOn')}`, images: [], from: 'hub', quiet: true });
     this.changed();
+  }
+
+  private dropAct(s: Session, itemId: string): void {
+    const item = s.items.get(itemId);
+    if (item?.kind !== 'notice') return;
+    const { action: _, ...said } = item;
+    this.upsert(s, said);
   }
 
   /**
@@ -4912,6 +4935,10 @@ export class SessionManager extends EventEmitter {
     s.activeAt = Date.now();
     // What cuts the user's message is said below it.
     if (!from && s.quota) s.quota.line = '';
+    if (!from && s.id === MASTER_ID && this.goOnNotice) {
+      this.dropAct(s, this.goOnNotice);
+      this.goOnNotice = '';
+    }
     if (!held) {
       this.clearFault(s);
       this.markBusy(s);

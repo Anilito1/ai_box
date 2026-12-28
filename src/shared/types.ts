@@ -636,7 +636,7 @@ export type RepoErrorKind =
 /** A refused git action: the kind's sentence, a more precise one in `message` when the hub has it, git's words in `detail`. */
 export type RepoActionResult = { ok: true } | { ok: false; kind: RepoErrorKind; message: string; detail: string };
 
-export const NOTICE_ACTS = ['resend'] as const;
+export const NOTICE_ACTS = ['resend', 'goOn'] as const;
 /** What a notice offers and main does, once. */
 export type NoticeAct = (typeof NOTICE_ACTS)[number];
 export const isNoticeAct = (v: unknown): v is NoticeAct => NOTICE_ACTS.includes(v as NoticeAct);
@@ -841,7 +841,7 @@ export type ChatItem = (
       tone: 'info' | 'error';
       /**
        * A button that opens Settings › Claude, resumes the session (its remote link was cut), or that main answers
-       * itself (HubApi.act): sends the lost messages again.
+       * itself (HubApi.act): sends the lost messages again, takes a cut answer up.
        */
       action?: 'accounts-settings' | 'resume' | NoticeAct;
       /** The raw message behind an error, shown folded under "Details". */

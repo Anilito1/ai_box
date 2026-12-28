@@ -99,3 +99,37 @@ test('a report the master\'s program had not confirmed comes back by itself, tol
   await tick();
   assert.ok(got.get(later)!.every((x) => !x.includes('REPORT_1')));
 });
+
+test('an answer of the master cut by the stop: a button takes it up, and goes as soon as the user writes', async (t) => {
+  const { open, add } = hub(t);
+  const cut = async (from: 'user' | 'worker') => {
+    const m = open();
+    const s = m.sessions.get('master') ?? add(m, 'master', 'master');
+    run(m, s);
+    if (from === 'user') m.send('master', 'A long question');
+    else m.messageMaster(m.sessions.get('w1') ?? add(m, 'w1'), 'REPORT');
+    await tick();
+    m.onEvent(s, s.query, { type: 'promptTaken', text: got.get(s)![0] });
+    m.killAll();
+    const next = open();
+    next.startMaster();
+    await tick();
+    return { m: next, s: next.sessions.get('master') };
+  };
+  const a = await cut('user');
+  assert.equal(offers(a.s, 'goOn')[0].text, 'Your last request was cut by the stop of the app.');
+  a.m.act('master', offers(a.s, 'goOn')[0].id);
+  await tick();
+  assert.match(got.get(a.s)!.join('\n'), /take up what the stop of the app cut/);
+  assert.match(got.get(a.s)!.join('\n'), /your reply was cut before its end/);
+  assert.equal(offers(a.s, 'goOn').length, 0);
+  a.m.killAll();
+  const b = await cut('worker');
+  assert.equal(offers(b.s, 'goOn')[0].text, 'The work in progress was cut by the stop of the app.');
+  b.m.send('master', 'Something else');
+  assert.equal(offers(b.s, 'goOn').length, 0);
+  b.m.killAll();
+  const c = open();
+  c.startMaster();
+  assert.equal(offers(c.sessions.get('master'), 'goOn').length, 0, 'nothing was cut');
+});

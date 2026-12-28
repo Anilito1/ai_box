@@ -330,7 +330,7 @@ function confirmQuit(mgr: SessionManager | undefined): boolean {
     defaultId: 1,
     cancelId: 1,
     message: tn('close.busy', busy),
-    detail: t('close.detail'),
+    detail: t('close.detail', { hours: mgr?.resumeHours ?? 0 }),
   });
   return choice === 0;
 }

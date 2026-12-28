@@ -33,6 +33,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Ctrl+K ouvre aussi un sujet, le mode Speedrun, un croquis ou la dictée.
 - Limite d'usage atteinte : le travail coupé reprend tout seul à la réouverture, même si l'app a redémarré entre-temps.
 - Un message que l'arrêt de l'app a pu perdre est affiché avec un bouton « Renvoyer ».
+- Réponse du maître coupée par la fermeture de l'app : un bouton « Reprendre » la fait terminer au lancement suivant.
 
 ### Modifié
 

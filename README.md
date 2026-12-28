@@ -159,7 +159,7 @@ Measured on real use (anonymous totals of one heavy user's local log, 26 Oct –
 | Topic memory | Per topic: goal, decisions, tasks, blockers, next step. Bounded (compacted at about 12K tokens), so a topic resumes without its whole history. [Details](docs/context-memory.md) |
 | Handoff note | A post writes one at the end of a mission; its next mission starts from it. |
 | Master | Starts afresh only at 90 % of its window, from a saved note. |
-| Restart | Sessions are restored, unconfirmed messages resent, interrupted workers relaunched. |
+| Restart | Sessions are restored, unconfirmed messages shown with a button to send them again, a cut answer of the master with one to resume it, interrupted workers relaunched. |
 | Context summary | When Claude Code summarizes a worker's context, the hub gives it back exact excerpts of its mission, prohibitions first. |
 
 ### Model and effort grid
