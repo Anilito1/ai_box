@@ -522,6 +522,7 @@ class Hub {
       () => transcriptRoots(baseConfigDir(), this.cfg.accounts.map((a) => accountDir(this.dataDir, a.id))),
       () => this.purge.activityRecords(),
       () => this.mgr.sessionFolders(),
+      join(this.dataDir, 'purge-index.jsonl'),
     );
     this.purge = new PurgeService({
       dataDir: this.dataDir,

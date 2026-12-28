@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { createReadStream, existsSync } from 'node:fs';
+import { appendFile, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve, win32, posix } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -382,6 +382,20 @@ async function listFiles(dir: string, depth: number, file: RegExp, out: string[]
   }
 }
 
+/** Raised when the facts read from a transcript change: what an earlier version kept is read again. */
+const KEPT_VERSION = 1;
+/** Transcripts read between two writes: quitting in the middle of a first scan loses no more than these. */
+const KEEP_EVERY = 50;
+
+interface Kept {
+  size: number;
+  mtime: number;
+  facts: TranscriptFacts | null;
+}
+
+const isKept = (v: Partial<Kept>): v is Kept =>
+  typeof v.size === 'number' && typeof v.mtime === 'number' && (v.facts === null || (!!v.facts && [v.facts.cwds, v.facts.acts, v.facts.cites].every(Array.isArray)));
+
 const yieldNow = () => new Promise<void>((r) => setImmediate(r));
 
 async function readLines(path: string, each: (line: string) => void): Promise<void> {
@@ -395,16 +409,21 @@ async function readLines(path: string, each: (line: string) => void): Promise<vo
 
 /**
  * Every transcript the programs left, read once and kept while its file does not change (size, date): a new scan
- * only reads what grew. Reading streams line by line and lets the main process breathe in between.
+ * only reads what grew. Reading streams line by line and lets the main process breathe in between. `file` keeps the
+ * facts across restarts, one line per transcript read, the last one about a transcript standing.
  */
 export class TranscriptIndex {
-  private cache = new Map<string, { size: number; mtime: number; facts: TranscriptFacts | null }>();
+  private cache = new Map<string, Kept>();
+  private loaded = false;
+  /** Lines in the file, for a transcript or an older reading of it. */
+  private lines = 0;
   private running: Promise<TranscriptFacts[]> | null = null;
 
   constructor(
     private readonly roots: () => TranscriptRoot[],
     private readonly activity: () => ActivityRecord[],
     private readonly knownCwds: () => string[],
+    private readonly file = '',
   ) {}
 
   /** The facts of every transcript, refreshed; concurrent callers share one refresh. */
@@ -419,7 +438,51 @@ export class TranscriptIndex {
     return out;
   }
 
+  private async load(): Promise<void> {
+    this.loaded = true;
+    if (!this.file || !existsSync(this.file)) return;
+    let known = false;
+    await readLines(this.file, (line) => {
+      try {
+        const { version, key, ...v } = JSON.parse(line) as Partial<Kept> & { version?: number; key?: string };
+        if (version !== undefined) known = version === KEPT_VERSION;
+        else if (known && typeof key === 'string' && isKept(v)) {
+          this.lines++;
+          this.cache.set(key, v);
+        }
+      } catch {
+        // Cut short by a crash: that transcript is read again.
+      }
+    }).catch(() => undefined);
+    if (!known) this.lines = 0;
+  }
+
+  /** Adds these readings to the file; `whole` writes it anew, without what no longer stands. */
+  private async keep(keys: string[], whole: boolean): Promise<void> {
+    if (!this.file || (keys.length === 0 && !whole)) return;
+    const line = (key: string) => `${JSON.stringify({ key, ...this.cache.get(key) })}\n`;
+    const head = `${JSON.stringify({ version: KEPT_VERSION })}\n`;
+    try {
+      if (whole) {
+        const tmp = `${this.file}.tmp`;
+        await writeFile(tmp, head, { mode: 0o600 });
+        const all = [...this.cache.keys()];
+        for (let i = 0; i < all.length; i += KEEP_EVERY) await appendFile(tmp, all.slice(i, i + KEEP_EVERY).map(line).join(''));
+        await rename(tmp, this.file);
+        this.lines = all.length;
+      } else {
+        // The line a crash cut short ends here, not the new one.
+        await appendFile(this.file, `${this.lines === 0 ? head : '\n'}${keys.map(line).join('')}`, { mode: 0o600, flag: this.lines === 0 ? 'w' : 'a' });
+        this.lines += keys.length;
+      }
+    } catch {
+      // Not kept (disk full): the next start reads them again.
+    }
+  }
+
   private async refresh(): Promise<TranscriptFacts[]> {
+    if (!this.loaded) await this.load();
+    let fresh: string[] = [];
     const seen = new Set<string>();
     const hashes = new Map<string, string>();
     for (const cwd of this.knownCwds()) for (const v of [cwd, resolve(cwd)]) hashes.set(geminiHash(v), v);
@@ -439,12 +502,20 @@ export class TranscriptIndex {
         if (cached && cached.size === st.size && cached.mtime === st.mtimeMs) continue;
         try {
           this.cache.set(key, { size: st.size, mtime: st.mtimeMs, facts: await this.read(root.format, file, (h) => hashes.get(h) ?? '') });
+          fresh.push(key);
+          if (fresh.length >= KEEP_EVERY) {
+            await this.keep(fresh, false);
+            fresh = [];
+          }
         } catch {
           // Unreadable now (being written, permissions): an older reading stands, and it is tried again next time.
         }
       }
     }
-    for (const key of this.cache.keys()) if (!seen.has(key)) this.cache.delete(key);
+    // Nothing about a deleted conversation stays on disk.
+    let gone = false;
+    for (const key of this.cache.keys()) if (!seen.has(key)) gone = this.cache.delete(key);
+    await this.keep(fresh, gone || this.lines + fresh.length > 2 * this.cache.size + KEEP_EVERY);
     const out: TranscriptFacts[] = [];
     for (const v of this.cache.values()) if (v.facts) out.push(v.facts);
     return [...out, ...activityFacts(this.activity())];

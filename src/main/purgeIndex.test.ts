@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { ClaudeReader, CodexReader, geminiFacts, geminiHash, patchPaths, placePath } from './purgeIndex';
+import { ClaudeReader, CodexReader, geminiFacts, geminiHash, patchPaths, placePath, TranscriptIndex } from './purgeIndex';
 
 const at = (s: number) => new Date(Date.UTC(2026, 10, 10, 10, 0, s)).toISOString();
 const ms = (s: number) => Date.parse(at(s));
@@ -92,4 +95,37 @@ test('Gemini CLI chat: its project from the hash, writes and shell commands', ()
   assert.deepEqual(f.acts.find((a) => a.kind === 'write')?.paths, ['/home/u/g/tmp/log.txt']);
   assert.ok(f.cites.includes('qc/home.png'));
   assert.equal(geminiFacts('{broken', 'x', () => ''), null);
+});
+
+test('what was read is kept across restarts: only a transcript that changed is read again', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'purge-index-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const kept = join(dir, 'purge-index.jsonl');
+  const at = (name: string) => join(dir, 'projects', 'p', `${name}.jsonl`);
+  const line = (cwd: string) => `${JSON.stringify({ type: 'user', cwd, message: { role: 'user', content: 'x' } })}\n`;
+  /** Always the same size and date: only a new reading sees another content. */
+  const write = (name: string, cwd: string) => {
+    writeFileSync(at(name), line(cwd));
+    utimesSync(at(name), 1_700_000_000, 1_700_000_000);
+  };
+  const cwds = async () => (await new TranscriptIndex(() => [{ format: 'claude', dir: join(dir, 'projects') }], () => [], () => [], kept).all()).map((f) => f.cwds.join()).sort();
+  mkdirSync(join(dir, 'projects', 'p'), { recursive: true });
+  for (const name of ['a', 'b']) write(name, `/w/${name}1`);
+  assert.deepEqual(await cwds(), ['/w/a1', '/w/b1']);
+  write('a', '/w/a2');
+  assert.deepEqual(await cwds(), ['/w/a1', '/w/b1'], 'not read again');
+
+  // The app stopped in the middle of a line.
+  appendFileSync(kept, '{"key":"claude:');
+  appendFileSync(at('b'), line('/w/b2'));
+  assert.deepEqual(await cwds(), ['/w/a1', '/w/b1,/w/b2']);
+  assert.deepEqual(await cwds(), ['/w/a1', '/w/b1,/w/b2'], 'the reading after the cut line was kept');
+
+  rmSync(at('b'));
+  assert.deepEqual(await cwds(), ['/w/a1']);
+  assert.doesNotMatch(readFileSync(kept, 'utf8'), /\/w\/b/, 'nothing left of a deleted conversation');
+  // Another version's readings are not trusted.
+  writeFileSync(kept, readFileSync(kept, 'utf8').replace('"version":1', '"version":0'));
+  assert.deepEqual(await cwds(), ['/w/a2']);
+  assert.deepEqual(await cwds(), ['/w/a2']);
 });

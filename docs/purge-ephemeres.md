@@ -110,7 +110,8 @@ les données de l'app ne sont jamais un projet. « Brouillons hors projet » reg
 5. **Les dates** : création et modification du fichier, comparées aux fenêtres d'activité des agents.
 
 L'index des transcripts est lu en flux, ligne par ligne, avec un cache par fichier (taille et date) : seule la
-partie nouvelle d'une conversation est relue. L'arborescence est parcourue en asynchrone, sans suivre aucun lien,
+partie nouvelle d'une conversation est relue, même après un redémarrage (`<données>/purge-index.jsonl`, effaçable sans
+perte : l'analyse suivante le refait). L'arborescence est parcourue en asynchrone, sans suivre aucun lien,
 avec une limite de fichiers (le résultat dit alors qu'il est partiel).
 
 ### Protections dures (jamais proposé)
