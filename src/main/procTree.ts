@@ -163,6 +163,9 @@ const readStat = (pid: number | string, procDir = '/proc'): Stat => {
   }
 };
 
+/** When a process started, in ticks since the computer started (Linux); 0 when unknown. */
+export const startOf = (pid: number, procDir = '/proc'): number => readStat(pid, procDir).started;
+
 /** Milliseconds since the computer started (the clock of the processes' start times), 0 when unknown. */
 export function uptimeMs(procDir = '/proc'): number {
   try {
@@ -198,6 +201,18 @@ const inJob = (m: Marked, root: CliProc) => !root.cgroup || m.cgroup === root.cg
 /** The processes of a program's job: its mark, in its control group (or its scope) when it was known. */
 export const jobPids = (marked: Map<string, Marked[]>, root: CliProc) =>
   root.job ? (marked.get(root.job) ?? []).filter((m) => inJob(m, root)).map((m) => m.pid) : [];
+
+/**
+ * Of an earlier run: the processes of its job, but those that started before it, and one that got its PID since. Its
+ * PID and its mark were only read from a file: what they name now must be what was started then.
+ */
+export const orphanPids = (marked: Map<string, Marked[]>, root: CliProc, bootedAt: number) => {
+  const ids = new Set(jobPids(marked, root));
+  return (marked.get(root.job ?? '') ?? []).filter((m) => {
+    const late = bootedAt + m.started * TICK_MS - root.startedAt;
+    return ids.has(m.pid) && late >= -STAMP_SLACK_MS && (m.pid !== root.pid || late <= STAMP_SLACK_MS);
+  }).map((m) => m.pid);
+};
 
 /**
  * The processes of a running program's job that no longer descend from it: what a session started with `&`, nohup or
@@ -264,15 +279,16 @@ export function endJobs(roots: CliProc[]): void {
 
 /**
  * reapTrees on Linux, by the jobs' marks. A job is kept while one of its programs runs (a program started again shares
- * its launch's job), unless `orphans`: the hub's last run is over, a program of it still running is one nobody reads
- * any more, which would work beside its resumed session.
+ * its launch's job), unless `orphans`: the hub's last run is over (stateOwner.ts proves it), a program of it still
+ * running is one nobody reads any more, which would work beside its resumed session.
  */
 async function reapJobs(roots: CliProc[], waitMs: number, orphans: boolean): Promise<Reaped> {
   for (const end = Date.now() + waitMs; roots.some((r) => alive(r.pid)) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 250));
   let marked = markedProcs();
   const running = new Set(orphans ? [] : roots.filter((r) => jobPids(marked, r).includes(r.pid)).map((r) => r.job));
   const kept = roots.filter((r) => r.job && running.has(r.job));
-  const doomed = () => [...new Set(roots.filter((r) => !kept.includes(r)).flatMap((r) => jobPids(marked, r)))];
+  const bootedAt = Date.now() - uptimeMs();
+  const doomed = () => [...new Set(roots.filter((r) => !kept.includes(r)).flatMap((r) => (orphans ? orphanPids(marked, r, bootedAt) : jobPids(marked, r))))];
   let pids = doomed();
   let ended = 0;
   for (let attempt = 0; pids.length > 0 && attempt < 3; attempt++) {
@@ -287,7 +303,7 @@ async function reapJobs(roots: CliProc[], waitMs: number, orphans: boolean): Pro
 }
 
 /** The program itself still runs under its PID (not another process that got the PID since). */
-const running = (procs: Proc[], root: CliProc) => procs.some((p) => p.pid === root.pid && Math.abs(p.created - root.startedAt) <= STAMP_SLACK_MS);
+export const stillRuns = (procs: Proc[], root: Pick<CliProc, 'pid' | 'startedAt'>) => procs.some((p) => p.pid === root.pid && Math.abs(p.created - root.startedAt) <= STAMP_SLACK_MS);
 
 export interface Reaped {
   ended: number;
@@ -327,7 +343,7 @@ export async function reapTrees(roots: CliProc[], waitMs = EXIT_WAIT_MS, orphans
     const procs = await listProcs();
     if (!procs) return { ended: inJobs + killed.size, left: 0, kept: attempt === 0 ? roots : kept };
     if (attempt === 0) {
-      kept = roots.filter((r) => running(procs, r));
+      kept = roots.filter((r) => stillRuns(procs, r));
       gone = roots.filter((r) => !kept.includes(r));
     }
     const doomed = new Map<number, Proc>();

@@ -39,6 +39,9 @@ npm run ui -- --help                      # every step
 - Fake states, no code change: `snapshot <json|@file>` merges keys (`sessions`, `topics`, `providers`, `models`, `accounts`...)
   into the hub snapshot; `send hub:items '[id, items, true]'` fills a conversation; `mock <channel> <json>` then `reload`
   answers an invoke channel (`providers:state`, `settings:get`...). `--config '{...}'` adds settings. See `scripts/ui-fixtures/`.
+- Never open a copy of the app's own data folder in a test, a script or an instance (`new SessionManager`, `--data`):
+  start from an empty folder and fixtures. A start ends the programs its state lists only when `src/main/stateOwner.ts`
+  proves them left by the last run of that very folder; keep that proof when you touch `restore()`.
 - The agents are stand-ins (`scripts/stand-in-claude.mjs`, one fixed answer): sending a message is safe. `--real-agents`
   runs the real ones, on the user's account and folders: only when the check is about them.
 - Selectors: look in `src/renderer/*.ts` (`h('div', 'composer-box')`) rather than dumping the DOM.

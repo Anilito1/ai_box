@@ -58,6 +58,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Si l'app s'arrête pendant une réponse du maître, il le sait au lancement suivant et vérifie où il en était avant de continuer.
 - Une session qui attend le retour de son fournisseur, du réseau ou de son quota l'affiche, avec l'heure prévue (« reprise à 7:34 », « quota, rouvre à 15:00 »), au lieu de « prêt ».
 - Un worker qui attend la fin d'un job n'est plus fermé pour inactivité ; s'il l'a été quand même (longue attente, app redémarrée), la fin du job le réveille avec le résultat.
+- Une copie du dossier de données de l'app, ouverte ailleurs, n'arrête plus les sessions en cours.
 
 ## 2026-12-24
 

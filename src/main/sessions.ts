@@ -40,6 +40,7 @@ import { atLaunch, atMessage } from './pluginGovernance';
 import { outputFileOf, portOfRun, runFor, runOf, type BackgroundRun } from './backgroundPorts';
 import { busyReasons, type BusyReason } from './busy';
 import { Subagents } from './subagents';
+import { leftByLastRun, ownerOf, type StateOwner } from './stateOwner';
 import { StateWriter } from './stateWriter';
 import { memoryTopicOf, stateDelta, TopicMemory, type Provenance, type TopicState } from './topicMemory';
 import { contentOnRemote, git } from './git';
@@ -863,6 +864,7 @@ export class SessionManager extends EventEmitter {
   private readonly cleared: ClearedWorkers;
   /** The worktrees of those just cleared are being looked at: a worker is not started again meanwhile. */
   private clearing: Promise<void> = Promise.resolve();
+  private readonly owner: StateOwner;
   private orphanTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly opts: ManagerOptions) {
@@ -870,6 +872,7 @@ export class SessionManager extends EventEmitter {
     this.net = opts.network ? new NetworkWatch(opts.network, () => this.needsNetwork(), () => this.networkChanged()) : null;
     this.stateFile = join(opts.dataDir, 'state.json');
     this.stateWriter = new StateWriter(this.stateFile);
+    this.owner = ownerOf(opts.dataDir);
     this.services = new Services({
       dir: join(opts.dataDir, 'services'),
       env: () => this.toolEnv(),
@@ -1373,6 +1376,11 @@ export class SessionManager extends EventEmitter {
 
   /** A program still running, or that could not be looked at, goes back to its session: the next close or start retries. */
   private clearProcs(batch: Map<string, CliProc[]>, waitMs: number, orphans = false): void {
+  private async clearLastRun(batch: Map<string, CliProc[]>, owner: unknown): Promise<void> {
+    if (await leftByLastRun(owner, this.opts.dataDir)) this.clearProcs(batch, 0, true);
+    else console.warn('sessions: the programs this state lists are not proven to be a last run\'s of this folder: none is ended');
+  }
+
     const procs = [...batch.values()].flat();
     for (const p of procs) this.reaping.add(p);
     this.reapRun = this.reapRun.then(async () => {
@@ -7417,7 +7425,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     try {
       const savedAt = statSync(this.stateFile).mtimeMs;
       const previous = new Map<string, CliProc[]>();
-      const saved = JSON.parse(readFileSync(this.stateFile, 'utf8')) as { sessions?: Persisted[]; topics?: unknown; memoryTopic?: string | null; cooldowns?: unknown };
+      const saved = JSON.parse(readFileSync(this.stateFile, 'utf8')) as { sessions?: Persisted[]; topics?: unknown; memoryTopic?: string | null; cooldowns?: unknown; owner?: unknown };
       this.cooldowns.restore(saved.cooldowns, Date.now());
       for (const { restart, resume, ...p } of (saved.sessions ?? []).map(withoutRemote)) {
         // State saved before fixed* existed only holds display values: those sessions inherit from settings.json.
@@ -7457,7 +7465,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       }
       // Nothing talks to them any more: what they left running ends now, with no wait for them. On Linux a program of
       // that run still running ends too: nobody reads it, and it would work beside its resumed session.
-      if (previous.size > 0) this.clearProcs(previous, 0, true);
+      if (previous.size > 0) void this.clearLastRun(previous, saved.owner);
       // The topics of the master's conversation, if they are this conversation's.
       this.topics.restore(saved.topics, this.sessions.get(MASTER_ID)?.sessionId ?? '');
       if (typeof saved.memoryTopic === 'string') this.memoryTopic = saved.memoryTopic;
@@ -7603,6 +7611,6 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     const master = this.sessions.get(MASTER_ID);
     const topics = master ? this.topics.state(master.sessionId) : undefined;
     // Compact: about a seventh smaller than indented, for a file rewritten every few seconds.
-    return JSON.stringify({ sessions, topics, memoryTopic: this.memoryTopic, cooldowns: this.cooldowns.state() });
+    return JSON.stringify({ sessions, topics, memoryTopic: this.memoryTopic, cooldowns: this.cooldowns.state(), owner: this.owner });
   }
 }

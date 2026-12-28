@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -230,6 +230,8 @@ test('the app closes: its demo servers end with it, the one asked to stay and th
 
     last = services(dir);
     await last.s.attach();
+    // Its port closes a moment before its runner ends.
+    await until(() => last.s.list().find((v) => v.port === demo)?.state === 'ended');
     const now = new Map(last.s.list().map((v) => [v.id, v]));
     assert.deepEqual(last.s.list().filter((v) => v.port === demo).map((v) => [v.state, v.end?.why]), [['ended', 'stopped']]);
     assert.equal(now.get(queuedServer.service.id)?.end?.why, 'cancelled');
@@ -571,6 +573,26 @@ test('a hub started again takes up the services still running, and learns how th
     assert.equal(after.s.list().find((v) => v.id === kept.service.id)?.end?.why, 'stopped');
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+  }
+});
+
+test('a registry copied to another folder names services another hub holds: none is taken up, nor ended', async () => {
+  const dir = folder();
+  const copy = folder();
+  try {
+    const hub = services(dir);
+    const { service } = await hub.s.start({ command: sleeper(30_000), cwd: dir, owner: 'hub-a' });
+    cpSync(dir, copy, { recursive: true });
+    const other = services(copy);
+    await other.s.attach();
+    assert.deepEqual(other.s.list(), []);
+    other.s.close('all');
+    assert.ok(alive(service.pid as number));
+    const pid = service.pid as number;
+    await hub.s.stop(service.id);
+    await until(() => !alive(pid));
+  } finally {
+    for (const d of [dir, copy]) rmSync(d, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
 });
 

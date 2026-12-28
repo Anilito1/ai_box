@@ -5,6 +5,7 @@ import { connect, createServer } from 'node:net';
 import { join } from 'node:path';
 import { admit, heavyThreads, isLocalUrl, nameOf, portOfUrl, threadEnv, type HeavyKind, type MachineView, type Room, type ServiceLife, type ServiceView } from '../shared/services';
 import { leftBehind, listProcs, type CliProc, type Proc } from './procTree';
+import { realPath, samePath } from './repos';
 import { alive } from './updateExec';
 
 // Background services and jobs the hub runs for the sessions (a dev server, a model test, a scan): outside the session
@@ -320,7 +321,9 @@ export class Services {
   private saved(): Rec[] | null {
     if (!existsSync(this.registry)) return [];
     try {
-      const raw = JSON.parse(readFileSync(this.registry, 'utf8')) as { services?: Rec[] };
+      const raw = JSON.parse(readFileSync(this.registry, 'utf8')) as { dir?: unknown; services?: Rec[] };
+      // A copy of another folder's: its services are held by the hub of that one.
+      if (typeof raw.dir === 'string' && !samePath(raw.dir, realPath(this.opts.dir))) return [];
       return Array.isArray(raw.services) ? raw.services.filter((r) => r && typeof r.id === 'string' && typeof r.command === 'string') : [];
     } catch (err) {
       if (!(err instanceof SyntaxError)) return null;
@@ -394,7 +397,7 @@ export class Services {
     if (procs) return isRunner(procs, pid, r.startedAt ?? 0);
     if (process.platform === 'linux') {
       try {
-        return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(r.id);
+        return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(this.file(r, 'json'));
       } catch {
         return false;
       }
@@ -402,7 +405,7 @@ export class Services {
     // Windows would not list its processes: held until its exit code or its PID says otherwise, never ended on its PID alone.
     if (process.platform === 'win32') return true;
     try {
-      return execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 5_000 }).includes(r.id);
+      return execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 5_000 }).includes(this.file(r, 'json'));
     } catch {
       return false;
     }
@@ -850,7 +853,7 @@ export class Services {
     try {
       mkdirSync(this.opts.dir, { recursive: true });
       const tmp = `${this.registry}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ version: 1, services: this.recs }, null, 1));
+      writeFileSync(tmp, JSON.stringify({ version: 1, dir: realPath(this.opts.dir), services: this.recs }, null, 1));
       renameSync(tmp, this.registry);
     } catch (err) {
       console.warn(`services: registry not saved: ${err instanceof Error ? err.message : String(err)}`);
