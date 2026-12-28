@@ -107,13 +107,19 @@ export async function pageBefore(id: string, cwd: string, before: string | numbe
     const end = typeof before === 'number' ? Math.min(before, transcript.size) : await find(file, transcript.size, before, step);
     if (end < 0) return null;
     const messages: Message[] = [];
+    // Results whose tool call is further back: never cut between them.
+    const calls = new Set<string>();
     let next = 0;
     for await (const { at, line } of linesBefore(file, end, step)) {
       const message = messageOf(entryOf(line) ?? {});
       if (!message) continue;
       messages.push(message);
+      for (const b of message.blocks) {
+        if (b.type === 'tool_result') calls.add(String(b.tool_use_id));
+        if (b.type === 'tool_use') calls.delete(String(b.id));
+      }
       // A turn longer than several pages is cut where it is.
-      if ((messages.length >= want && opens(message)) || messages.length >= want * 4) {
+      if ((messages.length >= want && opens(message)) || (messages.length >= want * 4 && calls.size === 0) || messages.length >= want * 8) {
         next = at;
         break;
       }

@@ -692,9 +692,9 @@ export class ChatView {
   }
 
   /** Items left the conversation (the oldest of a long one), already out of its map. */
-  remove(items: ChatItem[]): void {
+  remove(items: ChatItem[], oldest: boolean): void {
     if (this.live && items.some((item) => item.id === this.live?.id)) this.live = null;
-    this.older.left(this.sessionId ?? '', items.filter((item) => this.shows(item)), !this.stream.following);
+    if (oldest) this.older.left(this.sessionId ?? '', items.filter((item) => this.shows(item)), !this.stream.following);
     this.stream.hold(() => this.stream.set(this.rows()));
     this.syncEmpty();
     this.older.watch();

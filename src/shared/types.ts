@@ -1053,7 +1053,8 @@ export interface HubApi {
   /** Items older than those in view, all or a topic's; `from`: the last answer's `next`. Null when they cannot be read. */
   older(sessionId: string, topic: string | null, from: number | null): Promise<OlderItems | null>;
   /** Items that left a conversation: the oldest of a long one, or a reply that was no reply. */
-  onItemsGone(cb: (sessionId: string, ids: string[]) => void): void;
+  /** `oldest`: the first ones of a long conversation, which can be read again (`older`). */
+  onItemsGone(cb: (sessionId: string, ids: string[], oldest: boolean) => void): void;
   onPulse(cb: (pulses: [string, SessionPulse][]) => void): void;
   onRepo(cb: (status: RepoStatus) => void): void;
   onEvent(cb: (sessionId: string, kind: HubEventKind) => void): void;

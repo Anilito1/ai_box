@@ -353,6 +353,30 @@ test('a topic with nothing recent finds its older messages; "nothing" is said on
   await older([], 50);
 });
 
+test('what was read above does not outlive its place: the oldest leave while another topic is in view, a reply is taken back', async () => {
+  await ui.snapshot({ topics: [topic('export', 'Export')] });
+  await older(many(0, 30), 50);
+  await ui.items('master', many(30, 130), true);
+  await wheel(0);
+  await hasText('Message 0.');
+  // A reply that was an error's wording: it goes, it does not join what is above.
+  await wheel(400);
+  await ui.items('master', [said(130)]);
+  await ui.gone('master', ['m130'], false);
+  assert.ok(!(await drawn()).includes(130));
+  await open('export');
+  await older(many(0, 60), 60);
+  await ui.gone('master', many(30, 60).map((m) => m.id));
+  await open('');
+  await wheel(0);
+  await hasText('Message 0.');
+  for (let i = 0; i < 4; i++) {
+    await wheel(0);
+    await ui.page.waitForTimeout(120);
+  }
+  assert.deepEqual((await drawn()).slice(0, 100), Array.from({ length: 100 }, (_, i) => i));
+});
+
 const found = () => ui.page.evaluate(() => {
   const at = [...(CSS.highlights.get('find-at')?.values() ?? [])][0] as Range | undefined;
   const pane = document.querySelector('#pane-master .chat') as HTMLElement;
@@ -392,6 +416,10 @@ test('Ctrl+F finds what is folded and opens it, from the newest up, then in the 
   await count('3 sur 3');
   await ui.page.fill('#pane-master .find-input', 'introuvable');
   await count('Aucun résultat');
+  await ui.items('master', many(0, 5), true);
+  await older([], 50, 99);
+  await ui.page.fill('#pane-master .find-input', 'ailleurs');
+  await count('Anciens messages illisibles');
   await ui.page.keyboard.press('Escape');
   assert.ok(await ui.page.locator('#pane-master .find').isHidden());
   assert.match(await focused(), /composer-input/);

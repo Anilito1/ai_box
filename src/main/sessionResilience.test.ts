@@ -511,6 +511,41 @@ test('older messages are read from where the conversation starts, filed by topic
   } finally { Object.assign(claudeAdapter, real); done(); }
 });
 
+test('older messages of a conversation that changed program are read where each part is written; a whole history is read once for all its pages', async () => {
+  const { inner, s, done } = fixture();
+  const real = { history: claudeAdapter.history, older: claudeAdapter.older };
+  const tools = (name: string, n: number) => { for (let i = 0; i < n; i++) inner.upsert(s, { kind: i % 3 ? 'assistant' : 'tool', id: `${name}${i}`, name: 'Bash', summary: '', detail: '', diff: false, result: 'ok', isError: false, text: 'x', live: false }); };
+  const asked: [string, string | number][] = [];
+  let reads = 0;
+  try {
+    claudeAdapter.older = async (id, _cwd, _ctx, before) => { asked.push([id, before]); return { messages: [], next: null }; };
+    const first = s.sessionId;
+    tools('a', 1000);
+    s.sessionId = 'second-conversation';
+    tools('b', 502);
+    await inner.older(s.id, null, null);
+    assert.deepEqual(asked.at(-1), [first, [...s.items.keys()][0]]);
+    tools('c', 1200);
+    await inner.older(s.id, null, null);
+    assert.deepEqual(asked.at(-1), ['second-conversation', [...s.items.keys()][0]]);
+
+    const [before] = s.items.keys();
+    claudeAdapter.older = undefined;
+    claudeAdapter.history = async () => {
+      reads++;
+      return [...Array.from({ length: 700 }, (_, i) => ({ role: 'user' as const, id: `h${i}`, blocks: [{ type: 'text', text: `m${i}` }] })), { role: 'assistant' as const, id: 'x', blocks: [{ type: 'tool_use', id: before, name: 'Bash', input: {} }] }];
+    };
+    let from: number | null = null;
+    const got: string[] = [];
+    do {
+      const page: Internal = await inner.older(s.id, null, from);
+      got.unshift(...page.items.map((i: Internal) => i.id));
+      from = page.next;
+    } while (from !== null);
+    assert.deepEqual([got.length, got[0], reads], [700, 'h0', 1]);
+  } finally { Object.assign(claudeAdapter, real); done(); }
+});
+
 for (const [label, cut] of [['during a turn of the master', true], ['while the master was idle', false]] as const) {
   test(`restarted ${label}: its next message ${cut ? 'says its reply was cut' : 'says nothing of it'}`, () => {
     const { manager, inner, options, done } = fixture();

@@ -21,8 +21,8 @@ export interface TestApp {
   snapshot(patch: Partial<HubSnapshot>): Promise<void>;
   /** What the hub sends of a conversation: `reset`, all of it. */
   items(id: string, items: ChatItem[], reset?: boolean): Promise<void>;
-  /** The hub takes items out of a conversation. */
-  gone(id: string, ids: string[]): Promise<void>;
+  /** The hub takes items out of a conversation; `oldest`: the first ones of a long one. */
+  gone(id: string, ids: string[], oldest?: boolean): Promise<void>;
   /** An event of the hub, on any channel. */
   send(channel: string, ...args: unknown[]): Promise<void>;
   /** What an invoke channel answers from now on, in the hub's place. */
@@ -82,7 +82,7 @@ export async function startApp(config: Record<string, unknown> = {}): Promise<Te
       );
     },
     items: (id, items, reset = false) => say('hub:items', id, items, reset),
-    gone: (id, ids) => say('hub:items-gone', id, ids),
+    gone: (id, ids, oldest = true) => say('hub:items-gone', id, ids, oldest),
     send: (channel, ...args) => app.evaluate(({ BrowserWindow }, [name, values]) => BrowserWindow.getAllWindows()[0].webContents.send(name, ...values), [channel, args] as [string, unknown[]]),
     answer: (channel, value) =>
       app.evaluate(({ ipcMain }, [name, v]) => {

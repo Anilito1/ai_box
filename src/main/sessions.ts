@@ -167,7 +167,7 @@ import { installPlan, makeTrees, NAMED_FILES, planText, retireTree, runInstall, 
 import { adapterFor } from './providers';
 import { claudeLimit } from './providers/claude/events';
 import { Inbox, type InboxEntry } from './providers/inbox';
-import { pageOf } from './providers/page';
+import { pageOf, trimAt, unanswered } from './providers/page';
 import { builtinRate, priceTurn, type Rate } from './providers/pricing';
 import { exitOf, filesOf, gapLine, newFacts, seenOf, seeStep, type MissionFacts } from './missionFacts';
 import { ClearedWorkers } from './clearedWorkers';
@@ -616,6 +616,16 @@ const HISTORY_MAX = 400;
 const OLDER_PAGE = 300;
 const OLDER_MIN = 40;
 const OLDER_MS = 1000;
+/** A whole history read for its pages is let go after this long without a new one asked. */
+const WHOLE_MS = 60_000;
+
+/** The record of a conversation: whose program, where. */
+interface Written {
+  conversation: string;
+  cwd: string;
+  account: string;
+  harness: HarnessId;
+}
 const REPORT_ITEMS = 12;
 // A queued message starts its turn within this delay; only a worker still idle after it has really stopped.
 const SILENCE_MS = 5_000;
@@ -872,7 +882,11 @@ export class SessionManager extends EventEmitter {
   private readonly reaping = new Set<CliProc>();
   /** Topics of the master's conversation; items a later call settles are filed again with theirs. */
   /** Where what a conversation no longer holds, or did not read, ends in the program's own record. */
-  private readonly olderFrom = new Map<string, { conversation: string; cwd: string; account: string; harness: HarnessId; before: string }>();
+  private readonly olderFrom = new Map<string, Written & { before: string }>();
+  /** Where the items of a session are written: a new conversation (another provider) keeps those of the one before. `from`: its first tool call, '' for the start. */
+  private readonly written = new Map<string, (Written & { from: string })[]>();
+  /** The history of a provider that only gives all of it, kept while its pages are asked one after the other. */
+  private wholeHistory: { of: string; messages: Promise<HistoryMessage[]>; timer: NodeJS.Timeout } | null = null;
   /** The images of the older steps a window showed, by session and tool call. */
   private readonly olderImages = new Map<string, string[]>();
   private readonly topics = new TopicTracker((ids, topic, also) => this.refile(ids, topic, also));
@@ -1127,6 +1141,7 @@ export class SessionManager extends EventEmitter {
     Object.assign(s, { cwd, ...this.blank(), metrics: null, lastMessage: '' });
     s.items.clear();
     this.olderFrom.delete(s.id);
+    this.written.delete(s.id);
     this.topics.reset();
     this.emit('items', s.id, [], true);
     if (running) void this.launch(s, false);
@@ -1346,6 +1361,7 @@ export class SessionManager extends EventEmitter {
     for (const s of gone) {
       this.leaveTrees(s);
       this.olderFrom.delete(s.id);
+      this.written.delete(s.id);
       this.sessions.delete(s.id);
       this.missions.delete(s.id);
       s.subagentTails.stop();
@@ -2668,6 +2684,7 @@ export class SessionManager extends EventEmitter {
     if (s.metrics) s.metrics = { ...s.metrics, contextTokens: 0, contextPct: 0 };
     s.items.clear();
     this.olderFrom.delete(s.id);
+    this.written.delete(s.id);
     if (s.id === MASTER_ID) this.topics.reset();
     this.pendingItems.delete(s.id);
     this.emit('items', s.id, [], true);
@@ -4746,7 +4763,10 @@ export class SessionManager extends EventEmitter {
       const ctx = { executable: this.executableOf(harness), env: this.environment(account) };
       const messages = (await adapterFor(harness).history(s.sessionId, s.cwd, ctx, HISTORY_MAX)).slice(-HISTORY_MAX);
       if (s.sessionId !== conversation) return;
-      if (messages.length > 0) this.olderFrom.set(s.id, { conversation, cwd: s.cwd, account, harness, before: messages[0].id });
+      messages.splice(0, unanswered(messages));
+      const at = { conversation, cwd: s.cwd, account, harness };
+      if (messages.length > 0) this.olderFrom.set(s.id, { ...at, before: messages[0].id });
+      this.written.set(s.id, [{ ...at, from: '' }, ...(this.written.get(s.id) ?? []).filter((w) => w.conversation !== conversation)]);
       ({ items: history, steps } = this.replayed(messages, master, (_id, content, detail) => this.toolImages.paths(content, detail)));
     } catch {
       if (s.sessionId === conversation) s.historyLoad = null; // Unreadable transcript (locked, missing): the view stays as is until the next try.
@@ -4812,7 +4832,7 @@ export class SessionManager extends EventEmitter {
       do {
         const page: HistoryPage | null = adapter.older
           ? await adapter.older(mark.conversation, mark.cwd, ctx, before, OLDER_PAGE)
-          : pageOf(await adapter.history(mark.conversation, mark.cwd, ctx), before, OLDER_PAGE);
+          : pageOf(await this.whole(mark, () => adapter.history(mark.conversation, mark.cwd, ctx)), before, OLDER_PAGE);
         if (!page) return null;
         found.unshift(...this.olderItems(id, page.messages, topic));
         before = page.next;
@@ -4821,6 +4841,17 @@ export class SessionManager extends EventEmitter {
       return null;
     }
     return { items: found, next: before };
+  }
+
+  private whole(mark: Written & { before: string }, read: () => Promise<HistoryMessage[]>): Promise<HistoryMessage[]> {
+    const of = [mark.harness, mark.account, mark.conversation, mark.before].join('\n');
+    clearTimeout(this.wholeHistory?.timer);
+    const messages = this.wholeHistory?.of === of ? this.wholeHistory.messages : read();
+    const kept = { of, messages, timer: setTimeout(() => (this.wholeHistory = null), WHOLE_MS) };
+    kept.timer.unref();
+    this.wholeHistory = kept;
+    messages.catch(() => this.wholeHistory === kept && (this.wholeHistory = null));
+    return messages;
   }
 
   private olderItems(id: string, messages: HistoryMessage[], topic: string | null): ChatItem[] {
@@ -4853,20 +4884,35 @@ export class SessionManager extends EventEmitter {
   /** The oldest items leave; cut before a tool call, which tells where the rest is in the program's own record. */
   private trim(s: Session): void {
     const items = [...s.items.values()];
-    const cut = items.findIndex((item, i) => i >= ITEMS_TRIM && item.kind === 'tool' && items[i - 1].kind !== 'tool');
-    this.dropAll(s, items.slice(0, cut < 0 ? ITEMS_TRIM : cut).map((item) => item.id));
-    const { account, harness } = s.convOn ?? this.holder(this.accountOf(s));
-    if (cut < 0) this.olderFrom.delete(s.id);
-    else this.olderFrom.set(s.id, { conversation: s.sessionId, cwd: s.cwd, account, harness, before: items[cut].id });
+    const cut = trimAt(items, ITEMS_TRIM);
+    // No tool call so far: they stay until one comes, or there are far too many.
+    if (cut < 0 && items.length < ITEMS_MAX * 2) return;
+    this.dropAll(s, items.slice(0, cut < 0 ? ITEMS_TRIM : cut).map((item) => item.id), true);
+    const place = new Map(items.map((item, i) => [item.id, i]));
+    const written = this.written.get(s.id) ?? [];
+    const at = written.filter((w) => (place.get(w.from) ?? -1) <= cut).length - 1;
+    if (cut < 0 || at < 0) return void this.olderFrom.delete(s.id);
+    this.written.set(s.id, written.slice(at));
+    const { from: _from, ...where } = written[at];
+    this.olderFrom.set(s.id, { ...where, before: items[cut].id });
   }
 
-  private dropAll(s: Session, ids: string[]): void {
+  /** The first tool call of a conversation says where its items start among the session's. */
+  private noteWritten(s: Session, item: ChatItem): void {
+    const written = this.written.get(s.id) ?? [];
+    if (item.kind !== 'tool' || written.at(-1)?.conversation === s.sessionId) return;
+    const { account, harness } = s.convOn ?? this.holder(this.accountOf(s));
+    this.written.set(s.id, [...written, { conversation: s.sessionId, cwd: s.cwd, account, harness, from: item.id }]);
+  }
+
+  /** `oldest`: they can still be read from the program's own record. */
+  private dropAll(s: Session, ids: string[], oldest = false): void {
     const waiting = this.pendingItems.get(s.id);
     for (const id of ids) {
       s.items.delete(id);
       waiting?.delete(id);
     }
-    this.emit('itemsGone', s.id, ids);
+    this.emit('itemsGone', s.id, ids, oldest);
   }
 
   private upsert(s: Session, item: ChatItem): void {
@@ -4877,6 +4923,7 @@ export class SessionManager extends EventEmitter {
       item = kept;
     }
     s.items.set(item.id, item);
+    this.noteWritten(s, item);
     if (s.items.size > ITEMS_MAX) this.trim(s);
     let batch = this.pendingItems.get(s.id);
     if (!batch) this.pendingItems.set(s.id, (batch = new Map()));
@@ -6160,6 +6207,7 @@ export class SessionManager extends EventEmitter {
           this.leaveTrees(s);
           this.sessions.delete(s.id);
           this.olderFrom.delete(s.id);
+          this.written.delete(s.id);
         }
         continue;
       }

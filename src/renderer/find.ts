@@ -7,8 +7,8 @@ import { t } from './i18n';
 export interface FindHost {
   /** What it shows, the oldest first. */
   items: () => ChatItem[];
-  /** Reads what comes before them; false when there is nothing more, or it cannot be read. */
-  older: () => Promise<boolean>;
+  /** Reads what comes before them; `all`: there is nothing more. */
+  older: () => Promise<'more' | 'all' | 'failed'>;
   /** An item, drawn and open. */
   reveal: (id: string) => HTMLElement | null;
   bring: (range: Range) => void;
@@ -60,7 +60,7 @@ export class FindBar {
   /** The items that hold the words, the oldest first. */
   private hits: string[] = [];
   private at: { id: string; ranges: Range[]; n: number } | null = null;
-  /** All the older messages were read, or cannot be. */
+  /** All the older messages were read. */
   private over = false;
   /** One search at a time: a newer one ends it. */
   private run = 0;
@@ -165,12 +165,13 @@ export class FindBar {
     const run = ++this.run;
     const known = this.hits.length;
     while (this.hits.length === known) {
-      this.say(true);
+      this.say('find.reading');
       const more = await this.host.older();
       if (run !== this.run) return;
-      this.over = !more;
+      this.over = more === 'all';
       this.look();
-      if (!more) break;
+      if (more === 'failed') return this.say('find.failed');
+      if (more === 'all') break;
     }
     const found = this.hits.length - known;
     if (found > 0) this.go(found - 1, -1);
@@ -215,10 +216,10 @@ export class FindBar {
   }
 
   /** The messages that hold the words, counted from the newest; "+" while older ones were not all looked at. */
-  private say(reading = false): void {
+  private say(state?: 'find.reading' | 'find.failed'): void {
     const at = this.at ? this.hits.indexOf(this.at.id) : -1;
     const all = `${this.hits.length}${this.over ? '' : '+'}`;
-    const text = !this.input.value.trim() ? '' : reading ? t('find.reading') : at >= 0 ? t('find.count', { n: this.hits.length - at, all }) : this.hits.length === 0 && this.over ? t('find.none') : '';
+    const text = !this.input.value.trim() ? '' : state ? t(state) : at >= 0 ? t('find.count', { n: this.hits.length - at, all }) : this.hits.length === 0 && this.over ? t('find.none') : '';
     setText(this.count, text);
   }
 }

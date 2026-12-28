@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { projectDirName } from '../../subagentTail';
 import type { HistoryPage } from '../types';
-import { pageOf } from '../page';
+import type { ChatItem } from '../../../shared/types';
+import { pageOf, trimAt, unanswered } from '../page';
 import { pageBefore } from './historyPages';
 
 type Entry = Record<string, unknown>;
@@ -70,4 +71,39 @@ test('a program that gives its whole history is cut in pages the same way', () =
   assert.deepEqual([first?.messages.map((m) => m.id), first?.next], [['m3', 'm4', 'm5', 'm6', 'm7'], 3]);
   assert.deepEqual(pageOf(messages, 3, 5)?.next, null);
   assert.equal(pageOf(messages, 'inconnu', 5), null);
+});
+
+test('a very long turn is never cut between a tool call and its result', async () => {
+  const end = user('fin');
+  const entries = [user('demande'), ...Array.from({ length: 12 }, (_, n) => [call(`a${n}`), call(`b${n}`), result(`a${n}`), result(`b${n}`)]).flat(), end];
+  await stored(entries, async (page) => {
+    for (const want of [1, 2, 3]) {
+      let before: string | number | null = String(end.uuid);
+      const all: string[] = [];
+      while (before !== null) {
+        const got: HistoryPage | null = await page(before, want);
+        const ids = textOf(got) ?? [];
+        assert.equal(ids.filter((id) => /^[ab]/.test(id)).length % 2, 0);
+        for (const id of ids) assert.ok(id === 'demande' || ids.filter((x) => x === id).length === 2, `${id} apart from its result`);
+        all.unshift(...ids);
+        before = got?.next ?? null;
+      }
+      assert.equal(all.length, 49);
+    }
+  });
+});
+
+test('a list cut from a longer one leaves results behind with their tool calls', () => {
+  const m = (type: string, id: string) => ({ role: 'user' as const, id: `${type}-${id}`, blocks: [type === 'tool_use' ? { type, id } : type === 'tool_result' ? { type, tool_use_id: id } : { type, text: id }] });
+  assert.equal(unanswered([m('text', 'x'), m('tool_use', 'a'), m('tool_result', 'a')]), 0);
+  assert.equal(unanswered([m('tool_result', 'a'), m('text', 'x')]), 1);
+  // Side by side: "a" was left out, so is "b", whose result comes after that of "a".
+  assert.equal(unanswered([m('tool_use', 'b'), m('tool_result', 'a'), m('tool_result', 'b'), m('text', 'x')]), 3);
+});
+
+test('a conversation too long is cut at a tool call, never just after a message that may be recorded later', () => {
+  const items = (kinds: string) => [...kinds].map((k, i) => ({ kind: k === 't' ? 'tool' : k === 'u' ? 'user' : 'assistant', id: `${i}` })) as ChatItem[];
+  assert.equal(trimAt(items('aaaaaaaaataa'), 3), 9);
+  assert.equal(trimAt(items('uaaauataaaaaat'), 3), 13);
+  assert.equal(trimAt(items('uaaaaaaaa'), 3), -1);
 });

@@ -17,7 +17,7 @@ const api: HubApi = {
     ipcRenderer.on('hub:items', (_e, id: string, items: ChatItem[], reset: boolean) => cb(id, items, reset));
   },
   onItemsGone: (cb) => {
-    ipcRenderer.on('hub:items-gone', (_e, id: string, ids: string[]) => cb(id, ids));
+    ipcRenderer.on('hub:items-gone', (_e, id: string, ids: string[], oldest: boolean) => cb(id, ids, oldest));
   },
   onPulse: (cb) => {
     ipcRenderer.on('hub:pulse', (_e, pulses: [string, SessionPulse][]) => cb(pulses));

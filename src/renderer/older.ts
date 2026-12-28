@@ -61,13 +61,13 @@ export class Older {
     return this.part()?.state === 'all';
   }
 
-  /** Reads one more page of the conversation in view; false when there is none, or it cannot be read. */
-  async more(): Promise<boolean> {
+  /** Reads one more page of the conversation in view; `all`: there is none left. */
+  async more(): Promise<'more' | 'all' | 'failed'> {
     const part = this.part();
-    if (part?.state === 'all') return false;
+    if (part?.state === 'all') return 'all';
     await (part?.reading ?? this.read(true));
     const state = this.part()?.state;
-    return state !== undefined && state !== 'failed';
+    return state === 'all' || state === 'failed' ? state : 'more';
   }
 
   /** Another conversation in view, or its stream changed: looks again whether more is needed. */

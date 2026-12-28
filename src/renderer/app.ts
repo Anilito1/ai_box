@@ -921,13 +921,15 @@ hub.onItems((id, items, reset) => {
   if (writing) atBeat(showItems, nextBeat(now, BEATS));
   else showFrame ||= window.requestAnimationFrame(showItems);
 });
-hub.onItemsGone((id, ids) => {
+hub.onItemsGone((id, ids, oldest) => {
   showItems();
+  // Not in view, what was read before them ends too early now.
+  for (const view of [masterView, workerView]) if (view.sessionId !== id) view.startsOver(id);
   const map = store.get(id);
   if (!map) return;
   const gone = ids.flatMap((item) => map.get(item) ?? []);
   for (const item of gone) map.delete(item.id);
-  viewFor(id)?.remove(gone);
+  viewFor(id)?.remove(gone, oldest);
 });
 onPresence(() => {
   if (!presence.focused) return;
