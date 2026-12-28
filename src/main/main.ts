@@ -1340,7 +1340,7 @@ class Hub {
         ...(r.repo !== undefined ? {} : { repo: mgr.costRepoOf(r.id) ?? '' }),
         provider: recordProvider(r, (m) => listed.get(m)),
       }));
-      return { records, since: this.costLog.since, missions: await this.costLog.readMissions(from, to) };
+      return { records, since: this.costLog.since, ...(await this.costLog.readMissions(from, to).then(({ events, reports }) => ({ missions: events, reports }))) };
     });
     handle('repo:graph', (path, filter, limit) => {
       const c = checkout(path);

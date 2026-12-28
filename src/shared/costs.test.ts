@@ -4,7 +4,7 @@ import { test } from 'node:test';
 // The periods follow the computer's time zone: these tests pin one with a change of time (25 Oct 2026, 03:00 → 02:00).
 process.env.TZ = 'Europe/Paris';
 
-const { byProvider, decodeMission, decodeRecord, encodeMission, encodeRecord, impossiblePing, missionRows, modelName, ofProvider, periodRange, recordProvider, summarize, totalsOf, turnDelta } = await import('./costs');
+const { byProvider, decodeMission, decodeRecord, decodeReport, encodeMission, encodeRecord, encodeReport, impossiblePing, missionRows, modelName, ofProvider, periodRange, recordProvider, summarize, totalsOf, turnDelta } = await import('./costs');
 type TurnRecord = import('./costs').TurnRecord;
 
 const u = (cost: number, input = 0, output = 0, cacheRead = 0, cacheWrite = 0) => ({ cost, input, output, cacheRead, cacheWrite });
@@ -164,6 +164,22 @@ test('a follow-up sent after a failed delivery is kept as a retry, and counted o
   assert.equal(decodeMission(encodeMission(ev(15, 'follow')))?.retry, undefined);
   const rows = missionRows([{ at: 30, id: 'w', name: 'hub-w', role: 'worker', models: { a: usage }, mission: 'm-1' }], [ev(5, 'start'), ev(15, 'follow'), ev(20, 'follow', true)]);
   assert.deepEqual({ follows: rows[0].follows, retries: rows[0].retries }, { follows: 2, retries: 1 });
+});
+
+test('a report’s facts are logged beside the missions, and the last one counts', () => {
+  const report = (at: number, more = {}) => ({ at, mission: 'm-1', id: 'w', kind: 'report' as const, seen: { checks: { tests: 'passed' as const }, changed: 2, summaries: 1, faults: 0 }, ...more });
+  const last = report(40, { commits: { found: 2, missing: 1 } });
+  assert.deepEqual(decodeReport(encodeReport(last)), last);
+  assert.deepEqual(decodeReport(encodeReport(report(20))), report(20));
+  const start = { at: 5, mission: 'm-1', id: 'w', name: 'hub-w', kind: 'start' as const, model: 'sonnet', effort: 'medium', by: 'master' as const };
+  // Each kind of line is read as what it is: an app of before skips the reports.
+  assert.equal(decodeMission(encodeReport(last)), null);
+  assert.equal(decodeReport(encodeMission(start)), null);
+  for (const line of ['', 'x', 'null', '{"k":"report"}']) assert.equal(decodeReport(line), null);
+  assert.deepEqual(decodeReport('{"t":1,"mi":"m","id":"w","k":"report","c":{"tests":"maybe","other":"passed"}}')?.seen, { checks: {}, changed: 0, summaries: 0, faults: 0 });
+  const turn = { at: 30, id: 'w', name: 'hub-w', role: 'worker', models: { a: u(1) }, mission: 'm-1' } as TurnRecord;
+  assert.deepEqual(missionRows([turn], [start], [last, report(20), report(50, { mission: 'm-2' })])[0].report, last);
+  assert.equal(missionRows([turn], [start])[0].report, undefined);
 });
 
 test('a keep-alive or an exploration is logged as such; a turn of work carries no mark', () => {

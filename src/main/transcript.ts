@@ -110,21 +110,33 @@ export function toolDetail(name: string, input: Record<string, unknown>): { deta
 }
 
 // Matched at the start of each command of a chain (`cd x && npm test`), never inside an argument or a message.
-const TEST_CMD = /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test|vitest|jest|pytest|mocha|playwright\s+test|deno\s+test|cargo\s+test|go\s+test|node\s+--test)\b/;
+export const TEST_CMD = /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test|vitest|jest|pytest|mocha|playwright\s+test|deno\s+test|cargo\s+test|go\s+test|node\s+--test)\b/;
 const DEPLOY_CMD =
   /^(?:supabase\s+(?:functions\s+deploy|db\s+push)|wrangler\s+(?:pages\s+)?deploy|(?:npm|pnpm|yarn|bun)\s+run\s+deploy|netlify\s+deploy|firebase\s+deploy|vercel\b.*\s--prod)\b/;
 const PUSH_CMD = /^git\s+(?:-C\s+\S+\s+)?push\b(?!.*--dry-run)/;
 /** A test report with failures (jest, vitest, playwright, pytest, mocha, go, cargo, node --test). */
-const TESTS_FAILED = /\b[1-9]\d*\s+(?:failed|failing)\b|^\s*FAIL\b|^# fail [1-9]/m;
+export const TESTS_FAILED = /\b[1-9]\d*\s+(?:failed|failing)\b|^\s*FAIL\b|^(?:#|ℹ) fail [1-9]|\b[1-9]\d* errors? in [\d.]+s|^\s*Errors\s+[1-9]/m;
 const PUSH_REFUSED = /\[rejected\]|\berror:|\bfatal:|Everything up-to-date/i;
 
 /** The tools that run a command, by the program's own name. */
 export const isCommand = (tool: unknown) => tool === 'Bash' || tool === 'PowerShell';
 
-const commandsOf = (line: string) =>
-  line
+/** Codex names its commands with the shell that runs them. */
+const SHELL = /^\s*(?:\S*\/)?(?:ba|z|da)?sh\s+-l?c\s+(['"])([\s\S]*)\1\s*$/;
+const HEREDOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?(?:\n\s*\2(?=\s|$)|$)/g;
+const QUOTED = /'[^']*'|"(?:\\.|[^"\\])*"/g;
+/** What may come before a command without changing it: variables, a time limit, npx. */
+const LEAD = /^(?:(?:\w+=\S*|env|time|command|npx|bunx|pnpm\s+dlx|nice(?:\s+-n\s*-?\d+)?|timeout(?:\s+-\S+(?:\s+\d+[smhd]?(?=\s+\d))?)*\s+[\d.]+[smhd]?)\s+)+/;
+const ELSEWHERE = /^(npm|pnpm|yarn|bun)((?:\s+(?:--prefix|--cwd|--dir|--filter|--workspace|-C|-w|-F)(?:=|\s+)\S+)+)/;
+
+/** A command line without the shell around it nor the texts it carries (a commit message, a file it writes). */
+export const bareLine = (line: string) => (SHELL.exec(line)?.[2] ?? line).replace(HEREDOC, '').replace(QUOTED, '""').trim();
+
+/** The commands a line runs, each from its own name. */
+export const commandsOf = (line: string) =>
+  bareLine(line)
     .split(/&&|\|\||[;|\n]/)
-    .map((part) => part.trim().replace(/^(?:npx|bunx|pnpm\s+dlx)\s+/, ''));
+    .map((part) => part.trim().replace(LEAD, '').replace(ELSEWHERE, '$1'));
 
 /** What a finished shell command shipped or broke (a push, a deploy, failing tests), for the mascots to react. */
 export function commandOutcome(command: string, failed: boolean, output: string): 'pushed' | 'deployed' | 'tests_failed' | null {
@@ -135,14 +147,14 @@ export function commandOutcome(command: string, failed: boolean, output: string)
   return commands.some((c) => PUSH_CMD.test(c)) && !PUSH_REFUSED.test(output) ? 'pushed' : null;
 }
 
-export function resultText(content: unknown): string {
-  if (typeof content === 'string') return clip(content, RESULT_MAX);
+export function resultText(content: unknown, max = RESULT_MAX): string {
+  if (typeof content === 'string') return clip(content, max);
   if (!Array.isArray(content)) return '';
   const text = (content as Block[])
     .map((b) => (b.type === 'text' ? str(b.text) : b.type === 'image' ? '[image]' : ''))
     .filter(Boolean)
     .join('\n');
-  return clip(text, RESULT_MAX);
+  return clip(text, max);
 }
 
 const APART = new Set(['ExitPlanMode', 'AskUserQuestion']);

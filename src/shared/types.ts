@@ -3,7 +3,7 @@ import type { AutonomySettings, AutonomyState } from './autonomy';
 import type { Capabilities, CapResult, ConnectResult, McpDraft, McpSource } from './capabilities';
 import type { PurgeSpace, SpaceNotice } from './space';
 import type { PurgeLogEntry, PurgeProject, PurgeReport, PurgeRestoreResult, PurgeSettingsView, PurgeTrashResult } from './purge';
-import type { AccountSpend, DayCost, MissionEvent, TurnRecord } from './costs';
+import type { AccountSpend, DayCost, MissionEvent, MissionReport, TurnRecord } from './costs';
 import type { DiagnosisView } from './diagnosis';
 import type { AlertKind, AlertSettings } from './alerts';
 import type { DictationEvent, DictationSettings, DictationSupport, SttPresetId } from './dictation';
@@ -1090,7 +1090,7 @@ export interface HubApi {
   /** Starts a read-only worker that finds out why this worker has been silent; resolves to the refusal, '' once started. */
   analyze(id: string): Promise<string>;
   /** Turns logged in [from, to), oldest first, and when the log started. */
-  costHistory(from: number, to: number): Promise<{ records: TurnRecord[]; since: number; missions?: MissionEvent[] }>;
+  costHistory(from: number, to: number): Promise<{ records: TurnRecord[]; since: number; missions?: MissionEvent[]; reports?: MissionReport[] }>;
   /** Loads the conversation of a closed session so it can be read without resuming it. */
   open(id: string): void;
   /** `topic`: the master's topic the message is written in, else null. */

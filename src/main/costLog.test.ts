@@ -54,7 +54,7 @@ test('missions: logged apart from turns, read back by period, and each session\'
     log.mission(ev(at + 1000, 'm-1', 'w1', 'follow'));
     log.mission(ev(at + 2000, 'm-2', 'w1', 'start'));
     log.mission(ev(at + 3000, 'm-3', 'w2', 'start'));
-    assert.deepEqual((await log.readMissions(at, at + 2500)).map((e) => e.mission), ['m-1', 'm-1', 'm-2']);
+    assert.deepEqual((await log.readMissions(at, at + 2500)).events.map((e) => e.mission), ['m-1', 'm-1', 'm-2']);
     assert.deepEqual(await log.read(0, at + 1e9), []); // not taken for turns
     assert.deepEqual([...new CostLog(dir).lastMissions(at + 5000)], [['w1', 'm-2'], ['w2', 'm-3']]);
   } finally {

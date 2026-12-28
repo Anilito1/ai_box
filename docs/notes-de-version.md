@@ -24,6 +24,10 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Le menu du modèle dit qui l'a choisi, ainsi que l'effort : toi, le poste, le maître ou tes réglages. Un clic revient au réglage habituel, aussi depuis Réglages › Équipe.
 - Fichiers éphémères : « Dossiers de travail » liste les copies de projets laissées par des workers partis, avec leur taille et ce qui les retient. Elles sont revérifiées chaque jour, et celles des versions précédentes ne partent qu'avec ton accord, dans la corbeille.
 - En remontant dans une conversation, les messages plus anciens reviennent, même après un redémarrage. Un sujet retrouve aussi les siens.
+- Coûts, liste des missions : chaque mission dit où elle en était à son dernier rapport (tests, types, build), d'après ce que l'app a vu passer. « Aucun contrôle vu » ne veut pas dire qu'il n'y en a pas eu.
+- Coûts : un clic sur une mission dit aussi où elle en était à son dernier rapport (tests, types, build), d'après ce que l'app a vu passer. « Aucun contrôle vu » ne veut pas dire qu'il n'y en a pas eu.
+- Quand la conversation d'un worker est résumée pour gagner de la place, ses interdits, sa mission et les consignes reçues depuis lui sont redonnés mot pour mot (workers Claude, DeepSeek et Qwen par Claude Code).
+- Quand un worker rend son travail alors que ses derniers tests vus ont échoué, ou qu'il a changé des fichiers après eux, le maître le lit sous le rapport.
 
 ### Modifié
 

@@ -55,7 +55,7 @@ function toolResult(item: Json): Block | null {
   switch (item.type) {
     case 'commandExecution': {
       const code = item.exitCode;
-      return { type: 'tool_result', tool_use_id: id, content: str(item.aggregatedOutput), is_error: failed || (typeof code === 'number' && code !== 0) };
+      return { type: 'tool_result', tool_use_id: id, content: str(item.aggregatedOutput), is_error: failed || (typeof code === 'number' && code !== 0), ...(typeof code === 'number' && status !== 'declined' ? { exit_code: code } : {}) };
     }
     case 'fileChange':
       return { type: 'tool_result', tool_use_id: id, content: status === 'completed' ? '' : status, is_error: failed };

@@ -79,6 +79,9 @@ const missions = [
   { t: now - 85 * MIN, mi: 'm-api', id: 'w-api', n: 'hub-api', k: 'start', m: 'gpt-6.1-sol', e: 'high', by: 'master' },
   { t: now - 75 * MIN, mi: 'm-trad', id: 'w-trad', n: 'hub-traduction', k: 'start', m: 'venice-uncensored', e: 'medium', by: 'user' },
   { t: now - 45 * MIN, mi: 'm-tests', id: 'w-tests', n: 'hub-tests', k: 'start', m: 'deepseek-v4-pro', e: 'high', by: 'master' },
+  { t: now - 62 * MIN, mi: 'm-front', id: 'w-front', k: 'report', c: { tests: 'passed', types: 'passed', build: 'passed' }, ch: 0, su: 1, f: 0, ci: [2, 0] },
+  { t: now - 50 * MIN, mi: 'm-api', id: 'w-api', k: 'report', c: { tests: 'failed', types: 'ran' }, ch: 3, su: 0, f: 2, ci: [1, 1] },
+  { t: now - 38 * MIN, mi: 'm-trad', id: 'w-trad', k: 'report', c: {}, ch: 0, su: 0, f: 0 },
 ];
 
 /** The month file (UTC) of a line, as the log names them. */

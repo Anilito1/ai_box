@@ -65,11 +65,9 @@ test('a rebased or squashed commit whose content is on the remote is not named; 
     execFileSync('git', ['init', '-q', '-b', 'main', other]);
     const foreign = commit(other, 'g.txt');
 
-    const hub = Object.create(SessionManager.prototype) as { pushCheck(s: { cwd: string }, shas: string[]): Promise<string> };
-    assert.equal(await hub.pushCheck({ cwd: work }, [rebased, squashed1, squashed2, foreign].map((s) => s.slice(0, 7))), '');
-    const said = await hub.pushCheck({ cwd: work }, [rebased.slice(0, 7), local.slice(0, 7)]);
-    assert.match(said, new RegExp(local.slice(0, 7)));
-    assert.doesNotMatch(said, new RegExp(rebased.slice(0, 7)));
+    const hub = Object.create(SessionManager.prototype) as { pushCheck(s: { cwd: string }, shas: string[]): Promise<{ found: number; missing: string[] } | null> };
+    assert.deepEqual(await hub.pushCheck({ cwd: work }, [rebased, squashed1, squashed2, foreign].map((s) => s.slice(0, 7))), { found: 3, missing: [] });
+    assert.deepEqual(await hub.pushCheck({ cwd: work }, [rebased.slice(0, 7), local.slice(0, 7)]), { found: 1, missing: [local.slice(0, 7)] });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

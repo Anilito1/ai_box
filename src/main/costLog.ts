@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { accountSpend, addUsage, dayOf, decodeMission, decodeRecord, encodeMission, encodeRecord, quotaWeight, recordProvider, sumUsage, tokenCount, withQuotaAnchor, type AccountSpend, type DayCost, type MissionEvent, type TurnRecord } from '../shared/costs';
+import { accountSpend, addUsage, dayOf, decodeMission, decodeRecord, decodeReport, encodeMission, encodeRecord, encodeReport, quotaWeight, recordProvider, sumUsage, tokenCount, withQuotaAnchor, type AccountSpend, type DayCost, type MissionEvent, type MissionReport, type TurnRecord } from '../shared/costs';
 import { calibratedRate } from '../shared/quotaFile';
 import type { QuotaAnchor } from '../shared/types';
 import type { RateLimits } from '../shared/types';
@@ -226,8 +226,8 @@ export class CostLog {
   }
 
   /** A mission handed out (missions-YYYY-MM.jsonl): its turns carry its id, the cost panel puts them together. */
-  mission(e: MissionEvent): void {
-    const line = `${encodeMission(e)}\n`;
+  mission(e: MissionEvent | MissionReport): void {
+    const line = `${e.kind === 'report' ? encodeReport(e) : encodeMission(e)}\n`;
     this.tail = this.tail
       .then(async () => {
         await mkdir(this.dir, { recursive: true });
@@ -237,15 +237,16 @@ export class CostLog {
   }
 
   /** Mission events in [from, to), oldest first, from the months the range touches and the one before (a mission may start earlier). */
-  async readMissions(from: number, to: number): Promise<MissionEvent[]> {
+  async readMissions(from: number, to: number): Promise<{ events: MissionEvent[]; reports: MissionReport[] }> {
     await this.tail;
     let names: string[];
     try {
       names = await readdir(this.dir);
     } catch {
-      return [];
+      return { events: [], reports: [] };
     }
-    const out: MissionEvent[] = [];
+    const events: MissionEvent[] = [];
+    const reports: MissionReport[] = [];
     for (const name of names) {
       const m = MISSIONS.exec(name);
       if (!m) continue;
@@ -255,10 +256,12 @@ export class CostLog {
       const text = await readFile(join(this.dir, name), 'utf8').catch(() => '');
       for (const line of text.split('\n')) {
         const e = line ? decodeMission(line) : null;
-        if (e && e.at < to) out.push(e);
+        if (e && e.at < to) events.push(e);
+        const r = line && !e ? decodeReport(line) : null;
+        if (r && r.at < to) reports.push(r);
       }
     }
-    return out.sort((a, b) => a.at - b.at);
+    return { events: events.sort((a, b) => a.at - b.at), reports };
   }
 
   /** Each session's current mission, from this month's and last month's log: read once at start, so a restart keeps it. */

@@ -29,11 +29,9 @@ test('a commit announced as pushed but on no remote branch is named for the mast
     run(work, 'add', '.');
     run(work, 'commit', '-q', '-m', 'local only');
     const local = run(work, 'rev-parse', 'HEAD');
-    const hub = Object.create(SessionManager.prototype) as { pushCheck(s: { cwd: string }, shas: string[]): Promise<string> };
-    assert.equal(await hub.pushCheck({ cwd: work }, [pushed.slice(0, 7)]), '');
-    const said = await hub.pushCheck({ cwd: work }, [pushed.slice(0, 7), local.slice(0, 7)]);
-    assert.match(said, new RegExp(local.slice(0, 7)));
-    assert.doesNotMatch(said, new RegExp(pushed.slice(0, 7)));
+    const hub = Object.create(SessionManager.prototype) as { pushCheck(s: { cwd: string }, shas: string[]): Promise<{ found: number; missing: string[] } | null> };
+    assert.deepEqual(await hub.pushCheck({ cwd: work }, [pushed.slice(0, 7)]), { found: 1, missing: [] });
+    assert.deepEqual(await hub.pushCheck({ cwd: work }, [pushed.slice(0, 7), local.slice(0, 7)]), { found: 1, missing: [local.slice(0, 7)] });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

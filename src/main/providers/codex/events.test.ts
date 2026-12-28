@@ -26,7 +26,7 @@ test('a command is a Bash call with its result; a failing exit code is an error'
   // A repeated start does not draw the call twice.
   assert.deepEqual(s.handle('item/started', { item: { type: 'commandExecution', id: 'c1', command: 'x' } }), [{ type: 'activity' }]);
   const done = s.handle('item/completed', { item: { type: 'commandExecution', id: 'c1', command: 'x', status: 'failed', exitCode: 1, aggregatedOutput: 'boom' } });
-  assert.deepEqual(done, [{ type: 'toolResults', blocks: [{ type: 'tool_result', tool_use_id: 'c1', content: 'boom', is_error: true }] }]);
+  assert.deepEqual(done, [{ type: 'toolResults', blocks: [{ type: 'tool_result', tool_use_id: 'c1', content: 'boom', is_error: true, exit_code: 1 }] }]);
 });
 
 test('a tool that finished without being seen starting gets its call first', () => {
@@ -108,7 +108,7 @@ test('a stored thread comes back as the messages of a conversation, tools with t
   ];
   const h = historyOf(turns);
   assert.deepEqual(h.map((m) => `${m.role}:${m.id}`), ['user:u1', 'assistant:r1', 'assistant:c1', 'user:c1-result', 'assistant:m1']);
-  assert.deepEqual(h[3].blocks, [{ type: 'tool_result', tool_use_id: 'c1', content: 'a b', is_error: false }]);
+  assert.deepEqual(h[3].blocks, [{ type: 'tool_result', tool_use_id: 'c1', content: 'a b', is_error: false, exit_code: 0 }]);
 });
 
 test('permission modes map to approval policy and sandbox; a read-only session never writes', () => {

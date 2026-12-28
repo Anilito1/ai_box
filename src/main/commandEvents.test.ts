@@ -38,7 +38,7 @@ test('a push, a deploy and failed tests are told as they happen, whatever name t
   };
   run('1', 'git push origin next', 'a1b2c3..d4e5f6 next -> next');
   run('2', 'npm run deploy', 'Done');
-  run('3', 'npm test', 'Tests 2 failed | 3 passed');
+  run('3', "/bin/zsh -lc 'npm test'", 'Tests 2 failed | 3 passed');
   s.query = null;
   assert.deepEqual(seen.filter((k) => ['pushed', 'deployed', 'tests_failed'].includes(k)), ['pushed', 'deployed', 'tests_failed']);
 });

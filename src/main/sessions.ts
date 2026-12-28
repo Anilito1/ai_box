@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { z, type ZodRawShape } from 'zod';
 import { ContextWindows } from '../shared/contextWindow';
@@ -167,6 +167,7 @@ import { claudeLimit } from './providers/claude/events';
 import { Inbox, type InboxEntry } from './providers/inbox';
 import { pageOf } from './providers/page';
 import { builtinRate, priceTurn, type Rate } from './providers/pricing';
+import { exitOf, filesOf, gapLine, newFacts, seenOf, seeStep, type MissionFacts } from './missionFacts';
 import { ClearedWorkers } from './clearedWorkers';
 import { cgroupOf, detachedBusy, detachedProcs, endJobs, EXIT_WAIT_MS, JOB_ENV, leftBehind, listProcs, markedProcs, reapTrees, uptimeMs, type CliProc, type Sample } from './procTree';
 import { contain, noCoreFiles, scopeName, yieldMemory } from './scopes';
@@ -375,8 +376,10 @@ export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post'
   /** The master's last choice for it, '' and null when it made none: where a hand pick goes back to. */
   askedModel: string;
   askedEffort: Effort | null;
-  /** Its commands under way: an item only has the name shown ("Command"). */
-  shellSteps: Set<string>;
+  /** What the hub saw of its current mission: its checks, the files changed since, summaries, provider errors. */
+  facts: MissionFacts;
+  /** Its commands and edits under way, by the program's own name (an item's is the one shown), with the files of its work they write. */
+  steps: Map<string, { name: string; files: string[] }>;
   /** The user chose its Ultracode by hand: the master's choices leave it alone. */
   userUltracode: boolean;
   /** Claude Code said its connection ended while it was being turned on: why, until that request is answered. */
@@ -477,6 +480,7 @@ type Persisted = {
   | 'raised'
   | 'askedModel'
   | 'askedEffort'
+  | 'facts'
   | 'userUltracode'
   | 'ultracode'
   | 'instanceOf'
@@ -600,6 +604,8 @@ const NOTE_MAX = 6000;
 /** Characters of `pending_confirmations` with every request's detail. */
 const PENDING_MAX = 60_000;
 const ITEMS_MAX = 1500;
+/** Characters of a command's output read for how its checks ended (the program itself keeps less). */
+const SEEN_MAX = 200_000;
 const ITEMS_TRIM = 300;
 const HISTORY_MAX = 400;
 /** Older messages: how many are read at once, and how long it looks for `OLDER_MIN` items of a topic before it answers. */
@@ -3230,7 +3236,7 @@ export class SessionManager extends EventEmitter {
     s.turnConfirmed = false;
     s.echoAt = null;
     s.tools.clear();
-    s.shellSteps.clear();
+    s.steps.clear();
     s.tokens.reset();
   }
 
@@ -3312,6 +3318,7 @@ export class SessionManager extends EventEmitter {
         if (s.contextBase) s.contextBase.tokens = 0;
         this.forgetTold(s);
         this.compacted(s, ev.before, ev.after);
+        s.facts.summaries++;
         break;
       case 'commands':
         s.commands = ev.commands;
@@ -3391,6 +3398,7 @@ export class SessionManager extends EventEmitter {
           this.answered.set(this.canon(s.runAccount || this.accountOf(s)), Date.now());
         }
         s.fault = ev.error;
+        if (ev.error) s.facts.faults++;
         s.faultText = ev.error ? ev.blocks.map((b) => (b.type === 'text' ? String(b.text ?? '') : '')).join('\n').trim() : '';
         this.markBusy(s, true);
         const mission = this.missions.get(s.id);
@@ -3423,7 +3431,8 @@ export class SessionManager extends EventEmitter {
         s.subagents.calls(all);
         s.subagentTails.sync();
         for (const b of blocks) {
-          if (b.type === 'tool_use' && isCommand(b.name)) s.shellSteps.add(String(b.id));
+          const files = b.type === 'tool_use' ? filesOf(String(b.name), b.input).filter((f) => !this.aside(s, f)) : [];
+          if (b.type === 'tool_use' && (isCommand(b.name) || files.length > 0)) s.steps.set(String(b.id), { name: String(b.name), files });
           const run = b.type === 'tool_use' ? runOf(b.name, b.input) : null;
           if (run) s.bgRuns.set(String(b.id), { ...run, since: s.bgRuns.get(String(b.id))?.since ?? Date.now() });
         }
@@ -3495,9 +3504,16 @@ export class SessionManager extends EventEmitter {
           const isError = b.is_error === true;
           const mission = isError ? this.missions.get(s.id) : undefined;
           if (mission) mission.errors++;
+          const step = s.steps.get(item.id);
+          s.steps.delete(item.id);
+          if (step) {
+            const output = resultText(b.content, SEEN_MAX);
+            const exit = exitOf(b, output, this.adapterOf(s).harness === 'claude');
+            seeStep(s.facts, isCommand(step.name) ? item.detail : null, { failed: isError, exit, output }, step.files);
+          }
           const images = this.toolImages.paths(b.content, item.detail);
           this.upsert(s, { ...item, result, isError, ...(images ? { images } : {}) });
-          const outcome = s.shellSteps.delete(item.id) ? commandOutcome(item.detail, isError, result) : null;
+          const outcome = isCommand(step?.name) ? commandOutcome(item.detail, isError, result) : null;
           if (outcome) this.event(s, outcome);
           else if (isError) this.event(s, 'tool_error');
         }
@@ -5986,7 +6002,10 @@ export class SessionManager extends EventEmitter {
   private openMission(s: Session, kind: MissionEvent['kind'], by: MissionEvent['by'], retry = false): void {
     const current = kind === 'follow' ? this.missions.get(s.id) : undefined;
     const id = current?.id ?? `m-${randomUUID().slice(0, 8)}`;
-    if (!current) this.missions.set(s.id, { id, tools: 0, errors: 0, since: 0 });
+    if (!current) {
+      this.missions.set(s.id, { id, tools: 0, errors: 0, since: 0 });
+      s.facts = newFacts();
+    }
     this.opts.costLog.mission?.({ at: Date.now(), mission: id, id: s.id, name: s.name, kind: current ? 'follow' : 'start', model: s.fixedModel || s.model || '', effort: s.fixedEffort ?? s.effort ?? '', by, ...(retry ? { retry: true as const } : {}) });
   }
 
@@ -6517,7 +6536,8 @@ export class SessionManager extends EventEmitter {
     s.owesReport = false;
     if (s.diagOf) this.diagReported(s, text);
     const tag = `worker-output-${randomTag()}`;
-    const note = t('hub.workerMessage', { tag, text: inside(text.slice(0, 20_000)) });
+    const gap = gapLine(s.facts);
+    const note = `${t('hub.workerMessage', { tag, text: inside(text.slice(0, 20_000)) })}${gap ? `\n${gap}` : ''}`;
     // A diagnosis goes with the topic of the worker it looked into.
     const topic = this.workerTopic(s.diagOf ? this.sessions.get(s.diagOf.target) ?? s : s);
     this.deliver(master, {
@@ -6530,32 +6550,51 @@ export class SessionManager extends EventEmitter {
     // Commits the report says are pushed are checked on the remote afterwards (a few seconds): only a claim that does
     // not hold reaches the master, as a hub note of its own, to whatever master session runs then.
     const shas = announcedCommits(text);
-    if (shas.length > 0) {
+    // For the cost panel: figures only, a line per report (a mission's last one counts).
+    const mission = this.missions.get(s.id)?.id;
+    const seen = seenOf(s.facts);
+    const at = Date.now();
+    const log = (commits?: { found: number; missing: number }) => mission && this.opts.costLog.mission?.({ at, mission, id: s.id, kind: 'report', seen, ...(commits ? { commits } : {}) });
+    if (shas.length === 0) log();
+    else {
       void this.pushCheck(s, shas)
-        .then((missing) => {
+        .catch(() => null) // The check could not run (offline, no remote): nothing is claimed either way.
+        .then((pushed) => {
+          log(pushed && pushed.found + pushed.missing.length > 0 ? { found: pushed.found, missing: pushed.missing.length } : undefined);
+          const missing = pushed?.missing.length ? t('hub.pushUnverified', { list: pushed.missing.join(', ') }) : '';
           const now = this.sessions.get(MASTER_ID);
           if (!missing || !now || this.quitting) return;
           this.deliver(now, { text: `${tags().hub}\n<hub-note>\n${missing}\n</hub-note>${topic ? `\n${topicBlock(topic, 'hub')}` : ''}`, images: [], from: 'hub', shown: missing, ...(topic ? { topic: topic.id } : {}) });
         })
-        .catch(() => undefined); // The check could not run (offline, no remote): nothing is claimed either way.
+        .catch(() => undefined);
     }
     return t('master.delivered');
   }
 
+  /** A file that is not the worker's work: in its scratch folder, a temporary one, or Claude Code's own (its memory). */
+  private aside(s: Session, file: string): boolean {
+    if (!isAbsolute(file)) return false;
+    if (s.scratch && this.insideDir(s.scratch, file)) return true;
+    return !this.insideDir(s.cwd, file) && [tmpdir(), join(homedir(), '.claude')].some((dir) => this.insideDir(dir, file));
+  }
+
   /**
-   * The commits a report says are pushed that no remote branch holds (fetched first, the hub's sign-in, no hook): what
-   * the master is told with the report. Empty when all are there, or when the check cannot run (no remote, offline).
+   * The commits a report says are pushed: how many a remote branch holds, and those none does (fetched first, the hub's
+   * sign-in, no hook). Null when the check cannot run (no remote, offline).
    */
-  private async pushCheck(s: Session, shas: string[]): Promise<string> {
-    if (!(await fetchRemote(s.cwd, { quiet: true, timeout: 20_000 }))) return '';
+  private async pushCheck(s: Session, shas: string[]): Promise<{ found: number; missing: string[] } | null> {
+    if (!(await fetchRemote(s.cwd, { quiet: true, timeout: 20_000 }))) return null;
+    let found = 0;
     const missing: string[] = [];
     for (const sha of shas) {
       // A commit this repo does not know is another repo's: nothing to say about it from here.
       const known = await git(s.cwd, ['cat-file', '-e', `${sha}^{commit}`], { hooks: false }).then(() => true, () => false);
       const held = known ? await git(s.cwd, ['branch', '-r', '--contains', sha], { hooks: false }).catch(() => null) : null;
-      if (held !== null && !held.trim() && !(await contentOnRemote(s.cwd, sha))) missing.push(sha);
+      if (held === null) continue;
+      if (held.trim() || (await contentOnRemote(s.cwd, sha))) found++;
+      else missing.push(sha);
     }
-    return missing.length ? t('hub.pushUnverified', { list: missing.join(', ') }) : '';
+    return { found, missing };
   }
 
   /** A worker writes to another session (the master, or a worker) through the hub, as Claude Code's SendMessage does. */
@@ -7532,7 +7571,8 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       raised: false,
       askedModel: '',
       askedEffort: null,
-      shellSteps: new Set(),
+      facts: newFacts(),
+      steps: new Map(),
       userUltracode: false,
       ultracode: false,
       runUltracode: false,
@@ -7752,6 +7792,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       raised: s.raised,
       askedModel: s.askedModel,
       askedEffort: s.askedEffort,
+      facts: s.facts,
       userUltracode: s.userUltracode,
       ultracode: s.ultracode,
       instanceOf: s.instanceOf,

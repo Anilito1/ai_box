@@ -71,6 +71,29 @@ export interface MissionEvent {
   retry?: true;
 }
 
+export type Check = 'tests' | 'types' | 'build';
+/** `ran`: started, and the hub could not read how it ended (a pipe, the background). */
+export type CheckResult = 'passed' | 'failed' | 'ran';
+/** What the hub saw of a mission go by. A check that is not there was not seen: that does not say it was not run. */
+export interface SeenFacts {
+  checks: Partial<Record<Check, CheckResult>>;
+  /** Files changed after the last check. */
+  changed: number;
+  /** Summaries of its context, and errors of its provider. */
+  summaries: number;
+  faults: number;
+}
+/** A worker reported to the master: what was seen of its mission by then, in the same file as its events. Figures only. */
+export interface MissionReport {
+  at: number;
+  mission: string;
+  id: string;
+  kind: 'report';
+  seen: SeenFacts;
+  /** Commits it announced: found on the server, and not found. Left out when none was, or when nobody could look. */
+  commits?: { found: number; missing: number };
+}
+
 export const ZERO: Usage = { cost: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const FIELDS = ['cost', 'input', 'output', 'cacheRead', 'cacheWrite'] as const;
 
@@ -247,6 +270,27 @@ export function decodeMission(line: string): MissionEvent | null {
   return { at: o.t, mission: o.mi, id: o.id, name: o.n, kind: o.k, model: String(o.m ?? ''), effort: String(o.e ?? ''), by: o.by as MissionEvent['by'], ...(o.rt === 1 ? { retry: true as const } : {}) };
 }
 
+const CHECK_KINDS: Check[] = ['tests', 'types', 'build'];
+const RESULTS: CheckResult[] = ['passed', 'failed', 'ran'];
+export const encodeReport = (r: MissionReport) =>
+  JSON.stringify({ t: r.at, mi: r.mission, id: r.id, k: 'report', c: r.seen.checks, ch: r.seen.changed, su: r.seen.summaries, f: r.seen.faults, ...(r.commits ? { ci: [r.commits.found, r.commits.missing] } : {}) });
+
+/** A line written by encodeReport(), or null. */
+export function decodeReport(line: string): MissionReport | null {
+  let o: Record<string, unknown> | null;
+  try {
+    o = JSON.parse(line) as Record<string, unknown> | null;
+  } catch {
+    return null;
+  }
+  if (!o || o.k !== 'report' || typeof o.t !== 'number' || typeof o.mi !== 'string' || typeof o.id !== 'string') return null;
+  const c = (o.c ?? {}) as Record<string, unknown>;
+  const checks: SeenFacts['checks'] = {};
+  for (const kind of CHECK_KINDS) if (RESULTS.includes(c[kind] as CheckResult)) checks[kind] = c[kind] as CheckResult;
+  const ci = Array.isArray(o.ci) ? o.ci : null;
+  return { at: o.t, mission: o.mi, id: o.id, kind: 'report', seen: { checks, changed: num(o.ch), summaries: num(o.su), faults: num(o.f) }, ...(ci ? { commits: { found: num(ci[0]), missing: num(ci[1]) } } : {}) };
+}
+
 /** One mission in the cost panel: who ran it, how, what it cost with its subagents, and how it went. */
 export interface MissionRow {
   mission: string;
@@ -263,10 +307,12 @@ export interface MissionRow {
   tools: number;
   errors: number;
   lastAt: number;
+  /** Its last report to the master, when it made one. */
+  report?: MissionReport;
 }
 
 /** The missions of a period, costliest first: their turns (subagents included in a turn's cost) and their events. */
-export function missionRows(records: TurnRecord[], events: MissionEvent[]): MissionRow[] {
+export function missionRows(records: TurnRecord[], events: MissionEvent[], reports: MissionReport[] = []): MissionRow[] {
   const rows = new Map<string, MissionRow>();
   for (const e of [...events].sort((a, b) => a.at - b.at)) {
     const row = rows.get(e.mission) ?? { mission: e.mission, name: e.name, model: e.model, effort: e.effort, by: e.by, cost: 0, turns: 0, follows: 0, retries: 0, ms: 0, tools: 0, errors: 0, lastAt: e.at };
@@ -286,6 +332,10 @@ export function missionRows(records: TurnRecord[], events: MissionEvent[]): Miss
     row.errors += r.errors ?? 0;
     row.lastAt = Math.max(row.lastAt, r.at);
     if (!row.effort && r.effort) row.effort = r.effort;
+  }
+  for (const r of reports) {
+    const row = rows.get(r.mission);
+    if (row && r.at >= (row.report?.at ?? 0)) row.report = r;
   }
   return [...rows.values()].filter((r) => r.turns > 0).sort((a, b) => b.cost - a.cost);
 }

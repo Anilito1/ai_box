@@ -8,7 +8,9 @@ import {
   summarize,
   tokenCount,
   type CostSummary,
+  type Check,
   type MissionEvent,
+  type MissionReport,
   type MissionRow,
   type ModelCostRow,
   type Period,
@@ -86,7 +88,7 @@ class CostPanel {
   private provider = TOTAL;
   private request = 0;
   /** The period read last: a change of provider shows it again without reading it. */
-  private data: { records: TurnRecord[]; missions: MissionEvent[]; since: number; range: Range } | null = null;
+  private data: { records: TurnRecord[]; missions: MissionEvent[]; reports: MissionReport[]; since: number; range: Range } | null = null;
 
   constructor(
     private readonly hub: HubApi,
@@ -254,9 +256,9 @@ class CostPanel {
     const request = ++this.request;
     this.body.classList.add('loading');
     try {
-      const { records, since, missions } = await this.hub.costHistory(range.from, range.to);
+      const { records, since, missions, reports } = await this.hub.costHistory(range.from, range.to);
       if (request !== this.request) return;
-      this.data = { records, missions: missions ?? [], since, range };
+      this.data = { records, missions: missions ?? [], reports: reports ?? [], since, range };
       this.show();
     } catch (err) {
       if (request !== this.request) return;
@@ -270,14 +272,14 @@ class CostPanel {
   /** The period read, for the provider picked: all of them by provider, one of them by model. */
   private show(): void {
     if (!this.data) return;
-    const { records, missions, since, range } = this.data;
+    const { records, missions, reports, since, range } = this.data;
     const providers = byProvider(records, range);
     // A provider with neither spending in this period nor an account: back to Total.
     if (!this.choices(providers).includes(this.provider)) this.provider = TOTAL;
     this.renderProvider();
     const mine = this.provider === TOTAL ? records : ofProvider(records, this.provider);
     // Missions are counted on the provider's turns alone.
-    this.render(summarize(mine, range), range.from < since ? since : 0, missionRows(mine, missions), this.provider === TOTAL ? providers : null);
+    this.render(summarize(mine, range), range.from < since ? since : 0, missionRows(mine, missions, reports), this.provider === TOTAL ? providers : null);
   }
 
   /**
@@ -433,6 +435,7 @@ class CostPanel {
     if (m.follows > 0) facts.push(tn('cost.follows', m.follows, { n: m.follows }));
     if (m.retries > 0) facts.push(tn('cost.retries', m.retries, { n: m.retries }));
     if (m.errors > 0) facts.push(tn('cost.errors', m.errors, { n: m.errors }));
+    if (m.report) facts.push(...reportFacts(m.report));
     if (m.ms > 0) facts.push(t('cost.minutes', { n: Math.max(1, Math.round(m.ms / 60_000)) }));
     return {
       name: m.name.replace(/^hub-/, ''),
@@ -442,4 +445,16 @@ class CostPanel {
       facts: facts.join(' · '),
     };
   }
+}
+
+/** How a mission stood at its last report: what the hub saw. No check seen is said as such, never as a failure. */
+function reportFacts({ seen, commits }: MissionReport): string[] {
+  const checks = (['tests', 'types', 'build'] as Check[]).filter((c) => seen.checks[c]).map((c) => t(`cost.seen.${c}.${seen.checks[c]!}`));
+  const facts = checks.length > 0 ? checks : [t('cost.seen.none')];
+  if (checks.length > 0 && seen.changed > 0) facts.push(tn('cost.seen.changed', seen.changed, { n: seen.changed }));
+  if (commits?.missing) facts.push(tn('cost.seen.missing', commits.missing, { n: commits.missing }));
+  if (commits?.found) facts.push(tn('cost.seen.commits', commits.found, { n: commits.found }));
+  if (seen.summaries > 0) facts.push(tn('cost.seen.summaries', seen.summaries, { n: seen.summaries }));
+  if (seen.faults > 0) facts.push(tn('cost.seen.faults', seen.faults, { n: seen.faults }));
+  return facts;
 }
