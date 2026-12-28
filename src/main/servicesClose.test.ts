@@ -123,7 +123,7 @@ test('a worker held open by its uncommitted work still owns its service', async 
   try {
     await m.serviceStart(s, { command: job, name: 'long-job' });
     writeFileSync(join(tree.path, 'NEW_WORK.ts'), 'export const x = 1;\n');
-    s.activeAt = Date.now() - 20 * MIN;
+    s.activeAt = Date.now() - m.opts.cfg.lifecycle.staleHours * 60 * MIN;
     m.closeIdle();
     await until(() => !s.dirtyChecking);
     assert.ok(s.inbox, 'held');
@@ -133,6 +133,56 @@ test('a worker held open by its uncommitted work still owns its service', async 
     m.tellOrphans();
     assert.equal(told.length, 1, 'its service is not an orphan');
     assert.equal(m.snapshot().services[0].ownerClosed, undefined);
+  } finally {
+    await done();
+  }
+});
+
+test('an idle worker is not closed while a job of its own runs; a server alone does not hold it', async () => {
+  const { m, s, done } = await hub();
+  const { tree } = s;
+  try {
+    await m.serviceStart(s, { command: job, name: 'long-job' });
+    s.activeAt = Date.now() - 20 * MIN;
+    m.closeIdle();
+    await until(() => !s.dirtyChecking);
+    assert.ok(s.inbox, 'its job runs');
+    await m.stopService('long-job', 'hub-w');
+    s.activeAt = Date.now() - 20 * MIN;
+    m.closeIdle();
+    await until(() => !s.inbox && tree.state === 'removed');
+  } finally {
+    await done();
+  }
+});
+
+test('a worker closed after hours, or by the app\'s stop, is woken by the end of its job; one the master closed is not', async () => {
+  const { m, s, tree, told, done } = await hub();
+  const heard: string[] = [];
+  m.deliver = (to: { name: string }, p: { text: string }) => void heard.push(`${to.name}: ${p.text}`);
+  const saved = () => m.persisted().find((x: { id: string }) => x.id === s.id).awaitsJobs;
+  const short = `"${process.execPath}" -e "setTimeout(()=>{console.log('RESULT_7');process.exit(3)},1500)"`;
+  try {
+    await m.serviceStart(s, { command: short, name: 'long-job' });
+    assert.equal(saved(), true, 'the app stopped now would leave a worker to wake');
+    s.activeAt = Date.now() - m.opts.cfg.lifecycle.staleHours * 60 * MIN;
+    m.closeIdle();
+    await until(() => !s.inbox);
+    assert.equal(saved(), true);
+    assert.equal(s.retiring, null, 'its worktree waits with it');
+    m.tellOrphans();
+    assert.deepEqual(told, [], 'nobody has to look after its job');
+    await until(() => heard.length > 0);
+    assert.match(heard[0], /^hub-w: .*long-job.*code 3[\s\S]*RESULT_7/);
+    assert.deepEqual(told, []);
+
+    Object.assign(s, { inbox: new Inbox(), status: 'idle' });
+    tree.state = 'active';
+    await m.serviceStart(s, { command: short, name: 'other-job' });
+    m.stop(s.id);
+    assert.equal(saved(), false);
+    await until(() => told.some((x) => /other-job/.test(x) && /RESULT_7/.test(x)));
+    assert.equal(heard.length, 1);
   } finally {
     await done();
   }

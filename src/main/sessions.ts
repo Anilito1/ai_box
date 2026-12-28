@@ -354,6 +354,8 @@ export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post'
   handoffStale: boolean;
   /** Asked for a note since its last work: asked once, even when the answer was unusable. */
   handoffDone: boolean;
+  /** Closed by the hub (idle for hours, the app's stop) while a job of its own ran: the job's end wakes it. */
+  awaitsJobs: boolean;
   /** What it was last told of its post (permanent) or of the team (master): a change is added to its next message. */
   seen: string;
   /** The same as its launch prompt says it: what is left of it once the conversation is compacted. */
@@ -448,6 +450,7 @@ type Persisted = {
   | 'metrics'
   | 'createdAt'
   | 'sessionId'
+  | 'awaitsJobs'
   | 'started'
   | 'fixedModel'
   | 'fixedEffort'
@@ -1038,7 +1041,7 @@ export class SessionManager extends EventEmitter {
     const told: string[] = [];
     const recent = Date.now() - this.opts.cfg.lifecycle.staleHours * 3_600_000;
     for (const s of [...this.sessions.values()]) {
-      if (unfinished.has(s) || !(s.activeAt < recent)) continue;
+      if (unfinished.has(s) || s.awaitsJobs || !(s.activeAt < recent)) continue;
       const trees = this.sessionTrees(s).filter((tree) => tree.state !== 'removed');
       if (trees.length === 0 || s.inbox || s.userOpened || this.quitting) continue;
       const kept = trees.some((tree) => tree.state === 'kept');
@@ -1179,15 +1182,17 @@ export class SessionManager extends EventEmitter {
   /**
    * Also works while the session is still launching: launch() sees its inbox gone and gives up. A worker with a
    * worktree of the hub's gets it checked, and removed if nothing would be lost (`retiring` holds the outcome). A
-   * conversation the user opened only falls asleep: its worktree goes when the user removes it.
+   * conversation the user opened only falls asleep: its worktree goes when the user removes it. `idle`: closed for lack
+   * of work, not on anyone's word: the end of a job of its own still wakes it, in its worktree.
    */
-  stop(id: string): void {
+  stop(id: string, idle = false): void {
     const s = this.sessions.get(id);
     if (!s?.inbox) {
       if (s?.transitioning) { s.generation++; s.transitioning = false; s.transitionToken = null; }
       return;
     }
     const q = s.query;
+    s.awaitsJobs = idle && this.jobOwners().has(s.name);
     // Before the teardown: a worker that wrote its note starts afresh, its reminders go with the conversation.
     const silent = s.role === 'worker' && !this.quitting ? this.silentReminders(s) : [];
     this.teardown(s);
@@ -1195,7 +1200,7 @@ export class SessionManager extends EventEmitter {
     this.reap(s, s.procs.splice(0));
     s.installing?.kill();
     this.changed();
-    if (s.tree && !s.userOpened && !this.quitting) void this.retire(s);
+    if (s.tree && !s.userOpened && !s.awaitsJobs && !this.quitting) void this.retire(s);
     this.tellSilent(s, silent);
   }
 
@@ -4721,8 +4726,8 @@ export class SessionManager extends EventEmitter {
         this.sleep(s);
         return;
       }
-      this.stop(s.id);
       // A note is only asked of a worker closed for idleness: one the master closes has ended its job.
+      this.stop(s.id, s.handoffDone && !s.diagOf);
       this.notice(s, s.diagOf ? t('notice.diagClosed') : s.handoffDone ? t('notice.closedIdle', { min: this.opts.cfg.lifecycle.closeMin }) : t('notice.closedByMaster'), 'info');
       this.tellKept(s);
     }, () => {
@@ -4805,6 +4810,7 @@ export class SessionManager extends EventEmitter {
   /** Idle workers are closed, permanent ones sooner: their conversation stays on disk and the next message resumes them. */
   private closeIdle(): void {
     const life = this.opts.cfg.lifecycle;
+    const jobs = this.jobOwners();
     for (const s of this.sessions.values()) {
       if (s.role !== 'worker' || !s.query) continue;
       const sleepMin = sleepMinOf(life, s.roleId ? this.opts.cfg.team.find((r) => r.id === s.roleId) : null);
@@ -4816,6 +4822,8 @@ export class SessionManager extends EventEmitter {
       // Driven from claude.ai or the Claude app: the user may be away from the hub, not from the session — unless
       // nobody has written for hours.
       if (s.remote && !stale) continue;
+      // Its turn is over, not its work: the end of its job comes back to this conversation.
+      if (!stale && jobs.has(s.name)) continue;
       if (!stale && this.idleMs(s) < (s.roleId ? sleepMin : life.closeMin) * 60_000) continue;
       if (stale) {
         this.closeWhenClean(s, () => {
@@ -4823,7 +4831,7 @@ export class SessionManager extends EventEmitter {
           if (s.roleId) this.sleep(s, sleepMin);
           else if (s.userOpened || !this.askHandoff(s)) {
             this.event(s, 'idle_closed');
-            this.stop(s.id);
+            this.stop(s.id, true);
           }
         });
         continue;
@@ -5047,7 +5055,7 @@ export class SessionManager extends EventEmitter {
   private sleep(s: Session, idleMin?: number): boolean {
     if (this.askHandoff(s)) return false;
     this.event(s, 'idle_closed');
-    this.stop(s.id);
+    this.stop(s.id, idleMin !== undefined);
     this.notice(s, idleMin ? t('notice.asleepIdle', { min: idleMin }) : t('notice.asleep'), 'info');
     return true;
   }
@@ -6638,7 +6646,12 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
   /** The owner of a service is still there to be told: not over, not an ad-hoc worker the hub closed. */
   private ownerOpen(name: string): boolean {
     const s = [...this.sessions.values()].find((x) => x.name === name);
-    return !!s && !this.ended(s) && !(s.role === 'worker' && s.status === 'exited' && !s.roleId && !s.userOpened);
+    return !!s && !this.ended(s) && !(s.role === 'worker' && s.status === 'exited' && !s.roleId && !s.userOpened && !s.awaitsJobs);
+  }
+
+  /** The sessions a job still runs (or waits its turn) for. A server is no work in progress: nobody waits for its end. */
+  private jobOwners(): Set<string> {
+    return new Set(this.services.active().flatMap((v) => (v.kind === 'job' ? [v.owner] : [])));
   }
 
   /** A service ended: a job that ended on its own wakes its owner with its code; a server, a notice in its conversation. */
@@ -7331,6 +7344,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       handoff: false,
       handoffStale: false,
       handoffDone: false,
+      awaitsJobs: false,
       seen: '',
       launchSeen: '',
       userModel: false,
@@ -7518,6 +7532,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
   }
 
   private persisted(): Persisted[] {
+    const jobs = this.jobOwners();
     return [...this.sessions.values()].map((s) => ({
       id: s.id,
       role: s.role,
@@ -7546,6 +7561,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       contextBase: s.contextBase,
       // Waiting for its provider is not being left alone: its age counts from the app's stop, however long the wait.
       activeAt: s.faultTimer ? Date.now() : s.activeAt,
+      awaitsJobs: s.inbox ? !s.closeWhenDone && jobs.has(s.name) : s.awaitsJobs,
       noteSentTo: s.noteSentTo,
       userModel: s.userModel,
       userEffort: s.userEffort,
