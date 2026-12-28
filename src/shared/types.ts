@@ -1,6 +1,7 @@
 import type { AttachedFile, FileInput } from './attachments';
 import type { AutonomySettings, AutonomyState } from './autonomy';
 import type { Capabilities, CapResult, ConnectResult, McpDraft, McpSource } from './capabilities';
+import type { PurgeSpace, SpaceNotice } from './space';
 import type { PurgeLogEntry, PurgeProject, PurgeReport, PurgeRestoreResult, PurgeSettingsView, PurgeTrashResult } from './purge';
 import type { AccountSpend, DayCost, MissionEvent, TurnRecord } from './costs';
 import type { DiagnosisView } from './diagnosis';
@@ -1211,6 +1212,8 @@ export interface HubApi {
   purgeScan(root: string): Promise<PurgeReport>;
   /** Sends entries of the scan (by id) to the trash, each checked again first. */
   purgeTrash(scanId: string, ids: number[]): Promise<PurgeTrashResult>;
+  /** What the folders this scan skipped weigh, and what is left on the disk: slower than the scan, asked after it. */
+  purgeSpace(scanId: string): Promise<PurgeSpace>;
   purgeHistory(root: string): Promise<PurgeLogEntry[]>;
   purgeRestore(logId: string): Promise<PurgeRestoreResult>;
   purgeSettings(root: string): Promise<PurgeSettingsView>;
@@ -1227,6 +1230,11 @@ export interface HubApi {
   laterOldTrees(): Promise<void>;
   neverOldTree(path: string, on: boolean): Promise<void>;
   openOldTree(path: string): Promise<void>;
+  /** The scratch removed workers left, and a disk nearly full. */
+  onSpace(cb: (notice: SpaceNotice) => void): void;
+  /** True when all of it went to the trash. */
+  trashDrafts(id: string): Promise<boolean>;
+  leaveDrafts(id: string): Promise<void>;
   onOldTrees(cb: (view: OldTreesView) => void): void;
   /** MCP servers, skills and plugins of the user's Claude Code, with the servers' state of the last check. */
   capabilities(): Promise<Capabilities>;

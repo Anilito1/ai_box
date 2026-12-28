@@ -532,6 +532,8 @@ export interface ManagerOptions {
   /** Folders too wide to be a project besides the home folder and the workspaces (the Desktop, Documents…). */
   wideFolders?(): string[];
   /** A worker's stretch of work ended: the purge's journal of who worked where, whatever the program. */
+  /** Told what scratch removed workers leave, and asked every day whether the disk is nearly full. */
+  space?: { removed(gone: { name: string; dirs: string[] }[]): Promise<void>; check(): Promise<void> };
   onActivity?(record: ActivityRecord): void;
   /** The worktrees whose worker leaves the list, looked at once a day from then on (oldTrees.ts). */
   oldTrees?: { add(trees: WorkTree[], worker: string): void; look(): Promise<void> };
@@ -962,6 +964,7 @@ export class SessionManager extends EventEmitter {
         treesAt = now;
         this.pruneAttachments();
         void this.lookAtTrees(unfinished);
+        void this.opts.space?.check();
       }
     }, 60_000);
     this.autonomy.sync();
@@ -1287,6 +1290,15 @@ export class SessionManager extends EventEmitter {
       const reasons = tree.kept.map((w) => t(`tree.why.${w}`)).join(' · ');
       this.notice(master, t('notice.treeLeftBehind', { name: displayName(s), branch: tree.branch, reasons }), 'info');
     }
+    // Last: a worktree that goes moves the scratch it held to its repo.
+    if (this.quitting) return;
+    const left = gone.map((s) => ({ name: displayName(s), dirs: [this.scratchDir(s) ?? '', ...this.sessionTrees(s).flatMap((tree) => tree.scratch ?? [])] }));
+    await this.opts.space?.removed(left).catch(() => undefined);
+  }
+
+  /** The scratch folders of the sessions still there, asleep ones included. */
+  scratchFolders(): string[] {
+    return [...this.sessions.values()].flatMap((s) => [this.scratchDir(s) ?? '', ...this.sessionTrees(s).flatMap((tree) => tree.scratch ?? [])]).filter(Boolean);
   }
 
   /** The hub quits. `reopening`: it opens again right after (an update, a restart button), and its demo servers stay up. */
@@ -3563,9 +3575,8 @@ export class SessionManager extends EventEmitter {
    * in the app's own folder when its folder is too wide to be a project. Null when it cannot be made (read-only disk).
    */
   private prepareScratch(s: Session): string | null {
-    const name = scratchName(s.name);
     const wide = this.isWideFolder(s.cwd);
-    const dir = wide ? (this.opts.scratchRoot ? join(this.opts.scratchRoot, name) : null) : join(s.cwd, ...SCRATCH_DIR.split('/'), name);
+    const dir = this.scratchDir(s);
     if (!dir) return null;
     try {
       mkdirSync(dir, { recursive: true });
@@ -3575,6 +3586,12 @@ export class SessionManager extends EventEmitter {
     } catch {
       return null;
     }
+  }
+
+  private scratchDir(s: Session): string | null {
+    const name = scratchName(s.name);
+    if (this.isWideFolder(s.cwd)) return this.opts.scratchRoot ? join(this.opts.scratchRoot, name) : null;
+    return join(s.cwd, ...SCRATCH_DIR.split('/'), name);
   }
 
   /** Scratch folders of the workers at work now: the purge leaves them alone. */

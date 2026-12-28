@@ -23,6 +23,9 @@ import {
   type PurgeSkip,
   type PurgeTrashResult,
 } from '../shared/purge';
+import type { PurgeSpace } from '../shared/space';
+import { folderBytes } from './oldTrees';
+import { freeBytes } from './space';
 import type { ActivityRecord, TranscriptFacts, TranscriptFormat } from './purgeIndex';
 
 // The purge of ephemeral files, project by project (docs/purge-ephemeres.md). Scans propose; only what the user
@@ -80,6 +83,8 @@ interface Scan {
   files: Map<string, Seen>;
   /** Folders (relative keys) that held something not listed: a link, a skipped folder, an unreadable part. */
   dirty: Set<string>;
+  /** Folders not entered, for what they weigh. */
+  skipped: string[];
   entries: Map<number, { seen: Seen; category: PurgeCategory }>;
 }
 
@@ -300,7 +305,7 @@ export class PurgeService {
     const busy = this.opts.busyScratch().map((d) => this.realKey(d));
     const now = this.now();
 
-    const scan: Scan = { id: randomUUID(), root: realRoot, appScratch, repos: walk.repos, files: new Map(), dirty: walk.dirty, entries: new Map() };
+    const scan: Scan = { id: randomUUID(), root: realRoot, appScratch, repos: walk.repos, files: new Map(), dirty: walk.dirty, skipped: walk.skipped, entries: new Map() };
     const entries: PurgeEntry[] = [];
     const totals = Object.fromEntries(PURGE_CATEGORIES.map((c) => [c, { count: 0, bytes: 0 }])) as PurgeReport['totals'];
     let bytes = 0;
@@ -348,11 +353,22 @@ export class PurgeService {
     };
   }
 
+  /** What the folders of a scan it did not look into weigh, and what is left on that disk. */
+  async space(scanId: string): Promise<PurgeSpace> {
+    const scan = this.scans.get(scanId);
+    if (!scan) return { skipped: 0, free: null };
+    const free = await freeBytes(scan.root);
+    let skipped = 0;
+    for (const dir of scan.skipped) skipped += await folderBytes(dir);
+    return { skipped, free };
+  }
+
   /** Every file under `root`, links never followed, skipped folders never entered. */
-  private async walk(root: string): Promise<{ files: Seen[]; repos: string[]; dirty: Set<string>; partial: PurgeReport['partial'] }> {
+  private async walk(root: string): Promise<{ files: Seen[]; repos: string[]; dirty: Set<string>; skipped: string[]; partial: PurgeReport['partial'] }> {
     const files: Seen[] = [];
     const repos: string[] = [];
     const dirty = new Set<string>();
+    const skipped: string[] = [];
     let partial: PurgeReport['partial'] = '';
     const stack: string[] = [root];
     let n = 0;
@@ -382,8 +398,10 @@ export class PurgeService {
           markDirty(dir);
         } else if (e.isDirectory()) {
           const skip = SKIP_DIRS.has(e.name) || (e.name.startsWith('.') && !HIDDEN_OK.has(e.name)) || (inAibox && e.name !== 'scratch');
-          if (skip) markDirty(dir);
-          else stack.push(p);
+          if (skip) {
+            markDirty(dir);
+            skipped.push(p);
+          } else stack.push(p);
         } else if (e.isFile()) {
           if (inAibox) markDirty(dir); // .aibox/.gitignore and the like: the hub's, never proposed.
           else batch.push(p);
@@ -421,7 +439,7 @@ export class PurgeService {
         await new Promise<void>((r) => setImmediate(r));
       }
     }
-    return { files, repos, dirty, partial };
+    return { files, repos, dirty, skipped, partial };
   }
 
   /** Tracked files of each repo under (or around) the root; null for a repo git could not read. */

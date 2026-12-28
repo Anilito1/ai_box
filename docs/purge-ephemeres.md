@@ -167,6 +167,15 @@ rien de précis. Les conversations lues sont celles des sessions qui ont travail
   L'historique de la vue en découle ; « Restaurer » remet un fichier en quarantaine à sa place (s'il n'y en a pas un
   autre) ; un fichier envoyé à la corbeille se restaure depuis la corbeille du système (« Remettre »).
 
+### Place sur le disque
+
+- Au retrait d'un worker, `src/main/space.ts` pèse le brouillon qu'il laisse (celui de son dossier, ou celui déplacé
+  avec sa copie de travail). À partir de 10 Mo, une carte propose de le mettre à la corbeille ; sans réponse, rien ne
+  bouge. À l'accord, tout est revérifié : un vrai dossier de brouillon, qu'aucun worker gardé n'a repris et qu'aucun
+  programme n'utilise.
+- Après une analyse, la vue donne le poids des dossiers qu'elle n'ouvre pas (`node_modules`, `.git`…).
+- Sous 10 Go libres, la vue le dit, et une carte le signale au lancement puis une fois par jour.
+
 ## 3. Interface
 
 Bouton « Éphémères » de la barre du haut (à côté de MCP et Skills) et commande de la palette. La vue suit le modèle

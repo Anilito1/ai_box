@@ -106,6 +106,7 @@ import { captureArea, markTaken, peekClip, screenCapture, takeClip } from './ske
 import { PageCrashes } from './pageCrashes';
 import { OldTrees } from './oldTrees';
 import { PurgeService } from './purge';
+import { Space } from './space';
 import { powerBoxSwitch } from './networkWatch';
 import { TranscriptIndex, transcriptRoots } from './purgeIndex';
 import { git } from './git';
@@ -410,6 +411,7 @@ class Hub {
   readonly mgr: SessionManager;
   private readonly checks = new ProviderChecks((id) => this.mgr.answeredAt(id));
   readonly caps: CapabilityStore;
+  readonly space: Space;
   /** The purge of ephemeral files, project by project (docs/purge-ephemeres.md). */
   readonly purge: PurgeService;
   /** The worktrees of workers that left the list. */
@@ -487,6 +489,13 @@ class Hub {
       trash: (path) => shell.trashItem(path),
       changed: (view) => send('hub:old-trees', view),
     });
+    this.space = new Space({
+      dataDir: this.dataDir,
+      scratchRoot: join(this.dataDir, 'scratch'),
+      trash: (path) => shell.trashItem(path),
+      kept: () => this.mgr.scratchFolders(),
+      send: (notice) => send('hub:space', notice),
+    });
     this.mgr = new SessionManager({
       cfg: this.cfg,
       dataDir: this.dataDir,
@@ -509,6 +518,7 @@ class Hub {
       video: this.video,
       scratchRoot: join(this.dataDir, 'scratch'),
       wideFolders: () => this.wideFolders(),
+      space: this.space,
       onActivity: (record) => this.purge.recordActivity(record),
       oldTrees: this.oldTrees,
       network: {
@@ -1456,6 +1466,7 @@ class Hub {
       return this.purge.scan(root);
     });
     handle('purge:trash', (scanId, ids) => this.purge.trash(isStr(scanId) ? scanId : '', ids));
+    handle('purge:space', (scanId) => this.purge.space(isStr(scanId) ? scanId : ''));
     handle('purge:history', (root) => this.purge.history(this.purge.isAllowed(root) ? root : undefined));
     handle('purge:restore', (id) => this.purge.restore(isStr(id) ? id : ''));
     handle('purge:settings', (root) => (this.purge.isAllowed(root) ? this.purge.projectSettings(root) : { exclude: [] }));
@@ -1483,6 +1494,8 @@ class Hub {
       if (path) shell.showItemInFolder(path);
     });
     const paths = (v: unknown) => (Array.isArray(v) ? v.filter(isStr) : []);
+    handle('space:trash', (id) => this.space.take(isStr(id) ? id : ''));
+    handle('space:leave', (id) => this.space.leave(isStr(id) ? id : ''));
     handle('trees:list', () => this.oldTrees.view());
     handle('trees:clean', (go, leave) => this.oldTrees.clean(paths(go), paths(leave)));
     handle('trees:later', () => this.oldTrees.later());

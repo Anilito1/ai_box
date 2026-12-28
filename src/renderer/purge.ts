@@ -8,6 +8,7 @@ import {
   type PurgeProject,
   type PurgeReport,
 } from '../shared/purge';
+import { LOW_BYTES, type PurgeSpace } from '../shared/space';
 import type { HubApi } from '../shared/types';
 import { ago, errorNote, h, icon, ICONS } from './dom';
 import { LANG, t, tn, type Key } from './i18n';
@@ -42,7 +43,9 @@ export class PurgeView {
   private current = '';
   private tab: Tab = 'scan';
   private report: PurgeReport | null = null;
-  private scanning = false;
+  private space: PurgeSpace | null = null;
+  /** The projects being scanned: another one may be picked, and scanned, meanwhile. */
+  private readonly scans = new Set<string>();
   private failed = '';
   private selected = new Set<number>();
   private openFolders = new Set<string>();
@@ -121,6 +124,10 @@ export class PurgeView {
     return [...this.projects, ...(this.suggested ?? [])];
   }
 
+  private get scanning(): boolean {
+    return this.scans.has(this.current);
+  }
+
   private project(): PurgeProject | undefined {
     return this.all().find((p) => p.root === this.current);
   }
@@ -152,7 +159,7 @@ export class PurgeView {
   private async scan(): Promise<void> {
     const root = this.current;
     if (!root || this.scanning) return;
-    this.scanning = true;
+    this.scans.add(root);
     this.failed = '';
     this.confirming = false;
     this.render();
@@ -160,12 +167,18 @@ export class PurgeView {
       const report = await this.hub.purgeScan(root);
       if (root !== this.current) return;
       this.report = report;
+      this.space = null;
+      void this.hub.purgeSpace(report.scanId).then((space) => {
+        if (this.report !== report) return;
+        this.space = space;
+        this.render();
+      }, () => undefined);
       // Ticked in advance: the "safe" category only.
       this.selected = new Set(report.entries.filter((e) => e.category === 'safe').map((e) => e.id));
     } catch (err) {
       if (root === this.current) this.failed = err instanceof Error ? err.message : String(err);
     } finally {
-      this.scanning = false;
+      this.scans.delete(root);
       if (root === this.current) this.render();
     }
   }
@@ -173,6 +186,7 @@ export class PurgeView {
   private async trash(): Promise<void> {
     const report = this.report;
     if (!report || this.trashing || this.selected.size === 0) return;
+    const root = this.current;
     this.trashing = true;
     this.render();
     try {
@@ -189,11 +203,13 @@ export class PurgeView {
       this.note = { text: t('purge.failed'), tone: 'error' };
     } finally {
       this.trashing = false;
-      this.confirming = false;
-      this.report = null;
-      this.selected.clear();
     }
-    void this.loadSide(this.current);
+    // Another project picked meanwhile keeps what it shows.
+    if (root !== this.current) return this.render();
+    this.confirming = false;
+    this.report = null;
+    this.selected.clear();
+    void this.loadSide(root);
     await this.scan();
   }
 
@@ -362,6 +378,7 @@ export class PurgeView {
       sum.append(stat);
     }
     el.append(sum);
+    el.append(...this.spaceLines());
     if (!r.entries.length) {
       const e = h('div', 'caps-empty');
       e.append(h('p', '', t('purge.nothing')));
@@ -390,6 +407,16 @@ export class PurgeView {
       }
     }
     el.append(list);
+  }
+
+  /** What the scan did not look into, and a disk nearly full. */
+  private spaceLines(): HTMLElement[] {
+    const s = this.space;
+    if (!s) return [];
+    const lines: HTMLElement[] = [];
+    if (s.skipped > 0) lines.push(h('div', 'setup-hint purge-space', t('purge.skipped', { size: size(s.skipped) })));
+    if (s.free !== null && s.free < LOW_BYTES) lines.push(h('div', 'setup-hint warn purge-space', t('purge.low', { free: size(s.free) })));
+    return lines;
   }
 
   private folders(category: PurgeCategory, entries: PurgeEntry[]): Folder[] {

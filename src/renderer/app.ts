@@ -26,6 +26,7 @@ import { TopicsView } from './topics';
 import './tooltip';
 import { initDictation } from './dictation';
 import { initNews } from './news';
+import { initSpace } from './space';
 import { initSounds } from './sounds';
 import { initCliUpdates } from './cliUpdate';
 import { showReleaseNotes } from './releaseNotes';
@@ -943,6 +944,7 @@ hub.onRepos((paths) => {
   $('repos-empty').hidden = paths.length > 0;
 });
 initNews(hub);
+initSpace(hub, () => void purgeView.open());
 initSounds(hub);
 initCliUpdates(hub);
 hub.ready();

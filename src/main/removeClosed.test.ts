@@ -14,12 +14,14 @@ import { SessionManager } from './sessions';
 interface Fake {
   id: string;
   name: string;
+  cwd: string;
   role: 'master' | 'worker';
   roleId: string | null;
   instanceOf: string | null;
   inbox: object | null;
   status: string;
   tree: { state: string; kept: string[]; branch: string } | null;
+  extraTrees: never[];
   subagentTails: { stop(): void };
   procs: never[];
 }
@@ -29,7 +31,7 @@ interface Inner {
   retire(s: Fake): Promise<string>;
 }
 
-function hub() {
+function hub(space?: { removed(gone: { name: string; dirs: string[] }[]): Promise<void>; check(): Promise<void> }) {
   const dir = mkdtempSync(join(tmpdir(), 'hub-remove-'));
   const m = new SessionManager({
     cfg: loadConfig(dir, 'en'),
@@ -42,14 +44,15 @@ function hub() {
     persist: () => undefined,
     costLog: {} as CostLog,
     capabilities: async () => '',
+    space,
   });
   const inner = m as unknown as Inner;
   const add = (id: string, more: Partial<Fake> = {}) => {
-    const s: Fake = { id, name: id, role: 'worker', roleId: null, instanceOf: null, inbox: null, status: 'exited', tree: null, subagentTails: { stop: () => undefined }, procs: [], ...more };
+    const s: Fake = { id, name: id, cwd: join(dir, 'repo'), role: 'worker', roleId: null, instanceOf: null, inbox: null, status: 'exited', tree: null, extraTrees: [], subagentTails: { stop: () => undefined }, procs: [], ...more };
     inner.sessions.set(id, s);
     return s;
   };
-  return { m, inner, add, done: () => (m.killAll(), rmSync(dir, { recursive: true, force: true })) };
+  return { m, dir, inner, add, done: () => (m.killAll(), rmSync(dir, { recursive: true, force: true })) };
 }
 
 test('clearing the done sessions spares a worker at work, a permanent one asleep, an inbox; one update for the lot', () => {
@@ -92,6 +95,26 @@ test('their worktrees are retired one after the other, one that fails does not s
     for (let i = 0; i < 100 && order.length < 3; i++) await new Promise((r) => setTimeout(r, 20));
     assert.deepEqual(order, ['a', 'b', 'c']);
     assert.equal(most, 1);
+  } finally {
+    done();
+  }
+});
+
+test('their scratch is told once their worktrees are gone: where it went, not where it was only', async () => {
+  const told: { name: string; dirs: string[] }[] = [];
+  const { m, dir, inner, add, done } = hub({ removed: async (gone) => void told.push(...gone), check: async () => undefined });
+  try {
+    const tree = { state: 'active', kept: [], branch: 'a' } as NonNullable<Fake['tree']> & { scratch?: string[] };
+    add('hub-a', { tree });
+    add('hub-b');
+    inner.retire = async () => {
+      Object.assign(tree, { state: 'removed', scratch: ['/repo/.aibox/scratch/hub-a'] });
+      return '';
+    };
+    m.remove(['hub-a', 'hub-b']);
+    for (let i = 0; i < 100 && told.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+    const own = (name: string) => join(dir, 'repo', '.aibox', 'scratch', name);
+    assert.deepEqual(told.map((g) => g.dirs), [[own('hub-a'), '/repo/.aibox/scratch/hub-a'], [own('hub-b')]]);
   } finally {
     done();
   }

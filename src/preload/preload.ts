@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { SpaceNotice } from '../shared/space';
 import type { AlertKind } from '../shared/alerts';
 import type { DictationEvent } from '../shared/dictation';
 import type { ChatItem, HubApi, HubEventKind, RepoStatus, SessionPulse, SnapshotWire, TeamRole } from '../shared/types';
@@ -130,6 +131,7 @@ const api: HubApi = {
   purgeSuggest: () => ipcRenderer.invoke('purge:suggest'),
   purgeScan: (root) => ipcRenderer.invoke('purge:scan', root),
   purgeTrash: (scanId, ids) => ipcRenderer.invoke('purge:trash', scanId, ids),
+  purgeSpace: (scanId) => ipcRenderer.invoke('purge:space', scanId),
   purgeHistory: (root) => ipcRenderer.invoke('purge:history', root),
   purgeRestore: (logId) => ipcRenderer.invoke('purge:restore', logId),
   purgeSettings: (root) => ipcRenderer.invoke('purge:settings', root),
@@ -143,6 +145,11 @@ const api: HubApi = {
   laterOldTrees: () => ipcRenderer.invoke('trees:later'),
   neverOldTree: (path, on) => ipcRenderer.invoke('trees:never', path, on),
   openOldTree: (path) => ipcRenderer.invoke('trees:open', path),
+  onSpace: (cb) => {
+    ipcRenderer.on('hub:space', (_e, notice: SpaceNotice) => cb(notice));
+  },
+  trashDrafts: (id) => ipcRenderer.invoke('space:trash', id),
+  leaveDrafts: (id) => ipcRenderer.invoke('space:leave', id),
   onOldTrees: (cb) => {
     ipcRenderer.on('hub:old-trees', (_e, view: OldTreesView) => cb(view));
   },

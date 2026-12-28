@@ -129,6 +129,21 @@ test('purge scan: nothing protected is ever offered, the scratch and agent outpu
   }
 });
 
+test('purge space: the folders the scan leaves out are weighed, and the rest is not', async () => {
+  const fx = await fixture();
+  try {
+    await file(join(fx.root, 'node_modules', 'pkg', 'big.bin'), 'x'.repeat(3_000_000));
+    await file(join(fx.root, 'renders', 'seen.bin'), 'x'.repeat(9_000_000));
+    fx.svc.projects();
+    const space = await fx.svc.space((await fx.svc.scan(fx.root)).scanId);
+    assert.ok(space.skipped >= 3_000_000 && space.skipped < 6_000_000, String(space.skipped));
+    assert.ok(space.free === null || space.free > 0);
+    assert.deepEqual(await fx.svc.space('unknown'), { skipped: 0, free: null });
+  } finally {
+    await rm(fx.base, { recursive: true, force: true });
+  }
+});
+
 test('purge trash: only offered files move, a full folder goes whole, a scan is used once', async () => {
   const fx = await fixture();
   try {

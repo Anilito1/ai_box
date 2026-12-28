@@ -16,6 +16,8 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 - Quand tu lis plus haut, un bouton ramène à la fin et signale les nouveaux messages.
 - Dans un sujet, les questions du maître s'affichent au-dessus de la zone de message, avec un bouton « Répondre ».
+- Quand tu retires un worker, l'app dit la place que prend encore son brouillon et propose de le mettre à la corbeille. Rien ne part sans ton accord.
+- L'app te prévient quand il reste moins de 10 Go sur le disque.
 - Fichiers éphémères : « Dossiers de travail » liste les copies de projets laissées par des workers partis, avec leur taille et ce qui les retient. Elles sont revérifiées chaque jour, et celles des versions précédentes ne partent qu'avec ton accord, dans la corbeille.
 
 ### Modifié
@@ -29,6 +31,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Les sujets et le bouton Speedrun affichent maintenant le même nombre de questions en attente.
 - Écrire dans un sujet n'efface plus sa question : elle reste affichée jusqu'à ce que le maître ait ta réponse.
 - Alertes : l'app te prévient quand le maître te pose une question, et seulement quand il répond à un de tes messages. Un clic ouvre le bon sujet.
+- Fichiers éphémères : tu peux changer de projet pendant une analyse sans que l'écran reste bloqué, et l'analyse donne aussi le poids des dossiers qu'elle n'ouvre pas.
 - Fichiers éphémères : une règle comme « livraison/ » protège ce dossier où qu'il soit dans le projet, plus seulement à la racine.
 - Fichiers éphémères : après un redémarrage, l'analyse ne relit que les conversations qui ont changé.
 - Un worker lancé dans sa propre copie d'un projet démarre plus vite : ses dépendances sont copiées de ton dossier en une seconde, sans prendre de place, quand le disque le permet.

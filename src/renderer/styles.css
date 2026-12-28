@@ -7979,6 +7979,13 @@ input[type='radio']:focus-visible {
   min-width: 0;
 }
 
+.space-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
 /* ---------- subagents: rows under a card and in a session's view; a running one glows, still, and its time counts ---------- */
 .card-subs,
 .sub-list {
@@ -8821,6 +8828,9 @@ input[type='radio']:focus-visible {
 }
 .purge-bar .caps-chips {
   flex: none;
+}
+.purge-space {
+  margin-top: 6px;
 }
 .purge-facts {
   flex: 1;
