@@ -11,6 +11,7 @@ import { foldersInUse } from './folderUse';
 import type { McpHub } from './mcpHub';
 import { DAY_MS, OldTrees, type OldTreesOptions } from './oldTrees';
 import { SessionManager } from './sessions';
+import { dropFolder } from './testFolder';
 import { makeTree, type WorkTree } from './worktrees';
 
 // Worktrees whose worker is gone: listed, looked at each day, never taken from under someone who works there.
@@ -31,6 +32,9 @@ interface Place {
 
 /** Two days later, for every rule that counts from the last time a folder was touched. */
 const LATER = 2 * DAY_MS;
+
+/** The hubs a test opened: closed before its folder goes. */
+const hubs: SessionManager[] = [];
 
 async function inPlace(body: (p: Place) => Promise<void>): Promise<void> {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'hub-old-trees-')));
@@ -54,7 +58,8 @@ async function inPlace(body: (p: Place) => Promise<void>): Promise<void> {
       tree: async (topic) => (await makeTree(repo, '', topic)).tree,
     });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    for (const hub of hubs.splice(0)) hub.killAll();
+    await dropFolder(dir);
   }
 }
 
@@ -193,11 +198,13 @@ type Internal = any;
 function hubOf(dir: string, oldTrees?: unknown): Internal {
   const cfg = loadConfig(join(dir, 'data'), 'en');
   cfg.workspaces = [dir];
-  return new SessionManager({
+  const hub = new SessionManager({
     cfg, dataDir: join(dir, 'data'), executable: () => '', codexExecutable: () => '', geminiExecutable: () => '', mcpHub: {} as McpHub,
     sessionEnv: () => ({ set: {}, unset: [] }), persist: () => undefined, capabilities: async () => '',
     costLog: { today: () => 0, append: () => undefined } as unknown as CostLog, ...(oldTrees ? { oldTrees } : {}),
   } as never);
+  hubs.push(hub);
+  return hub;
 }
 
 test('no worktree of a repo goes while a worker of that repo is open, or was at work in the last day', () =>

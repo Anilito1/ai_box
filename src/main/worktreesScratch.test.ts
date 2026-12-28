@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { loadConfig } from './config';
 import type { CostLog } from './costLog';
 import type { McpHub } from './mcpHub';
+import { realPath } from './repos';
 import { SessionManager } from './sessions';
 import { makeTree, retireTree, type WorkTree } from './worktrees';
 
@@ -21,7 +22,8 @@ const put = (path: string, text: string) => (mkdirSync(dirname(path), { recursiv
 const yes = () => true;
 
 async function inRepo(body: (repo: string, tree: WorkTree, dir: string) => Promise<void>): Promise<void> {
-  const dir = mkdtempSync(join(tmpdir(), 'hub-tree-scratch-'));
+  // Its real path, as git prints it: the temporary folder is behind a link on a Mac, and has a short name on Windows.
+  const dir = realPath(mkdtempSync(join(tmpdir(), 'hub-tree-scratch-')));
   try {
     const repo = join(dir, 'repo');
     put(join(repo, 'app', 'main.ts'), 'SYNTHETIC');

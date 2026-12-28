@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -7,11 +7,15 @@ import { loadConfig } from './config';
 import type { CostLog } from './costLog';
 import type { McpHub } from './mcpHub';
 import { SessionManager } from './sessions';
+import { dropFolder } from './testFolder';
 
 // The screen says who decided a worker's model and effort, and one click drops what the user picked by hand.
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Internal = any;
+
+/** The hubs a test opened: all closed before a folder goes, two of them can share one. */
+const hubs: SessionManager[] = [];
 
 function hub(t: TestContext, dir = mkdtempSync(join(tmpdir(), 'hub-decided-'))) {
   const cfg = loadConfig(dir, 'en');
@@ -30,9 +34,10 @@ function hub(t: TestContext, dir = mkdtempSync(join(tmpdir(), 'hub-decided-'))) 
   });
   const inner = m as Internal;
   inner.launch = async () => undefined;
+  hubs.push(m);
   t.after(() => {
-    m.killAll();
-    rmSync(dir, { recursive: true, force: true });
+    for (const open of hubs.splice(0)) open.killAll();
+    return dropFolder(dir);
   });
   const post = (model: string, effort: string) => {
     cfg.team = [{ id: 'p-1', name: 'api', description: '', instructions: '', folders: [dir], model, effort, mode: '', enabled: true, skills: [], ultracode: false } as Internal];

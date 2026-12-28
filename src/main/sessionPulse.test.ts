@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -13,6 +13,7 @@ import { translate } from './providers/claude/events';
 import { CodexStream } from './providers/codex/events';
 import { Inbox } from './providers/inbox';
 import { SessionManager } from './sessions';
+import { dropFolder } from './testFolder';
 
 // What the working line reads, from the events of a process to the view the windows get.
 
@@ -79,7 +80,7 @@ async function hub() {
   const feed = (...evs: unknown[]) => evs.forEach((ev) => inner.onEvent(s, q, ev));
   const frame = (msg: unknown) => feed(...translate(msg as SDKMessage));
   const view = () => m.snapshot().sessions.find((x) => x.id === s.id) as SessionView;
-  return { inner, s, q, cfg, feed, frame, view, done: () => (m.killAll(), rmSync(dir, { recursive: true, force: true })) };
+  return { inner, s, q, cfg, feed, frame, view, done: () => (m.killAll(), dropFolder(dir)) };
 }
 
 const toolUse = (id: string, name = 'Agent') => ({ type: 'assistant', id: `reply-${id}`, blocks: [{ type: 'tool_use', id, name, input: {} }], error: '', contextTokens: 0 });
@@ -106,7 +107,7 @@ test('a subagent stopped by a limit stays shown as stopped: only a frame of its 
     assert.equal(s.limit, null);
     assert.equal(s.retrying, false);
   } finally {
-    done();
+    await done();
   }
 });
 
@@ -119,7 +120,7 @@ test('a background subagent going on ends its own limit too', async () => {
     frame({ type: 'assistant', parent_tool_use_id: 'x', uuid: 'u', message: { content: [] } });
     assert.equal(s.limit, null);
   } finally {
-    done();
+    await done();
   }
 });
 
@@ -132,7 +133,7 @@ test('a process that was replaced asks nothing of the session', async () => {
     assert.equal(s.status, 'exited');
     assert.equal(s.pending.size, 0);
   } finally {
-    done();
+    await done();
   }
 });
 
@@ -153,7 +154,7 @@ test('a replaced process leaves no ghost: what it still says is dropped', async 
     assert.equal(s.status, 'idle');
     assert.equal(s.query, q, 'the session runs on');
   } finally {
-    done();
+    await done();
   }
 });
 
@@ -169,7 +170,7 @@ test('a stopped session is not brought back to busy by what its process still sa
     await inner.consume(s, old, () => false, {});
     assert.equal(s.status, 'exited');
   } finally {
-    done();
+    await done();
   }
 });
 
@@ -182,7 +183,7 @@ test('a turn the process starts by itself opens on a signal, not on a silence', 
     const state = pulseState(view(), Date.now() + 2000);
     assert.equal(state?.silent, false);
   } finally {
-    done();
+    await done();
   }
 });
 
@@ -194,7 +195,7 @@ test('a prompt the process has not answered is a silence, not a signal', async (
     const state = pulseState(view(), Date.now() + 2000);
     assert.equal(state?.silent, true);
   } finally {
-    done();
+    await done();
   }
 });
 
@@ -212,7 +213,7 @@ test('hidden thinking counts for the turn only when nothing else can be thinking
     frame(thinking);
     assert.equal(view().pulse.tokens, 100, 'as does the subagent of a tool');
   } finally {
-    done();
+    await done();
   }
 });
 
@@ -223,7 +224,7 @@ test('what the stream gives of the reply itself counts, even with a first tool o
     frame({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: 'x'.repeat(400) } } });
     assert.equal(view().pulse.tokens, 100);
   } finally {
-    done();
+    await done();
   }
 });
 
@@ -236,7 +237,7 @@ test('a session on an account whose model may think in silence is not called stu
     s.runAccount = 'a-codex001';
     assert.equal(pulseState(view(), Date.now() + 200_000)?.tone, 'slow');
   } finally {
-    done();
+    await done();
   }
 });
 
@@ -257,7 +258,7 @@ async function approvalAfterTurn(t: TestContext, setup: (s: Fake) => void, check
     t.mock.timers.tick(6_000);
     check(s);
   } finally {
-    done();
+    await done();
     t.mock.timers.reset();
   }
 }
@@ -291,7 +292,7 @@ test('a worker whose background tasks held its report back is asked for it when 
     t.mock.timers.tick(6_000);
     assert.equal(s.nudged, true);
   } finally {
-    done();
+    await done();
     t.mock.timers.reset();
   }
 });
@@ -306,7 +307,7 @@ async function silentWorker(t: TestContext) {
   h.inner.notifyMaster = (shown) => void alerts.push(shown);
   h.s.owesReport = true;
   const quiet = () => (t.mock.timers.tick(6_000), t.mock.timers.tick(6_000));
-  return { ...h, reminders, alerts, quiet, done: () => (h.done(), t.mock.timers.reset()) };
+  return { ...h, reminders, alerts, quiet, done: () => (t.mock.timers.reset(), h.done()) };
 }
 
 test('a silent worker is reminded of its report once; the master only hears of a second silence', async (t) => {
@@ -329,7 +330,7 @@ test('a silent worker is reminded of its report once; the master only hears of a
     quiet();
     assert.deepEqual([reminders.length, alerts.length], [1, 1], 'nothing more until the master writes again');
   } finally {
-    done();
+    await done();
   }
 });
 
@@ -344,7 +345,7 @@ test('a worker that reports after the reminder raises no alert', async (t) => {
     assert.equal(s.owesReport, false);
     assert.deepEqual(alerts, []);
   } finally {
-    done();
+    await done();
   }
 });
 
@@ -357,7 +358,7 @@ test('a worker whose turn ended on an error is not reminded: the master hears of
     assert.equal(alerts.length, 1);
     assert.equal(s.owesReport, false);
   } finally {
-    done();
+    await done();
   }
 });
 
@@ -382,7 +383,7 @@ test('a turn Codex refused is told as cut, with the reason, never as done with t
     assert.match(told[0].note, /flagged for possible cybersecurity risk/);
     assert.doesNotMatch(told[0].note, /46 tests pass/);
   } finally {
-    done();
+    await done();
   }
 });
 
@@ -405,6 +406,6 @@ test('an idle post sleeps after the time of the settings, or after its own', asy
     inner.closeIdle();
     assert.equal(s.query, null, 'its own 2 minutes win over the setting');
   } finally {
-    done();
+    await done();
   }
 });

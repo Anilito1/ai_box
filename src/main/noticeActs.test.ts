@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -7,6 +7,7 @@ import { loadConfig } from './config';
 import type { CostLog } from './costLog';
 import type { McpHub } from './mcpHub';
 import { SessionManager } from './sessions';
+import { dropFolder } from './testFolder';
 
 // What a stop cut short, told in the conversation with a button that takes it up.
 
@@ -21,7 +22,11 @@ function hub(t: TestContext) {
   mkdirSync(work);
   const cfg = loadConfig(dir, 'en');
   cfg.workspaces = [work];
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const hubs: Internal[] = [];
+  t.after(() => {
+    for (const m of hubs) m.killAll();
+    return dropFolder(dir);
+  });
   const open = (): Internal => {
     const m: Internal = new SessionManager({ cfg, dataDir: dir, executable: () => '', codexExecutable: () => '', geminiExecutable: () => '', mcpHub: {} as McpHub,
       sessionEnv: () => ({ set: {}, unset: [] }), persist: () => undefined, costLog: { today: () => 0, mission: () => undefined } as unknown as CostLog, capabilities: async () => '' });
@@ -29,7 +34,7 @@ function hub(t: TestContext) {
       run(m, s);
       if (first) m.pushUser(s, first);
     };
-    t.after(() => m.killAll());
+    hubs.push(m);
     return m;
   };
   const add = (m: Internal, id: string, role = 'worker') => m.create(id, role, `hub-${id}`, 'MISSION', work, '', null);

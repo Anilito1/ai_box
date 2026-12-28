@@ -7,6 +7,7 @@ import type { CostLog } from './costLog';
 import { loadConfig } from './config';
 import type { McpHub } from './mcpHub';
 import { SessionManager } from './sessions';
+import { dropFolder } from './testFolder';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Internal = any;
@@ -21,17 +22,19 @@ function hub(t: TestContext) {
   const cfg = loadConfig(data, 'en');
   cfg.workspaces = [work];
   const said: unknown[] = [];
+  const hubs: Internal[] = [];
   const open = (): Internal => {
     const m: Internal = new SessionManager({ cfg, dataDir: data, executable: () => '', codexExecutable: () => '', geminiExecutable: () => '', mcpHub: {} as McpHub,
       sessionEnv: () => ({ set: {}, unset: [] }), persist: () => undefined, costLog: { today: () => 0, mission: () => undefined } as unknown as CostLog, capabilities: async () => '',
       space: { removed: async () => undefined, check: async () => undefined, saving: (err) => void said.push(err === null ? 'saved' : (err as NodeJS.ErrnoException).code) } });
     m.launch = async () => undefined;
-    t.after(() => m.killAll());
+    hubs.push(m);
     return m;
   };
   t.after(() => {
     chmodSync(data, 0o700);
-    rmSync(dir, { recursive: true, force: true });
+    for (const m of hubs) m.killAll();
+    return dropFolder(dir);
   });
   const team = (m: Internal) => {
     m.create('master', 'master', 'hub-master', '', work, '', null);

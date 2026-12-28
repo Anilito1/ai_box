@@ -10,6 +10,7 @@ import type { CostLog } from './costLog';
 import type { McpHub } from './mcpHub';
 import { Inbox } from './providers/inbox';
 import { SessionManager } from './sessions';
+import { dropFolder } from './testFolder';
 
 // Autonomy check rounds: the main-process timer sends the master a "[Hub]" round every N minutes while enabled, waits
 // for the end of a turn without piling up, stops when turned off, and resumes after a restart.
@@ -176,7 +177,7 @@ function hub(t: TestContext, saved?: object) {
   t.after(() => {
     m.killAll();
     t.mock.timers.reset();
-    rmSync(dir, { recursive: true, force: true });
+    return dropFolder(dir);
   });
   // Starts the master; its program is faked by a process whose inbox receives what the hub delivers.
   const start = () => {

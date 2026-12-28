@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -8,6 +8,7 @@ import { loadConfig } from './config';
 import type { CostLog } from './costLog';
 import type { McpHub } from './mcpHub';
 import { SessionManager } from './sessions';
+import { dropFolder } from './testFolder';
 
 // An ad-hoc worker the user cleared from the list: gone from the screen, but the master's message starts it again on
 // its conversation, also after a restart of the hub.
@@ -15,9 +16,15 @@ import { SessionManager } from './sessions';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Internal = any;
 
+/** The hubs a test opened: closed before its folder goes. */
+const hubs: SessionManager[] = [];
+
 function folder(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'hub-cleared-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => {
+    for (const m of hubs.splice(0)) m.killAll();
+    return dropFolder(dir);
+  });
   return dir;
 }
 
@@ -34,6 +41,7 @@ function hub(dir: string): { m: SessionManager; inner: Internal } {
     costLog: { today: () => 0, append: () => undefined } as unknown as CostLog,
     capabilities: async () => '',
   });
+  hubs.push(m);
   const inner = m as Internal;
   inner.launch = async () => undefined;
   return { m, inner };
@@ -53,8 +61,7 @@ test('a cleared worker is reached by message_worker, on its conversation, also a
   assert.throws(() => first.inner.findWorker('hub-login'), /message_worker/, 'said, rather than "not found"');
   first.m.killAll();
 
-  const { m, inner } = hub(dir);
-  t.after(() => m.killAll());
+  const { inner } = hub(dir);
   assert.equal(inner.sessions.has('w-1'), false, 'still gone after a restart');
   const sent: Internal[] = [];
   inner.deliver = (s: Internal, p: Internal) => sent.push([s, p]);
@@ -70,7 +77,6 @@ test('a cleared worker is reached by message_worker, on its conversation, also a
 test('one whose worktree was removed is not started again; a live worker of the same name comes first', async (t) => {
   const dir = folder(t);
   const { m, inner } = hub(dir);
-  t.after(() => m.killAll());
   closed(inner, dir, 'w-1', 'hub-api', { tree: { state: 'removed', kept: [], branch: 'api' } });
   m.remove(['w-1']);
   await assert.rejects(inner.messageWorker({ name: 'hub-api', message: 'Go on' }));
@@ -82,7 +88,6 @@ test('one whose worktree was removed is not started again; a live worker of the 
 test('it waits for the look at its worktree, which may end with its removal', async (t) => {
   const dir = folder(t);
   const { m, inner } = hub(dir);
-  t.after(() => m.killAll());
   closed(inner, dir, 'w-1', 'hub-api', { tree: { state: 'active', kept: [], branch: 'api' } });
   inner.retire = async (s: Internal) => {
     await new Promise((r) => setTimeout(r, 10));
@@ -116,7 +121,6 @@ test('an unreadable file is set aside, never overwritten', (t) => {
 test('one cleared while away on a fallback account comes back on its own', (t) => {
   const dir = folder(t);
   const { m, inner } = hub(dir);
-  t.after(() => m.killAll());
   closed(inner, dir, 'w-1', 'hub-login', { accountId: 'paid', home: 'own', fallbackModel: 'big' });
   m.remove(['w-1']);
   assert.equal(inner.cleared.find('hub-login').accountId, 'own');
@@ -125,7 +129,6 @@ test('one cleared while away on a fallback account comes back on its own', (t) =
 test('a cleared worker keeps the orders it was given; one cleared before they were kept has its mission', async (t) => {
   const dir = folder(t);
   const { m, inner } = hub(dir);
-  t.after(() => m.killAll());
   inner.deliver = () => undefined;
   const orders = [{ ids: ['d-1'], mission: true, from: 'hub-master', text: 'Fix the login. Never touch legacy.ts.' }];
   closed(inner, dir, 'w-1', 'hub-login', { orders });
@@ -141,7 +144,6 @@ test('a cleared worker keeps the orders it was given; one cleared before they we
 test('a message refused leaves a cleared worker cleared', async (t) => {
   const dir = folder(t);
   const { m, inner } = hub(dir);
-  t.after(() => m.killAll());
   closed(inner, dir, 'w-1', 'hub-login');
   m.remove(['w-1']);
   await assert.rejects(inner.messageWorker({ name: 'hub-login', message: 'Go on.', account: 'no-such-account' }));

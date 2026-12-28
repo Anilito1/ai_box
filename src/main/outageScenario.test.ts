@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -7,6 +7,7 @@ import { loadConfig } from './config';
 import type { CostLog } from './costLog';
 import type { McpHub } from './mcpHub';
 import { SessionManager } from './sessions';
+import { dropFolder } from './testFolder';
 
 // A master and five workers whose provider stops answering, minute by minute: nothing is lost, one session at a time
 // tries, each conversation tells it in one line, and the user's message is the first one answered.
@@ -46,7 +47,7 @@ function hub(t: TestContext, code: string, text: string) {
   t.after(() => {
     for (const m of managers) m.killAll();
     t.mock.timers.reset();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    return dropFolder(dir);
   });
   const pass = async (min: number) => { for (let i = 0; i < min * 12; i++) { t.mock.timers.tick(5000); await flush(); } };
   return { work, world, open, pass };

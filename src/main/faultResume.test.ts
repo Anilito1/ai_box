@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -8,6 +8,7 @@ import { loadConfig } from './config';
 import type { CostLog } from './costLog';
 import type { McpHub } from './mcpHub';
 import { SessionManager } from './sessions';
+import { dropFolder } from './testFolder';
 
 // A turn the provider cut is taken up again by the hub, a few times, without the worker passing for idle meanwhile.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -31,10 +32,12 @@ function fixture(t: TestContext, net?: { online: boolean }) {
   const q = { closed: 0, close() { this.closed++; }, interrupt: async () => undefined, context: never, totals: never, rateLimits: never };
   Object.assign(s, { started: true, status: 'idle', query: q, inbox: inner.deliveryInbox(s) });
   t.mock.timers.enable(net ? { apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 } : { apis: ['setTimeout', 'Date'], now: Date.now() });
+  let again: Internal = null;
   t.after(() => {
     t.mock.timers.reset();
     manager.killAll();
-    rmSync(dir, { recursive: true, force: true });
+    again?.killAll();
+    return dropFolder(dir);
   });
   const cut = (error = 'overloaded', result = 'API Error: 529 Overloaded') => {
     inner.onEvent(s, q, { type: 'assistant', id: `err-${Math.random()}`, blocks: [{ type: 'text', text: result }], error, contextTokens: 0 });
@@ -57,7 +60,7 @@ function fixture(t: TestContext, net?: { online: boolean }) {
       Object.assign(x, { inbox: next.deliveryInbox(x), status: 'idle' });
     };
     next.startMaster();
-    t.after(() => next.killAll());
+    again = next;
     return { next, prompts };
   };
   return { manager, inner, s, q, cut, answers, take, queued, notices, reopen };
