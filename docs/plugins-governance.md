@@ -115,7 +115,7 @@ d'accroche dans `sessions.ts` (lancement, message suivant) et le panneau `src/re
   retiré au prochain enregistrement des règles.
 - **Worker fermé** : son id est ignoré (pas de session), puis retiré au prochain enregistrement ; une instance ou un
   ponctuel relancé sous un autre nom n'hérite pas de la règle d'un worker précis.
-- **Style de sortie global** (« explanatory ») : chez cet utilisateur, il vient du plugin
+- **Style de sortie global** (« explanatory ») : il peut venir d'un plugin comme
   `explanatory-output-style`, qui injecte ses consignes par un hook SessionStart. Le chapeau dit que le skill
   permanent passe devant ; le panneau liste les autres plugins à hook SessionStart encore disponibles pour ces
   sessions, pour qu'on les rende indisponibles si besoin (la gouvernance elle-même règle le conflit). Un `outputStyle`

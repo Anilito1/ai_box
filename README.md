@@ -28,7 +28,7 @@ curl -fsSL https://github.com/Anilito1/ai_box/releases/latest/download/install.s
 
 No `curl` on Linux? `wget -qO- https://github.com/Anilito1/ai_box/releases/latest/download/install.sh | bash`. Already cloned? Run `install.cmd` or `./install.sh` in your checkout.
 
-Your password may be asked once (git, or the security sandbox on Ubuntu 23.10+). At first start, a short setup asks for your language, your providers and your repo folders. Then AI Box updates itself in one click.
+Your password may be asked once (git, or the security sandbox on Ubuntu 23.10+). At first start, a short setup asks for your language, your providers and your repo folders. Then AI Box keeps itself up to date.
 
 ## Features
 
@@ -109,8 +109,8 @@ Your password may be asked once (git, or the security sandbox on Ubuntu 23.10+).
 
 | | |
 |---|---|
-| Auto resume | A turn cut by the provider or the network resumes on its own once it comes back, however long that takes: one session tries for all those of the account, the others wait and follow. Your own messages go at once, first. A turn cut by a usage limit resumes when it opens again, one session a minute, even after a restart. |
-| Restart | Sessions, pending messages and interrupted workers come back after a restart; a stopped master restarts with its chat. |
+| Auto resume | A turn cut by the provider, the network or a usage limit resumes on its own once it can, even hours later or after a restart. One session tries for the whole account and the others follow; your own messages go first. Cut again for no shared reason, or for a whole day alone, it stops and says so. [Details, in French](docs/reprise-reseau.md) |
+| Restart | Sessions come back with their chats and interrupted workers start again. A message that may be lost has a button to send it again, a cut answer of the master one to resume it. |
 | Clean stop | Closing a session ends what it started (servers, browsers, background commands), on every OS. |
 | Stopped together | Sessions another program or the system stops at the same moment say so once, with the cause, and all start again on their conversations. |
 | Memory caps | On Linux, each session has its own memory cap: a greedy worker is slowed, then stopped alone. |
@@ -148,9 +148,9 @@ Your password may be asked once (git, or the security sandbox on Ubuntu 23.10+).
 | Cheap helpers | Workers get an `explore` tool (a fast Haiku assistant reads code and answers in a few lines), Haiku for mechanical lookups, a browser driven by CLI instead of an MCP server. |
 | Sleep | Posts sleep after 5 min idle, one-off workers close after 15 min; a worker whose job still runs (`start_service`) is left open; anyone untouched for 4 h sleeps, and the end of its job wakes it. A message wakes them up. The three times are set in Settings › Sessions; a post can have its own sleep time. |
 | Silent worker reminded | A worker that ends its turn without reporting is asked once for its report by the hub; the master only hears of it if it stays silent. |
-| Services held by the hub | `start_service` starts a background process outside the session, under a runner of the hub: a localhost server (30 min, 2 h, or until stopped) or a long or heavy job. It outlives its worker and a restart of the hub, which takes it up again; when the app closes, servers end with it (unless started with `keep`) and jobs go on. Heavy jobs run one GPU and one CPU job at a time, only with enough free RAM and VRAM, else they queue, until their turn or until someone starts them at once (`now`, or the panel's button); they get a low priority and capped threads (`OMP_NUM_THREADS` and the like). A long job keeps the computer awake while the app is open; Settings › General can hold the computer and its screens awake all the time (off by default). `list_services`, `service_logs` and `stop_service` (the whole tree) for the rest; `team_status` and `list_workers` name them. The Services panel shows CPU, RAM, VRAM and GPU load, and each service with its link, log and Stop button. |
+| Services held by the hub | `start_service` runs a server or a long job outside the session, so no agent waits for it and it outlives its worker. Servers end after 30 min, after 2 h or when stopped, and when the app closes (unless started with `keep`); jobs go on. Heavy jobs run one GPU and one CPU job at a time, at low priority, once enough RAM and VRAM are free, or at once from the Services panel. |
 
-Measured on real use (anonymous totals of one heavy user's local log, 26 Oct – 9 Dec 2026, 6,409 turns): **97.8 %** of input tokens were cache reads, 2.0 % cache writes, 0.3 % new. Across 294 missions the master chose the model 67 % of the time.
+Measured on real use (anonymous totals of one heavy user's local log, 26 Oct – 27 Dec 2026, 15,899 turns): **97.4 %** of input tokens were cache reads, and up to 18 agents worked at once. Across 1,014 missions since 17 Nov, the master chose the model 70 % of the time.
 
 ### Memory and context
 
@@ -159,7 +159,6 @@ Measured on real use (anonymous totals of one heavy user's local log, 26 Oct –
 | Topic memory | Per topic: goal, decisions, tasks, blockers, next step. Bounded (compacted at about 12K tokens), so a topic resumes without its whole history. [Details](docs/context-memory.md) |
 | Handoff note | A post writes one at the end of a mission; its next mission starts from it. |
 | Master | Starts afresh only at 90 % of its window, from a saved note. |
-| Restart | Sessions are restored, unconfirmed messages shown with a button to send them again, a cut answer of the master with one to resume it, interrupted workers relaunched. |
 | Context summary | When Claude Code summarizes a worker's context, the hub gives it back exact excerpts of its mission, prohibitions first. |
 
 ### Model and effort grid
@@ -179,20 +178,21 @@ After a failed delivery: one step up, effort first (up to high, the cache is kep
 
 ### App performance
 
-Share of one CPU core, measured on an isolated instance of the app on screen (`npm run ui -- --show`), 3 runs of 20 s each; the first row is real use.
+Share of one CPU core, measured on an isolated instance of the app on screen (`npm run ui -- --show`), 3 runs of 20 s each unless a row says otherwise; the first row is real use.
 
 | What | Measured |
 |---|---|
 | Whole app, real use (11 min, several workers busy, 12 cores) | about **4.8 %** of the machine |
 | 3 of 6 workers busy, window focused | 34.1 % → **23.6 %** after drawing every mascot on one 24 fps grid |
-| Same, window in the background | 20.9 % → **14.2 %** (mascots at 8 fps) |
+| Same, window in the background | 20.9 % → **14.2 %** with mascots at 8 fps; they now stand still there |
 | 8 workers and the master busy, window focused, December decor (3 runs of 3 s, nested 144 Hz compositor) | 45 → **14** window redraws a second, page 18 % → **10 %**, GPU process 17 % → **9 %**, after moving everything on one shared beat |
+| Conversation of 1,500 messages, 15 workers (2 runs of 3 to 4 s, virtual 60 Hz compositor, December 2026) | scrolling 85 % → **41 %**, typing while they all write 45 % → **36 %**, at rest 13 % → **10 %** |
 | Reduced motion, 3 busy workers | about **0.5 %** (mascots still) |
 | Hidden or minimized window | nothing is drawn; live replies refresh once a second while unfocused |
 
 ## Updating
 
-AI Box checks this repository at start and every few hours. When `main` has something new, an **Update** button appears: it fast-forwards your checkout, installs dependencies, rebuilds and restarts, and puts the previous version back if anything fails. It waits for running work, and touches nothing if the checkout has local changes or is not the official repository.
+AI Box checks this repository at start and every few hours. When `main` has something new, an **Update** button appears. Left alone, the update installs by itself once no session works and you are away, or when you close the app (your choice in Settings). It fast-forwards your checkout, installs dependencies, rebuilds and restarts, and puts the previous version back if anything fails. It waits for running work, and touches nothing if the checkout has local changes or is not the official repository.
 
 ## December
 

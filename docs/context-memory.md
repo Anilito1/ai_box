@@ -20,7 +20,7 @@ Toutes les écritures demandent `anonymized: true` et une provenance `source` no
 
 Puis `compact`, avec la version retournée et `text` contenant le handoff. La compaction est guidée par le modèle ; AI Box ne prétend pas pouvoir résumer sémantiquement une conversation sans modèle et n'appelle aucun modèle externe en arrière-plan.
 
-Les messages envoyés dans un sujet connu et les retours de workers routés à un sujet reçoivent un paquet ciblé dans un bloc interne invisible dans la conversation. Les commandes slash restent intactes. Quand un maître au repos change de sujet, AI Box ouvre une nouvelle conversation fournisseur si le sujet précédent dispose d'un résumé enregistré. Au redémarrage, un résumé du sujet de destination autorise ce renouvellement. La liste des sujets et les messages déjà affichés restent conservés pendant l'exécution ; le fournisseur ne reçoit que le nouveau message et le paquet compact, plus les instructions habituelles de l'application. À 90 % de la fenêtre fournisseur, un maître au repos peut aussi repartir avec le résumé enregistré du sujet courant.
+Les messages envoyés dans un sujet connu et les retours de workers routés à un sujet reçoivent un paquet ciblé dans un bloc interne invisible dans la conversation. Les commandes slash restent intactes. Changer de sujet ne renouvelle pas la conversation du maître : à 90 % de sa fenêtre seulement, au repos et sans message en file, il repart à neuf avec le résumé enregistré du sujet qu'il quitte (après un redémarrage, celui du sujet de destination). La liste des sujets et les messages déjà affichés restent conservés pendant l'exécution ; le fournisseur ne reçoit que le nouveau message et le paquet compact, plus les instructions habituelles de l'application.
 
 Après un redémarrage de l'application, la conversation fournisseur courante et les états compacts sont récupérés. Les anciens transcripts fournisseur ne sont pas effacés, mais cette version ne les agrège pas automatiquement dans l'interface après un renouvellement.
 
@@ -28,13 +28,14 @@ Une session active, une file de messages, une tâche en arrière-plan ou une val
 
 ## Modèle et bornes
 
-Schéma SQLite version 1, initialisé paresseusement au démarrage du manager :
+Schéma SQLite version 2, initialisé paresseusement au démarrage du manager :
 
 | Table | Clé | Contenu |
 | --- | --- | --- |
 | `states` | topic, version | JSON complet de chaque version de `TopicState` |
 | `messages` | séquence ; index topic, séquence | message utile, provenance, date |
 | `handoffs` | topic, version du résumé | état compact et taille estimée avant compaction |
+| `events` | topic | compteur des événements du sujet, pour savoir si son résumé est à jour |
 
 `TopicState` contient `topic`, `objective`, `summary`, `decisions`, `constraints`, `tasks`, `blockers`, `artifacts`, `nextStep`, `version`, `summaryVersion`, `createdAt`, `updatedAt`, `provenance`. Chaque décision conserve identifiant, texte, provenance et date, avec éventuellement l'identifiant remplacé. L'historique est append-only ; la lecture d'historique est bornée à 50 versions.
 

@@ -22,10 +22,11 @@ node scripts/test-instance.mjs --real-agents # avec les vrais agents, sur le com
   `scripts/ui-fixtures/plugin-governance.json` et leurs deux postes (`front`, `back`), les mises à jour sur
   « demander ». Ensuite, le dossier est rouvert tel quel.
 - **Jamais l'état réel, même copié** : n'ouvre ni l'app ni `SessionManager` sur une copie du dossier de données de la vraie
-  instance (`state.json`). À l'ouverture, `restore()` arrête les programmes que cet état note comme restés du lancement
-  précédent, donc toutes les sessions en cours de la vraie AI Box (arrivé le 28/12/2026).
-- **Bac à sable** : `~/aibox-test-sandbox`, seul dossier de travail du maître et des postes. Le `config.json` est au
-  format courant (`version: 2`) ; sans ce champ, l'app le lirait comme une première version : toutes les sessions en
+  instance (`state.json`). Le 28/12/2026, une copie ouverte ainsi a arrêté toutes les sessions de la vraie AI Box.
+  `restore()` n'arrête plus que ce que le dernier lancement du même dossier a laissé (`src/main/stateOwner.ts`) : c'est
+  un filet, pas une permission.
+- **Bac à sable** : `~/aibox-test-sandbox`, seul dossier de travail du maître et des postes. Le `config.json` porte un
+  numéro de format (`version`) ; sans ce champ, l'app le lirait comme une première version : toutes les sessions en
   bypass, sur le Bureau.
 - **Repère** : `--aibox-label=TEST` met le nom dans le titre (« AI Box · TEST »), donne à la
   fenêtre son propre bouton dans la barre des tâches, l'encadre d'orange et l'affiche à côté de « AI Box » en haut de
@@ -56,4 +57,4 @@ node scripts/test-instance.mjs --real-agents # avec les vrais agents, sur le com
   `~/.claude` (compte, plugins installés) partagé avec la vraie instance : le maître de test consomme alors l'abonnement.
 
 Fermer : la croix de la fenêtre (elle demande confirmation si une session travaille). Supprimer : les dossiers de
-données, de bac à sable et de l'app de test une fois la fenêtre fermée.
+données et de bac à sable, une fois la fenêtre fermée.

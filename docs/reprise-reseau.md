@@ -9,8 +9,8 @@ la requête en cours d'une session. AI Box reprend le tour coupé tout seul :
   n'est fait tant que l'ordinateur n'a aucun réseau ;
 - pendant l'attente, les messages du hub et des workers sont gardés et partent à la reprise ; un message de
   l'utilisateur part tout de suite, en premier. Au bout de 10 min, le maître l'apprend une fois, s'il travaille encore ;
-- une session coupée plusieurs fois alors que son compte répond aux autres (3 fois pour le fournisseur, 5 pour la
-  connexion) a un problème à elle : AI Box abandonne et le dit (au maître aussi, pour un worker). De même après une
+- une session coupée plusieurs fois alors que son compte répond aux autres (plus de 3 fois de suite pour le
+  fournisseur, plus de 5 pour la connexion) a un problème à elle : AI Box abandonne et le dit (au maître aussi, pour un worker). De même après une
   journée entière de coupures, car seule sur son compte, rien d'autre ne le montre ;
 - changer le compte d'une session qui attend la fait reprendre tout de suite sur l'autre ;
 - une commande que le programme traite seul (`/context`) ne met pas fin à l'attente : aucun modèle n'a répondu ;

@@ -32,7 +32,7 @@ git -C <dossier principal du repo> worktree list             # les verrouillés 
 git -C <dossier principal du repo> worktree unlock <chemin du worktree>
 ```
 
-Le hub refait ensuite son contrôle au prochain démarrage de l'app, à la prochaine fermeture du worker, ou quand on retire
+Le hub refait ensuite son contrôle au prochain démarrage de l'app puis une fois par jour, à la prochaine fermeture du worker, ou quand on retire
 de la liste un worker déjà fermé : il supprime le worktree si rien ne s'y perd, brouillon déplacé d'abord. Au démarrage, un
 fichier ignoré par git qui n'existe que là suffit à le garder, même une sortie de build ou un log (seuls les dépendances et
 les caches ne comptent pas) ; le maître l'apprend une fois. Le dossier d'un worker actif dans les dernières heures
@@ -48,7 +48,7 @@ n'est jamais touché tant que l'un de ces cas est vrai (`treeHold`, `foldersInUs
 
 - il est le dossier d'une session ou d'un poste, ou un service y tourne ;
 - un worker du même repo est ouvert, ou a travaillé depuis moins de 24 h, même si son propre dossier est ailleurs ;
-- un fichier du worktree a changé depuis moins de 24 h ;
+- son dossier racine, ou ce que git en note (`HEAD`, `index`, journal), a changé depuis moins de 24 h ;
 - un processus de l'ordinateur y a son dossier courant ou un fichier ouvert (Linux par `/proc`, macOS par `lsof` ; Windows
   refuse lui-même de déplacer un dossier utilisé). Sans réponse du système, le dossier est considéré comme utilisé.
 
@@ -178,7 +178,7 @@ rien de précis. Les conversations lues sont celles des sessions qui ont travail
 
 ## 3. Interface
 
-Bouton « Éphémères » de la barre du haut (à côté de MCP et Skills) et commande de la palette. La vue suit le modèle
+Bouton « Fichiers éphémères » de la barre du haut (à côté de MCP et Skills) et commande de la palette. La vue suit le modèle
 des vues MCP/Skills : projets à gauche, puis pour le projet choisi :
 
 - « Analyser » : totaux par catégorie (nombre, taille), puis groupes par dossier, avec les sessions d'origine et la

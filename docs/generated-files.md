@@ -72,7 +72,8 @@ acceptent ce même chemin absolu avec le workspace parent ou avec `Desktop` comm
 n’est nécessaire dans les tests UI (y compris le test de dictée existant et `npm run ui`). Les appels shell
 sont espionnés et remplacés ; les fichiers sont des fixtures synthétiques, aucun lecteur externe n’est lancé.
 
-La fixture visuelle est reproductible avec :
+La fixture visuelle est reproductible avec un dossier `/tmp/ai-box-files-fixture` qui contient `read me.md`, `image.png`,
+`paper.pdf`, `video.mp4` et un dossier `samples/` :
 
 ```sh
 npm run ui -- --config '{"version":2,"workspaces":["/tmp/ai-box-files-fixture"],"claudePath":"/usr/bin/false"}' scripts/ui-fixtures/generated-files.steps.json
