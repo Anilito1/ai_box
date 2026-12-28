@@ -160,6 +160,7 @@ import { adapterFor } from './providers';
 import { claudeLimit } from './providers/claude/events';
 import { Inbox, type InboxEntry } from './providers/inbox';
 import { builtinRate, priceTurn, type Rate } from './providers/pricing';
+import { ClearedWorkers } from './clearedWorkers';
 import { cgroupOf, detachedBusy, detachedProcs, endJobs, EXIT_WAIT_MS, JOB_ENV, leftBehind, listProcs, markedProcs, reapTrees, uptimeMs, type CliProc, type Sample } from './procTree';
 import { contain, noCoreFiles, scopeName, yieldMemory } from './scopes';
 import { winJobs } from './winJobs';
@@ -188,7 +189,7 @@ import type {
   PermissionRequest,
 } from './providers/types';
 
-interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post' | 'instance' | 'group' | 'leads' | 'tree' | 'account' | 'accountPending' | 'fallbackFrom' | 'ultracodeAccess' | 'remoteCapable' | 'tool' | 'pulse' | 'modelStreams' | 'subagents' | 'diagnosis' | 'diagFor' | 'busy'> {
+export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post' | 'instance' | 'group' | 'leads' | 'tree' | 'account' | 'accountPending' | 'fallbackFrom' | 'ultracodeAccess' | 'remoteCapable' | 'tool' | 'pulse' | 'modelStreams' | 'subagents' | 'diagnosis' | 'diagFor' | 'busy'> {
   sessionId: string;
   /** Account picked for it (by the user, or the master at its start); empty = its post's, else the usual one. */
   accountId: string;
@@ -846,6 +847,10 @@ export class SessionManager extends EventEmitter {
   readonly machine = new Machine();
   /** Services and jobs held for the sessions, outside them (services.ts): they outlive their owner and the hub. */
   private readonly services: Services;
+  /** The ad-hoc workers the user cleared from the list: the master may still write to them (clearedWorkers.ts). */
+  private readonly cleared: ClearedWorkers;
+  /** The worktrees of those just cleared are being looked at: a worker is not started again meanwhile. */
+  private clearing: Promise<void> = Promise.resolve();
   private orphanTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly opts: ManagerOptions) {
@@ -872,6 +877,7 @@ export class SessionManager extends EventEmitter {
     this.orphanTimer.unref();
     this.attachDir = join(opts.dataDir, 'attachments');
     this.toolImages = new ToolImageStore(join(opts.dataDir, 'tool-images'));
+    this.cleared = new ClearedWorkers(join(opts.dataDir, 'cleared-workers.json'));
     this.contextMemory = new TopicMemory(join(opts.dataDir, 'context-memory.sqlite'));
     this.restore();
     this.decisionStore = new DecisionStore(this.contextMemory.status.mode === 'sqlite' ? join(opts.dataDir, 'context-memory.sqlite') : null);
@@ -1268,6 +1274,7 @@ export class SessionManager extends EventEmitter {
   private discard(sessions: Session[]): void {
     const gone = sessions.filter((s) => s.role === 'worker' && !s.roleId && !s.inbox);
     if (gone.length === 0) return;
+    this.cleared.add(gone);
     for (const s of gone) {
       this.leaveTrees(s);
       this.sessions.delete(s.id);
@@ -1276,7 +1283,7 @@ export class SessionManager extends EventEmitter {
       if (!s.instanceOf) this.dropFromGroups(s.name);
     }
     this.changed();
-    void this.retireRemoved(gone);
+    this.clearing = Promise.allSettled([this.clearing, this.retireRemoved(gone)]).then(() => undefined);
   }
 
   /** One after the other: each fetches its repo, and two git commands on the same repo fight over its locks. */
@@ -1288,6 +1295,7 @@ export class SessionManager extends EventEmitter {
       if (!tree || tree.state === 'removed' || this.quitting) continue;
       // One that fails leaves its worktree where it is, not the others'.
       await this.retire(s).catch(() => '');
+      this.cleared.add([s]);
       const master = this.sessions.get(MASTER_ID);
       if (tree.state !== 'kept' || !master) continue;
       const reasons = tree.kept.map((w) => t(`tree.why.${w}`)).join(' · ');
@@ -5622,9 +5630,10 @@ export class SessionManager extends EventEmitter {
     provider?: string | null;
   }, by?: Session): Promise<string> {
     // From a group's lead: one of its members only, with what the lead may give (no model, account or Ultracode).
-    const s = by ? this.memberNamed(by, args.name) : this.findWorker(args.name);
     const message = args.message.trim();
     if (!message) throw new Error(t('message.empty'));
+    const back = by ? null : await this.bringBack(args.name);
+    const s = back ?? (by ? this.memberNamed(by, args.name) : this.findWorker(args.name));
     const accountId = args.provider?.trim() ? this.providerRef(args.provider) : args.account?.trim() ? this.accountRef(args.account) : null;
     if (s.retiring) await s.retiring;
     if (this.ended(s)) throw new Error(t('instance.ended', { name: s.name }));
@@ -5678,7 +5687,7 @@ export class SessionManager extends EventEmitter {
         : t(wasWorking ? 'message.queued' : 'message.delivered', { name: s.name });
     const runs = choice.model || choice.effort ? [t('message.runs', { model: s.modelLabel || s.model || t('spawn.usualModel'), effort: s.effort ?? t('spawn.usualEffort') })] : [];
     const top = args.retry && !args.model && !args.effort && !step ? [t('retry.top', { name: s.name })] : [];
-    const mine = s.userOpened ? [t('message.userOpened', { name: s.name })] : [];
+    const mine = s.userOpened ? [t('message.userOpened', { name: s.name })] : back ? [t('message.broughtBack', { name: s.name })] : [];
     return [state, ...mine, ...runs, ...top, ...(ultracodeNote ? [ultracodeNote] : []), ...(accountNote ? [accountNote] : []), ...this.choiceNotes(choice.notes)].join('\n');
   }
 
@@ -6954,11 +6963,30 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     this.emit('team', this.opts.cfg.team);
   }
 
+  private listed(name: string): Session | undefined {
+    const wanted = name.trim().toLowerCase();
+    return this.visible().find((x) => x.role === 'worker' && (x.name === wanted || x.name === `hub-${wanted}`));
+  }
+
   /** A worker by its session name, with or without "hub-"; a disabled post's worker cannot be reached. */
   private findWorker(name: string): Session {
-    const wanted = name.trim().toLowerCase();
-    const s = this.visible().find((x) => x.role === 'worker' && (x.name === wanted || x.name === `hub-${wanted}`));
-    if (!s) throw new Error(t('worker.notFound', { name }));
+    const s = this.listed(name);
+    if (!s) throw new Error(t(this.cleared.find(name) ? 'worker.cleared' : 'worker.notFound', { name }));
+    return s;
+  }
+
+  /** A worker the user cleared from the list is back in it, asleep on its conversation; null when it is no such worker. */
+  private async bringBack(name: string): Promise<Session | null> {
+    if (this.listed(name) || !this.cleared.find(name)) return null;
+    await this.clearing;
+    // Another message may have brought it back meanwhile.
+    const saved = this.listed(name) ? undefined : this.cleared.find(name);
+    if (!saved) return null;
+    if (saved.tree?.state === 'removed') throw new Error(t('instance.ended', { name: saved.name }));
+    const s = this.create(saved.id, 'worker', saved.name, saved.mission, saved.cwd, saved.fixedModel, saved.fixedEffort);
+    Object.assign(s, saved, { status: 'exited', extraTrees: saved.extraTrees.filter(validTree), tree: saved.tree && validTree(saved.tree) ? saved.tree : null });
+    this.cleared.drop(saved.id);
+    this.changed();
     return s;
   }
 
