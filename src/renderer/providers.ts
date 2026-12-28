@@ -158,6 +158,8 @@ export class ProvidersPanel {
   /** The Anthropic account whose removal waits for a yes, and the one an action is running on. */
   private confirmAccount = '';
   private busyAccount = '';
+  /** The section was left: a sign-in may have ended since, so its state is read again on the way back. */
+  private stale = false;
   private focusKey: ProviderId | '' = '';
   private timer = 0;
   /** The favourites of a built-in provider just starred, until the snapshot has them. */
@@ -172,6 +174,7 @@ export class ProvidersPanel {
   reset(): void {
     window.clearTimeout(this.timer);
     this.waiting = null;
+    this.stale = true;
     this.confirming = '';
     this.confirmAccount = '';
     this.form = null;
@@ -180,9 +183,9 @@ export class ProvidersPanel {
     for (const k of Object.keys(this.errors)) delete this.errors[k];
   }
 
-  /** The rows as they are now; the first time their state is asked in the background. */
+  /** The rows as they are now; their state is asked in the background each time the section is entered. */
   mount(el: HTMLElement): void {
-    if (!this.views && !this.loading) void this.refresh();
+    if ((!this.views || this.stale) && !this.loading) void this.refresh();
     const list = h('div', 'acct-list');
     for (const def of PROVIDER_DEFS) list.append(this.row(def.id));
     // The providers the user added, then the way to add one.
@@ -199,6 +202,7 @@ export class ProvidersPanel {
 
   async refresh(): Promise<void> {
     this.loading = true;
+    this.stale = false;
     try {
       this.views = await this.hub.providers();
       this.unreadable = false;
@@ -226,12 +230,16 @@ export class ProvidersPanel {
   private async poll(): Promise<void> {
     const w = this.waiting;
     if (!w) return;
-    if (Date.now() > w.until || !this.host.visible()) {
+    if (!this.host.visible()) {
       this.waiting = null;
       return;
     }
     await this.refresh();
-    if (this.waiting) this.watch();
+    if (this.waiting !== w) return;
+    if (Date.now() < w.until) return this.watch();
+    // Long enough: the last read said no, so the row offers to connect again.
+    this.waiting = null;
+    this.host.rerender();
   }
 
   private wait(w: Omit<Waiting, 'until'>): void {
