@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, readFileSync, renameSync, statSync, writeFile
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { ACCOUNT_ID, checkAccount, DEFAULT_ACCOUNT, isAccountRef, isBuiltinAccount, isClaudeModel, normalizeAccount, ACCOUNTS_MAX } from '../shared/accounts';
-import { autonomyDefaults, isAutonomyMinutes, AUTONOMY_PROMPT_MAX, AUTONOMY_PROMPTS } from '../shared/autonomy';
+import { autonomyDefaults, isAutonomyMinutes, AUTONOMY_PROMPT_MAX, AUTONOMY_PROMPTS, isDefaultRound } from '../shared/autonomy';
 import { ALERT_DEFAULTS } from '../shared/alerts';
 import { DICTATION_DEFAULTS, isDictationKey, isDictationLanguage, isSttEngine, isSttModel, isSttPreset, isSttUrl } from '../shared/dictation';
 import { isLang, type Lang } from '../shared/i18n';
@@ -146,8 +146,10 @@ function merge(cfg: HubConfig, raw: Raw): string | null {
     const a = obj(raw.autonomy);
     take('autonomy.enabled', a.enabled, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.autonomy.enabled = v));
     take('autonomy.minutes', a.minutes, isAutonomyMinutes, (v) => (cfg.autonomy.minutes = v));
-    take('autonomy.prompt', a.prompt, (v): v is string => isStr(v, AUTONOMY_PROMPT_MAX), (v) => (cfg.autonomy.prompt = v.trim() === '' ? AUTONOMY_PROMPTS[cfg.language] : v));
+    take('autonomy.prompt', a.prompt, (v): v is string => isStr(v, AUTONOMY_PROMPT_MAX), (v) => (cfg.autonomy.prompt = v));
   }
+  // The default text follows the language of the app; a text of the user's own never changes.
+  if (isDefaultRound(cfg.autonomy.prompt)) cfg.autonomy.prompt = AUTONOMY_PROMPTS[cfg.language];
   take('clientDataRule', raw.clientDataRule, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.clientDataRule = v));
   take('allowAllFolders', raw.allowAllFolders, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.allowAllFolders = v));
   take('seasonDecor', raw.seasonDecor, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.seasonDecor = v));

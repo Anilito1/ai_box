@@ -38,6 +38,9 @@ export const AUTONOMY_PROMPTS: Record<Lang, string> = {
   en: 'Autonomy check round: team_status; unblock every worker that is stuck, on an error, or waiting for an answer or a quota; check production health (open incidents, recently failing crons); move open work forward; report to the user only real problems or irreversible decisions. Nothing irreversible without them.',
 };
 
+/** A default text, whichever language it was saved in: the user wrote nothing of their own. */
+export const isDefaultRound = (prompt: string): boolean => !prompt.trim() || Object.values(AUTONOMY_PROMPTS).includes(prompt.trim());
+
 export const autonomyDefaults = (lang: Lang): AutonomySettings => ({
   enabled: false,
   minutes: AUTONOMY_DEFAULT_MINUTES,

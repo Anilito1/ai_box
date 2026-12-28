@@ -380,6 +380,13 @@ test('the autonomy setting validates its fields: enabled boolean, minutes in ran
   assert.equal(applyPatch(cfg, { autonomy: { prompt: 'Ronde maison.' } }), null);
   assert.equal(applyPatch(cfg, { autonomy: { prompt: '  ' } }), null);
   assert.equal(cfg.autonomy.prompt, AUTONOMY_PROMPTS.fr, 'an empty prompt falls back to the default');
+  assert.equal(applyPatch(cfg, { language: 'en' }), null);
+  assert.equal(cfg.autonomy.prompt, AUTONOMY_PROMPTS.en, 'the default follows the language');
+  assert.equal(applyPatch(cfg, { autonomy: { prompt: 'Ronde maison.' } }), null);
+  assert.equal(applyPatch(cfg, { language: 'fr' }), null);
+  assert.equal(cfg.autonomy.prompt, 'Ronde maison.', 'the user\'s own text stays');
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ version: 3, language: 'en', autonomy: { enabled: true, minutes: 20, prompt: AUTONOMY_PROMPTS.fr } }));
+  assert.equal(loadConfig(dir, 'fr').autonomy.prompt, AUTONOMY_PROMPTS.en, 'a config whose language changed before this');
   writeFileSync(join(dir, 'config.json'), JSON.stringify({ version: 3, autonomy: { enabled: 'yes', minutes: 9999, prompt: 4 } }));
   const back = loadConfig(dir, 'en');
   assert.deepEqual(back.autonomy, { enabled: false, minutes: AUTONOMY_DEFAULT_MINUTES, prompt: AUTONOMY_PROMPTS.en }, 'bad fields keep their defaults');
