@@ -48,7 +48,7 @@ import { repoStates } from './handoverGit';
 import { DecisionQueue, DecisionStore } from './decisions';
 import { DecisionDesk, type DeskHost } from './decisionDesk';
 import { speedrunNote } from './decisionPrompt';
-import { ASK_KINDS } from '../shared/decisions';
+import { ASK_KINDS, questionsOf } from '../shared/decisions';
 import { HookFailures } from './hookFailures';
 import { fetchRemote } from './scm';
 import { announcedCommits } from '../shared/pushCheck';
@@ -1053,7 +1053,7 @@ export class SessionManager extends EventEmitter {
     // A command goes as typed: it is only filed.
     const topics = s.id === MASTER_ID ? [topic ?? []].flat().flatMap((o) => this.topics.get(o) ?? []) : [];
     const filed = typeof topic === 'string' ? topics[0] : undefined;
-    const about = command || topics.length === 0 ? '' : filed ? topicBlock(filed, 'user') : answersBlock(topics);
+    const about = command || topics.length === 0 ? '' : filed ? topicBlock(filed, 'user', lang(), this.decisions.openOn(filed.id)) : answersBlock(topics);
     const textForModel = [shown, ...paths.map(capturedLine), ...saved.map((f) => fileLine(f.path)), about]
       .filter(Boolean)
       .join('\n');
@@ -1704,9 +1704,9 @@ export class SessionManager extends EventEmitter {
       currentTopic: () => this.memoryTopic ?? '',
       withdrawn: (topic) => this.topics.withdraw(topic),
       repoOf: (cwd) => this.repoOfDir(cwd) ?? '',
-      note: (text) => {
+      note: (text, card) => {
         const master = this.sessions.get(MASTER_ID);
-        if (master) this.notice(master, text, 'info');
+        if (master) this.upsert(master, { kind: 'notice', id: `notice-${randomUUID()}`, text, tone: 'info', card });
       },
       speedrun: () => this.opts.cfg.speedrun,
       remember: (topic, text, source) => {
@@ -5333,7 +5333,7 @@ export class SessionManager extends EventEmitter {
     }
     const { awaiting, question, replaced } = this.topics.waits(call);
     const shown = { ...(topic ?? { id: call.id, workers: call.workers, at: 0 }), title: call.title || (topic?.title ?? ''), awaiting, question };
-    const wait = { asked: call.awaiting === true, replaced, card: awaiting ? this.decisions.cardOf(call.id) : 0 };
+    const wait = { asked: call.awaiting === true, replaced, card: awaiting ? this.decisions.cardOf(call.id) : 0, open: this.topics.spoke(call.id) ? this.decisions.openOn(call.id, true) : [] };
     return topicAnswer(shown, !topic || this.topics.createdNow(call.id), this.topics.list().filter((o) => o.id !== call.id), wait);
   }
 
@@ -6274,7 +6274,8 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       .filter((s) => s.role === 'worker' && !this.ended(s))
       .map((s) => ({ name: s.name, state: this.briefState(s), minutes: s.busySince ? minutesSince(s.busySince) : null, error: s.error }));
     const active = this.services.active();
-    return teamStatus(workers, this.topics.list().filter((topic) => topic.awaiting)) + (active.length > 0 ? `\n${t('status.brief.services', { n: active.length })}\n${active.map((v) => this.serviceLine(v)).join('\n')}` : '');
+    const waiting = questionsOf(this.decisions.list()).map((c) => (c.topicTitle ? { title: c.topicTitle, question: c.title } : { title: c.title, question: '' }));
+    return teamStatus(workers, waiting) + (active.length > 0 ? `\n${t('status.brief.services', { n: active.length })}\n${active.map((v) => this.serviceLine(v)).join('\n')}` : '');
   }
 
   /** One service as the tools give it: id, name, link, state, owner, what it is, command, folder. */

@@ -44,8 +44,8 @@ export interface DeskHost {
   withdrawn(topic: string): void;
   /** Main folder of the repo a folder belongs to ("" : none). */
   repoOf(cwd: string): string;
-  /** A line in the master's conversation. */
-  note(text: string): void;
+  /** A line in the master's conversation, with the way to answer this card. */
+  note(text: string, card: number): void;
   speedrun(): boolean;
   /** Records a decision in a topic's memory; throws when the memory refuses it. */
   remember(topic: string, text: string, source: string): void;
@@ -215,7 +215,7 @@ export class DecisionDesk {
     });
     if (duplicate) return t('decision.duplicate', { id: String(card.id) });
     // Out of speedrun mode nothing shows the queue: the conversation says a card waits.
-    if (!this.host.speedrun()) this.host.note(t('notice.decisionFiled', { id: String(card.id), title: card.title }));
+    if (!this.host.speedrun()) this.host.note(t('notice.decisionFiled', { id: String(card.id), title: card.title }), card.id);
     return t('decision.created', { id: String(card.id), open: String(this.queue.active('master').length) });
   }
 
@@ -232,6 +232,11 @@ export class DecisionDesk {
   /** The number of the card that asks a topic's own question, 0 without one (a card of the master's stands for it). */
   cardOf(topic: string): number {
     return this.queue.active('topic').find((c) => c.ref === topic)?.id ?? 0;
+  }
+
+  /** The questions that wait on a topic; `own`: without the topic's own. */
+  openOn(topic: string, own = false): { id: number; title: string }[] {
+    return this.queue.active().flatMap((c) => (c.topic === topic && c.source !== 'permission' && !(own && c.source === 'topic') ? [{ id: c.id, title: c.title }] : []));
   }
 
   /** A permission request waits: its card joins the queue. */

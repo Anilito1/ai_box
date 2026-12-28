@@ -83,8 +83,12 @@ test('the badge stays until the user answers on that topic', () => {
   tracker.shown('p1', { worker: 'hub-x', topic: 'pay' }, false);
   tracker.end();
   assert.equal(tracker.get('pay')?.awaiting, true);
-  // The user's answer in that topic does.
-  assert.equal(tracker.shown('u2', { user: true, topic: 'pay' }, true), 'pay');
+  // Nor does a message of the user there, which may be about something else: the reply to it says so.
+  assert.equal(tracker.shown('u2', { user: true, topic: 'pay' }, false), 'pay');
+  assert.equal(tracker.get('pay')?.awaiting, true);
+  tracker.declare({ id: 'pay', title: '', question: '', workers: [] });
+  assert.equal(tracker.get('pay')?.awaiting, true);
+  tracker.declare(call('pay', { awaiting: false }));
   assert.equal(tracker.get('pay')?.awaiting, false);
   assert.equal(tracker.get('pay')?.question, '');
 });
@@ -271,6 +275,7 @@ test('the replay of a transcript files it as the live run did, and keeps the lin
     { kind: 'input', id: 'p1', input: { worker: 'hub-db-audit' } },
     { kind: 'item', id: 'a2' },
     { kind: 'input', id: 'u2', input: { user: true, topic: 'pay' } },
+    { kind: 'topic', call: call('pay', { awaiting: false }) },
     { kind: 'item', id: 'a3' },
     { kind: 'input', id: 'u3', input: { user: true } },
     { kind: 'item', id: 'a4' },

@@ -20,7 +20,7 @@ test('teamStatus: what waits on the user first, the sleepers counted, the topics
     'Working (1): hub-api (12 min)',
     'Ready, nothing to do (1): hub-ui',
     'Asleep or closed: 2',
-    'Topics waiting for your answer (1):',
+    'Questions waiting for your answer (1):',
     '- Payments : Merge now?',
   ]);
 });

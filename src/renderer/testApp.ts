@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { ElectronApplication, Page } from 'playwright-core';
 import { privateDisplay } from '../../scripts/privateDisplay.mjs';
+import type { DecisionCard } from '../shared/decisions';
 import type { Topic } from '../shared/topics';
 import type { ChatItem, HubSnapshot } from '../shared/types';
 
@@ -84,3 +85,35 @@ export async function startApp(config: Record<string, unknown> = {}): Promise<Te
     },
   };
 }
+
+/** A question that waits for the user, yes or no unless `over` says otherwise. */
+export const card = (id: number, title: string, over: Partial<DecisionCard> = {}): DecisionCard => ({
+  id,
+  kind: 'question',
+  source: 'master',
+  ref: '',
+  title,
+  context: [],
+  options: [
+    { id: 'yes', label: 'Oui', role: 'yes' },
+    { id: 'no', label: 'Non', role: 'no' },
+  ],
+  recommended: 'yes',
+  reason: '',
+  links: [],
+  items: [],
+  topic: '',
+  topicTitle: '',
+  repo: '',
+  worker: '',
+  status: 'open',
+  risk: 'low',
+  riskScore: 0,
+  riskWhy: [],
+  createdAt: id,
+  decidedAt: null,
+  choice: '',
+  reply: '',
+  note: '',
+  ...over,
+});

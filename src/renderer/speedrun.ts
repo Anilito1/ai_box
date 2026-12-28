@@ -14,6 +14,7 @@ import {
   parseDrafts,
   questionKey,
   questionsOf,
+  waitingOf,
   replyKey,
   storedDrafts,
   tooLong,
@@ -37,6 +38,8 @@ export interface SpeedrunHost {
   openWorker(name: string): boolean;
   openUrl(url: string): void;
   save(patch: { speedrun: boolean }): void;
+  /** The conversation is in view again. */
+  back(): void;
   /** Something is open over the window: the keys are not the questions'. */
   blocked(): boolean;
 }
@@ -86,7 +89,7 @@ function sync(parent: HTMLElement, children: HTMLElement[]): void {
  * one message.
  */
 export class SpeedrunView {
-  /** The switch, for the master's header; its badge counts the questions whether the mode is on or not. */
+  /** The switch, for the master's header; its badge counts what waits whether the mode is on or not. */
   readonly button = h('button', 'ph-settings ph-cap ph-speedrun');
   private readonly badge = h('b', 'ph-count');
   private readonly root = h('section', 'speedrun');
@@ -98,6 +101,8 @@ export class SpeedrunView {
   private readonly peekCount = h('span', 'sr-peek-count');
   private on = false;
   private peeking = false;
+  /** The table is open for a card the user came to answer, the mode off: it closes on the way back or once sent. */
+  private visiting = false;
   /** The hub's state came: before it, a kept answer without its question is not gone, its question is not known yet. */
   private known = false;
   private questions: DecisionCard[] = [];
@@ -215,10 +220,32 @@ export class SpeedrunView {
 
   /** Whether the questions stand where the master's conversation is. */
   get covering(): boolean {
-    return this.on && !this.peeking;
+    return (this.on && !this.peeking) || this.visiting;
+  }
+
+  /** The table on this card's line, from the conversation: the mode stays as the user set it. */
+  show(id: number): void {
+    if (!this.covering) {
+      if (this.on) this.peeking = false;
+      else this.visiting = true;
+      this.sentCount = 0;
+      this.sweep();
+    }
+    if (this.questions.some((c) => c.id === id)) this.go(id);
+    this.apply();
+    this.focusRoot();
+  }
+
+  /** Back to the conversation the user came from. */
+  private leave(): void {
+    this.visiting = false;
+    this.sweep();
+    this.apply();
+    this.host.back();
   }
 
   toggle(): void {
+    if (this.visiting) return this.leave();
     this.on = !this.on;
     this.peeking = false;
     this.host.save({ speedrun: this.on });
@@ -256,16 +283,17 @@ export class SpeedrunView {
     this.known = true;
     this.keep(keptDrafts(this.drafts, this.questions, closed));
     const n = this.questions.length;
-    setText(this.badge, String(n));
-    setHidden(this.badge, n === 0);
-    setTitle(this.button, n > 0 ? `${t('speedrun.button.title')} · ${tn('speedrun.count', n)}` : t('speedrun.button.title'));
+    const pending = waitingOf(cards).filter((c) => !this.left.has(c.id)).length;
+    setText(this.badge, String(pending));
+    setHidden(this.badge, pending === 0);
+    setTitle(this.button, pending > 0 ? `${t('speedrun.button.title')} · ${tn('topics.waiting', pending)}` : t('speedrun.button.title'));
     setText(this.peekCount, n > 0 ? tn('speedrun.count', n) : t('speedrun.empty'));
     this.render();
   }
 
   /** A key pressed anywhere in the window; true when it was the questions'. */
   key(e: KeyboardEvent): boolean {
-    if (!this.on || e.ctrlKey || e.metaKey || e.altKey || this.host.blocked() || typing(e.target)) return false;
+    if ((!this.on && !this.visiting) || e.ctrlKey || e.metaKey || e.altKey || this.host.blocked() || typing(e.target)) return false;
     const k = /^(?:Digit|Numpad)([1-4])$/.exec(e.code)?.[1] ?? e.key.toLowerCase();
     if (this.peeking) {
       // The conversation is in view: only the way back is the questions' (Escape stops the master's turn there).
@@ -308,16 +336,18 @@ export class SpeedrunView {
   }
 
   private apply(): void {
-    this.pane.classList.toggle('speedrun-on', this.on);
+    const shown = this.on || this.visiting;
+    this.pane.classList.toggle('speedrun-on', shown);
     this.pane.classList.toggle('speedrun-peek', this.on && this.peeking);
-    this.button.classList.toggle('on', this.on);
-    this.button.setAttribute('aria-pressed', String(this.on));
+    this.button.classList.toggle('on', shown);
+    this.button.setAttribute('aria-pressed', String(shown));
     this.render();
     // The composer the keys were going to is hidden: they are the questions' from now on.
     if (this.covering && this.pane.contains(document.activeElement) && !this.root.contains(document.activeElement)) this.focusRoot();
   }
 
   private peek(on: boolean): void {
+    if (this.visiting && on) return this.leave();
     if (!this.on || this.peeking === on) return;
     this.peeking = on;
     this.sweep();
@@ -677,6 +707,7 @@ export class SpeedrunView {
       this.sweep();
       this.go(this.firstLeft());
       this.movedAt = performance.now();
+      if (this.visiting) return this.leave();
     } else this.error = result.error === 'failed' ? t('speedrun.err.failed', { detail: result.detail ?? '' }).trim() : t('speedrun.err.changed');
     this.render();
   }
@@ -685,7 +716,7 @@ export class SpeedrunView {
 
   private render(): void {
     if (!this.covering) stopDictation(this.input);
-    if (!this.on || !this.known) return;
+    if ((!this.on && !this.visiting) || !this.known) return;
     const rows = this.rows();
     if (this.open !== null && !rows.some((r) => r.id === this.open)) {
       stopDictation(this.input);

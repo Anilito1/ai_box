@@ -827,6 +827,8 @@ export type ChatItem = (
       action?: 'accounts-settings' | 'resume';
       /** The raw message behind an error, shown folded under "Details". */
       detail?: string;
+      /** The card of the decisions queue it speaks of: a button answers it while it waits. */
+      card?: number;
     }
 ) & { topic?: string; also?: string[] };
 

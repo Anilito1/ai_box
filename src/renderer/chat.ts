@@ -18,6 +18,7 @@ import {
   type SessionView,
 } from '../shared/types';
 import { FILE_LIMITS, type FileInput } from '../shared/attachments';
+import { questionsOf, type DecisionCard } from '../shared/decisions';
 import type { AutonomyState } from '../shared/autonomy';
 import { canSend } from '../shared/dictation';
 import { HistoryCursor, sentMessages, wantsHistory } from '../shared/inputHistory';
@@ -30,7 +31,7 @@ import { cliUpdateBox } from './cliUpdate';
 import { copyButton, displayName, failed, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, openLightbox, openMenu, setClass, setHidden, setText, setTitle, statusDot, statusLabel, techDetails } from './dom';
 import { cancelDictation, createDictationUi, isDictating, stopDictation } from './dictation';
 import { openFileActions } from './fileActions';
-import { effortLabel, LANG, PLATFORM, t } from './i18n';
+import { effortLabel, LANG, PLATFORM, t, tn } from './i18n';
 import { favoritePicker } from './favoritePicker';
 import { mascotMark, sessionMascot } from './mascot';
 import { shortcut } from './palette';
@@ -128,6 +129,9 @@ type Items = Map<string, ChatItem>;
 
 const isMessage = (item: ChatItem) => item.kind !== 'tool' && item.kind !== 'thinking';
 
+/** Questions shown over the field; the table has them all. */
+const ASKS_SHOWN = 3;
+
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 /** What each button of the composer shows: its content is built again only when that changes, not at each render. */
@@ -170,6 +174,13 @@ export class ChatView {
   /** Goes to the end of the conversation; says when messages came there meanwhile. */
   private readonly jump = h('button', 'chat-jump');
   private unread = false;
+  /** The questions that wait for the user; those of the topic in view are shown over the field. */
+  private cards: DecisionCard[] = [];
+  private allCards: DecisionCard[] | null = null;
+  private asksKey = '[]';
+  private readonly asks = h('div', 'composer-asks');
+  /** Leads to a question's answers. */
+  onAnswer: (card: number) => void = () => undefined;
   /** The reply being streamed: its finished blocks stay put, only the block being written is redrawn. */
   private live: { id: string; stable: HTMLElement; tail: HTMLElement; source: string } | null = null;
   /** Where the arrow keys are in the messages sent here (see inputHistory). */
@@ -414,7 +425,8 @@ export class ChatView {
       this.stream.toEnd();
       this.input.focus();
     });
-    composer.append(this.jump, box);
+    this.asks.hidden = true;
+    composer.append(this.jump, this.asks, box);
 
     pane.append(head, this.stream.root, composer);
   }
@@ -452,10 +464,49 @@ export class ChatView {
     if (changed) this.keepPlace();
     this.topic = topic;
     this.renderChrome();
+    this.renderAsks();
     if (!changed) return;
     this.history.reset();
     this.empty.textContent = topic ? t('topics.empty', { title: topic.title }) : this.emptyText;
     this.open(this.items);
+  }
+
+  /** The hub's cards at each of its states: the very same list until one changes. */
+  setCards(cards: DecisionCard[]): void {
+    if (cards === this.allCards) return;
+    this.allCards = cards;
+    const before = new Set(this.cards.map((c) => c.id));
+    this.cards = questionsOf(cards);
+    const now = new Set(this.cards.map((c) => c.id));
+    for (const item of this.items?.values() ?? []) if (item.kind === 'notice' && item.card && before.has(item.card) !== now.has(item.card)) this.stream.update(item.id);
+    this.renderAsks();
+  }
+
+  /** The questions of the topic in view, with the way to answer each. */
+  private renderAsks(): void {
+    const mine = this.topic ? this.cards.filter((c) => c.topic === this.topic?.id) : [];
+    const key = JSON.stringify(mine.map((c) => [c.id, c.title]));
+    if (key === this.asksKey) return;
+    this.asksKey = key;
+    this.asks.hidden = mine.length === 0;
+    this.asks.replaceChildren(
+      ...mine.slice(0, ASKS_SHOWN).map((c) => {
+        const row = h('div', 'ask-row');
+        const text = h('span', 'ask-text', c.title);
+        text.title = c.title;
+        row.append(text, this.answerButton(c));
+        return row;
+      }),
+      ...(mine.length > ASKS_SHOWN ? [h('div', 'ask-more', tn('chat.moreAsks', mine.length - ASKS_SHOWN))] : []),
+    );
+  }
+
+  private answerButton(card: DecisionCard): HTMLButtonElement {
+    const btn = h('button', 'btn small', t('chat.answer'));
+    btn.type = 'button';
+    btn.setAttribute('aria-label', `${t('chat.answer')} : ${card.title}`);
+    btn.addEventListener('click', () => this.onAnswer(card.id));
+    return btn;
   }
 
   private shows(item: ChatItem): boolean {
@@ -1191,6 +1242,12 @@ export class ChatView {
           const resume = h('button', 'btn small notice-action', t('notice.resume'));
           resume.addEventListener('click', () => id && this.hub.resume(id));
           el.append(resume);
+        }
+        const card = item.card && this.cards.find((c) => c.id === item.card);
+        if (card) {
+          const answer = this.answerButton(card);
+          answer.classList.add('notice-action');
+          el.append(answer);
         }
         if (item.detail) el.append(techDetails(item.detail));
         return el;

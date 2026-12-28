@@ -245,6 +245,12 @@ export function byGroup<T extends { id: number; group: string }>(lines: T[], fir
 /** The questions the user goes through. A permission is not one of them: it is answered on its own, where its session asks it. */
 export const questionsOf = (cards: DecisionCard[]): DecisionCard[] => cards.filter((c) => isActive(c) && c.source !== 'permission').sort((a, b) => a.id - b.id);
 
+/**
+ * What waits for the user in the master's conversation, for every count the app shows of it: the questions, and the
+ * approvals the master itself asks for (a worker's shows on that worker).
+ */
+export const waitingOf = (cards: DecisionCard[]): DecisionCard[] => cards.filter((c) => isActive(c) && (c.source !== 'permission' || !c.worker));
+
 // ---------- how a card is answered ----------
 
 /** `todo`: something to do rather than a question. `open`: only words answer it. */

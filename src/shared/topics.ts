@@ -96,13 +96,13 @@ export interface TopicInput {
   topic?: string | null;
   /** Session name of the worker that wrote it. */
   worker?: string | null;
-  /** Written by the user: an answer on a topic clears its badge. */
+  /** Written by the user: the reply to it may close the question it answers (`waits`). */
   user?: boolean;
   /** The topics it answers when there are several (decisions sent together): their badges go, the reply files it. */
   answers?: string[];
   /**
    * The user's, but no word on the questions that wait: a command, or answers to cards, which name the topics they
-   * answer (`answers`). The badge of the topic it is filed under stays.
+   * answer (`answers`): the reply to it closes no other.
    */
   aside?: boolean;
 }
@@ -435,12 +435,12 @@ export class TopicTracker {
       const question = call.question || open;
       return { awaiting: true, question, replaced: open && open !== question ? open : (this.ctx.turn.replaced.get(call.id) ?? '') };
     }
-    const awaiting = !!topic?.awaiting && !(call.awaiting === false && this.userSpoke(call.id));
+    const awaiting = !!topic?.awaiting && !(call.awaiting === false && this.spoke(call.id));
     return { awaiting, question: awaiting ? open : '', replaced: '' };
   }
 
   /** The reply answers a message the user wrote on this topic, or in none: it is the reply that files that one. */
-  private userSpoke(id: string): boolean {
+  spoke(id: string): boolean {
     return this.ctx.turn.inputs.some((i) => i.user && !i.aside && (i.topic === id || !i.topic || i.soft || i.byReply));
   }
 
@@ -627,10 +627,7 @@ export class TopicTracker {
     const given = meta.topic && this.topics.has(meta.topic) ? meta.topic : null;
     const topic = given ?? (worker ? (this.linkOf(worker) ?? null) : null);
     const input: Input = { id, topic, worker, user: !!meta.user, aside: !!meta.aside, soft: !!topic && isImplicit(topic), byReply: false, also: [], key };
-    if (topic) {
-      this.touch(topic);
-      if (input.user && !input.aside) this.answered(topic);
-    }
+    if (topic) this.touch(topic);
     if (input.user) this.answer(meta.answers ?? []);
     return input;
   }
@@ -641,7 +638,7 @@ export class TopicTracker {
     this.ctx.turn.inputs.push(input);
   }
 
-  /** The user answered on these topics: their badges go. */
+  /** The user answered the cards of these topics: their badges go. */
   answer(ids: string[]): void {
     for (const id of ids) {
       if (!this.topics.has(id)) continue;

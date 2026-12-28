@@ -3072,12 +3072,49 @@ kbd,
   white-space: nowrap;
   transform: translateX(-50%);
 }
+.chat-jump[hidden] {
+  display: none;
+}
 .chat-jump:hover {
   color: var(--text);
 }
 .chat-jump.unread {
   border-color: var(--accent);
   color: var(--text);
+}
+/* What the master waits for on the topic in view. */
+.composer-asks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: var(--sp-2);
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--elevated);
+}
+.composer-asks[hidden] {
+  display: none;
+}
+.ask-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.ask-text {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.ask-row .btn {
+  flex: none;
+}
+.ask-more {
+  color: var(--text-3);
+  font-size: var(--fs-sm);
 }
 /* The composer's own width decides what its bar drops: the topics' column takes room the pane's width does not show. */
 .composer-box {

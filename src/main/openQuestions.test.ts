@@ -12,7 +12,7 @@ import { DecisionQueue, DecisionStore } from './decisions';
 import { setLang } from './i18n';
 import type { McpHub } from './mcpHub';
 import { SessionManager } from './sessions';
-import { answersBlock, frameSteps, replayInput, topicBlock } from './topics';
+import { answersBlock, frameSteps, replayInput, topicBlock, topicOfText } from './topics';
 
 // A question to the user stays until they answer it or the master withdraws it: the topic tool, the topics and the
 // queue of cards together, as sessions.ts wires them.
@@ -167,16 +167,34 @@ test('a question of a topic filed as a card too, in the same words, is answered 
   assert.deepEqual(h.open(), []);
 });
 
-test('the user answers in the conversation: in the topic at once, in "All" when the master says so', () => {
-  let h = asked();
-  h.user('Oui, vas-y', 'disque');
-  h.desk.syncTopics();
-  assert.deepEqual(h.open(), []);
-  h = asked();
-  h.user('Oui, vas-y');
-  h.reply({ id: 'disque', awaiting_user: false });
-  assert.deepEqual(h.open(), []);
-  assert.deepEqual(h.desk.closed().map((c) => c.status), ['expired']);
+test('the user answers in the conversation: in the topic or in "All", the question closes when the master says so', () => {
+  for (const at of ['disque', undefined]) {
+    const h = asked();
+    h.user('Au fait, quelle heure est-il ?', at);
+    h.desk.syncTopics();
+    h.reply({ id: 'disque' });
+    assert.deepEqual(h.open(), [[1, QUESTION]], 'any message is no answer');
+    h.user('Oui, vas-y', at);
+    h.reply({ id: 'disque', awaiting_user: false });
+    assert.deepEqual(h.open(), []);
+    assert.deepEqual(h.desk.closed().map((c) => c.status), ['expired']);
+  }
+});
+
+test('a message written in a topic tells the master the questions open there, its cards and the topic\'s own', () => {
+  const h = asked();
+  h.desk.ask(card({ topic: 'disque' }));
+  h.desk.ask(card({ title: 'Autre chantier ?' }));
+  assert.deepEqual(h.desk.openOn('disque'), [{ id: 1, title: QUESTION }, { id: 2, title: 'Fusionner la branche ?' }]);
+  assert.deepEqual(h.desk.openOn('disque', true).map((o) => o.id), [2]);
+  const block = topicBlock(h.tracker.get('disque')!, 'user', 'fr', h.desk.openOn('disque'));
+  assert.match(block, /#1 « Je lance la sauvegarde \? », #2 « Fusionner la branche \? »\. .*`withdraw_decision`/);
+  assert.equal(topicOfText(block), 'disque');
+  // Closed as the block says, whichever tool asked it.
+  h.user('Oui aux deux', 'disque');
+  for (const id of [1, 2]) h.desk.withdraw(id, 'répondu dans la conversation');
+  h.reply({ id: 'disque' });
+  assert.deepEqual(h.open(), [[3, 'Autre chantier ?']]);
 });
 
 test('a reply that names no topic closes no question', () => {
@@ -263,7 +281,7 @@ test('a restart keeps the cards that wait, and never opens again what was answer
     h.reply({ id: 'disque', awaiting_user: false });
     h.desk.withdraw(2, '');
     h.user('Oui', 'menu');
-    h.desk.syncTopics();
+    h.reply({ id: 'menu', awaiting_user: false });
     const waiting = [[1, QUESTION], [4, 'Fusionner la branche ?']];
     assert.deepEqual(h.open(), waiting);
     for (let start = 0; start < 2; start++) {
@@ -335,12 +353,19 @@ test('the hub itself: the topic tool gives the number of the card that waits, wi
     assert.equal(await use('withdraw_decision', { id: 1, reason: 'fait' }), 'Carte #1 retirée.');
     assert.equal(await topic({ id: 'disque' }, true), 'Sujet « Disque » (disque).');
     assert.deepEqual(cards(), []);
-    // Written in the topic, words are one.
+    // Words written in the topic may be one: the reply says so, and hears of the cards that wait there.
     await topic({ id: 'disque', awaiting_user: true, question: QUESTION }, true);
     assert.deepEqual(cards(), [[2, QUESTION]]);
+    await use('ask_decision', { kind: 'question', title: 'Je purge ?', recommended: 1, reason: 'Le disque est plein.', topic: 'disque' });
     m.pushUser(master, { text: 'Oui', images: [], topic: 'disque' });
+    m.topics.taken(); // The command before it.
+    m.topics.taken();
     m.decisions.syncTopics();
-    assert.deepEqual(cards(), []);
+    assert.deepEqual(cards(), [[2, QUESTION], [3, 'Je purge ?']]);
+    assert.match(await topic({ id: 'disque', awaiting_user: false }, false), /^Sujet « Disque » \(disque\)\. Questions ouvertes dans ce sujet : #3 « Je purge \? »\./);
+    assert.deepEqual(cards(), [[3, 'Je purge ?']]);
+    // The line of a card filed out of speedrun mode leads to it.
+    assert.deepEqual([...master.items.values()].flatMap((i: { card?: number }) => i.card ?? []), [3]);
   } finally {
     m.killAll();
     rmSync(dir, { recursive: true, force: true });

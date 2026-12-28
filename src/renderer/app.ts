@@ -103,6 +103,7 @@ const speedrun = new SpeedrunView($('pane-master'), hub, {
     return !!worker;
   },
   openUrl: (url) => hub.openExternal(url),
+  back: () => masterView.focus(),
   save: (patch) => void hub.saveSettings(patch),
   // Any dialog in view (the release notes, a subagent's detail, an update): its letters are not answers to a card.
   blocked: () =>
@@ -118,6 +119,7 @@ const speedrun = new SpeedrunView($('pane-master'), hub, {
     [...document.querySelectorAll('[aria-modal="true"]')].some((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })),
 });
 workspace.querySelector(':scope > .pane-head .ph-status')?.after(speedrun.button);
+masterView.onAnswer = (id) => speedrun.show(id);
 void hub.getSettings().then((v) => speedrun.restore(v.settings.speedrun));
 const season = new SeasonDecor({ brand: document.querySelector<HTMLElement>('.brand')!, head: workspace.querySelector<HTMLElement>(':scope > .pane-head'), master: $('pane-master') });
 const seasonFromSettings = () => void hub.getSettings().then((v) => season.set(v.settings.seasonDecor));
@@ -683,7 +685,8 @@ function render(): void {
   const master = sessions.find((s) => s.role === 'master');
   masterView.show(master, master && store.get(master.id), models, snapshot.accounts, snapshot.catalogs, snapshot.providers);
   masterView.setAutonomy(snapshot.autonomy);
-  topicsView.update(snapshot.topics, master && store.get(master.id));
+  topicsView.update(snapshot.topics, snapshot.decisions);
+  masterView.setCards(snapshot.decisions);
   if (known) speedrun.update(snapshot.decisions, snapshot.closedDecisions);
   const worker = sessions.find((s) => s.id === opened);
   workerView.show(worker, worker && store.get(worker.id), models, snapshot.accounts, snapshot.catalogs, snapshot.providers);
@@ -856,8 +859,6 @@ function showItems(): void {
     else view?.upsert(changed);
     // The card's activity line follows the latest step.
     const s = snapshot.sessions.find((x) => x.id === id);
-    // An approval asked in the master's conversation adds to the badge of its topic.
-    if (s?.role === 'master' && (changed === 'reset' || changed.some((i) => i.kind === 'permission'))) topicsView.update(snapshot.topics, map);
     if (s) renderCard(s);
   }
 }

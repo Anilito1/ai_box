@@ -15,11 +15,14 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 ### Ajouté
 
 - Quand tu lis plus haut, un bouton ramène à la fin et signale les nouveaux messages.
+- Dans un sujet, les questions du maître s'affichent au-dessus de la zone de message, avec un bouton « Répondre ».
 
 ### Modifié
 
 - Longues conversations : l'app travaille bien moins au repos et répond plus vite quand tu écris.
 - En changeant de sujet ou de conversation, tu retrouves l'endroit où tu lisais.
+- Les sujets et le bouton Speedrun affichent maintenant le même nombre de questions en attente.
+- Écrire dans un sujet n'efface plus sa question : elle reste affichée jusqu'à ce que le maître ait ta réponse.
 - Recherche web : les fournisseurs ajoutés (dont DeepSeek par un autre service) et OpenAI par clé API répondaient de mémoire ; ils cherchent maintenant avec ton compte Claude, environ 1 à 2 centimes la recherche (maximum réglable).
 - Déplacer la séparation entre les deux volets suit la souris sans à-coups.
 - Après un clic sur un sujet, tu peux écrire tout de suite : le curseur est déjà dans la zone de message.

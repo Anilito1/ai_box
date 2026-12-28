@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { ChatItem } from '../shared/types';
-import { startApp, topic, type TestApp } from './testApp';
+import { card, startApp, topic, type TestApp } from './testApp';
 
 // The conversation's window in the built app: where one is in it, and where the keyboard goes.
 
@@ -98,7 +98,7 @@ const reading = () =>
 /** Two frames: the scroll event has come and the boxes near are drawn. */
 const settled = () => ui.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 60)))));
 const near = (a: { n: number; offset: number }, b: { n: number; offset: number }) => assert.ok(a.n === b.n && Math.abs(a.offset - b.offset) <= 1, `${JSON.stringify(a)} then ${JSON.stringify(b)}`);
-const jump = () => ui.page.evaluate(() => { const b = document.querySelector('#pane-master .chat-jump') as HTMLElement; return b.hidden ? '' : (b.textContent ?? ''); });
+const jump = () => ui.page.evaluate(() => { const b = document.querySelector('#pane-master .chat-jump') as HTMLElement; return b.checkVisibility() ? (b.textContent ?? '') : ''; });
 
 test('one finds the place one was reading again: another topic and back, whole conversation sent again, oldest gone', async () => {
   await ui.snapshot({ topics: [topic('export', 'Export')] });
@@ -157,5 +157,45 @@ test('the button says when messages came while one reads higher up, not for step
   await settled();
   assert.equal(await jump(), '');
   assert.ok(await ui.page.evaluate((s) => { const c = document.querySelector(s) as HTMLElement; return c.scrollHeight - c.scrollTop - c.clientHeight < 2; }, scroller));
+  await ui.page.click('.topic-all');
+});
+
+const text = (selector: string) => ui.page.evaluate((s) => [...document.querySelectorAll<HTMLElement>(s)].filter((el) => el.checkVisibility()).map((el) => el.textContent), selector);
+const badges = async () => [...(await text('.topic-all .topic-badge')), ...(await text('.topic[data-topic] .topic-badge')), ...(await text('.ph-speedrun .ph-count'))];
+
+test('what waits is counted from the cards, the same on the topics and on the Speedrun button, the mode off', async () => {
+  const cards = [card(1, 'Je fusionne ?', { topic: 'compta' }), card(2, 'Je publie ?', { topic: 'compta', source: 'topic' }), card(3, 'Je range ?'), card(4, 'hub demande : Bash', { source: 'permission', kind: 'permission', topic: 'compta' }), card(5, 'hub-x demande : Bash', { source: 'permission', kind: 'permission', worker: 'hub-x', topic: 'compta' })];
+  await ui.snapshot({ topics: [topic('compta', 'Compta', { awaiting: true, question: 'Je publie ?' })], decisions: cards });
+  assert.deepEqual(await badges(), ['4', '3', '4']);
+  await ui.snapshot({ decisions: [card(1, 'Je fusionne ?', { topic: 'compta' })] });
+  assert.deepEqual(await badges(), ['1', '1', '1']);
+  await ui.snapshot({ decisions: [] });
+  assert.deepEqual(await badges(), []);
+});
+
+test('a topic shows the questions it waits on; "Répondre" opens their answers, and the way back leaves the mode off', async () => {
+  await ui.snapshot({ topics: [topic('compta', 'Compta')], decisions: [card(1, 'Je fusionne ?', { topic: 'compta' }), card(2, 'Je range ?')] });
+  await ui.items('master', [{ kind: 'notice', id: 'n2', text: 'Carte #2 : Je range ?', tone: 'info', card: 2 }], true);
+  assert.deepEqual(await text('#pane-master .ask-text'), []);
+  assert.equal((await text('.notice .notice-action')).length, 1);
+  await ui.page.click('.topic[data-topic="compta"]');
+  assert.deepEqual(await text('#pane-master .ask-text'), ['Je fusionne ?']);
+  await ui.page.click('#pane-master .ask-row .btn');
+  assert.deepEqual(await text('.sr-row[aria-current] .sr-question'), ['Je fusionne ?']);
+  assert.deepEqual(await text('#pane-master .composer-box'), []);
+  await ui.page.keyboard.press('m');
+  assert.deepEqual(await text('.sr-question'), []);
+  assert.match(await focused(), /composer-input/);
+  const speedrun = () => ui.page.evaluate(async () => (await (window as unknown as { hub: { getSettings(): Promise<{ settings: { speedrun: boolean } }> } }).hub.getSettings()).settings.speedrun);
+  assert.equal(await speedrun(), false);
+  await ui.page.click('.topic-all');
+  await ui.page.click('.notice .notice-action');
+  assert.deepEqual(await text('.sr-row[aria-current] .sr-question'), ['Je range ?']);
+  await ui.page.keyboard.press('m');
+  // Answered: neither its line nor its topic asks any more.
+  await ui.snapshot({ decisions: [] });
+  assert.equal((await text('.notice .notice-action')).length, 0);
+  await ui.page.click('.topic[data-topic="compta"]');
+  assert.deepEqual(await text('#pane-master .ask-text'), []);
   await ui.page.click('.topic-all');
 });

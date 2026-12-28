@@ -8,7 +8,9 @@ workers.
 
 ## La vue
 
-L'interrupteur est dans l'en-tête du maître (`aria-pressed`), avec le nombre de questions, mode allumé ou non. Allumé,
+L'interrupteur est dans l'en-tête du maître (`aria-pressed`), avec le nombre de ce qui attend, mode allumé ou non : les
+questions et les permissions que le maître demande lui-même. La colonne des sujets compte les mêmes cartes, chacune sous
+son sujet (`waitingOf`, `src/shared/decisions.ts`) ; la permission d'un worker se voit sur ce worker. Allumé,
 la conversation, le composer et la colonne des sujets sont masqués ; le panneau d'un worker s'ouvre toujours à côté.
 
 ```
@@ -149,14 +151,18 @@ limites, restent lisibles : leur question longue est écrite plus petit, leur co
 Une question ouverte le reste : ni le temps, ni un redémarrage, ni une nouvelle conversation du maître ne la ferme. Celle
 d'un sujet (`TopicTracker.waits`, `src/shared/topics.ts`) attend jusqu'à l'un de ces cas :
 
-- l'utilisateur répond à la carte, ou écrit dans le sujet (une commande `/…` ou la réponse à une autre carte ne compte pas) ;
-- il répond dans « Tout », et le maître le dit dans sa réponse à ce message : `awaiting_user: false`. Sans message de
-  l'utilisateur à traiter, ce `false` ne change rien ; omis, `awaiting_user` ne change jamais rien ;
+- l'utilisateur répond à la carte ;
+- il répond dans la conversation, dans le sujet ou dans « Tout », et le maître le dit dans sa réponse à ce message :
+  `awaiting_user: false`. Un message seul ne ferme rien, il peut parler d'autre chose. Sans message de l'utilisateur à
+  traiter (une commande `/…` ou la réponse à une carte n'en est pas un), ce `false` ne change rien ; omis,
+  `awaiting_user` ne change jamais rien ;
 - le maître la retire (`withdraw_decision`, comme pour ses cartes) ou en pose une autre sur le même sujet : l'outil lui
   rappelle alors celle qu'elle remplace ;
 - l'utilisateur supprime le sujet.
 
-Tant qu'elle attend, chaque appel de `topic` le redit au maître, avec le numéro de la carte. Au démarrage, l'état
+Tant qu'elle attend, chaque appel de `topic` le redit au maître, avec le numéro de la carte. Un message écrit dans un
+sujet lui donne les cartes ouvertes de ce sujet, les siennes comprises (`topicBlock`), et l'outil `topic` les lui rappelle
+quand il répond à l'utilisateur : une question réglée dans la conversation se ferme avec `withdraw_decision`. Au démarrage, l'état
 sauvegardé fait foi : la relecture de la conversation ne rouvre pas une question close.
 
 Un envoi ne ferme que les questions répondues, quel que soit leur nombre. Posée aussi par `ask_decision` avec les mêmes
@@ -165,7 +171,9 @@ mots, la question d'un sujet se ferme avec la réponse à cette carte. Le hub ga
 
 Le maître connaît le mode par son prompt de lancement (`src/main/decisionPrompt.ts`) et par une note du hub quand
 l'utilisateur l'allume ou l'éteint. `ask_decision` lui est donné dans les deux cas ; mode éteint, une carte créée laisse
-une ligne dans la conversation.
+une ligne dans la conversation, avec un bouton « Répondre ». Dans un sujet, ses questions sont au-dessus de la zone de
+message, avec le même bouton. Il ouvre le tableau sur leur ligne sans allumer le mode : la touche M ou l'envoi ramène à
+la conversation.
 
 ## Stockage
 

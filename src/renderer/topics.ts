@@ -1,6 +1,7 @@
+import { waitingOf, type DecisionCard } from '../shared/decisions';
 import { GENERAL, groupName, groupTopics, reorderGroups, toggled, type TopicGroup, type TopicGroupPrefs } from '../shared/topicGroups';
 import { implicitWorker, type Topic } from '../shared/topics';
-import type { ChatItem, HubApi } from '../shared/types';
+import type { HubApi } from '../shared/types';
 import type { ChatView } from './chat';
 import { h, icon, ICONS, openMenu } from './dom';
 import { t, tn } from './i18n';
@@ -16,13 +17,13 @@ function badge(n: number): HTMLSpanElement {
  * The topics of the master's conversation, in a column that the master's card opens into: "All", then the jobs grouped
  * by repo (a group folds on a click on its header, its badge then adds those of its topics; it moves by drag and drop,
  * or Alt+↑/↓), a red badge where the master waits for the user. A topic shows only its messages and what is written goes
- * to it; dragged to another group, it stays there. Nothing runs at rest: it redraws when the snapshot or an approval
- * of the master changes.
+ * to it; dragged to another group, it stays there. Nothing runs at rest: it redraws when the snapshot changes.
  */
 export class TopicsView {
   private readonly column = h('nav', 'topics');
   private topics: Topic[] = [];
-  private items: Map<string, ChatItem> | undefined;
+  /** What waits for the user (waitingOf), each under its topic. */
+  private cards: DecisionCard[] = [];
   private selected: string | null = null;
   private key = '';
   /** Order and folded groups, saved in the settings. */
@@ -50,10 +51,10 @@ export class TopicsView {
     this.render();
   }
 
-  /** The master's topics (most recent first) and its items, for the approvals it waits on. */
-  update(topics: Topic[], items: Map<string, ChatItem> | undefined): void {
+  /** The master's topics (most recent first) and the cards that wait for the user. */
+  update(topics: Topic[], cards: DecisionCard[]): void {
     this.topics = topics;
-    this.items = items;
+    this.cards = waitingOf(cards);
     const current = topics.find((x) => x.id === this.selected);
     if (this.selected && !current) this.select(null);
     else if (current) this.view.setTopic({ id: current.id, title: current.title });
@@ -76,23 +77,17 @@ export class TopicsView {
     this.render();
   }
 
-  /** What waits for the user, by topic: the master's question, and the approvals asked in its conversation. */
+  /** What waits for the user, by topic. */
   private waiting(): { by: Map<string, number>; total: number } {
     const by = new Map<string, number>();
-    let total = 0;
-    const add = (id: string | undefined) => {
-      total++;
-      if (id) by.set(id, (by.get(id) ?? 0) + 1);
-    };
-    for (const topic of this.topics) if (topic.awaiting) add(topic.id);
-    for (const item of this.items?.values() ?? []) if (item.kind === 'permission' && item.state === 'pending') add(item.topic);
-    return { by, total };
+    for (const { topic } of this.cards) if (topic) by.set(topic, (by.get(topic) ?? 0) + 1);
+    return { by, total: this.cards.length };
   }
 
   private render(): void {
     const { by, total } = this.waiting();
     const column = this.topics.length > 0;
-    const key = JSON.stringify([column, this.selected, total, this.topics.map((x) => [x.id, x.title, by.get(x.id) ?? 0, x.question, x.workers, x.repo, x.moved]), this.prefs]);
+    const key = JSON.stringify([column, this.selected, total, this.topics.map((x) => [x.id, x.title, x.workers, x.repo, x.moved]), this.cards.map((c) => [c.id, c.topic, c.title]), this.prefs]);
     if (key === this.key) return;
     this.key = key;
     this.column.hidden = !column;
@@ -295,7 +290,7 @@ export class TopicsView {
     return [
       x.title,
       worker ? t('topics.ofWorker', { name: worker }) : '',
-      x.awaiting ? (x.question ? t('topics.asks', { question: x.question }) : t('topics.asksShort')) : '',
+      ...this.cards.filter((c) => c.topic === x.id).map((c) => t('topics.asks', { question: c.title })),
       x.workers.length > 0 && !worker ? t('topics.workers', { list: x.workers.map((w) => w.replace(/^hub-/, '')).join(', ') }) : '',
     ]
       .filter(Boolean)

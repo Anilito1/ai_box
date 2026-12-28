@@ -12,8 +12,9 @@ export const TOPIC_TOOL = 'mcp__hub__topic';
 /**
  * Added to a message for the master: the topic the user wrote it in, or that a worker's message is about. The model
  * reads it; the user never sees it (visibleText() drops it); the hub reads it back from the transcript at each start.
+ * `open`: the questions that wait on the topic, for the reply to close the one the user just answered.
  */
-export function topicBlock(topic: Topic, from: 'user' | 'hub', l: Lang = lang()): string {
+export function topicBlock(topic: Topic, from: 'user' | 'hub', l: Lang = lang(), open: OpenQuestion[] = []): string {
   const fr = l === 'fr';
   const title = topic.title.replace(/[<>]/g, '');
   const worker = isImplicit(topic.id) ? topic.id.slice(topic.id.indexOf(':') + 1) : '';
@@ -28,8 +29,23 @@ export function topicBlock(topic: Topic, from: 'user' | 'hub', l: Lang = lang())
       : fr
         ? `[Hub] Sujet : « ${title} » (id ${topic.id}).`
         : `[Hub] Topic: "${title}" (id ${topic.id}).`;
-  return `<hub-topic id="${topic.id}">\n${line}\n</hub-topic>`;
+  return `<hub-topic id="${topic.id}">\n${line}${open.length > 0 ? `\n${openLine(open, fr)}` : ''}\n</hub-topic>`;
 }
+
+/** A question that waits for the user: the number of its card, and what it asks. */
+export interface OpenQuestion {
+  id: number;
+  title: string;
+}
+const OPEN_SHOWN = 6;
+
+const openLine = (open: OpenQuestion[], fr: boolean): string => {
+  const list = open.slice(-OPEN_SHOWN).map((o) => `#${o.id} « ${o.title.replace(/[<>]/g, '')} »`).join(', ');
+  const more = open.length > OPEN_SHOWN ? (fr ? ` et ${open.length - OPEN_SHOWN} autres` : ` and ${open.length - OPEN_SHOWN} more`) : '';
+  return fr
+    ? `Questions ouvertes dans ce sujet : ${list}${more}. Si l'utilisateur vient de répondre à l'une d'elles dans la conversation, ferme-la : \`withdraw_decision\`. Les autres restent ouvertes.`
+    : `Open questions on this topic: ${list}${more}. If the user has just answered one of them in the conversation, close it: \`withdraw_decision\`. The others stay open.`;
+};
 
 /** Added to the user's answers to questions of several topics (or of one and of none), sent together: the topics they answer. */
 export function answersBlock(topics: Topic[], l: Lang = lang()): string {
@@ -140,14 +156,16 @@ export const topicErrors = (l: Lang = lang()) =>
 /**
  * The tool's answer: short, with the other topics when one is created (so the next replies reuse their ids). What waits
  * for the user is said again as long as it does: `asked` by this very call, else with the number of its card (0: none).
+ * `open`: the cards of the master on this topic, when the reply is to a message of the user that may answer one.
  */
-export function topicAnswer(topic: Topic, created: boolean, others: Topic[], wait: { asked: boolean; replaced: string; card: number }, l: Lang = lang()): string {
+export function topicAnswer(topic: Topic, created: boolean, others: Topic[], wait: { asked: boolean; replaced: string; card: number; open?: OpenQuestion[] }, l: Lang = lang()): string {
   const fr = l === 'fr';
   const head = fr ? `Sujet « ${topic.title} » (${topic.id})${created ? ' créé' : ''}.` : `Topic "${topic.title}" (${topic.id})${created ? ' created' : ''}.`;
   const badge = !topic.awaiting ? '' : wait.asked ? askedLine(wait.replaced, fr) : stillWaits(topic.question || topic.title, wait.card, fr);
   const named = others.filter((o) => !isImplicit(o.id)).slice(0, 12);
   const list = created && named.length > 0 ? `\n${fr ? 'Autres sujets' : 'Other topics'} : ${named.map((o) => `${o.id} « ${o.title} »`).join(' · ')}` : '';
-  return `${head}${badge}${list}`;
+  const open = wait.open?.length ? ` ${openLine(wait.open, fr)}` : '';
+  return `${head}${badge}${open}${list}`;
 }
 
 const askedLine = (replaced: string, fr: boolean) =>
