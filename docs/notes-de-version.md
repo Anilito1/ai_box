@@ -14,6 +14,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Modifié
 
+- « Mettre à jour quand elles auront fini » ne couvre plus l'app : tu continues à travailler, et seul le bouton « Annuler » arrête l'attente.
 - Réglages : les champs et les listes retrouvent leur vrai dessin.
 - Connexion d'un compte : l'état est relu à chaque retour sur l'écran, et après cinq minutes d'attente l'app vérifie une dernière fois puis propose de recommencer.
 - Premier lancement : sans compte connecté, le bouton « Lancer quand même » apparaît enfin sur l'écran des fournisseurs, et l'avertissement disparaît dès qu'un compte est connecté.

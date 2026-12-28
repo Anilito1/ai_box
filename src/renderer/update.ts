@@ -111,20 +111,31 @@ const retry = () => {
   });
 };
 
+/** The wait goes on behind the badge: the window closes and the user is back in the conversation. */
+const whenQuiet = () => {
+  open = false;
+  choose('when-quiet');
+  render();
+  (document.querySelector('#pane-master textarea') as HTMLElement | null)?.focus();
+};
+
+/** The only way to drop a wait the user asked for: closing what shows it keeps it. */
+const stopWaiting = (cls: string) => button(t('update.cancel'), cls, () => choose('cancel'));
+
 /** The buttons of the moment: `primary` for the main one, `secondary` for the others. */
 function actions(s: UpdateState, primary: string, secondary: string): HTMLButtonElement[] {
   switch (topic(s)) {
     case 'progress':
       return s.progress === 'ready' ? [button(t('update.restartNow'), primary, () => choose('now'))] : [];
     case 'countdown':
-      return [button(t('update.now'), primary, () => answer(true, true))];
+      return [button(t('update.now'), primary, () => answer(true, true)), ...(s.waiting ? [stopWaiting(secondary)] : [])];
     case 'confirm':
-      return [button(tn('update.whenQuiet', s.confirm), primary, () => choose('when-quiet')), button(t('update.nowShort'), secondary, () => choose('now'))];
+      return [button(tn('update.whenQuiet', s.confirm), primary, whenQuiet), button(t('update.nowShort'), secondary, () => choose('now'))];
     case 'failed':
     case 'problem':
       return s.kind === 'available' ? [button(t('update.retry'), primary, retry)] : [];
     case 'waiting':
-      return [button(t('update.now'), primary, () => choose('now'))];
+      return [button(t('update.now'), primary, () => choose('now')), stopWaiting(secondary)];
     case 'available':
       return [button(t('update.button'), primary, () => choose('ask'))];
     case 'realign':
@@ -203,11 +214,12 @@ function chipLabel(s: UpdateState): string {
   }
 }
 
-/** The cross: "cancel" for a question or a wait, "close" for the rest. */
+/** The cross: "cancel" for a question, "close" for the rest (a wait goes on). */
 function closeLabel(s: UpdateState): string {
   const k = topic(s);
+  if (s.waiting) return t('update.close');
   if (k === 'countdown') return t('update.later');
-  if (k === 'confirm' || k === 'waiting') return t('update.cancel');
+  if (k === 'confirm') return t('update.cancel');
   return t('update.close');
 }
 
@@ -216,9 +228,8 @@ function onClose(): void {
   open = false;
   if (!s) return;
   const k = topic(s);
-  // A countdown the user asked for ("when they are done") is dropped; an unattended one is put off.
   if (k === 'countdown' && !s.waiting) answer(false, true);
-  else if (k === 'countdown' || k === 'confirm' || k === 'waiting' || k === 'problem') choose('cancel');
+  else if (k === 'confirm' || k === 'problem') choose('cancel');
   else if (k === 'failed' || k === 'done') lastSeen = true;
   else if (k === 'quiet') asked = false;
   else if (k === 'realign' || k === 'blocked') dismissed = dismissKey(s);
@@ -243,7 +254,7 @@ function renderChip(): void {
   const words = message(s);
   if (text.textContent !== words) text.textContent = words;
   // The buttons and the fold only when what they do changed: the countdown redraws its text every second.
-  const key = `${topic(s)}:${s.progress}:${s.confirm}:${s.kind}:${s.last?.at ?? ''}:${s.problem}:${s.offline}`;
+  const key = `${topic(s)}:${s.waiting}:${s.progress}:${s.confirm}:${s.kind}:${s.last?.at ?? ''}:${s.problem}:${s.offline}`;
   if (buttons.dataset.key !== key) {
     buttons.dataset.key = key;
     buttons.replaceChildren(...actions(s, 'update-card-btn primary', 'update-card-btn'));
@@ -258,9 +269,12 @@ function renderChip(): void {
 
 // ---------- the confirmation: the badge opens it for whatever the user decides or follows ----------
 
-/** The rest (on hold, realign, done, a quiet check) has nothing to confirm and stays in the card. */
-const MODAL_TOPICS: Topic[] = ['available', 'confirm', 'waiting', 'countdown', 'progress', 'failed', 'problem'];
-const inModal = (s: UpdateState) => MODAL_TOPICS.includes(topic(s));
+/**
+ * The rest (a wait and its countdown, realign, done, a quiet check) has nothing to confirm and stays in the card: a wait
+ * is asked for to go on working meanwhile.
+ */
+const MODAL_TOPICS: Topic[] = ['available', 'confirm', 'countdown', 'progress', 'failed', 'problem'];
+const inModal = (s: UpdateState) => MODAL_TOPICS.includes(topic(s)) && !s.waiting;
 
 const overlay = h('div', 'notes-overlay');
 const dialog = h('div', 'notes-card update-modal');
@@ -309,7 +323,7 @@ function dismiss(): void {
   chip.focus();
 }
 
-/** "Later" for an offer, "Cancel" for a wait, "Close" otherwise. */
+/** "Later" for an offer, the cross's word otherwise. */
 const modalCloseLabel = (s: UpdateState) => (topic(s) === 'available' ? t('update.later') : closeLabel(s));
 
 function renderModal(): void {
