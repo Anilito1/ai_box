@@ -55,6 +55,8 @@ export interface ImageInput {
 
 export const MENU_MODES: Mode[] = ['default', 'acceptEdits', 'auto', 'plan', 'bypassPermissions'];
 export const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** What a worker runs at when nobody fixed its effort (master, post or user). */
+export const WORKER_EFFORT: Effort = 'medium';
 
 export interface ModelOption {
   value: string;

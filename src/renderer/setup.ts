@@ -12,7 +12,7 @@ import { NO_LIMIT, PARALLEL_LIMITS } from '../shared/parallel';
 import { inRange, LIFECYCLE_LIMITS, type LifecycleSettings } from '../shared/lifecycle';
 import { AUTONOMY_MINUTES_LIMITS, AUTONOMY_PROMPT_MAX, isAutonomyMinutes } from '../shared/autonomy';
 import { checkGroup, GROUP_LIMITS, GROUPS_MAX, isPostRef, normalizeGroup, refName, type GroupError } from '../shared/groups';
-import { checkRole, FOLDERS_MAX, fromTemplate, MODEL_RULE_MAX, normalizeRole, ROLE_LIMITS, ROLE_MODES, sessionNameOf, slugify, TEAM_MAX, TEMPLATE_IDS, type RoleError } from '../shared/team';
+import { capEffort, checkRole, FOLDERS_MAX, fromTemplate, MODEL_RULE_MAX, normalizeRole, ROLE_LIMITS, ROLE_MODES, sessionNameOf, slugify, TEAM_MAX, TEMPLATE_IDS, type RoleError } from '../shared/team';
 import {
   APP_NAME,
   EFFORTS,
@@ -32,6 +32,7 @@ import {
   type TeamGroup,
   type TeamRole,
   SessionView,
+  WORKER_EFFORT,
 } from '../shared/types';
 import type { AlertSettings } from '../shared/alerts';
 import { DICTATION_KEYS, DICTATION_LANGUAGES, engineOf, STT_ENGINES, STT_PRESET_IDS, STT_PRESETS, type SttPresetId } from '../shared/dictation';
@@ -52,7 +53,6 @@ type Row = { name: string; path: string; slug: string; detail: string; private: 
 
 // The first run connects the providers only: the team and the fallback start empty, nothing imposed.
 /** The first run: what a session needs to start, in that order; the rest waits in the settings. */
-const STEPS: Section[] = ['general', 'accounts', 'workspace'];
 /** The settings the hub can refuse, by the name it gives back, as their screens call them. */
 const FIELD_NAMES: Record<string, Key | undefined> = {
   workspaces: 'setup.workspace.folders',
@@ -67,6 +67,7 @@ const FIELD_NAMES: Record<string, Key | undefined> = {
   'autonomy.minutes': 'setup.autonomy.minutes',
   'autonomy.prompt': 'setup.autonomy.prompt',
 };
+const STEPS: Section[] = ['general', 'accounts', 'workspace'];
 const SECTIONS: Section[] = ['general', 'accounts', 'github', 'workspace', 'repos', 'sessions', 'team', 'about'];
 const HUB_MODES: (Mode | '')[] = ['', 'default', 'acceptEdits', 'auto', 'bypassPermissions'];
 const MODEL_ALIASES = ['opus', 'sonnet', 'haiku'];
@@ -162,9 +163,9 @@ export class SetupView {
   /** Subagent files offered for import: null = list closed, [] = loading or none. */
   private agents: AgentFile[] | null = null;
   /** `detail`: the raw words behind an error, folded under "Details". */
-  private note: { text: string; tone: 'ok' | 'error'; detail?: string } | null = null;
   /** The words of a value just refused in its field, until the next click: see `refuseValue`. */
   private refused = '';
+  private note: { text: string; tone: 'ok' | 'error'; detail?: string } | null = null;
   private busy = false;
   /** The providers' blocks of Settings › Accounts. */
   private readonly providers: ProvidersPanel;
@@ -187,9 +188,9 @@ export class SetupView {
   ) {
     this.providers = new ProvidersPanel(hub, { rerender: () => this.render(), errorText: (code) => this.accountErrorText(code), visible: () => !this.root.hidden && this.section === 'accounts', badges: () => this.providerList() });
     this.root.setAttribute('role', 'dialog');
-    this.root.setAttribute('aria-modal', 'true');
     // Before the field left by this click tells its value.
     this.root.addEventListener('mousedown', () => (this.refused = ''), true);
+    this.root.setAttribute('aria-modal', 'true');
     this.root.setAttribute('aria-labelledby', 'setup-title');
     document.addEventListener('keydown', (e) => {
       if (this.root.hidden) return;
@@ -260,11 +261,11 @@ export class SetupView {
 
   /** Saves what was typed first: a refused value keeps the dialog open with its message. */
   async close(): Promise<void> {
-    if (!(await this.flush(false)) || !(await this.saveDraft())) return;
     if (this.refused) {
       this.refused = '';
       return;
     }
+    if (!(await this.flush(false)) || !(await this.saveDraft())) return;
     if (this.device) this.hub.githubCancel();
     this.device = null;
     this.root.hidden = true;
@@ -552,7 +553,6 @@ export class SetupView {
     }
   }
 
-  private async save(patch: SettingsPatch): Promise<void> {
   /** `field`: the one the hub refused, named as its screen names it. */
   private invalidText(field: string): string {
     const key = FIELD_NAMES[field];
@@ -580,6 +580,7 @@ export class SetupView {
     this.refused = '';
   }
 
+  private async save(patch: SettingsPatch): Promise<void> {
     const r = await this.run(() => this.hub.saveSettings(patch));
     this.view = r;
     // The composers show or hide their microphone button; the window its December decoration.
@@ -1146,7 +1147,7 @@ export class SetupView {
 
     el.append(
       this.defaultField(t('setup.sessions.master'), t('setup.accounts.master.hint'), s.masterAccount, s.master, (account, v) => void this.save({ masterAccount: account, master: v })),
-      this.defaultField(t('setup.sessions.worker'), t('setup.accounts.workers.hint'), s.workerAccount, s.worker, (account, v) => void this.save({ workerAccount: account, worker: v })),
+      this.defaultField(t('setup.sessions.worker'), t('setup.accounts.workers.hint'), s.workerAccount, s.worker, (account, v) => void this.save({ workerAccount: account, worker: v }), t('setup.sessions.workerEffort', { effort: effortLabel(capEffort(WORKER_EFFORT, s.workerMaxEffort)).toLowerCase() })),
     );
     el.append(this.autoChoice(s), this.masterRemoteField(s), this.autonomyField(s), this.lifecycleField(s));
 
@@ -1459,6 +1460,7 @@ export class SetupView {
     account: string,
     value: { model: string; effort: Effort | '' },
     set: (account: string, v: { model: string; effort: Effort | '' }) => void,
+    inherited = t('setup.sessions.inheritEffort'),
   ): HTMLElement {
     const f = this.field(label, hint);
     const providers = this.providerList();
@@ -1492,7 +1494,7 @@ export class SetupView {
     effort.setAttribute('aria-label', t('setup.sessions.effort'));
     const levels = value.model && current ? effortsFor(models, value.model) : EFFORTS;
     const kept = value.effort && !levels.includes(value.effort) ? [value.effort] : [];
-    effort.append(new Option(t('setup.sessions.inheritEffort'), ''), ...[...levels, ...kept].map((e) => new Option(effortLabel(e), e)));
+    effort.append(new Option(inherited, ''), ...[...levels, ...kept].map((e) => new Option(effortLabel(e), e)));
     effort.value = value.effort;
 
     provider.disabled = model.disabled = effort.disabled = this.busy;
@@ -1834,7 +1836,7 @@ export class SetupView {
     add.append(row);
     el.append(add);
     if (this.agents) el.append(this.agentList(this.agents));
-    el.append(this.modelRule(v.settings), this.parallelLimits(v.settings), h('p', 'setup-fine', t('team.fine')));
+    el.append(this.modelRule(v.settings), this.parallelLimits(v.settings), h('p', 'setup-fine', t('team.fine', { min: v.settings.lifecycle.sleepMin })));
   }
 
   /** The user's own words on which model and effort for which work: the master follows them instead of its grid. */
@@ -2346,11 +2348,11 @@ export class SetupView {
         sleep.value = d.sleepMin ? String(d.sleepMin) : '';
         return this.refuseValue(sleepField, sleep, t('setup.refused.minutes', LIFECYCLE_LIMITS.sleepMin));
       }
-      changed();
-    });
       this.acceptValue(sleepField, sleep);
       if (empty) delete d.sleepMin;
       else d.sleepMin = n;
+      changed();
+    });
     sleepField.append(sleep);
     grid.append(sleepField);
     el.append(grid);

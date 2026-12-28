@@ -104,6 +104,7 @@ import {
   type Role,
   type SessionPulse,
   type SessionView,
+  WORKER_EFFORT,
   type SubagentView,
   type TeamGroup,
   type TeamRole,
@@ -620,7 +621,6 @@ const MASTER_ID = 'master';
 /** The master's tool that answers a waiting request for the user, from the phone: asked of the user at every call. */
 const REMOTE_ANSWER = 'answer_confirmation';
 /** Effort of a worker when nobody fixed one: the user's own default (settings.json) is for their own sessions. */
-const WORKER_EFFORT: Effort = 'medium';
 /** A handoff note longer than this is cut: it goes into every later prompt of the post. */
 const NOTE_MAX = 6000;
 /** Characters of `pending_confirmations` with every request's detail. */

@@ -44,7 +44,7 @@ const en = {
   'hub.pushUnverified': 'Hub check: no remote branch holds {list}, which this report says is pushed (fetched just now). Ask the worker before relying on it.',
   'notice.hookFailing': 'A hook of your Claude Code settings keeps failing ({n} failures since the app started: {hooks}). Each failure slows down the sessions; check that hook in your settings.',
   'notice.effortRefused': 'The effort could not be changed.',
-  'notice.modeMismatch': 'Mode differs from the other hub sessions: this session will hold the SendMessage exchanged with them.',
+  'notice.modeMismatch': 'Another mode than the other sessions: their messages will wait for your approval.',
   'notice.modeRefused': 'The mode could not be changed.',
   'notice.stopped': 'Session stopped: {error}',
   'error.noClaude': 'Claude Code not found',
@@ -1013,7 +1013,7 @@ const fr: Record<Key, string> = {
   'hub.pushUnverified': 'Vérification du hub : aucune branche distante ne contient {list}, que ce rapport dit poussé (fetch fait à l’instant). Demande au worker avant de t’y fier.',
   'notice.hookFailing': 'Un hook de tes réglages Claude Code échoue sans cesse ({n} échecs depuis le démarrage de l’app : {hooks}). Chaque échec ralentit les sessions ; vérifie ce hook dans tes réglages.',
   'notice.effortRefused': 'L’effort n’a pas pu être changé.',
-  'notice.modeMismatch': 'Mode différent des autres sessions du hub : cette session retiendra les SendMessage échangés avec elles.',
+  'notice.modeMismatch': 'Mode différent des autres sessions : leurs messages attendront ton accord.',
   'notice.modeRefused': 'Le mode n’a pas pu être changé.',
   'notice.stopped': 'Session arrêtée : {error}',
   'error.noClaude': 'Claude Code introuvable',
@@ -1176,7 +1176,7 @@ const fr: Record<Key, string> = {
   'provider.limited': 'limite atteinte jusqu’à {time}',
   'provider.unchecked': "La connexion de {name} est en cours de vérification, l'app vient de démarrer : réessaie dans quelques secondes. Fournisseurs : {list}.",
   'provider.notConnected': "{name} n'est pas connecté : l'utilisateur le connecte dans Réglages › Fournisseurs. Fournisseurs : {list}.",
-  'notice.providerOff': "{name} n'est pas connecté : connectez-le dans Réglages › Fournisseurs pour y faire tourner cette conversation.",
+  'notice.providerOff': "{name} n'est pas connecté : connecte-le dans Réglages › Fournisseurs pour y faire tourner cette conversation.",
   'provider.unknown': 'Fournisseur inconnu « {name} ». Fournisseurs : {list}.',
   'tool.effort': "Effort de cette mission : low, medium, high, xhigh, max (plafonné à l'effort maximal autorisé). Omis : l'effort habituel, ou le précédent pour un permanent",
   'tool.message':
@@ -1726,7 +1726,7 @@ const fr: Record<Key, string> = {
   'hub.quota.note': 'Pour information : rien à faire, et inutile de renvoyer leur mission. Un travail urgent peut aller à un worker sur un autre compte.',
   'hub.quotaResume':
     'Ton compte avait atteint sa limite d’usage et ton tour s’est arrêté avant la fin. Il est rouvert et rien d’autre n’a changé. Reprends exactement où tu en étais : vérifie ce que tes dernières commandes ont fait avant d’en relancer une, puis termine.',
-  'notice.fallbackNone': '{from} a atteint une limite, et aucun compte de la chaîne de repli n’est disponible maintenant. La session attend.',
+  'notice.fallbackNone': '{from} a atteint une limite, et aucun compte de secours n’est disponible maintenant. La session attend.',
   'fallback.shown': 'Reprise sur {to} après la limite atteinte sur {from}.',
   'fallback.until': '(rouvert vers {time})',
   'tool.account':

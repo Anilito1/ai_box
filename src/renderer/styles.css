@@ -1171,7 +1171,8 @@ kbd,
   white-space: nowrap;
 }
 button.scm-file-label {
-  padding: 0;
+  margin-left: -4px;
+  padding: 0 4px;
   border: 0;
   background: none;
   text-align: left;
@@ -6880,11 +6881,11 @@ button.scm-file-label:focus-visible {
   margin: 0;
   accent-color: var(--accent);
 }
-.setup-field.invalid .setup-input,
 .setup-refused {
   color: var(--danger-text);
   font-size: var(--fs-sm);
 }
+.setup-field.invalid .setup-input,
 .setup-field.invalid .setup-textarea,
 .setup-field.invalid .setup-select,
 .setup-field.invalid .setup-folders {
