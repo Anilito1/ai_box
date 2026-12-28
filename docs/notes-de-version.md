@@ -31,6 +31,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Modifié
 
+- Sur Mac, la mémoire affichée ne compte plus comme occupée celle que le système rend à la demande.
 - Réglages, règle « données clients » : désactivée sur une nouvelle installation, et grisée tant qu'OpenAI n'est pas connecté. La tienne ne change pas.
 - Longues conversations : l'app travaille bien moins au repos et répond plus vite quand tu écris.
 - En changeant de sujet ou de conversation, tu retrouves l'endroit où tu lisais.
