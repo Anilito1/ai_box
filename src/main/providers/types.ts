@@ -216,6 +216,8 @@ export interface LaunchSpec {
   onReminders?(reminders: ProgramReminder[], whole: boolean): void;
   /** One of them rings: its text. Where the program does not say so (Claude Code 2.1.355), every prompt it takes. */
   onRing?(prompt: string): void;
+  /** Its context was just summed up: what to tell it again, word for word ('' for nothing). Claude Code only: the others have no such step. */
+  recall?(): string;
   onElicitation(req: ElicitationRequest, signal: AbortSignal): Promise<ElicitationAnswer>;
 }
 

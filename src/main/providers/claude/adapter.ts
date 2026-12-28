@@ -95,6 +95,12 @@ export const reminderHooks = (told: NonNullable<LaunchSpec['onReminders']>, rang
   }] }],
 });
 
+/** After a summary of the context, asked for or made by the program on its own: what the hub wants it to read again. */
+export const recallHook = (recall: NonNullable<LaunchSpec['recall']>): HookCallback => async (e) => {
+  const text = e.hook_event_name === 'SessionStart' && e.source === 'compact' ? recall() : '';
+  return text ? { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: text } } : {};
+};
+
 /**
  * The model as Claude Code is asked for it. Fable's 1M variant is asked for the master and the user's own
  * conversations only: a mission worker compacts at WORKER_WINDOW anyway, and the variant would only pay for a
@@ -406,6 +412,7 @@ export const claudeAdapter: ProviderAdapter = {
       hooks: {
         ...(spec.refuseCommand ? { PreToolUse: [{ matcher: 'Bash|PowerShell|Monitor', hooks: [refusalHook(spec.refuseCommand)] }] } : {}),
         ...(spec.onReminders ? reminderHooks(spec.onReminders, spec.onRing) : {}),
+        ...(spec.recall ? { SessionStart: [{ hooks: [recallHook(spec.recall)] }] } : {}),
       },
       onElicitation: (req, o) => spec.onElicitation({ serverName: req.serverName, message: req.message, mode: req.mode, requestedSchema: req.requestedSchema }, o.signal),
       ...(spec.conversation.resume ? { resume: spec.conversation.id } : { sessionId: spec.conversation.id }),

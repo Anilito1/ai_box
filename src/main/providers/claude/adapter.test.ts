@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Query } from '@anthropic-ai/claude-agent-sdk';
 import type { LaunchSpec } from '../types';
-import { allowedHubTools, askedByRule, chromeArgs, hookAsks, ClaudeProcess, disallowedTools, fullWindow, keepAliveOptions, launchSettings, refusalHook } from './adapter';
+import { allowedHubTools, askedByRule, chromeArgs, hookAsks, ClaudeProcess, disallowedTools, fullWindow, keepAliveOptions, launchSettings, recallHook, refusalHook } from './adapter';
 
 test('a worker has no Workflow tool, unless it runs in Ultracode', () => {
   assert.ok(disallowedTools({ role: 'worker', readOnly: false, ultracode: false }).includes('Workflow'));
@@ -301,4 +301,14 @@ test("the hub's refusal reaches Claude Code as a hook that blocks, and never all
   const call = (command: string) => hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: '/w', session_id: '', transcript_path: '', tool_use_id: '' } as never, undefined, { signal: new AbortController().signal });
   assert.deepEqual(await call('rm -rf ~'), { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Bash refused in /w' } });
   assert.deepEqual(await call('ls'), {});
+});
+
+test('the mission is told again after a summary of the context only, and nothing when there is none', async () => {
+  let text = 'Never touch the payments.';
+  const hook = recallHook(() => text);
+  const start = (source: string) => hook({ hook_event_name: 'SessionStart', source, cwd: '/w', session_id: '', transcript_path: '' } as never, undefined, { signal: new AbortController().signal });
+  assert.deepEqual(await start('compact'), { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: text } });
+  for (const other of ['startup', 'resume', 'clear', 'fork']) assert.deepEqual(await start(other), {}, other);
+  text = '';
+  assert.deepEqual(await start('compact'), {});
 });

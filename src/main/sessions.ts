@@ -28,6 +28,7 @@ import { pingCap, sleepMinOf } from '../shared/lifecycle';
 import { Machine } from './machine';
 import { ServiceError, Services, type StartRequest } from './services';
 import { addOrder, buildHandoff, hasHandoff, type HandoffReason, type Order } from '../shared/passation';
+import { recallText } from '../shared/recall';
 import { missed, nextRun, remindersText, rung, sync, whenText, type ProgramReminder, type Reminder } from '../shared/reminders';
 import { USAGE_MIN_GAP_MS, USAGE_POLL_MS, usageAccount, usageFailed, usageRead, usageState, type UsageRecord } from '../shared/usage';
 import { faultKind, faultWait, waitsOf, type FaultKind } from '../shared/providerFault';
@@ -2365,6 +2366,12 @@ export class SessionManager extends EventEmitter {
     void this.runFallback(s, q);
   }
 
+  /** The orders it was given: one still waiting reaches it by itself. */
+  private ordersGiven(s: Session): Order[] {
+    const waiting = new Set(s.deliveries.filter((e) => e.state === 'queued').map((e) => e.id));
+    return s.orders.filter((o) => !o.ids.some((id) => waiting.has(id)));
+  }
+
   private async handoffNote(s: Session, kind: 'away' | 'back', from: string, to: string, reason: HandoffReason): Promise<string> {
     const waiting = new Set(s.deliveries.filter((e) => e.state === 'queued').map((e) => e.id)); // It gets these themselves.
     const items = [...s.items.values()].slice(kind === 'back' ? s.fallbackMark : 0).filter((i) => !waiting.has(i.id));
@@ -2375,7 +2382,7 @@ export class SessionManager extends EventEmitter {
       toName: this.accountName(to),
       reason,
       opensAt: kind === 'away' ? this.cooldowns.limitedUntil(this.canon(from), Date.now()) : null,
-      orders: s.orders.filter((o) => !o.ids.some((id) => waiting.has(id))),
+      orders: this.ordersGiven(s),
       items,
       git: await repoStates(s.cwd, items),
     });
@@ -3006,6 +3013,8 @@ export class SessionManager extends EventEmitter {
       onRing: (prompt) => {
         if (s.inbox === inbox) this.rang(s, prompt);
       },
+      // A worker on a mission: what a summary loses first is what it must not do.
+      ...(s.role === 'worker' && !s.userOpened ? { recall: () => recallText(this.ordersGiven(s), lang()) } : {}),
       onElicitation: (req, signal) => this.answerElicitation(s, req, signal, inbox),
     };
     const q = adapter.start(spec);
