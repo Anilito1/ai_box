@@ -14,89 +14,29 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ### Ajouté
 
-- Une nouvelle conversation propose trois exemples de demandes : un clic les écrit dans ta zone de message.
-- « À valider », en bas de l'app, est cliquable : il ouvre un par un les workers qui attendent ton accord.
-- Dans un sujet, chaque question du maître a son bouton « Répondre », juste au-dessus de la zone de message.
-- Quand tu lis plus haut, un bouton ramène à la fin et signale les nouveaux messages.
-- L'app te prévient quand il reste moins de 10 Go sur le disque.
-- Quand tu retires un worker, l'app dit la place que prend encore son brouillon et propose de le mettre à la corbeille. Rien ne part sans ton accord.
-- Réglages › Équipe, « Quel modèle pour quel travail » : écris ta règle en une phrase, le maître la suit pour chaque mission. Vide, rien ne change.
-- Le menu du modèle dit qui l'a choisi, ainsi que l'effort : toi, le poste, le maître ou tes réglages. Un clic revient au réglage habituel, aussi depuis Réglages › Équipe.
-- Fichiers éphémères : « Dossiers de travail » liste les copies de projets laissées par des workers partis, avec leur taille et ce qui les retient. Elles sont revérifiées chaque jour, et celles des versions précédentes ne partent qu'avec ton accord, dans la corbeille.
-- En remontant dans une conversation, les messages plus anciens reviennent, même après un redémarrage. Un sujet retrouve aussi les siens.
-- Coûts : un clic sur une mission dit aussi où elle en était à son dernier rapport (tests, types, build), d'après ce que l'app a vu passer. « Aucun contrôle vu » ne veut pas dire qu'il n'y en a pas eu.
-- Quand la conversation d'un worker est résumée pour gagner de la place, ses interdits, sa mission et les consignes reçues depuis lui sont redonnés mot pour mot (workers Claude, DeepSeek et Qwen par Claude Code).
-- Quand un worker rend son travail alors que ses derniers tests vus ont échoué, ou qu'il a changé des fichiers après eux, le maître le lit sous le rapport.
-- « En attente » s'affiche sous ton message tant que l'agent ne l'a pas lu.
-- Ctrl+F cherche dans la conversation, y compris dans ce qui est replié et dans les messages anciens.
-- « Décisions passées » (Ctrl+K, ou en haut du mode Speedrun) : tes réponses des 90 derniers jours, avec une recherche.
-- Ctrl+K ouvre aussi un sujet, le mode Speedrun, un croquis ou la dictée.
-- Limite d'usage atteinte : le travail coupé reprend tout seul à la réouverture, même si l'app a redémarré entre-temps.
-- Un message que l'arrêt de l'app a pu perdre est affiché avec un bouton « Renvoyer ».
-- Réponse du maître coupée par la fermeture de l'app : un bouton « Reprendre » la fait terminer au lancement suivant.
+- Les questions du maître s'affichent juste au-dessus de ta zone de message, chacune avec un bouton « Répondre ». En bas de l'app, « À valider » ouvre un par un les workers qui attendent ton accord.
+- Ctrl+F cherche dans la conversation, même dans ce qui est replié ou ancien. En remontant, les vieux messages reviennent, et un bouton ramène à la fin.
+- Rien ne se perd si l'app se ferme au mauvais moment : « Renvoyer » pour un message peut-être perdu, « Reprendre » pour une réponse du maître coupée. « En attente » s'affiche sous un message que l'agent n'a pas encore lu.
+- Place sur le disque : l'app te prévient sous 10 Go libres. Fichiers éphémères montre les copies de projets laissées par les workers partis, et leurs brouillons ne vont à la corbeille qu'avec ton accord.
+- Réglages › Équipe : écris en une phrase quel modèle prendre pour quel travail, le maître suit ta règle. Le menu du modèle dit aussi qui l'a choisi, et un clic revient au réglage habituel.
+- « Décisions passées » (Ctrl+K, ou en haut du mode Speedrun) retrouve tes réponses des 90 derniers jours. Ctrl+K ouvre aussi un sujet, le mode Speedrun, un croquis ou la dictée.
+- Coûts : un clic sur une mission dit où en étaient ses tests à son dernier rapport. Le maître est prévenu quand un worker rend un travail dont les derniers tests ont échoué.
 - Quand le modèle ne donne plus signe depuis 10 minutes, la conversation le dit et propose de le relancer.
 
 ### Modifié
 
-- Les petits boutons (git, coûts, skills, dossiers) sont plus faciles à viser, et la séparation avec un worker se règle aussi aux flèches du clavier.
-- Réglages › Équipe : supprimer un groupe demande une confirmation.
-- Le texte des rondes du maître suit la langue de l'app, sauf si tu l'as écrit toi-même.
-- L'app s'ouvre plus vite : elle n'attend plus la réponse de ton terminal, sauf au tout premier lancement.
-- Réglages : des noms plus clairs, comme « Dictée », « Compte de secours » ou « Garder le maître prêt pendant une pause ».
-- Réglages : « au prochain lancement » n'est plus écrit partout, seulement sous les réglages concernés.
-- Réglages : une valeur refusée dit pourquoi, sous son champ, et rappelle que l'ancienne est gardée.
-- Forum : une erreur du serveur s'affiche avec un bouton « Réessayer », au lieu d'un écran gris sans fin.
-- Panneau git : un clic sur un fichier modifié l'ouvre, au clavier aussi. Alt + clic le montre dans son dossier.
-- Avec une couleur de fond choisie, les coches, menus et textes de couleur restent lisibles, quel que soit le thème de ton ordinateur.
-- Un message non envoyé ne fait plus abandonner la mise à jour automatique : elle réessaie plus tard et dit ce qu'elle attend.
-- Un fichier trop lourd (plus de 50 Mo) est refusé dès que tu l'ajoutes, et l'app te dit quoi faire à la place.
-- Sur Mac, la mémoire affichée ne compte plus comme occupée celle que le système rend à la demande.
-- Réglages, règle « données clients » : désactivée sur une nouvelle installation, et OpenAI doit être connecté pour l'activer. La tienne ne change pas, et tu peux toujours la désactiver.
-- Longues conversations : l'app travaille bien moins au repos et répond plus vite quand tu écris.
-- En changeant de sujet ou de conversation, tu retrouves l'endroit où tu lisais.
-- Chaque sujet garde le message que tu es en train d'y écrire, avec ses fichiers.
-- Les étapes terminées se rangent sur une ligne (« 14 étapes ») : un clic les montre, une erreur reste toujours visible.
-- Les longs rapports des workers montrent leurs premières lignes ; ceux qui posent une question ou signalent un problème restent entiers.
-- Les rondes de contrôle tiennent sur une ligne et ne passent plus pour tes messages.
-- Les sujets et le bouton Speedrun affichent maintenant le même nombre de questions en attente.
-- Écrire dans un sujet n'efface plus sa question : elle reste affichée jusqu'à ce que le maître ait ta réponse.
+- Longues conversations : l'app s'ouvre plus vite et demande bien moins à l'ordinateur. Les étapes terminées, les rondes et les longs rapports tiennent en quelques lignes : un clic les déplie.
+- Sujets : chacun garde le message que tu y écris et l'endroit où tu lisais. Une question reste affichée jusqu'à ce que le maître ait ta réponse, et le même nombre est affiché partout.
+- Panne d'un fournisseur, d'internet ou limite d'usage atteinte : tout reprend seul, même après des heures ou un redémarrage. Une seule ligne le dit, avec l'heure prévue, et ton message part en premier.
+- Disque plein, enregistrement abîmé ou programme qui arrête les sessions : tes messages partent quand même, tes sessions reviennent, et l'app dit ce qui s'est passé.
 - Alertes : l'app te prévient quand le maître te pose une question, et seulement quand il répond à un de tes messages. Un clic ouvre le bon sujet.
-- Premier lancement en trois écrans : langue, fournisseurs et dossier de travail. Le reste t'attend dans Réglages. Le dossier proposé est ton vrai Bureau, quel que soit son nom.
-- « Quoi de neuf » montre les cinq nouveautés les plus récentes ; « Tout voir » affiche les autres.
-- Quand un programme n'a pas accès à ton compte, le message a un bouton qui ouvre la page Fournisseurs.
-- Fichiers éphémères : tu peux changer de projet pendant une analyse sans que l'écran reste bloqué, et l'analyse donne aussi le poids des dossiers qu'elle n'ouvre pas.
-- Fichiers éphémères : une règle comme « livraison/ » protège ce dossier où qu'il soit dans le projet, plus seulement à la racine.
-- Fichiers éphémères : après un redémarrage, l'analyse ne relit que les conversations qui ont changé.
-- Un worker lancé dans sa propre copie d'un projet démarre plus vite : ses dépendances sont copiées de ton dossier en une seconde, sans prendre de place, quand le disque le permet.
-- Fermer un worker ne perd plus les résultats qu'il avait rangés dans « out », « build » ou un fichier log : ils vont dans les brouillons du projet.
-- « Mettre à jour quand elles auront fini » ne couvre plus l'app : tu continues à travailler, et seul le bouton « Annuler » arrête l'attente.
-- Réglages : les champs et les listes retrouvent leur vrai dessin.
-- Connexion d'un compte : l'état est relu à chaque retour sur l'écran, et après cinq minutes d'attente l'app vérifie une dernière fois puis propose de recommencer.
-- Premier lancement : sans compte connecté, le bouton « Lancer quand même » apparaît enfin sur l'écran des fournisseurs, et l'avertissement disparaît dès qu'un compte est connecté.
-- Un poste laissé en Auto suit le modèle et l'effort par défaut des workers dès son prochain réveil, au lieu de garder ceux de sa création.
-- Rondes automatiques : quand rien ne change dans l'équipe, elles s'espacent (40 puis 60 minutes), et aucune ne part hors ligne ; la prod reste contrôlée.
-- Un worker ponctuel retiré de la liste peut être rouvert par le maître, qui lui écrit par son nom : il reprend sa conversation, sauf si son worktree a été supprimé.
+- Premier lancement en trois écrans, puis trois exemples de demandes prêts à envoyer. Le reste t'attend dans Réglages.
+- Réglages : des noms plus clairs, une valeur refusée dit pourquoi, et supprimer un groupe demande une confirmation. La règle « données clients » a besoin d'OpenAI pour être activée ; la tienne ne change pas.
+- Workers : ils démarrent plus vite, gardent leurs consignes mot pour mot quand leur conversation est résumée, et ne se ferment plus en attendant une longue tâche ni en perdant leurs résultats.
+- Modèle et effort : un poste en Auto suit tes réglages par défaut dès son réveil, un poste réglé monte d'un cran si son travail est refusé, et le mode choisi à la main reste après un redémarrage.
+- Coûts : une partie du cache était comptée deux fois. C'est corrigé, et tes totaux passés baissent.
+- Plus facile à utiliser : petits boutons plus simples à viser, fichiers modifiés qui s'ouvrent d'un clic, textes lisibles sur toute couleur de fond, et une mise à jour qui attend sans bloquer l'app.
 - Recherche web : les fournisseurs ajoutés (dont DeepSeek par un autre service) et OpenAI par clé API répondaient de mémoire ; ils cherchent maintenant avec ton compte Claude, environ 1 à 2 centimes la recherche (maximum réglable).
-- Déplacer la séparation entre les deux volets suit la souris sans à-coups.
-- Après un clic sur un sujet, tu peux écrire tout de suite : le curseur est déjà dans la zone de message.
-- Un worker dont le poste a un modèle ou un effort réglé monte lui aussi d'un cran quand son travail est refusé ; il reprend le réglage du poste à la mission suivante.
-- L'exploration rapide du code ne s'arrête plus en route avec les modèles d'autres fournisseurs.
-- Changer l'effort du maître dans les réglages ne remplace plus le modèle choisi dans sa conversation.
-- Une conversation vidée avec /clear pendant un passage sur un autre compte ne réapparaît plus au retour sur son compte.
-- Coûts : le maintien du cache comptait parfois une conversation entière une seconde fois. C'est corrigé, et les anciennes lignes fausses ne sont plus additionnées : tes totaux passés baissent.
-- Au lancement, le maître et les longues conversations s'ouvrent beaucoup plus vite, avec bien moins de mémoire.
-- Si tu redémarres ou mets à jour l'app pendant qu'un worker attend le retour de son fournisseur, il reprend son travail au lancement au lieu de rester arrêté sur une erreur.
-- Si l'app s'arrête pendant une réponse du maître, il le sait au lancement suivant et vérifie où il en était avant de continuer.
-- Une session qui attend le retour de son fournisseur, du réseau ou de son quota l'affiche, avec l'heure prévue (« reprise à 7:34 », « quota, rouvre à 15:00 »), au lieu de « prêt ».
-- Un worker qui attend la fin d'un job n'est plus fermé pour inactivité ; s'il l'a été quand même (longue attente, app redémarrée), la fin du job le réveille avec le résultat.
-- Si un autre programme ou le système arrête plusieurs sessions d'un coup, chacune le dit en une ligne, avec la cause, et toutes reprennent seules où elles en étaient.
-- Une copie du dossier de données de l'app, ouverte ailleurs, n'arrête plus les sessions en cours.
-- Quand un fournisseur ou la connexion tombe, l'app réessaie aussi longtemps qu'il le faut : une seule session essaie, les autres reprennent dès qu'il répond, même après des heures.
-- Une panne tient en une seule ligne dans la conversation, et ton message part en premier, avant ceux des workers.
-- Disque plein ou dossier de l'app protégé : tes messages partent quand même, et une carte te dit que plus rien n'est enregistré.
-- Un enregistrement abîmé ne vide plus la liste des sessions : tout revient, et l'app dit ce qui a pu manquer.
-- Le mode choisi à la main pour une session (« Manuel », par exemple) reste le sien après son sommeil et un redémarrage.
-- Changer le compte d'un worker pendant une panne de son fournisseur le remet au travail tout de suite.
 
 ## 2026-12-24
 
