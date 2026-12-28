@@ -31,7 +31,7 @@ interface Inner {
   retire(s: Fake): Promise<string>;
 }
 
-function hub(space?: { removed(gone: { name: string; dirs: string[] }[]): Promise<void>; check(): Promise<void> }) {
+function hub(space?: { removed(gone: { name: string; dirs: string[] }[]): Promise<void>; check(): Promise<void>; saving(err: unknown): void }) {
   const dir = mkdtempSync(join(tmpdir(), 'hub-remove-'));
   const m = new SessionManager({
     cfg: loadConfig(dir, 'en'),
@@ -102,7 +102,7 @@ test('their worktrees are retired one after the other, one that fails does not s
 
 test('their scratch is told once their worktrees are gone: where it went, not where it was only', async () => {
   const told: { name: string; dirs: string[] }[] = [];
-  const { m, dir, inner, add, done } = hub({ removed: async (gone) => void told.push(...gone), check: async () => undefined });
+  const { m, dir, inner, add, done } = hub({ removed: async (gone) => void told.push(...gone), check: async () => undefined, saving: () => undefined });
   try {
     const tree = { state: 'active', kept: [], branch: 'a' } as NonNullable<Fake['tree']> & { scratch?: string[] };
     add('hub-a', { tree });

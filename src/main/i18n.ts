@@ -736,6 +736,9 @@ const en = {
   'hub.netResume':
     'The connection to the provider dropped and your turn stopped before its end. Nothing else changed. Take up exactly where you were: check what your last commands did before running any again, then finish.',
   'hub.netGaveUp': '{name} lost its connection to the provider {n} times in a row and no longer resumes by itself.',
+  'notice.stateDamaged': 'Part of what the app had saved was damaged: {names}. Their conversations are kept; their last settings or waiting messages may be missing.',
+  'notice.stateCopy': 'What the app had saved could not be read: it comes back as it was at {time}. The conversations are kept; a session opened since is missing from the list.',
+  'notice.stateLost': 'What the app had saved could not be read: the list of sessions starts empty. The conversations are still on the disk.',
   'notice.quotaWait': 'Usage limit reached. The work goes on by itself at {time}.',
   'notice.quotaTry': 'Usage limit reached, without the time it opens again. The app tries again every 30 minutes, and takes this work up as soon as it can.',
   'notice.rateWait': 'Too many requests for the provider at the moment. The work goes on by itself around {time}.',
@@ -1710,6 +1713,9 @@ const fr: Record<Key, string> = {
   'hub.netResume':
     'La connexion au fournisseur a été coupée et ton tour s’est arrêté avant la fin. Rien d’autre n’a changé. Reprends exactement où tu en étais : vérifie ce que tes dernières commandes ont fait avant d’en relancer une, puis termine.',
   'hub.netGaveUp': '{name} a perdu sa connexion au fournisseur {n} fois de suite et ne reprend plus tout seul.',
+  'notice.stateDamaged': 'Une partie de ce que l’app avait enregistré était abîmée : {names}. Leurs conversations sont conservées ; leurs derniers réglages ou messages en attente peuvent manquer.',
+  'notice.stateCopy': 'Ce que l’app avait enregistré était illisible : elle revient à son état de {time}. Les conversations sont conservées ; une session ouverte depuis manque à la liste.',
+  'notice.stateLost': 'Ce que l’app avait enregistré était illisible : la liste des sessions repart de zéro. Les conversations sont toujours sur le disque.',
   'notice.quotaWait': 'Limite d’usage atteinte. Le travail reprend tout seul à {time}.',
   'notice.quotaTry': 'Limite d’usage atteinte, sans heure de réouverture. L’app réessaie toutes les 30 minutes et reprend ce travail dès que possible.',
   'notice.rateWait': 'Trop de demandes au fournisseur pour l’instant. Le travail reprend tout seul vers {time}.',

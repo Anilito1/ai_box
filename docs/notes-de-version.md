@@ -83,6 +83,8 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Une copie du dossier de données de l'app, ouverte ailleurs, n'arrête plus les sessions en cours.
 - Quand un fournisseur ou la connexion tombe, l'app réessaie aussi longtemps qu'il le faut : une seule session essaie, les autres reprennent dès qu'il répond, même après des heures.
 - Une panne tient en une seule ligne dans la conversation, et ton message part en premier, avant ceux des workers.
+- Disque plein ou dossier de l'app protégé : tes messages partent quand même, et une carte te dit que plus rien n'est enregistré.
+- Un enregistrement abîmé ne vide plus la liste des sessions : tout revient, et l'app dit ce qui a pu manquer.
 
 ## 2026-12-24
 

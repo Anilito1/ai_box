@@ -83,6 +83,13 @@ export class Space {
     this.offers.delete(id);
   }
 
+  /** The hub's state could not be written (null: it is again). */
+  saving(err: unknown): void {
+    if (err === null) return this.opts.send({ kind: 'saved' });
+    const code = (err as NodeJS.ErrnoException)?.code;
+    this.opts.send({ kind: 'unsaved', full: code === 'ENOSPC' || code === 'EDQUOT' });
+  }
+
   async check(): Promise<void> {
     const free = await (this.opts.free ?? freeBytes)(this.opts.dataDir);
     if (free !== null && free < LOW_BYTES) this.opts.send({ kind: 'low', free });

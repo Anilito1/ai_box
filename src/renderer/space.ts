@@ -9,6 +9,8 @@ const size = (bytes: number) => formatBytes(bytes, LANG === 'fr' ? 'fr' : 'en');
 const NAMES = 2;
 const DONE_MS = 6_000;
 
+const stack = () => document.querySelector('.news-stack') ?? document.body.appendChild(h('div', 'news-stack'));
+
 function card(text: string, actions: (done: (text?: string) => void) => HTMLButtonElement[], closed: () => void): HTMLElement {
   const el = h('div', 'news-toast space-toast');
   el.setAttribute('role', 'status');
@@ -44,17 +46,24 @@ function button(label: string, cls: string, onClick: (b: HTMLButtonElement) => v
 
 export function initSpace(hub: HubApi, openPurge: () => void): void {
   let low: HTMLElement | null = null;
+  let unsaved: HTMLElement | null = null;
   hub.onSpace((n) => {
-    const stack = document.querySelector('.news-stack') ?? document.body.appendChild(h('div', 'news-stack'));
+    if (n.kind === 'unsaved' || n.kind === 'saved') {
+      unsaved?.remove();
+      unsaved = null;
+      if (n.kind === 'saved') return;
+      unsaved = card(t(n.full ? 'space.unsaved.full' : 'space.unsaved'), (done) => (n.full ? [button(t('space.low.see'), '', () => (done(), openPurge()))] : []), () => undefined);
+      return stack().append(unsaved);
+    }
     if (n.kind === 'low') {
       low?.remove();
       low = card(t('space.low', { free: size(n.free) }), (done) => [button(t('space.low.see'), '', () => (done(), openPurge()))], () => undefined);
-      stack.append(low);
+      stack().append(low);
       return;
     }
     const names = n.names.slice(0, NAMES).join(', ') + (n.names.length > NAMES ? ` +${n.names.length - NAMES}` : '');
     const leave = () => void hub.leaveDrafts(n.id);
-    stack.append(
+    stack().append(
       card(
         t('space.drafts', { names, size: size(n.bytes) }),
         (done) => [

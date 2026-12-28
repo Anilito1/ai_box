@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
@@ -449,6 +449,9 @@ type Restart = 'turn' | 'background' | 'idle' | 'closed' | 'failed' | 'folder' |
 const SAVE_MS = 1000;
 /** Figures alone: the transcripts and the turn log have them too. */
 const FIGURES_SAVE_MS = 10_000;
+/** A state that could not be written is tried again after this, and the user told again after that. */
+const UNSAVED_RETRY_MS = 15_000;
+const UNSAVED_TOLD_MS = 10 * 60_000;
 
 /** What sessions at work change all the time, and nothing at a start depends on to the second. */
 function withoutFigures({ lastMessage, metrics, activeAt, warmAt, pings, ...lasting }: Persisted): unknown {
@@ -573,7 +576,7 @@ export interface ManagerOptions {
   wideFolders?(): string[];
   /** A worker's stretch of work ended: the purge's journal of who worked where, whatever the program. */
   /** Told what scratch removed workers leave, and asked every day whether the disk is nearly full. */
-  space?: { removed(gone: { name: string; dirs: string[] }[]): Promise<void>; check(): Promise<void> };
+  space?: { removed(gone: { name: string; dirs: string[] }[]): Promise<void>; check(): Promise<void>; saving(err: unknown): void };
   onActivity?(record: ActivityRecord): void;
   /** The worktrees whose worker leaves the list, looked at once a day from then on (oldTrees.ts). */
   oldTrees?: { add(trees: WorkTree[], worker: string): void; look(): Promise<void> };
@@ -762,6 +765,47 @@ const oneLine = (text: string, max: number): string => {
 };
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 /** A worktree read back from state.json, as makeTree() makes them. */
+interface SavedState {
+  sessions: Persisted[];
+  topics?: unknown;
+  memoryTopic?: string | null;
+  cooldowns?: unknown;
+  owner?: unknown;
+}
+
+/** Null when the file is missing or is no state. */
+function readState(file: string): SavedState | null {
+  try {
+    const saved = JSON.parse(readFileSync(file, 'utf8')) as SavedState | null;
+    if (!saved || typeof saved !== 'object') return null;
+    if (saved.sessions !== undefined && !Array.isArray(saved.sessions)) return null;
+    return { ...saved, sessions: saved.sessions ?? [] };
+  } catch {
+    return null;
+  }
+}
+
+/** A session of an older copy: nothing of it is taken up again, its messages may have gone since. */
+const atRest = (p: Persisted): Persisted => ({
+  ...p,
+  restart: 'closed',
+  quota: null,
+  deliveries: (Array.isArray(p.deliveries) ? p.deliveries : []).filter((e) => e.state !== 'acknowledged').map((e) => ({ ...e, state: 'unknown' })),
+});
+
+/** What finds a damaged session's conversation again, each field checked; null when even that is gone. */
+function bareSession(raw: unknown): Persisted | null {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const str = (k: string) => (typeof o[k] === 'string' ? { [k]: o[k] } : {});
+  if (typeof o.id !== 'string' || typeof o.name !== 'string' || typeof o.cwd !== 'string' || typeof o.sessionId !== 'string') return null;
+  if (o.role !== 'master' && o.role !== 'worker') return null;
+  const date = (k: string) => (Number.isFinite(o[k]) ? { [k]: o[k] } : {});
+  const bare = { id: o.id, name: o.name, cwd: o.cwd, sessionId: o.sessionId, role: o.role, mission: '', started: o.started === true, restart: 'closed', deliveries: [], orders: [] };
+  const on = o.convOn as Record<string, unknown> | null | undefined;
+  const convOn = on && typeof on.account === 'string' && typeof on.name === 'string' && typeof on.harness === 'string' ? { convOn: on } : {};
+  return { ...bare, ...str('mission'), ...str('roleId'), ...str('instanceOf'), ...str('accountId'), ...str('note'), ...str('lastMessage'), ...date('createdAt'), ...date('activeAt'), ...convOn, ...(o.userOpened === true ? { userOpened: true } : {}) } as unknown as Persisted;
+}
+
 const validQuota = (q: unknown): q is CutByQuota => {
   const o = (q && typeof q === 'object' ? q : {}) as Record<string, unknown>;
   return isAccountRef(o.account) && (o.at === null || Number.isFinite(o.at)) && typeof o.line === 'string';
@@ -838,6 +882,10 @@ export class SessionManager extends EventEmitter {
   /** The last timed save, without the figures, and when it was. */
   private savedLasting = '';
   private savedAt = 0;
+  /** When the user was last told that the state cannot be written; 0 while it can. */
+  private unsavedTold = 0;
+  /** What the last start could not read of the state: the sessions damaged, or the date of the copy that replaced all of it. */
+  private damaged: { copyOf: number | null; names: string[] } | null = null;
   private itemsTimer: NodeJS.Timeout | null = null;
   private readonly pulsed = new Set<Session>();
   /** The last analysis of each worker's silence, by its session id: shown under its working line until the next one. */
@@ -939,7 +987,7 @@ export class SessionManager extends EventEmitter {
     super();
     this.net = opts.network ? new NetworkWatch(opts.network, () => this.needsNetwork(), () => this.networkChanged()) : null;
     this.stateFile = join(opts.dataDir, 'state.json');
-    this.stateWriter = new StateWriter(this.stateFile);
+    this.stateWriter = new StateWriter(this.stateFile, (err) => this.unsaved(err), () => this.savedAgain());
     this.owner = ownerOf(opts.dataDir);
     this.services = new Services({
       dir: join(opts.dataDir, 'services'),
@@ -1078,6 +1126,8 @@ export class SessionManager extends EventEmitter {
       }
     }, 60_000);
     this.autonomy.sync();
+    if (this.damaged) this.tellDamaged(master, this.damaged);
+    this.damaged = null;
     if (this.contextMemory.status.mode === 'unavailable') this.notice(master, this.contextMemory.status.reason!, 'error');
     this.pruneAttachments();
     // One after the other: two git commands on the same repo fight over its locks.
@@ -1085,6 +1135,11 @@ export class SessionManager extends EventEmitter {
       .then(() => this.tellUncommitted(cut))
       .then(() => this.opts.oldTrees?.look());
     void this.tellEndedAway();
+  }
+
+  private tellDamaged(master: Session, { copyOf, names }: { copyOf: number | null; names: string[] }): void {
+    const text = names.length > 0 ? t('notice.stateDamaged', { names: names.join(', ') }) : copyOf === null ? t('notice.stateLost') : t('notice.stateCopy', { time: openingText(copyOf, Date.now(), lang()) });
+    this.notice(master, text, 'error', `${this.stateFile}.corrupt`);
   }
 
   /** The workers the restart stopped that left uncommitted work: the master hears it, in one message. */
@@ -1438,11 +1493,7 @@ export class SessionManager extends EventEmitter {
     this.net?.stop();
     if (this.orphanTimer) clearInterval(this.orphanTimer);
     this.services.close(this.opts.temporary ? 'all' : reopening ? 'none' : 'servers');
-    try {
-      this.save();
-    } catch {
-      // State not saved (disk full, file locked): the sessions must still be closed.
-    }
+    this.save();
     this.contextMemory.close();
     this.decisionStore.close();
     for (const ping of this.pingsInFlight) ping.abort();
@@ -7856,60 +7907,97 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     return env;
   }
 
+  /**
+   * The sessions the last run knew. One whose saved fields are damaged comes back with what identifies its conversation;
+   * a file that cannot be read at all gives way to the copy of the last one that could. What was damaged stays beside
+   * the state file (.corrupt), and the user is told (startMaster).
+   */
   private restore(): void {
     if (!existsSync(this.stateFile)) return;
-    try {
-      const savedAt = statSync(this.stateFile).mtimeMs;
-      const previous = new Map<string, CliProc[]>();
-      const saved = JSON.parse(readFileSync(this.stateFile, 'utf8')) as { sessions?: Persisted[]; topics?: unknown; memoryTopic?: string | null; cooldowns?: unknown; owner?: unknown };
-      this.cooldowns.restore(saved.cooldowns, Date.now());
-      for (const { restart, resume, ...p } of (saved.sessions ?? []).map(withoutRemote)) {
-        // State saved before fixed* existed only holds display values: those sessions inherit from settings.json.
-        const s = this.create(p.id, p.role, p.name, p.mission, p.cwd, p.fixedModel ?? '', p.fixedEffort ?? null);
-        Object.assign(s, p, { status: 'exited' });
-        const deliveries = Array.isArray(s.deliveries) ? s.deliveries : [];
-        s.deliveries = Inbox.recover(deliveries);
-        s.queued = this.inFlight(s);
-        // Said once, for the inputs the last quit or crash left without receipt; a stop before said it then.
-        if (deliveries.some(e => e.state === 'sent')) this.notice(s, t('notice.unconfirmed'), 'info');
-        if (!validQuota(s.quota)) s.quota = null;
-        s.extraTrees = s.extraTrees.filter(validTree);
-        // Saved before the master's choice was kept: a value that is not the settings' counts as that choice.
-        if (p.askedModel === undefined && s.role === 'worker' && !s.userOpened) {
-          const { worker } = this.opts.cfg;
-          s.askedModel = s.userModel || s.fixedModel === worker.model ? '' : s.fixedModel;
-          s.askedEffort = s.userEffort || s.fixedEffort === (worker.effort || null) ? null : s.fixedEffort;
-        }
-        // Saved before they were kept: its conversation is on the account it runs on, and its mission is what is known.
-        if (!p.convOn && s.started) s.convOn = this.holder(this.accountOf(s));
-        if (!p.orders && s.role === 'worker' && !s.userOpened && s.mission) s.orders = [{ ids: [''], mission: true, from: masterName(), text: s.mission }];
-        // Programs of the hub's last run: last known to run when the state was saved (at its close, or before a crash).
-        if (s.procs?.length) previous.set(s.id, s.procs.map((p) => ({ ...p, endedAt: p.endedAt ?? savedAt })));
-        s.procs = [];
-        // The hub removes this worktree and deletes its branch later: only one that it could have made itself.
-        if (s.tree && !validTree(s.tree)) s.tree = null;
-        // Its note written, the hub closed before the worker did: the next conversation starts afresh all the same.
-        if (s.noteFresh) this.freshStart(s);
-        // Saved before its first reading was kept: all of its context counts as work.
-        if (s.started && !s.contextBase) s.contextBase = { id: s.sessionId, tokens: 0 };
-        if (s.role === 'master') this.masterCut = s.started && !s.noteFresh && (restart === 'turn' || restart === 'approval');
-        if (s.role === 'worker') {
-          // A legacy queue alone may be a failed launch from days ago.
-          const legacy = resume === 'work' && !s.queued ? 'turn' : s.queued ? 'pending' : 'closed';
-          const saved = restart ?? legacy;
-          this.resumeOnStart.set(s.id, p.noteFresh ? 'closed' : !Number.isFinite(p.activeAt) ? 'stale' : saved);
-        }
-      }
-      // Nothing talks to them any more: what they left running ends now, with no wait for them. On Linux a program of
-      // that run still running ends too: nobody reads it, and it would work beside its resumed session.
-      if (previous.size > 0) void this.clearLastRun(previous, saved.owner);
-      // The topics of the master's conversation, if they are this conversation's.
-      this.topics.restore(saved.topics, this.sessions.get(MASTER_ID)?.sessionId ?? '');
-      if (typeof saved.memoryTopic === 'string') this.memoryTopic = saved.memoryTopic;
-    } catch {
-      // Unreadable state file: set it aside (never overwrite it) and start with an empty hub.
+    const savedAt = statSync(this.stateFile).mtimeMs;
+    const copy = `${this.stateFile}.bak`;
+    const saved = readState(this.stateFile);
+    if (!saved) {
       renameSync(this.stateFile, `${this.stateFile}.corrupt`);
-      this.sessions.clear();
+      const kept = readState(copy);
+      if (kept) this.restoreFrom(kept, null);
+      this.damaged = kept ? { copyOf: statSync(copy).mtimeMs, names: [] } : { copyOf: null, names: [] };
+      return;
+    }
+    const names = this.restoreFrom(saved, savedAt);
+    try {
+      if (names.length > 0) copyFileSync(this.stateFile, `${this.stateFile}.corrupt`);
+      else copyFileSync(this.stateFile, copy);
+    } catch {
+      /* no copy this time (disk full): the state itself is fine */
+    }
+    if (names.length > 0) this.damaged = { copyOf: null, names };
+  }
+
+  /** `savedAt`: null for an older copy, whose turns and waiting messages are long past. Returns the names of the damaged sessions. */
+  private restoreFrom(saved: SavedState, savedAt: number | null): string[] {
+    const damaged: string[] = [];
+    const previous = new Map<string, CliProc[]>();
+    this.cooldowns.restore(saved.cooldowns, Date.now());
+    for (const raw of saved.sessions) {
+      try {
+        const p = withoutRemote(raw);
+        this.restoreSession(savedAt === null ? atRest(p) : p, previous, savedAt ?? Date.now());
+      } catch {
+        damaged.push(typeof raw?.name === 'string' ? raw.name : '?');
+        const bare = bareSession(raw);
+        if (typeof raw?.id === 'string') this.sessions.delete(raw.id);
+        if (bare) this.restoreSession(bare, previous, savedAt ?? Date.now());
+      }
+    }
+    // Nothing talks to them any more: what they left running ends now, with no wait for them. On Linux a program of
+    // that run still running ends too: nobody reads it, and it would work beside its resumed session.
+    if (savedAt !== null && previous.size > 0) void this.clearLastRun(previous, saved.owner);
+    // The topics of the master's conversation, if they are this conversation's.
+    try {
+      this.topics.restore(saved.topics, this.sessions.get(MASTER_ID)?.sessionId ?? '');
+    } catch {
+      damaged.push(defaultMasterName());
+    }
+    if (typeof saved.memoryTopic === 'string') this.memoryTopic = saved.memoryTopic;
+    return damaged;
+  }
+
+  private restoreSession({ restart, resume, ...p }: Persisted, previous: Map<string, CliProc[]>, savedAt: number): void {
+    // State saved before fixed* existed only holds display values: those sessions inherit from settings.json.
+    const s = this.create(p.id, p.role, p.name, p.mission, p.cwd, p.fixedModel ?? '', p.fixedEffort ?? null);
+    Object.assign(s, p, { status: 'exited' });
+    const deliveries = Array.isArray(s.deliveries) ? s.deliveries : [];
+    s.deliveries = Inbox.recover(deliveries);
+    s.queued = this.inFlight(s);
+    // Said once, for the inputs the last quit or crash left without receipt; a stop before said it then.
+    if (deliveries.some(e => e.state === 'sent')) this.notice(s, t('notice.unconfirmed'), 'info');
+    if (!validQuota(s.quota)) s.quota = null;
+    s.extraTrees = s.extraTrees.filter(validTree);
+    // Saved before the master's choice was kept: a value that is not the settings' counts as that choice.
+    if (p.askedModel === undefined && s.role === 'worker' && !s.userOpened) {
+      const { worker } = this.opts.cfg;
+      s.askedModel = s.userModel || s.fixedModel === worker.model ? '' : s.fixedModel;
+      s.askedEffort = s.userEffort || s.fixedEffort === (worker.effort || null) ? null : s.fixedEffort;
+    }
+    // Saved before they were kept: its conversation is on the account it runs on, and its mission is what is known.
+    if (!p.convOn && s.started) s.convOn = this.holder(this.accountOf(s));
+    if (!p.orders && s.role === 'worker' && !s.userOpened && s.mission) s.orders = [{ ids: [''], mission: true, from: masterName(), text: s.mission }];
+    // Programs of the hub's last run: last known to run when the state was saved (at its close, or before a crash).
+    if (s.procs?.length) previous.set(s.id, s.procs.map((x) => ({ ...x, endedAt: x.endedAt ?? savedAt })));
+    s.procs = [];
+    // The hub removes this worktree and deletes its branch later: only one that it could have made itself.
+    if (s.tree && !validTree(s.tree)) s.tree = null;
+    // Its note written, the hub closed before the worker did: the next conversation starts afresh all the same.
+    if (s.noteFresh) this.freshStart(s);
+    // Saved before its first reading was kept: all of its context counts as work.
+    if (s.started && !s.contextBase) s.contextBase = { id: s.sessionId, tokens: 0 };
+    if (s.role === 'master') this.masterCut = s.started && !s.noteFresh && (restart === 'turn' || restart === 'approval');
+    if (s.role === 'worker') {
+      // A legacy queue alone may be a failed launch from days ago.
+      const legacy = resume === 'work' && !s.queued ? 'turn' : s.queued ? 'pending' : 'closed';
+      const saved = restart ?? legacy;
+      this.resumeOnStart.set(s.id, p.noteFresh ? 'closed' : !Number.isFinite(p.activeAt) ? 'stale' : saved);
     }
   }
 
@@ -7948,10 +8036,33 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     this.stateWriter.write(this.stateOf(sessions));
   }
 
-  /** On disk when it returns: for the moments a crash or a quit must not lose (the timer's saves are asynchronous). */
+  /**
+   * On disk when it returns: for the moments a crash or a quit must not lose (the timer's saves are asynchronous). A full
+   * disk stops no conversation: the state stays in memory, the user is told, and it is written as soon as it can.
+   */
   private save(): void {
     this.savedLasting = '';
-    this.stateWriter.writeSync(this.stateText());
+    try {
+      this.stateWriter.writeSync(this.stateText());
+    } catch (err) {
+      this.unsaved(err);
+    }
+  }
+
+  private unsaved(err: unknown): void {
+    this.savedLasting = '';
+    if (this.quitting) return;
+    this.saveTimer ??= setTimeout(() => this.saveChanges(), UNSAVED_RETRY_MS).unref();
+    if (Date.now() - this.unsavedTold < UNSAVED_TOLD_MS) return;
+    this.unsavedTold = Date.now();
+    console.error('state save failed:', errorText(err));
+    this.opts.space?.saving(err);
+  }
+
+  private savedAgain(): void {
+    if (!this.unsavedTold) return;
+    this.unsavedTold = 0;
+    this.opts.space?.saving(null);
   }
 
   /** A queue, warm process, install or handoff alone is never permission to run a mission. */

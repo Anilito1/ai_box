@@ -19,6 +19,7 @@ export class StateWriter {
   constructor(
     private readonly path: string,
     private readonly onError: (err: unknown) => void = (err) => console.error('state save failed:', err instanceof Error ? err.message : err),
+    private readonly onSaved: () => void = () => undefined,
   ) {}
 
   write(text: string): void {
@@ -54,6 +55,7 @@ export class StateWriter {
     }
     // A save already under way holds an older state.
     this.generation++;
+    this.onSaved();
   }
 
   /** Resolves once no save is under way. */
@@ -85,6 +87,7 @@ export class StateWriter {
           renameSync(tmp, this.path);
           this.onDisk = text;
           await syncDir(this.path);
+          this.onSaved();
         } catch (err) {
           this.onError(err);
         }
