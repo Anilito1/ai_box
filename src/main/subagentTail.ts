@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { baseConfigDir } from './accounts';
 import { blocksOf, type Block } from './providers/blocks';
@@ -28,8 +28,16 @@ const META = /^agent-([A-Za-z0-9_-]+)\.meta\.json$/;
 
 export const projectsRoot = () => join(baseConfigDir(), 'projects');
 
-/** How Claude Code names a project's folder: its path, every character but letters and digits turned into "-". */
-export const projectDirName = (cwd: string) => cwd.replace(/[^A-Za-z0-9]/g, '-');
+/** How Claude Code names a project's folder: its real path (links followed), every character but letters and digits turned into "-". */
+export function projectDirName(cwd: string): string {
+  let real = cwd;
+  try {
+    real = realpathSync.native(cwd);
+  } catch {
+    // Gone since: the name it had.
+  }
+  return (process.platform === 'darwin' ? real.normalize('NFC') : real).replace(/[^A-Za-z0-9]/g, '-');
+}
 
 const isDir = (path: string) => {
   try {

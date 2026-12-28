@@ -18,8 +18,8 @@ async function transcript(run: (o: { id: string; cwd: string; say: (n: number, p
   process.env.CLAUDE_CONFIG_DIR = dir;
   const cwd = join(dir, 'work');
   const id = randomUUID();
-  const folder = join(dir, 'projects', projectDirName(cwd));
   mkdirSync(cwd);
+  const folder = join(dir, 'projects', projectDirName(cwd));
   mkdirSync(folder, { recursive: true });
   let at = Date.UTC(2026, 0, 1);
   const say = (n: number, parent: string | null = null): Entry[] => {

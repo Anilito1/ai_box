@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -50,6 +50,12 @@ function setup() {
 
 test('the project folder is the path with every character but letters and digits as a dash', () => {
   assert.equal(projectDirName('/Users/first.last-name/dev/calculette'), '-Users-first-last-name-dev-calculette');
+  // Opened through a link (/tmp and /var are ones on a Mac): Claude Code sees the real folder.
+  const root = mkdtempSync(join(tmpdir(), 'subtail-link-'));
+  mkdirSync(join(root, 'real'));
+  symlinkSync(join(root, 'real'), join(root, 'link'), 'junction');
+  assert.equal(projectDirName(join(root, 'link')), realpathSync.native(join(root, 'real')).replace(/[^A-Za-z0-9]/g, '-'));
+  rmSync(root, { recursive: true, force: true });
 });
 
 test('a transcript line gives the tools, the text, the thinking and the errors of the subagent', () => {
