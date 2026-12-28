@@ -471,3 +471,24 @@ test('a process replaced while the history is read: the conversation still shows
     assert.equal(s.items.size, 0);
   } finally { claudeAdapter.history = real; done(); }
 });
+
+for (const [label, cut] of [['during a turn of the master', true], ['while the master was idle', false]] as const) {
+  test(`restarted ${label}: its next message ${cut ? 'says its reply was cut' : 'says nothing of it'}`, () => {
+    const { manager, inner, options, done } = fixture();
+    let next: Internal;
+    try {
+      const master = inner.create('master', 'master', 'Master', '', options.cfg.workspaces[0], '', null);
+      Object.assign(master, { started: true, status: 'idle', query: processStub(), inbox: inner.deliveryInbox(master) });
+      if (cut) inner.markBusy(master, true);
+      manager.killAll();
+      next = reopen(options).next;
+      const back = next.sessions.get('master');
+      next.deliver(back, prompt('NEXT_MESSAGE'));
+      const sent = String(back.deliveries.at(-1).value.content);
+      assert.match(sent, /NEXT_MESSAGE/);
+      assert.equal(/<hub-note>\nThe hub restarted during your last turn/.test(sent), cut);
+      next.deliver(back, prompt('LATER'));
+      assert.equal(String(back.deliveries.at(-1).value.content), 'LATER', 'said once');
+    } finally { next?.killAll(); done(); }
+  });
+}

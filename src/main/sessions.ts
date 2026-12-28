@@ -799,6 +799,8 @@ export class SessionManager extends EventEmitter {
   private readonly shownPosts = new Set<string>();
   /** Workers to relaunch at start, from the state saved when the hub last closed. */
   private readonly resumeOnStart = new Map<string, Restart>();
+  /** The app stopped during a turn of the master, which nothing takes up by itself. */
+  private masterCut = false;
   private spawnQueue: Promise<unknown> = Promise.resolve();
   /** The master's questions about a folder outside the user's folders that wait for an answer. */
   private readonly folderQuestions = new Set<string>();
@@ -879,6 +881,9 @@ export class SessionManager extends EventEmitter {
       this.sessions.get(MASTER_ID) ??
       this.create(MASTER_ID, 'master', defaultMasterName(), '', masterCwd(cfg), cfg.master.model, cfg.master.effort || null);
     setMasterName(master.name);
+    // It hears of its own cut turn with whatever comes next (the startup report, the user's message), like its workers.
+    if (this.masterCut) master.backNote = [master.backNote, `<hub-note>\n${t('hub.restartedMaster')}\n</hub-note>`].filter(Boolean).join('\n\n');
+    this.masterCut = false;
     void this.launch(master, master.started);
     const report: string[] = [];
     const reminders: string[] = [];
@@ -7141,6 +7146,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
         if (s.noteFresh) this.freshStart(s);
         // Saved before its first reading was kept: all of its context counts as work.
         if (s.started && !s.contextBase) s.contextBase = { id: s.sessionId, tokens: 0 };
+        if (s.role === 'master') this.masterCut = s.started && !s.noteFresh && (restart === 'turn' || restart === 'approval');
         if (s.role === 'worker') {
           // A legacy queue alone may be a failed launch from days ago.
           const legacy = resume === 'work' && !s.queued ? 'turn' : s.queued ? 'pending' : 'closed';
@@ -7280,7 +7286,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       isolatedDirs: s.isolatedDirs,
       extraTrees: s.extraTrees,
       ...(s.userOpened ? { userOpened: true } : {}),
-      ...(s.role === 'worker' ? { restart: this.restartState(s) } : {}),
+      restart: this.restartState(s),
     }));
   }
 
