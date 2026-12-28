@@ -625,6 +625,12 @@ test('older messages of a conversation that changed program are read where each 
     assert.deepEqual(asked, [[first, 700]]);
     assert.equal(await inner.older(s.id, null, { conversation: 'unknown', before: 700 }), null);
 
+    // The first conversation is gone from the disk: what the second one holds is still given.
+    claudeAdapter.older = async (id) => (id === first ? null : { messages: [{ role: 'user', id: 'u1', blocks: [{ type: 'text', text: 'x' }] }], next: null });
+    const kept = await inner.older(s.id, null, null);
+    assert.deepEqual([kept.items.length, kept.next], [1, { conversation: first, before: Number.MAX_SAFE_INTEGER }]);
+    assert.equal(await inner.older(s.id, null, kept.next), null);
+
     const [before] = s.items.keys();
     claudeAdapter.older = undefined;
     claudeAdapter.history = async (id) => {

@@ -5126,10 +5126,12 @@ export class SessionManager extends EventEmitter {
     let at: Written | undefined = from ? parts.find((w) => w.conversation === from.conversation) : mark;
     let before: string | number = from?.before ?? mark.before;
     let next: OlderFrom | null = null;
+    // An earlier conversation that cannot be read: what was found stands, the next request says it.
+    const unread = () => (found.length > 0 ? { items: found, next } : null);
     try {
       do {
         const page: HistoryPage | null = at ? await this.page(at, before) : null;
-        if (!at || !page) return null;
+        if (!at || !page) return unread();
         found.unshift(...this.olderItems(id, page.messages, topic));
         // At the start of a conversation, the end of the one it goes on from.
         if (page.next === null) at = parts[parts.findIndex((w) => w.conversation === at?.conversation) - 1];
@@ -5137,7 +5139,7 @@ export class SessionManager extends EventEmitter {
         next = at ? { conversation: at.conversation, before } : null;
       } while (next && found.length < OLDER_MIN && Date.now() < until);
     } catch {
-      return null;
+      return unread();
     }
     return { items: found, next };
   }
