@@ -6881,6 +6881,10 @@ button.scm-file-label:focus-visible {
   accent-color: var(--accent);
 }
 .setup-field.invalid .setup-input,
+.setup-refused {
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
 .setup-field.invalid .setup-textarea,
 .setup-field.invalid .setup-select,
 .setup-field.invalid .setup-folders {

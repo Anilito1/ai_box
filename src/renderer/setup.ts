@@ -53,6 +53,20 @@ type Row = { name: string; path: string; slug: string; detail: string; private: 
 // The first run connects the providers only: the team and the fallback start empty, nothing imposed.
 /** The first run: what a session needs to start, in that order; the rest waits in the settings. */
 const STEPS: Section[] = ['general', 'accounts', 'workspace'];
+/** The settings the hub can refuse, by the name it gives back, as their screens call them. */
+const FIELD_NAMES: Record<string, Key | undefined> = {
+  workspaces: 'setup.workspace.folders',
+  mainRepos: 'setup.repos.title',
+  background: 'setup.background',
+  masterInstructions: 'setup.sessions.instructions',
+  modelRule: 'team.modelRule',
+  fallback: 'setup.fallback',
+  'github.clientId': 'setup.github.clientId',
+  'dictation.baseUrl': 'setup.dictation.baseUrl',
+  'dictation.model': 'setup.dictation.model',
+  'autonomy.minutes': 'setup.autonomy.minutes',
+  'autonomy.prompt': 'setup.autonomy.prompt',
+};
 const SECTIONS: Section[] = ['general', 'accounts', 'github', 'workspace', 'repos', 'sessions', 'team', 'about'];
 const HUB_MODES: (Mode | '')[] = ['', 'default', 'acceptEdits', 'auto', 'bypassPermissions'];
 const MODEL_ALIASES = ['opus', 'sonnet', 'haiku'];
@@ -149,6 +163,8 @@ export class SetupView {
   private agents: AgentFile[] | null = null;
   /** `detail`: the raw words behind an error, folded under "Details". */
   private note: { text: string; tone: 'ok' | 'error'; detail?: string } | null = null;
+  /** The words of a value just refused in its field, until the next click: see `refuseValue`. */
+  private refused = '';
   private busy = false;
   /** The providers' blocks of Settings › Accounts. */
   private readonly providers: ProvidersPanel;
@@ -172,6 +188,8 @@ export class SetupView {
     this.providers = new ProvidersPanel(hub, { rerender: () => this.render(), errorText: (code) => this.accountErrorText(code), visible: () => !this.root.hidden && this.section === 'accounts', badges: () => this.providerList() });
     this.root.setAttribute('role', 'dialog');
     this.root.setAttribute('aria-modal', 'true');
+    // Before the field left by this click tells its value.
+    this.root.addEventListener('mousedown', () => (this.refused = ''), true);
     this.root.setAttribute('aria-labelledby', 'setup-title');
     document.addEventListener('keydown', (e) => {
       if (this.root.hidden) return;
@@ -243,6 +261,10 @@ export class SetupView {
   /** Saves what was typed first: a refused value keeps the dialog open with its message. */
   async close(): Promise<void> {
     if (!(await this.flush(false)) || !(await this.saveDraft())) return;
+    if (this.refused) {
+      this.refused = '';
+      return;
+    }
     if (this.device) this.hub.githubCancel();
     this.device = null;
     this.root.hidden = true;
@@ -265,7 +287,7 @@ export class SetupView {
     if (Object.keys(patch).length === 0) return true;
     const r = await this.hub.saveSettings(patch);
     this.view = r;
-    if (!r.ok) this.note = { text: t('setup.invalid'), tone: 'error' };
+    if (!r.ok) this.note = { text: this.invalidText(r.error), tone: 'error' };
     if (redraw || !r.ok) this.render();
     return r.ok;
   }
@@ -332,7 +354,8 @@ export class SetupView {
     this.noTerminal = false;
     const leaving = this.section;
     this.section = section;
-    this.note = null;
+    this.note = this.refused ? { text: this.refused, tone: 'error' } : null;
+    this.refused = '';
     if (this.mode === 'onboarding') remember(STEP_KEY, section);
     this.keepPlace();
     this.render();
@@ -530,11 +553,38 @@ export class SetupView {
   }
 
   private async save(patch: SettingsPatch): Promise<void> {
+  /** `field`: the one the hub refused, named as its screen names it. */
+  private invalidText(field: string): string {
+    const key = FIELD_NAMES[field];
+    return key ? t('setup.invalid.field', { field: t(key) }) : t('setup.invalid');
+  }
+
+  /**
+   * A value the field cannot take: said under it, and the previous one comes back. A click that leaves the section or
+   * closes the dialog is what commits the field: it finds the words in `refused`, else they would go unseen.
+   */
+  private refuseValue(field: HTMLElement, input: HTMLInputElement, text: string): void {
+    this.acceptValue(field, input);
+    field.classList.add('invalid');
+    input.setAttribute('aria-invalid', 'true');
+    const note = h('div', 'setup-refused', text);
+    note.setAttribute('role', 'alert');
+    field.append(note);
+    this.refused = `${input.getAttribute('aria-label')} : ${text}`;
+  }
+
+  private acceptValue(field: HTMLElement, input: HTMLInputElement): void {
+    field.classList.remove('invalid');
+    input.removeAttribute('aria-invalid');
+    field.querySelector('.setup-refused')?.remove();
+    this.refused = '';
+  }
+
     const r = await this.run(() => this.hub.saveSettings(patch));
     this.view = r;
     // The composers show or hide their microphone button; the window its December decoration.
     if (patch.dictation || patch.seasonDecor !== undefined || patch.autonomy !== undefined) window.dispatchEvent(new Event('hub-settings'));
-    this.note = r.ok ? null : { text: t('setup.invalid'), tone: 'error' };
+    this.note = r.ok ? null : { text: this.invalidText(r.error), tone: 'error' };
     this.render();
   }
 
@@ -676,7 +726,11 @@ export class SetupView {
     });
     hex.addEventListener('change', () => {
       const value = parseHex(hex.value);
-      if (value) return keep(value);
+      if (value || hex.value.trim() === '') {
+        this.acceptValue(f, hex);
+        return keep(value ?? '');
+      }
+      this.refuseValue(f, hex, t('setup.refused.colour'));
       hex.value = saved;
       swatch.value = parseHex(current()) ?? '#000000';
       applyBackground(saved);
@@ -1116,7 +1170,7 @@ export class SetupView {
     const life = s.lifecycle;
     const wrap = h('div', 'setup-lifecycle');
     const grid = h('div', 'setup-grid');
-    const num = (id: string, value: number, range: { min: number; max: number }, patch: (n: number) => LifecycleSettings) => {
+    const num = (id: string, value: number, range: { min: number; max: number }, patch: (n: number) => LifecycleSettings, refused: Key = 'setup.refused.range') => {
       const label = t(`setup.life.${id}` as Key);
       const f = this.field(label, t(`setup.life.${id}.hint` as Key, range));
       const input = h('input', 'setup-input setup-num');
@@ -1130,8 +1184,12 @@ export class SetupView {
       input.setAttribute('aria-label', label);
       input.addEventListener('change', () => {
         const n = Number(input.value);
-        if (inRange(n, range) && n !== value) void this.save({ lifecycle: patch(n) });
-        else input.value = String(value);
+        if (input.value.trim() === '' || !inRange(n, range)) {
+          input.value = String(value);
+          return this.refuseValue(f, input, t(refused, range));
+        }
+        this.acceptValue(f, input);
+        if (n !== value) void this.save({ lifecycle: patch(n) });
       });
       f.append(input);
       return f;
@@ -1139,9 +1197,9 @@ export class SetupView {
     const pings = (role: keyof LifecycleSettings['keepAlive']) =>
       num(`pings.${role}`, life.keepAlive[role], LIFECYCLE_LIMITS.pings, (n) => ({ ...life, keepAlive: { ...life.keepAlive, [role]: n } }));
     grid.append(
-      num('sleep', life.sleepMin, LIFECYCLE_LIMITS.sleepMin, (n) => ({ ...life, sleepMin: n })),
-      num('close', life.closeMin, LIFECYCLE_LIMITS.closeMin, (n) => ({ ...life, closeMin: n })),
-      num('stale', life.staleHours, LIFECYCLE_LIMITS.staleHours, (n) => ({ ...life, staleHours: n })),
+      num('sleep', life.sleepMin, LIFECYCLE_LIMITS.sleepMin, (n) => ({ ...life, sleepMin: n }), 'setup.refused.minutes'),
+      num('close', life.closeMin, LIFECYCLE_LIMITS.closeMin, (n) => ({ ...life, closeMin: n }), 'setup.refused.minutes'),
+      num('stale', life.staleHours, LIFECYCLE_LIMITS.staleHours, (n) => ({ ...life, staleHours: n }), 'setup.refused.hours'),
       pings('master'),
       pings('worker'),
       pings('post'),
@@ -1253,8 +1311,12 @@ export class SetupView {
     minutes.setAttribute('aria-label', t('setup.autonomy.minutes'));
     const commitMinutes = () => {
       const n = Number(minutes.value);
-      if (isAutonomyMinutes(n) && n !== s.autonomy.minutes) void this.save({ autonomy: withPending({ minutes: n }) });
-      else if (!isAutonomyMinutes(n)) minutes.value = String(s.autonomy.minutes);
+      if (!isAutonomyMinutes(n)) {
+        minutes.value = String(s.autonomy.minutes);
+        return this.refuseValue(minutesField, minutes, t('setup.refused.minutes', AUTONOMY_MINUTES_LIMITS));
+      }
+      this.acceptValue(minutesField, minutes);
+      if (n !== s.autonomy.minutes) void this.save({ autonomy: withPending({ minutes: n }) });
     };
     minutes.addEventListener('change', commitMinutes);
     minutesField.append(minutes);
@@ -2278,13 +2340,17 @@ export class SetupView {
     sleep.setAttribute('aria-label', t('team.sleepMin'));
     sleep.addEventListener('change', () => {
       const n = Number(sleep.value);
-      if (sleep.value.trim() !== '' && inRange(n, LIFECYCLE_LIMITS.sleepMin)) d.sleepMin = n;
-      else {
-        delete d.sleepMin;
-        sleep.value = '';
+      // A number field reads what is not a number as empty.
+      const empty = sleep.value.trim() === '' && !sleep.validity.badInput;
+      if (!empty && !inRange(n, LIFECYCLE_LIMITS.sleepMin)) {
+        sleep.value = d.sleepMin ? String(d.sleepMin) : '';
+        return this.refuseValue(sleepField, sleep, t('setup.refused.minutes', LIFECYCLE_LIMITS.sleepMin));
       }
       changed();
     });
+      this.acceptValue(sleepField, sleep);
+      if (empty) delete d.sleepMin;
+      else d.sleepMin = n;
     sleepField.append(sleep);
     grid.append(sleepField);
     el.append(grid);

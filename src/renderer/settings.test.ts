@@ -56,3 +56,41 @@ test('a chosen background gives its tone to the light and dark parts of the page
   await run.page.locator('.setup-bg .btn').click();
   await until('system');
 });
+
+test('a refused value says so under its field, or where the click that left it leads', async () => {
+  const { page } = run;
+  await section('Sessions');
+  const sleep = page.locator('#life-sleep');
+  await sleep.fill('999');
+  await sleep.press('Tab');
+  await page.getByText('Entre 1 et 240 minutes. Valeur précédente gardée.').waitFor();
+  assert.equal(await sleep.inputValue(), '5');
+  await sleep.fill('7');
+  await sleep.press('Tab');
+  await page.locator('.setup-refused').waitFor({ state: 'detached' });
+  assert.equal(await sleep.inputValue(), '7');
+
+  await section('Général');
+  await page.getByLabel('Code hexadécimal').fill('zzz');
+  await section('Repos');
+  await page.locator('.setup-note.error', { hasText: 'Couleur non reconnue' }).waitFor();
+  await section('Général');
+  assert.equal(await page.locator('.setup-note.error').count(), 0);
+
+  await page.getByLabel('Code hexadécimal').fill('zzz');
+  await page.locator('.setup-foot .btn.primary').click();
+  await page.locator('.setup-refused').waitFor();
+  assert.ok(await page.locator('#setup .setup-card').isVisible(), 'the dialog stays to show it');
+});
+
+test('a value the hub refuses is named; only the settings that wait for the next start say so', async () => {
+  const { page } = run;
+  assert.equal(await page.getByText('Au prochain lancement de chaque session.').count(), 0);
+  await section('Sessions');
+  assert.equal(await page.locator('.setup-foot').getByText('prochain').count(), 0);
+  await page.locator('.setup-field', { hasText: 'Mode de permissions' }).getByText('Au prochain lancement de chaque session.').waitFor();
+  const view = await page.evaluate(() => (window as unknown as { hub: { getSettings(): Promise<object> } }).hub.getSettings());
+  await run.answer('settings:save', { ...view, ok: false, error: 'autonomy.minutes' });
+  await page.locator('#worker-core-files, .setup-toggle input').first().click();
+  await page.locator('.setup-note.error', { hasText: 'valeur précédente gardée : Intervalle.' }).waitFor();
+});
