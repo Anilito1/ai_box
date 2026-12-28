@@ -9,7 +9,7 @@ import { Space, type SpaceOptions } from './space';
 const MB = 1024 * 1024;
 
 function world(t: TestContext, over: Partial<SpaceOptions> = {}) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'hub-space-')));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'hub-space-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const notices: SpaceNotice[] = [];
   const trashed: string[] = [];
