@@ -129,7 +129,7 @@ export class GeminiProcess implements AgentProcess {
     client.onExit = (info) => {
       if (this.closed) return;
       this.finishActive(info.closed ? 'interrupted' : 'failed');
-      if (!info.closed) this.queue.fail(new Error(`gemini exited${info.code !== null ? ` (${info.code})` : ''}: ${tail(info.stderr)}`));
+      if (!info.closed) this.queue.fail(new Error(`gemini exited${info.code !== null || info.signal ? ` (${info.code ?? info.signal})` : ''}: ${tail(info.stderr)}`));
       this.close();
     };
     try {

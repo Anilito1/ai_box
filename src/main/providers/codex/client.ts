@@ -55,7 +55,7 @@ export class CodexClient {
   onNotification: (method: string, params: Json) => void = () => undefined;
   onRequest: (req: ServerRequest) => Promise<unknown> = () => Promise.reject(new RpcError('unsupported', -32601));
   /** The process ended (on its own, or closed): code, and the end of its stderr. */
-  onExit: (info: { code: number | null; stderr: string; closed: boolean }) => void = () => undefined;
+  onExit: (info: { code: number | null; signal: NodeJS.Signals | null; stderr: string; closed: boolean }) => void = () => undefined;
 
   constructor(private readonly opts: ClientOptions) {}
 
@@ -77,8 +77,8 @@ export class CodexClient {
         this.finish(null);
         resolve();
       });
-      child.once('exit', (code) => {
-        this.finish(code);
+      child.once('exit', (code, signal) => {
+        this.finish(code, signal);
         resolve();
       });
       // A process that dies under a write (after a sleep, signed out) breaks the pipe: without a listener it is an uncaught exception.
@@ -107,7 +107,7 @@ export class CodexClient {
     }, PIPE_GRACE_MS);
   }
 
-  private finish(code: number | null): void {
+  private finish(code: number | null, signal: NodeJS.Signals | null = null): void {
     if (this.finished) return;
     this.finished = true;
     for (const w of this.waiting.values()) {
@@ -115,7 +115,7 @@ export class CodexClient {
       w.reject(new Error(this.stderr.trim().split('\n').pop() || (this.closed ? 'codex app-server is closed' : 'codex app-server exited')));
     }
     this.waiting.clear();
-    this.onExit({ code, stderr: this.stderr, closed: this.closed });
+    this.onExit({ code, signal, stderr: this.stderr, closed: this.closed });
   }
 
   private send(message: Json): void {

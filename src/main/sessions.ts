@@ -40,6 +40,7 @@ import { atLaunch, atMessage } from './pluginGovernance';
 import { outputFileOf, portOfRun, runFor, runOf, type BackgroundRun } from './backgroundPorts';
 import { busyReasons, type BusyReason } from './busy';
 import { Subagents } from './subagents';
+import { memoryKills, outsideEnd, RAN_MS, TOGETHER_MS, type OutsideEnd } from './outsideEnd';
 import { leftByLastRun, ownerOf, type StateOwner } from './stateOwner';
 import { StateWriter } from './stateWriter';
 import { memoryTopicOf, stateDelta, TopicMemory, type Provenance, type TopicState } from './topicMemory';
@@ -865,6 +866,13 @@ export class SessionManager extends EventEmitter {
   /** The worktrees of those just cleared are being looked at: a worker is not started again meanwhile. */
   private clearing: Promise<void> = Promise.resolve();
   private readonly owner: StateOwner;
+  /** Programs that ended without the hub asking, until they are looked at together (settleStopped). */
+  private readonly stopped: { s: Session; state: Restart; owesReport: boolean; failure: string; end: OutsideEnd; harness: HarnessId; ranMs: number }[] = [];
+  private stoppedTimer: NodeJS.Timeout | null = null;
+  /** When groups were started again: as often as the master may be, then no more. */
+  private groupStops: number[] = [];
+  /** Linux's count of programs ended for lack of memory, as last read. */
+  private memoryKills = memoryKills();
   private orphanTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly opts: ManagerOptions) {
@@ -984,6 +992,7 @@ export class SessionManager extends EventEmitter {
       const now = Date.now();
       if (now - sweptAt > SLEPT_MS) this.wokeUp(now, now - sweptAt - 60_000);
       sweptAt = now;
+      this.memoryKills = memoryKills();
       this.closeIdle();
       this.returnIdle();
       this.keepWarm();
@@ -1340,6 +1349,7 @@ export class SessionManager extends EventEmitter {
     this.quitting = true;
     this.opts.quotaFile?.write(closedFigures());
     if (this.sweepTimer) clearInterval(this.sweepTimer);
+    if (this.stoppedTimer) clearTimeout(this.stoppedTimer);
     if (this.masterRestartTimer) clearTimeout(this.masterRestartTimer);
     this.autonomy.stop();
     this.net?.stop();
@@ -1374,13 +1384,13 @@ export class SessionManager extends EventEmitter {
     }, 1000);
   }
 
-  /** A program still running, or that could not be looked at, goes back to its session: the next close or start retries. */
-  private clearProcs(batch: Map<string, CliProc[]>, waitMs: number, orphans = false): void {
   private async clearLastRun(batch: Map<string, CliProc[]>, owner: unknown): Promise<void> {
     if (await leftByLastRun(owner, this.opts.dataDir)) this.clearProcs(batch, 0, true);
     else console.warn('sessions: the programs this state lists are not proven to be a last run\'s of this folder: none is ended');
   }
 
+  /** A program still running, or that could not be looked at, goes back to its session: the next close or start retries. */
+  private clearProcs(batch: Map<string, CliProc[]>, waitMs: number, orphans = false): void {
     const procs = [...batch.values()].flat();
     for (const p of procs) this.reaping.add(p);
     this.reapRun = this.reapRun.then(async () => {
@@ -3000,11 +3010,63 @@ export class SessionManager extends EventEmitter {
       failure = errorText(err);
     }
     if (s.query !== q) return; // stop() already tore the session down.
+    // Codex ends its turn with the reason its program ended for, then its stream without one.
+    const ended = failure || (s.turnFailed ? (s.turnError?.text ?? '') : '');
+    const outside = isMissing(failure) ? null : outsideEnd(ended);
+    const cutNow = s.turnFailed && Date.now() - s.idleAt < 1000;
+    const state = cutNow ? 'turn' : this.restartState(s);
+    const { owesReport } = s;
     this.teardown(s);
     if (!this.quitting) this.reap(s, s.procs.splice(0));
+    if (outside && !this.quitting) {
+      this.stopped.push({ s, state, owesReport, failure: ended, end: outside, harness: adapter.harness, ranMs: Date.now() - s.launchedAt });
+      this.stoppedTimer ??= setTimeout(() => this.settleStopped(), TOGETHER_MS);
+      return this.changed();
+    }
     if (failure && !this.quitting) this.failed(s, failure, isMissing(failure), adapter.harness);
     // Every stop the hub or the user asks for tears the session down first: here, the process ended on its own.
     if (s.id === MASTER_ID && !isMissing(failure)) this.restartMaster(s);
+    this.changed();
+  }
+
+  /**
+   * Programs that ended without the hub asking, looked at together a moment later. Several at once were stopped by one
+   * thing outside them (another program, the system): said in one line in each conversation, and all are started again
+   * on their conversations, the ones at work with a word to check where they were. One alone keeps its own error.
+   */
+  private settleStopped(): void {
+    this.stoppedTimer = null;
+    const all = this.stopped.splice(0);
+    if (this.quitting) return;
+    const killed = memoryKills();
+    const memory = killed !== null && this.memoryKills !== null && killed > this.memoryKills;
+    this.memoryKills = killed;
+    // A message, or its removal, came first for some.
+    const left = all.filter(({ s }) => !s.inbox && this.sessions.get(s.id) === s);
+    const group = all.length > 1 && all.every((x) => 'signal' in x.end || x.ranMs > RAN_MS);
+    const budget = group ? masterRestart(this.groupStops, Date.now()) : null;
+    if (!budget) {
+      for (const { s, failure, harness } of left) {
+        this.failed(s, failure, false, harness);
+        if (s.id === MASTER_ID) this.restartMaster(s);
+      }
+      return this.changed();
+    }
+    this.groupStops = budget;
+    const { end } = all[0]!;
+    const cause = 'code' in end ? t('together.code', { code: end.code }) : end.signal !== 'SIGKILL' ? t('together.asked', { signal: end.signal }) : t(memory ? 'together.memory' : 'together.forced');
+    const facts = { n: all.length, at: openingText(Date.now(), Date.now(), lang()), cause };
+    const names = all.filter(({ s }) => s.id !== MASTER_ID).map(({ s }) => s.name).join(', ');
+    const master = this.sessions.get(MASTER_ID);
+    if (master && names) master.backNote = [master.backNote, `<hub-note>\n${t('hub.togetherMaster', { ...facts, names })}\n</hub-note>`].filter(Boolean).join('\n\n');
+    for (const { s, state, owesReport, failure } of left) {
+      this.notice(s, t('notice.together', facts), 'info', failure);
+      // It was closing: it is closed.
+      if (state === 'closed') continue;
+      s.owesReport = owesReport;
+      if (state === 'idle' || state === 'failed') void this.launch(s, s.started);
+      else this.deliver(s, { text: `${tags().hub} ${t('hub.together', facts)}`, images: [], from: 'hub' });
+    }
     this.changed();
   }
 
@@ -7520,6 +7582,9 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
   /** A queue, warm process, install or handoff alone is never permission to run a mission. */
   private restartState(s: Session): Restart {
     if (s.stoppedOn) return s.stoppedOn;
+    // Stopped from outside a moment ago (the computer shutting down ends the sessions, then the app): what it was doing then.
+    const stopped = this.stopped.find((x) => x.s === s);
+    if (stopped) return stopped.state;
     // A cut turn the hub was about to take up again is a turn in progress, whatever its last try ended on.
     if (s.faultTimer && s.inbox && !s.closeWhenDone) return 'turn';
     if (s.error || s.turnFailed || s.fault || s.limit) return 'failed';

@@ -232,7 +232,7 @@ for (const order of ['response-close', 'close-response', 'exit-response', 'cance
     await new Promise(yes => setImmediate(yes));
     assert.equal(f.requests.filter(r => r.method === 'session/prompt').length, 1);
     if (order === 'close-response') f.process.close();
-    if (order === 'exit-response') f.client().onExit({ closed: false, code: 1, stderr: 'fixture' });
+    if (order === 'exit-response') f.client().onExit({ closed: false, code: 1, signal: null, stderr: 'fixture' });
     if (order === 'cancel-response') await f.process.interrupt();
     resolve({ stopReason: order === 'cancel-response' ? 'cancelled' : 'end_turn', usage: { inputTokens: 2, outputTokens: 1 } });
     await new Promise(yes => setImmediate(yes));

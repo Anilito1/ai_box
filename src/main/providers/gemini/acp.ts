@@ -46,7 +46,7 @@ export class AcpClient {
   private finished = false;
   onNotification: (method: string, params: Json) => void = () => undefined;
   onRequest: (req: AcpRequest) => Promise<unknown> = () => Promise.reject(new AcpError('unsupported', -32601));
-  onExit: (info: { code: number | null; stderr: string; closed: boolean }) => void = () => undefined;
+  onExit: (info: { code: number | null; signal: NodeJS.Signals | null; stderr: string; closed: boolean }) => void = () => undefined;
 
   constructor(private readonly opts: AcpOptions) {}
 
@@ -63,8 +63,8 @@ export class AcpClient {
         this.finish(null);
         resolve();
       });
-      child.once('exit', (code) => {
-        this.finish(code);
+      child.once('exit', (code, signal) => {
+        this.finish(code, signal);
         resolve();
       });
       // A process that dies under a write (after a sleep, signed out) breaks the pipe: without a listener it is an uncaught exception.
@@ -83,12 +83,12 @@ export class AcpClient {
     ])) as Json;
   }
 
-  private finish(code: number | null): void {
+  private finish(code: number | null, signal: NodeJS.Signals | null = null): void {
     if (this.finished) return;
     this.finished = true;
     for (const w of this.waiting.values()) w.reject(new Error(this.stderr.trim().split('\n').pop() || 'gemini exited'));
     this.waiting.clear();
-    this.onExit({ code, stderr: this.stderr, closed: this.closed });
+    this.onExit({ code, signal, stderr: this.stderr, closed: this.closed });
   }
 
   private send(message: Json): void {

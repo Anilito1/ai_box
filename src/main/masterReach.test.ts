@@ -7,6 +7,7 @@ import { KEEP_RETRY_MS, MASTER_RESTART_DELAY_MS } from '../shared/remote';
 import { loadConfig } from './config';
 import type { CostLog } from './costLog';
 import type { McpHub } from './mcpHub';
+import { TOGETHER_MS } from './outsideEnd';
 import { SessionManager } from './sessions';
 
 // The master kept reachable from the phone: its Remote Control comes back with each of its processes, unless the user
@@ -265,6 +266,7 @@ test('the master process ends on its own: started again on its conversation, at 
     end(new Error('Claude Code process exited with code 1'));
     await done;
     assert.equal(s.inbox, null);
+    t.mock.timers.tick(TOGETHER_MS); // Nothing else ended with it.
     t.mock.timers.tick(MASTER_RESTART_DELAY_MS[i] ?? 600_000);
   }
   assert.deepEqual(launches, ['master', 'master', 'master']);

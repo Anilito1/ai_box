@@ -178,7 +178,7 @@ export class CodexProcess implements AgentProcess {
     client.onRequest = (req) => this.onRequest(req);
     client.onExit = (info) => {
       if (this.closed) return;
-      const message = `codex exited${info.code !== null ? ` (${info.code})` : ''}: ${tail(info.stderr)}`;
+      const message = `codex exited${info.code !== null || info.signal ? ` (${info.code ?? info.signal})` : ''}: ${tail(info.stderr)}`;
       if (this.lifecycle.active) this.failActive(message, true);
       else this.queue.fail(new Error(message));
       this.close();
