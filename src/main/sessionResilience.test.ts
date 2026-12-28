@@ -544,6 +544,34 @@ test('older messages are read from where the conversation starts, filed by topic
   } finally { Object.assign(claudeAdapter, real); done(); }
 });
 
+test('a message the agent has not read waits, in the thread again after a restart, until it is taken', async () => {
+  const { manager, inner, s, q, options, done } = fixture();
+  const { history } = claudeAdapter;
+  const waiting = (m: Internal) => m.snapshot().sessions.find((x: Internal) => x.id === s.id).waiting;
+  let next: Internal;
+  try {
+    inner.markBusy(s, true);
+    assert.equal(waiting(inner), undefined);
+    const say = (text: string) => { inner.pushUser(s, prompt(text)); return s.deliveries.at(-1).id; };
+    const [one, two] = [say('PREMIER'), say('SECOND')];
+    inner.pushUser(s, { ...prompt('[Hub] note'), from: 'hub' });
+    assert.deepEqual(waiting(inner), [one, two], 'its own messages only');
+    await s.inbox[Symbol.asyncIterator]().next();
+    assert.deepEqual(waiting(inner), [one, two], 'sent is not read');
+    inner.onEvent(s, q, { type: 'promptTaken', text: 'PREMIER' });
+    assert.deepEqual(waiting(inner), [two]);
+    manager.killAll();
+    next = reopen(options).next;
+    claudeAdapter.history = async () => [{ role: 'user', id: 'u1', blocks: [{ type: 'text', text: 'PREMIER' }] }];
+    const back = next.sessions.get(s.id);
+    back.historyLoad = null;
+    back.items = new Map();
+    await next.loadHistory(back);
+    assert.deepEqual([...back.items.values()].map((i: Internal) => i.text), ['PREMIER', 'SECOND']);
+    assert.deepEqual(waiting(next), [two]);
+  } finally { claudeAdapter.history = history; next?.killAll(); done(); }
+});
+
 test('older messages of a conversation that changed program are read where each part is written; a whole history is read once for all its pages', async () => {
   const { inner, s, done } = fixture();
   const real = { history: claudeAdapter.history, older: claudeAdapter.older };

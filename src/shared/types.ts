@@ -351,6 +351,8 @@ export interface SessionView {
   compacting: boolean;
   /** An API call failed (overloaded, rate limit) and is being retried. */
   retrying: boolean;
+  /** Ids of the user's messages the agent has not read yet; none: left out. */
+  waiting?: string[];
   /** The provider refused the work for now; `resetsAt` (epoch seconds) when it says when it opens again. */
   limit: { resetsAt: number | null; quota?: boolean } | null;
   /**

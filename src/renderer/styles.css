@@ -9338,6 +9338,18 @@ input[type='radio']:focus-visible {
   color: var(--text-3);
   font-size: var(--fs-xs);
 }
+/* Shown after a moment: a message read at once never says it. */
+.user-wait {
+  align-self: flex-end;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  animation: user-wait 0.2s 0.8s both;
+}
+@keyframes user-wait {
+  from {
+    opacity: 0;
+  }
+}
 .user-from .ico {
   width: 12px;
   height: 12px;

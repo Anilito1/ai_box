@@ -168,6 +168,7 @@ import { installPlan, makeTrees, NAMED_FILES, planText, retireTree, runInstall, 
 import { adapterFor } from './providers';
 import { claudeLimit } from './providers/claude/events';
 import { Inbox, type InboxEntry } from './providers/inbox';
+import { blocksOf } from './providers/blocks';
 import { pageOf, trimAt, unanswered } from './providers/page';
 import { builtinRate, priceTurn, type Rate } from './providers/pricing';
 import { exitOf, filesOf, gapLine, newFacts, seenOf, seeStep, type MissionFacts } from './missionFacts';
@@ -2845,6 +2846,7 @@ export class SessionManager extends EventEmitter {
         busy: this.busyText(this.busyOf(s)),
         compacting: s.compacting,
         retrying: s.retrying || !!s.outage,
+        ...this.waitingOf(s),
         limit: s.limit,
         wait: this.waitOf(s),
         tool: s.tools.values().next().value ?? null,
@@ -3818,6 +3820,12 @@ export class SessionManager extends EventEmitter {
   }
 
   /** What an idle session waits for before it can go on; null when it is ready. */
+  /** The user's messages the agent has not read yet. One it may have read before it stopped is not known to wait. */
+  private waitingOf(s: Session): Pick<SessionView, 'waiting'> {
+    const waiting = s.deliveries.filter((e) => (e.state === 'queued' || e.state === 'sent') && e.id.startsWith('user-')).map((e) => e.id);
+    return waiting.length > 0 ? { waiting } : {};
+  }
+
   private waitOf(s: Session): SessionView['wait'] {
     // No time to give while another session tries for it, or while the computer is offline.
     if (s.outage && s.status === 'idle') return { why: s.outage.kind === 'network' && (s.outage.at !== null || !this.online()) ? 'network' : 'provider', at: s.outage.at };
@@ -4928,6 +4936,14 @@ export class SessionManager extends EventEmitter {
         else if (item) history.set(id, withTopics(item, topics));
       }
       this.changed();
+    }
+    // What waited when the hub stopped is in no record yet.
+    for (const { id, state, value } of s.deliveries) {
+      const item = state === 'queued' && id.startsWith('user-') && !s.items.has(id) ? userTextItem(blocksOf(value), id) : null;
+      if (!item) continue;
+      const text = this.inputText(value);
+      const topic = master ? this.topics.shown(id, userInput(text, null), true, text) : null;
+      history.set(id, { ...item, ...(topic ? { topic } : {}) });
     }
     // History goes first; anything sent while it was loading stays after it.
     s.items = new Map([...history, ...s.items]);

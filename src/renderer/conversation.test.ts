@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import type { ChatItem } from '../shared/types';
+import type { ChatItem, HubSnapshot } from '../shared/types';
 import { card, startApp, topic, type TestApp } from './testApp';
 
 // The conversation's window in the built app: where one is in it, and where the keyboard goes.
@@ -375,6 +375,23 @@ test('what was read above does not outlive its place: the oldest leave while ano
     await ui.page.waitForTimeout(120);
   }
   assert.deepEqual((await drawn()).slice(0, 100), Array.from({ length: 100 }, (_, i) => i));
+});
+
+test('a message says it waits until the agent has read it', async () => {
+  await ui.snapshot({ topics: [] });
+  const state = await ui.page.evaluate(() => new Promise<HubSnapshot>((done) => {
+    const { hub } = window as unknown as { hub: { onSnapshot(cb: (wire: HubSnapshot) => void): void; ready(): void } };
+    // A session that did not change travels as its id: the whole ones answer ready().
+    hub.onSnapshot((wire) => wire.sessions.every((x) => typeof x === 'object') && done(wire));
+    hub.ready();
+  }));
+  const master = (waiting?: string[]) => ui.send('hub:snapshot', { ...state, sessions: state.sessions.map((s) => (s.id === 'master' ? { ...s, waiting } : s)) });
+  await ui.items('master', ['user-1', 'user-2'].map((id) => ({ kind: 'user', id, text: `Demande ${id}`, images: [] }) as ChatItem), true);
+  await master(['user-2']);
+  await ui.page.waitForSelector(`${scroller} .user-wait`);
+  assert.deepEqual(await ui.page.locator(`${scroller} .msg-user`).allTextContents(), ['Demande user-1', 'Demande user-2En attente']);
+  await master();
+  await ui.page.waitForSelector(`${scroller} .user-wait`, { state: 'detached' });
 });
 
 const found = () => ui.page.evaluate(() => {

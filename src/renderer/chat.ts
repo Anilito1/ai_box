@@ -596,6 +596,9 @@ export class ChatView {
       if (session && previous && !reducedMotion.matches) this.stream.root.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
       this.openDraft();
       this.open(items);
+    } else {
+      const [was, now] = [previous?.waiting ?? [], session?.waiting ?? []];
+      for (const id of new Set([...was, ...now])) if (was.includes(id) !== now.includes(id)) this.stream.update(id);
     }
     this.renderChrome();
     this.remote.update(this.session, switched);
@@ -1356,6 +1359,11 @@ export class ChatView {
           });
         }
         if (item.text) col.append(h('div', 'bubble', item.text), this.actions(item.text));
+        if (this.session?.waiting?.includes(item.id)) {
+          const wait = h('div', 'user-wait', t('chat.waiting'));
+          wait.title = t('chat.waiting.title');
+          col.append(wait);
+        }
         wrap.append(col);
         return wrap;
       }
