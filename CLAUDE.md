@@ -63,7 +63,7 @@ it says its number of runs and its cost, and stops. The free checks come first (
 npm run eval -- --static                                  # launch settings only
 npm run eval -- --dry --runs 1                            # whole pass with the stand-in agent
 node scripts/routing-study/replay.mjs --verify            # each judge refuses the start, takes the good ending
-npm run eval -- --paid --runs 3 --ref origin/main --max-usd 60   # PAID: the 37 scenarios on both versions of the prompts
+npm run eval -- --paid --runs 3 --ref origin/main --max-usd 60   # PAID: the 39 scenarios on both versions of the prompts
 node scripts/routing-study/replay.mjs --paid --prompt hub --ref <commit> --max-usd 40   # PAID: 16 missions, one version
 ```
 

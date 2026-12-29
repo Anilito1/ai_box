@@ -93,7 +93,7 @@ export function teamText(cfg: HubConfig, l: Lang = lang()): string {
     .map(([first, ...others]) =>
       others.length === 0
         ? `- ${first.name} (\`${sessionNameOf(first)}\`) — ${facts(first)}`
-        : `- ${[first, ...others].map((r) => r.name).join(', ')} (\`hub-<${fr ? 'nom' : 'name'}>\`), ${fr ? 'postes identiques, prends le premier libre' : 'identical posts, take the first free one'} — ${facts(first)}`,
+        : `- ${[first, ...others].map((r) => r.name).join(', ')} (\`hub-<${fr ? 'nom' : 'name'}>\`), ${fr ? 'postes identiques' : 'identical posts'} — ${facts(first)}`,
     )
     .join('\n');
 }
