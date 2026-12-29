@@ -26,8 +26,8 @@ test('untouched, the timers are the ones the hub always had', () => {
     assert.deepEqual(cfg.lifecycle, LIFECYCLE_DEFAULTS);
     assert.deepEqual((['master', 'worker', 'post', 'instance'] as const).map((role) => pingCap(cfg.lifecycle, role)), [10, 4, 1, 1]);
     const prompt = masterPrompt(cfg);
-    assert.match(prompt, /to sleep after 5 min without activity/);
-    assert.match(prompt, /idle for 15 min/);
+    assert.match(prompt, /a permanent worker after 5 min without activity/);
+    assert.match(prompt, /an ad-hoc one after 15 min/);
   });
 });
 
@@ -47,7 +47,7 @@ test('a patch sets the timers; one value out of range refuses the whole of it', 
     assert.equal(applyPatch(cfg, { lifecycle: set }), null);
     assert.deepEqual(cfg.lifecycle, set);
     assert.deepEqual((['master', 'worker', 'post', 'instance'] as const).map((role) => pingCap(cfg.lifecycle, role)), [3, 0, 2, 2]);
-    assert.match(masterPrompt(cfg), /to sleep after 20 min without activity/);
+    assert.match(masterPrompt(cfg), /a permanent worker after 20 min without activity, an ad-hoc one after 45 min/);
     assert.equal(applyPatch(cfg, { lifecycle: { ...set, sleepMin: 0 } }), 'lifecycle');
     assert.equal(applyPatch(cfg, { lifecycle: { ...set, keepAlive: { ...set.keepAlive, master: 21 } } }), 'lifecycle');
     assert.deepEqual(cfg.lifecycle, set, 'a refused patch changes nothing');

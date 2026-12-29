@@ -8,7 +8,7 @@ import { normalizeRole } from '../shared/team';
 import type { TeamRole } from '../shared/types';
 import { applyPatch, loadConfig } from './config';
 import { setLang } from './i18n';
-import { masterPrompt, rosterKey, rosterNews, setProviderLines } from './prompts';
+import { masterPrompt, rosterKey, rosterNews, setProviderLines, teamText } from './prompts';
 
 const role = (name: string, extra = {}) => normalizeRole({ id: `r-${name}`, name, description: `POST_${name}`, instructions: '', folders: [`/w/${name}`], ...extra }) as TeamRole;
 const openai = (models: string[], favorites: string[] = []): ProviderLine => ({ id: 'openai', label: 'OpenAI', connected: true, models, favorites });
@@ -119,4 +119,38 @@ test('the rule is kept in the settings, bounded, and an older settings file open
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('identical posts share a line; how groups work is told with the first one', (t) => {
+  t.after(() => setLang('en'));
+  setLang('fr');
+  const { cfg, news } = fixture();
+  const same = { description: 'Small tasks', folders: ['/w'] };
+  cfg.team.push(role('helper', same), role('helper2', same), role('helper3', { ...same, model: 'opus' }));
+  assert.match(news(), /- helper, helper2 \(`hub-<nom>`\), postes identiques[\s\S]*- helper3 \(`hub-helper3`\)/);
+  assert.match(masterPrompt(cfg), /Groupes : aucun/);
+  cfg.groups = [{ id: 'g-1', name: 'web', lead: 'r-site', members: ['r-crm'] } as (typeof cfg.groups)[number]];
+  assert.match(news(), /web : hub-site → hub-crm[\s\S]*un chef pilote ses membres/);
+  assert.match(masterPrompt(cfg), /un chef pilote ses membres/);
+  cfg.groups[0].name = 'web2';
+  assert.doesNotMatch(news(), /un chef pilote/);
+});
+
+test('posts that differ only by their turn share a line; the spares of two different posts do not', (t) => {
+  t.after(() => setLang('en'));
+  setLang('fr');
+  const { cfg } = fixture();
+  const post = (name: string, description: string) => role(name, { description, folders: ['/w'] });
+  cfg.team.push(
+    post('helper', 'Worker PAR DÉFAUT : code, tests.'),
+    post('helper2', '2e worker, par défaut quand helper est occupé : code, tests.'),
+    post('helper3', '3e worker, par défaut quand helper et helper2 sont occupés : code, tests.'),
+    post('helper4', '4e worker, par défaut quand les postes helper précédents sont occupés : code, tests.'),
+    post('spare-a', 'Renfort quand helper est occupé.'),
+    post('spare-b', 'Renfort quand site est occupé.'),
+  );
+  const text = teamText(cfg, 'fr');
+  assert.match(text, /^- helper2, helper3, helper4 \(`hub-<nom>`\), postes identiques[^\n]* — 2e worker, par défaut quand helper est occupé : code, tests\. ·/m);
+  for (const name of ['helper', 'spare-a', 'spare-b']) assert.match(text, new RegExp(`^- ${name} \\(`, 'm'));
+  assert.match(teamText({ ...cfg, team: [post('x', '1st one: docs'), post('y', '2nd one when x is busy: docs'), post('z', '3rd one when x and y are busy: docs')] }, 'en'), /^- y, z \(/m);
 });
