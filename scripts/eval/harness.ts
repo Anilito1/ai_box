@@ -73,6 +73,8 @@ export interface RunResult {
   scratch: string;
   /** Tokens of the first request's prompt: the fixed prefix and the first message. */
   prefix: number;
+  /** Of the whole run, every request added up. */
+  tokens: { in: number; out: number; read: number; write: number };
 }
 
 /** Claude Code tools that only read: they run. Every other one is recorded and refused. */
@@ -141,7 +143,7 @@ export async function runScenario(sc: Scenario, opts: { lang: 'fr' | 'en'; signa
     return p;
   };
   const inner = testManager(cfg, dir);
-  const result: RunResult = { calls: [], requests: [], text: '', costUsd: 0, turns: 0, error: '', scratch: '', prefix: 0 };
+  const result: RunResult = { calls: [], requests: [], text: '', costUsd: 0, turns: 0, error: '', scratch: '', prefix: 0, tokens: { in: 0, out: 0, read: 0, write: 0 } };
   try {
     const signal = opts.signal ?? new AbortController().signal;
     for (const p of sc.posts ?? []) {
@@ -248,6 +250,9 @@ export async function runScenario(sc: Scenario, opts: { lang: 'fr' | 'en'; signa
       } else if (msg.type === 'result') {
         result.costUsd = msg.total_cost_usd; // Of the whole session, not of the turn.
         result.turns += msg.num_turns;
+        const used = Object.values(msg.modelUsage ?? {});
+        const sum = (of: (u: (typeof used)[number]) => number) => used.reduce((n, u) => n + of(u), 0);
+        result.tokens = { in: sum((u) => u.inputTokens), out: sum((u) => u.outputTokens), read: sum((u) => u.cacheReadInputTokens), write: sum((u) => u.cacheCreationInputTokens) };
         if (msg.subtype !== 'success') result.error = msg.subtype;
         const go = next;
         next = null;

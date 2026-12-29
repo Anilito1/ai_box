@@ -13,7 +13,7 @@
 // Without --paid, a pass that spends the plan only says how many runs it makes and what they cost, and stops.
 // Exit code 1 when a scenario passes fewer runs than on the reference. Costs a few dollars of plan usage per pass.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +37,9 @@ const executable = process.argv.includes('--dry') ? join(root, 'scripts', 'stand
 const master = { model: arg('master-model', undefined), effort: arg('master-effort', undefined) };
 const outDir = resolve(arg('out', join(process.env.AIBOX_SCRATCH_DIR ?? os.tmpdir(), 'eval')));
 mkdirSync(outDir, { recursive: true });
+const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+// Each run as it ends: a pass that is stopped keeps what it paid for.
+const runsFile = join(outDir, `runs-${stamp}.jsonl`);
 
 // `rule`: the scenario runs with the user's own rule for the models (Settings › Team); without it, with the hub's grid.
 const { roster, rule, scenarios: all } = JSON.parse(readFileSync(join(root, 'scripts', 'eval', 'scenarios.json'), 'utf8'));
@@ -100,12 +103,14 @@ async function evaluate(h, tag) {
       spent += r.costUsd;
       const failed = check(sc, r);
       const briefs = judge ? await Promise.all(callsOf(r, 'spawn_worker').map((c) => scoreBrief(String(c.input.mission ?? '')))) : [];
-      results.push({ id: sc.id, run: i, ok: failed.length === 0, failed, requests: r.requests.length, prefix: r.prefix, topicAlone: topicAlone(r), cost: r.costUsd, ms: Date.now() - t0, briefs, calls: r.calls.map((c) => `${short(c.tool)}${c.refused ? '(refused)' : ''}`), inputs: r.calls.map((c) => JSON.stringify(Object.fromEntries(Object.entries(c.input).map(([k, v]) => [k, typeof v === 'string' && v.length > 200 ? `${v.slice(0, 200)}…` : v]))).slice(0, 600)), text: r.text.slice(-1500) });
+      const result = { id: sc.id, run: i, ok: failed.length === 0, failed, requests: r.requests.length, prefix: r.prefix, tokens: r.tokens, topicAlone: topicAlone(r), cost: r.costUsd, ms: Date.now() - t0, briefs, calls: r.calls.map((c) => `${short(c.tool)}${c.refused ? '(refused)' : ''}`), inputs: r.calls.map((c) => JSON.stringify(Object.fromEntries(Object.entries(c.input).map(([k, v]) => [k, typeof v === 'string' && v.length > 200 ? `${v.slice(0, 200)}…` : v]))).slice(0, 600)), text: r.text.slice(-1500) };
+      results.push(result);
+      appendFileSync(runsFile, `${JSON.stringify({ tag, ...result })}\n`);
       process.stdout.write(`${tag} ${sc.id}#${i + 1} ${failed.length ? `FAIL ${failed.join(' | ').slice(0, 160)}` : 'ok'}\n`);
     }
   };
   await Promise.all(Array.from({ length: Math.min(parallel, jobs.length) }, worker));
-  if (results.length < jobs.length) throw new Error(`stopped at $${spent.toFixed(2)}: ${results.length} of ${jobs.length} runs of ${tag} done, nothing to compare`);
+  if (results.length < jobs.length) throw new Error(`stopped at $${spent.toFixed(2)}: ${results.length} of ${jobs.length} runs of ${tag} done, nothing to compare. They are in ${runsFile}`);
   return { results, static: staticChecks(h) };
 }
 
@@ -142,14 +147,20 @@ if (!executable) agreed({ runs: passes, each: 0.25, most: Math.min(passes, maxUs
 
 let refRoot = '';
 try {
-  const current = await evaluate(await bundleHarness(root, root, 'current'), 'current');
   let ref = baselineFile ? JSON.parse(readFileSync(baselineFile, 'utf8')).current : null;
+  const versions = [[await bundleHarness(root, root, 'current'), 'current']];
   if (!ref && refName !== 'none') {
     refRoot = join(os.tmpdir(), `hub-eval-ref-${Date.now()}`);
     const added = spawnSync('git', ['-C', root, 'worktree', 'add', '--detach', refRoot, refName], { encoding: 'utf8' });
     if (added.status !== 0) throw new Error(`git worktree add ${refName}: ${added.stderr}`);
-    ref = await evaluate(await bundleHarness(root, refRoot, 'ref'), refName);
+    versions.push([await bundleHarness(root, refRoot, 'ref'), refName]);
   }
+  // Both versions at once, `parallel` runs each: a slow hour of the service slows both alike.
+  const done = await Promise.allSettled(versions.map(([h, tag]) => evaluate(h, tag)));
+  const stopped = done.find((d) => d.status === 'rejected');
+  if (stopped) throw stopped.reason;
+  const current = done[0].value;
+  ref ??= done[1]?.value ?? null;
   const cur = summary(current);
   const base = ref ? summary(ref) : null;
   const avg = (a) => (a.length ? (a.reduce((s, x) => s + x, 0) / a.length).toFixed(1) : '-');
@@ -166,7 +177,7 @@ try {
   lines.push(`${regressions} regression(s). Plan usage of this eval: $${totalCost.toFixed(2)} at API prices.`);
   lines.push('One pass shows breakage only: a gain is claimed after repeated passes of both versions, never on this one.');
   console.log(`\n${lines.join('\n')}`);
-  const file = join(outDir, `eval-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+  const file = join(outDir, `eval-${stamp}.json`);
   writeFileSync(file, JSON.stringify({ runs, ref: refName, current, reference: ref }, null, 1));
   console.log(`Details: ${file}`);
   process.exitCode = regressions > 0 || current.static.length > 0 ? 1 : 0;
