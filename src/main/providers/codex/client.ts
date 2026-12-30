@@ -25,6 +25,11 @@ export interface ClientOptions {
   cwd?: string;
   version: string;
   onSpawn?(pid: number): void;
+  /**
+   * Started able to take Remote Control: Codex's experimental commands, no thread kept loaded once its phone has left,
+   * and no agent of Codex's own (PHONE_ARGS). A Codex that refuses to start that way is started without, as any other session's.
+   */
+  phone?: boolean;
   /** Bounds protocol requests, including the handshake; model execution uses notifications. */
   requestTimeoutMs?: number;
 }
@@ -32,6 +37,12 @@ export interface ClientOptions {
 const STDERR_KEEP = 4000;
 /** How long a broken pipe waits for the process's exit, which says why. */
 const PIPE_GRACE_MS = 500;
+/**
+ * A worker's conversation read on the phone stays locked by this process while loaded: the worker could not wake.
+ * And with the tools of Codex's own agents, the model could write in its conversation what passes for the phone's
+ * ("12A", send_input to itself): the master has the hub's workers instead.
+ */
+const PHONE_ARGS = ['-c', 'thread_unload_delay_secs=0', '-c', 'agents.enabled=false'];
 const REQUEST_TIMEOUT_MS = 60_000;
 
 export interface RequestOptions {
@@ -51,6 +62,8 @@ export class CodexClient {
   private stderr = '';
   private closed = false;
   private finished = false;
+  /** Starting it able to take Remote Control: its failure is not the end, a plain start follows. */
+  private trying = false;
   /** Set by the adapter before `start()`. */
   onNotification: (method: string, params: Json) => void = () => undefined;
   onRequest: (req: ServerRequest) => Promise<unknown> = () => Promise.reject(new RpcError('unsupported', -32601));
@@ -62,32 +75,60 @@ export class CodexClient {
   /** Starts the server and completes the protocol's handshake. */
   async start(): Promise<void> {
     if (this.closed || this.child) throw new Error('codex app-server already started or closed');
-    const child = spawn(this.opts.executable, ['app-server', '--listen', 'stdio://'], {
+    if (!this.opts.phone) return this.launch(false);
+    this.trying = true;
+    try {
+      await this.launch(true);
+      this.trying = false;
+    } catch (err) {
+      this.trying = false;
+      if (this.closed) throw err;
+      const first = this.child as ChildProcess | null;
+      this.child = null;
+      first?.kill();
+      this.stderr = '';
+      await this.launch(false);
+    }
+  }
+
+  private async launch(phone: boolean): Promise<void> {
+    const child = spawn(this.opts.executable, ['app-server', '--listen', 'stdio://', ...(phone ? PHONE_ARGS : [])], {
       cwd: this.opts.cwd,
       env: this.opts.env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
     this.child = child;
+    const current = () => this.child === child;
     if (child.pid) this.opts.onSpawn?.(child.pid);
-    child.stderr?.on('data', (d: Buffer) => (this.stderr = (this.stderr + d.toString()).slice(-STDERR_KEEP)));
+    child.stderr?.on('data', (d: Buffer) => {
+      if (current()) this.stderr = (this.stderr + d.toString()).slice(-STDERR_KEEP);
+    });
     const exited = new Promise<void>((resolve) => {
       child.once('error', (err) => {
-        this.stderr += String(err.message);
-        this.finish(null);
+        if (current()) {
+          this.stderr += String(err.message);
+          this.finish(null);
+        }
         resolve();
       });
       child.once('exit', (code, signal) => {
-        this.finish(code, signal);
+        if (current()) this.finish(code, signal);
         resolve();
       });
       // A process that dies under a write (after a sleep, signed out) breaks the pipe: without a listener it is an uncaught exception.
-      child.stdin?.on('error', (err) => this.pipeBroke(err, resolve));
+      child.stdin?.on('error', (err) => {
+        if (current()) this.pipeBroke(err, resolve);
+      });
     });
-    if (child.stdout) createInterface({ input: child.stdout }).on('line', (line) => this.receive(line));
+    if (child.stdout) {
+      createInterface({ input: child.stdout }).on('line', (line) => {
+        if (current()) this.receive(line);
+      });
+    }
     // A process that never started (no such file) fails the handshake with its own message.
     await Promise.race([
-      this.request('initialize', { clientInfo: { name: 'claude_hub', title: 'Claude Hub', version: this.opts.version } }),
+      this.request('initialize', { clientInfo: { name: 'claude_hub', title: 'Claude Hub', version: this.opts.version }, ...(phone ? { capabilities: { experimentalApi: true } } : {}) }),
       exited.then(() => {
         throw new Error(this.stderr.trim() || 'codex app-server exited');
       }),
@@ -100,32 +141,37 @@ export class CodexClient {
    * Linux the broken pipe comes first. One still running a moment later has closed its input: it ends here.
    */
   private pipeBroke(err: Error, then?: () => void): void {
+    const child = this.child;
     setTimeout(() => {
-      if (!this.finished) this.stderr += err.message;
-      this.finish(null);
+      if (this.child === child) {
+        if (!this.finished) this.stderr += err.message;
+        this.finish(null);
+      }
       then?.();
     }, PIPE_GRACE_MS);
   }
 
   private finish(code: number | null, signal: NodeJS.Signals | null = null): void {
     if (this.finished) return;
-    this.finished = true;
+    this.finished = !this.trying || this.closed;
     for (const w of this.waiting.values()) {
       w.dispose();
       w.reject(new Error(this.stderr.trim().split('\n').pop() || (this.closed ? 'codex app-server is closed' : 'codex app-server exited')));
     }
     this.waiting.clear();
+    if (!this.finished) return;
     this.onExit({ code, signal, stderr: this.stderr, closed: this.closed });
   }
 
   private send(message: Json): void {
-    const stdin = this.child?.stdin;
+    const child = this.child;
+    const stdin = child?.stdin;
     if (this.closed || this.finished || !stdin?.writable || stdin.destroyed || stdin.writableEnded) {
       throw new Error('codex app-server pipe is not writable');
     }
     // A false return is backpressure, not failure: Node has accepted and buffered the message.
     stdin.write(`${JSON.stringify(message)}\n`, (err) => {
-      if (err) this.pipeBroke(err);
+      if (err && this.child === child) this.pipeBroke(err);
     });
   }
 

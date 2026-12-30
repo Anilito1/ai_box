@@ -70,6 +70,7 @@ function defaults(lang: Lang, desktop: string): HubConfig {
     masterInstructions: '',
     modelRule: '',
     masterRemote: false,
+    masterRemoteChatgpt: false,
     workersNotion: false,
     webSearchLimit: 25,
     workerCoreFiles: false,
@@ -139,6 +140,7 @@ function merge(cfg: HubConfig, raw: Raw): string | null {
   take('masterInstructions', raw.masterInstructions, (v): v is string => isStr(v, 20_000), (v) => (cfg.masterInstructions = v));
   take('modelRule', raw.modelRule, (v): v is string => isStr(v, MODEL_RULE_MAX), (v) => (cfg.modelRule = v));
   take('masterRemote', raw.masterRemote, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.masterRemote = v));
+  take('masterRemoteChatgpt', raw.masterRemoteChatgpt, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.masterRemoteChatgpt = v));
   take('workerCoreFiles', raw.workerCoreFiles, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.workerCoreFiles = v));
   take('webSearchLimit', raw.webSearchLimit, (v): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 500, (v) => (cfg.webSearchLimit = v));
   take('workersNotion', raw.workersNotion, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.workersNotion = v));

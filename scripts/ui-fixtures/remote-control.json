@@ -42,7 +42,9 @@
     "connected": true,
     "url": "https://claude.ai/code/session_01FIXTURE00000000000000AB",
     "since": 1793876627270
-   }
+   },
+   "remoteApp": "claude",
+   "remoteRefused": null
   }
  ]
 }

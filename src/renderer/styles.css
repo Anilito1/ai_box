@@ -7149,6 +7149,9 @@ button.scm-file-label:focus-visible {
   border-radius: var(--r-md);
   background: var(--danger-soft);
 }
+.setup-confirm p {
+  margin: 0;
+}
 .setup-confirm .setup-toggle {
   padding: 0;
   border: 0;
@@ -9332,6 +9335,11 @@ input[type='radio']:focus-visible {
   border-radius: var(--r-md);
   background: var(--panel);
   font-size: var(--fs-sm);
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.remote-panel:focus {
+  outline: none;
 }
 .remote-panel[hidden] {
   display: none;
@@ -9408,6 +9416,86 @@ input[type='radio']:focus-visible {
 .remote-link .btn .ico {
   width: 12px;
   height: 12px;
+}
+.remote-text .remote-lead {
+  color: var(--text);
+  font-weight: 600;
+}
+.remote-code-box {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+  max-width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+.remote-code {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.remote-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 1.4em;
+  color: var(--text-2);
+}
+.remote-ok {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.remote-text .remote-ok {
+  color: var(--ok);
+}
+.remote-ok .ico,
+.remote-phone .ico {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.remote-phone-list {
+  display: flex;
+  align-self: stretch;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.remote-phone {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.remote-phone .spacer {
+  flex: 1;
+}
+.remote-phone-name {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.remote-phone .remote-hint {
+  flex: none;
+  color: var(--text-3);
+}
+.remote-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 .card-remote {
   color: var(--accent);

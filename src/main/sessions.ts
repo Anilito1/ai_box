@@ -14,7 +14,7 @@ import { isPostRef, leads, ledBy, memberOf, refName, refsOf, withoutPosts } from
 import { parseTopicCall, TopicTracker, workerName, type ReplayStep, type TopicInput } from '../shared/topics';
 import { parseSlash, visibleCli, type CliCommand } from '../shared/slash';
 import { FILE_LIMITS, type AttachedFile, type FileInput } from '../shared/attachments';
-import { keepRemoteDue, KEEP_RETRY_MS, MASTER_RESTART_DELAY_MS, masterRestart, remoteAfter, remoteCapable, remoteEnds } from '../shared/remote';
+import { keepRemoteDue, KEEP_RETRY_MS, MASTER_RESTART_DELAY_MS, masterRestart, remoteAfter, remoteAppOf, remoteCapable, remoteEnds, remoteKept } from '../shared/remote';
 import { closedFigures, lastQuotaReset, quotaFigures } from '../shared/quotaFile';
 import { tokenPlanAccount, tokenPlanConsole } from '../shared/tokenPlan';
 import { isAccountRef, canonAccount, DEFAULT_ACCOUNT, findAccount, firstAccount, harnessOf, isBuiltinAccount, isClaudeModel, modelStreams, OWN_ACCOUNT, pinsModel, runsClaude } from '../shared/accounts';
@@ -56,7 +56,10 @@ import { ASK_KINDS, questionsOf, type PastDecision } from '../shared/decisions';
 import { HookFailures } from './hookFailures';
 import { fetchRemote } from './scm';
 import { announcedCommits } from '../shared/pushCheck';
+import { cardLines, PhoneConsent } from './phoneConsent';
+import { PhonePairing } from './phonePairing';
 import { requireAppliedPolicy } from './providers/capabilities';
+import { RemoteRefused } from './providers/refused';
 import { projectDirName, projectsRoot, SubagentTails } from './subagentTail';
 import { ultracodeAccess, type UltracodeAccess } from '../shared/ultracode';
 import {
@@ -102,6 +105,7 @@ import {
   type DecisionDetail,
   type DecisionSubmitResult,
   type RateLimits,
+  type RemoteApp,
   type Role,
   type SessionPulse,
   type SessionView,
@@ -193,6 +197,7 @@ import type {
   AgentEvent,
   AgentInput,
   AgentModel,
+  AgentPhones,
   AgentProcess,
   ElicitationAnswer,
   ElicitationRequest,
@@ -219,7 +224,7 @@ interface CutByQuota {
   cuts: number;
 }
 
-export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post' | 'instance' | 'group' | 'leads' | 'modelBy' | 'effortBy' | 'tree' | 'account' | 'accountPending' | 'fallbackFrom' | 'ultracodeAccess' | 'remoteCapable' | 'tool' | 'pulse' | 'modelStreams' | 'subagents' | 'diagnosis' | 'diagFor' | 'busy'> {
+export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post' | 'instance' | 'group' | 'leads' | 'modelBy' | 'effortBy' | 'tree' | 'account' | 'accountPending' | 'fallbackFrom' | 'ultracodeAccess' | 'remoteCapable' | 'remoteApp' | 'tool' | 'pulse' | 'modelStreams' | 'subagents' | 'diagnosis' | 'diagFor' | 'busy'> {
   sessionId: string;
   /** Account picked for it (by the user, or the master at its start); empty = its post's, else the usual one. */
   accountId: string;
@@ -412,6 +417,10 @@ export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post'
   userUltracode: boolean;
   /** Claude Code said its connection ended while it was being turned on: why, until that request is answered. */
   remoteLost: string | null;
+  /** Why ChatGPT refused, and for which account: another one has not been asked. */
+  remoteRefused: (NonNullable<SessionView['remoteRefused']> & { account: string }) | null;
+  /** Its phones, while it is driven from the ChatGPT app. */
+  pairing: PhonePairing | null;
   /** The conversation that got the handoff note with its first message: each new one gets it once. */
   noteSentTo: string;
   /** The note is on its way with a first message: until the conversation exists, it is not added again. */
@@ -861,6 +870,8 @@ export class SessionManager extends EventEmitter {
   /** Processes that answered ready: Remote Control is asked of them only then. */
   private readonly readyProcs = new WeakSet<AgentProcess>();
   private readonly remoteCalls = new WeakMap<AgentProcess, Promise<string>>();
+  /** What the user agreed to in writing from the ChatGPT app: the master's alone. */
+  private readonly phoneConsent = new PhoneConsent();
   /** The master kept reachable from the phone (keepReachable): in memory, a new start of the app asks again. */
   private readonly masterRemote = { declined: false, failures: 0, lastTry: 0, auto: false, announced: false };
   /** When the master's process was started again after ending on its own (restartMaster), and the restart waiting. */
@@ -1878,24 +1889,81 @@ export class SessionManager extends EventEmitter {
 
   // ---------- Remote Control ----------
 
-  /** Claude Code signed in to claude.ai: the only sessions Remote Control can reach. */
+  /** The app a session can be driven from: Claude's (signed in to claude.ai), ChatGPT's (the master, signed in to it), or none. */
+  private remoteApp(s: Session): RemoteApp | null {
+    return remoteAppOf(this.kindOf(s.runAccount || this.accountOf(s)), this.opts.cfg.provider, s.id === MASTER_ID);
+  }
+
+  private remoteAccount(s: Session): string {
+    return this.canon(s.runAccount || this.accountOf(s));
+  }
+
+  private refusedOf(s: Session): SessionView['remoteRefused'] {
+    const r = s.remoteRefused;
+    return r && r.account === this.remoteAccount(s) ? { why: r.why, detail: r.detail } : null;
+  }
+
   private remoteAllowed(s: Session): boolean {
-    return remoteCapable(this.kindOf(s.runAccount || this.accountOf(s)), this.opts.cfg.provider);
+    return this.remoteApp(s) !== null;
+  }
+
+  /** Settings › Sessions keeps the master reachable, by the app it can be driven from. */
+  private remoteKeeps(s: Session): boolean {
+    return remoteKept(this.opts.cfg, this.remoteApp(s));
+  }
+
+  /** The same news, in the words of the app it is driven from. */
+  private remoteNotice(s: Session, key: 'notice.remoteOn' | 'notice.remoteLost' | 'notice.remoteKept' | 'notice.remoteRefused', tone: 'info' | 'error', detail?: string): void {
+    this.notice(s, t(this.remoteApp(s) === 'chatgpt' ? `${key}.chatgpt` : key), tone, detail);
+  }
+
+  /** Off, or gone: with it the code on screen, and what was written from the phone. */
+  private remoteOver(s: Session): void {
+    s.remote = null;
+    s.pairing?.end();
+    s.pairing = null;
+    if (s.id === MASTER_ID) this.phoneConsent.clear();
+  }
+
+  /** The phones of a master driven from the ChatGPT app, from its panel only (IPC session:phones). */
+  remotePhones(id: string, action: 'read' | 'code' | 'remove', phone: string): void {
+    const pairing = this.sessions.get(id)?.pairing;
+    if (action === 'read') void pairing?.read();
+    else if (action === 'code') void pairing?.code();
+    else void pairing?.remove(phone);
+  }
+
+  private startPairing(s: Session, phones: AgentPhones, first: boolean): void {
+    s.pairing?.end();
+    const pairing: PhonePairing = new PhonePairing(phones, {
+      changed: () => {
+        if (s.pairing !== pairing || !s.remote) return;
+        s.remote = { ...s.remote, phones: pairing.view };
+        this.changed();
+      },
+      paired: () => this.notice(s, t('notice.phonePaired'), 'info'),
+      failed: (err) => this.notice(s, t('notice.phonesFailed'), 'error', errorText(err)),
+    });
+    s.pairing = pairing;
+    if (s.remote) s.remote = { ...s.remote, phones: pairing.view };
+    void pairing.read(first);
   }
 
   /**
    * Remote Control, from the composer only (IPC session:remote): the master and the workers have no tool for it, and
-   * Claude Code itself turns it on only when its host asks. A session asleep is started for it. Kept in memory only.
+   * the program itself turns it on only when its host asks. A session asleep is started for it. Kept in memory only.
    */
   setRemote(id: string, on: boolean): void {
     const s = this.sessions.get(id);
     if (!s) return;
     const master = s.id === MASTER_ID;
+    s.remoteRefused = null;
     if (!on) {
-      if (master) Object.assign(this.masterRemote, { declined: true, auto: false });
+      if (master && s.remote) Object.assign(this.masterRemote, { declined: true, auto: false });
       // Kept on by the settings: off now, back at the next start of the app.
-      if (master && this.opts.cfg.masterRemote && s.remote) this.notice(s, t('notice.remoteKeptOff'), 'info');
-      return this.stopRemote(s);
+      if (master && this.remoteKeeps(s) && s.remote) this.notice(s, t('notice.remoteKeptOff'), 'info');
+      // Nothing to turn off: a refusal put aside.
+      return s.remote ? this.stopRemote(s) : this.changed();
     }
     // Already on (or on its way): the hub's own stays the hub's, the setting still governs it.
     if (s.remote) return;
@@ -1922,7 +1990,7 @@ export class SessionManager extends EventEmitter {
   /** `auto`: asked by the hub to keep the master reachable, not by the user (keepReachable). */
   private startRemote(s: Session, q: AgentProcess, auto = false): void {
     if (!q.remoteControl) {
-      s.remote = null;
+      this.remoteOver(s);
       this.notice(s, t('notice.remoteUnavailable'), 'error');
       return this.changed();
     }
@@ -1933,21 +2001,24 @@ export class SessionManager extends EventEmitter {
         if (s.remote.state === 'stopping') return void (s.remote = { ...s.remote, url });
         // Ended before the answer came: no link to show for a connection that is gone.
         if (s.remoteLost !== null) {
-          s.remote = null;
-          if (!auto || this.keptRemoteFailed()) this.notice(s, t('notice.remoteLost'), 'error', s.remoteLost);
+          this.remoteOver(s);
+          if (!auto || this.keptRemoteFailed()) this.remoteNotice(s, 'notice.remoteLost', 'error', s.remoteLost);
           return this.changed();
         }
         s.remote = { ...s.remote, state: 'on', url };
+        s.remoteRefused = null;
+        if (q.phones) this.startPairing(s, q.phones, !auto);
         // Turned on again after each restart of the master: said once per start of the app, the badge says it after.
-        if (!auto) this.notice(s, t('notice.remoteOn'), 'info');
-        else if (!this.masterRemote.announced) this.notice(s, t('notice.remoteKept'), 'info');
+        if (!auto) this.remoteNotice(s, 'notice.remoteOn', 'info');
+        else if (!this.masterRemote.announced) this.remoteNotice(s, 'notice.remoteKept', 'info');
         if (auto) Object.assign(this.masterRemote, { failures: 0, announced: true });
         this.changed();
       },
       (err: unknown) => {
         if (s.query !== q || s.remote?.state !== 'starting') return;
-        s.remote = null;
-        if (!auto) this.notice(s, t('notice.remoteRefused'), 'error', errorText(err));
+        this.remoteOver(s);
+        if (err instanceof RemoteRefused) s.remoteRefused = { why: err.why, detail: err.message, account: this.remoteAccount(s) };
+        if (!auto) this.remoteNotice(s, 'notice.remoteRefused', 'error', errorText(err));
         else if (this.keptRemoteFailed()) this.notice(s, t('notice.remoteKeepRefused', { min: KEEP_RETRY_MS[0] / 60_000 }), 'error', errorText(err));
         this.changed();
       },
@@ -1967,7 +2038,7 @@ export class SessionManager extends EventEmitter {
     const q = s.query;
     const ready = !!q && this.readyProcs.has(q);
     const now = Date.now();
-    if (!q || !keepRemoteDue({ wanted: this.opts.cfg.masterRemote, capable: this.remoteAllowed(s), ready, active: !!s.remote, ...k }, now)) return;
+    if (!q || !keepRemoteDue({ wanted: this.remoteKeeps(s), capable: this.remoteAllowed(s), ready, active: !!s.remote, ...k }, now)) return;
     k.lastTry = now;
     k.auto = true;
     s.remote = { state: 'starting', connected: false, url: '', since: now };
@@ -2027,7 +2098,7 @@ export class SessionManager extends EventEmitter {
     if (!s) return;
     const auto = this.masterRemote.auto;
     Object.assign(this.masterRemote, { declined: false, failures: 0, lastTry: 0 });
-    if (this.opts.cfg.masterRemote) this.keepReachable();
+    if (this.remoteKeeps(s)) this.keepReachable();
     else if (auto) this.stopRemote(s);
   }
 
@@ -2037,15 +2108,16 @@ export class SessionManager extends EventEmitter {
     if (!was || was.state === 'stopping') return;
     // Not asked of the process yet (it is starting): it never will be.
     if (!q?.remoteControl || !this.readyProcs.has(q)) {
-      s.remote = null;
+      this.remoteOver(s);
       return this.changed();
     }
     s.remote = { ...was, state: 'stopping' };
     this.changed();
+    q.phones?.giveUp();
     this.remoteCall(q, false, '').then(
       () => {
         if (s.query !== q || s.remote?.state !== 'stopping') return;
-        s.remote = null;
+        this.remoteOver(s);
         this.notice(s, t('notice.remoteOff'), 'info');
         this.changed();
         // The master closed it while it was driven from elsewhere: it closes now, as it would have.
@@ -2054,8 +2126,9 @@ export class SessionManager extends EventEmitter {
       (err: unknown) => {
         if (s.query !== q || s.remote?.state !== 'stopping') return;
         // Still on, as far as anyone knows: said, and the switch stays on. Without a link it never was.
-        const on = !!s.remote.url;
-        s.remote = on ? { ...s.remote, state: 'on' } : null;
+        const on = !!s.remote.url || !!s.remote.phones;
+        if (on) s.remote = { ...s.remote, state: 'on' };
+        else this.remoteOver(s);
         this.notice(s, t(on ? 'notice.remoteStopFailed' : 'notice.remoteOff'), on ? 'error' : 'info', on ? errorText(err) : '');
         this.changed();
       },
@@ -2956,7 +3029,9 @@ export class SessionManager extends EventEmitter {
         ultracode: s.ultracode,
         ultracodeAccess: this.ultracodeAccessOf(s.runAccount || this.accountOf(s)),
         remoteCapable: this.remoteAllowed(s),
+        remoteApp: this.remoteApp(s) ?? 'claude',
         remote: s.remote,
+        remoteRefused: this.refusedOf(s),
         ...(s.role === 'worker' && !s.diagOf ? { diagnosis: this.diagView(s.id) } : {}),
         ...(s.diagOf ? { diagFor: this.sessions.get(s.diagOf.target)?.name ?? '' } : {}),
         ...(s.userOpened ? { userOpened: true } : {}),
@@ -3169,6 +3244,7 @@ export class SessionManager extends EventEmitter {
       readDirs: [this.attachDir],
       readOnly: s.readOnly,
       ...(s.diagOf ? { observer: true } : {}),
+      ...(harness === 'codex' && this.remoteApp(s) === 'chatgpt' ? { phone: true } : {}),
       // No model/effort = the program resolves them from its settings, exactly like a normal session. On a bridged
       // account the model is the account's (ANTHROPIC_MODEL): a Claude name, or its 1M variant, would mean nothing there.
       model: this.launchModel(account, picked),
@@ -3346,7 +3422,7 @@ export class SessionManager extends EventEmitter {
   private restartMaster(s: Session): void {
     if (this.quitting) return;
     const next = masterRestart(this.masterRestarts, Date.now());
-    if (!next) return this.notice(s, t(this.opts.cfg.masterRemote && this.remoteAllowed(s) ? 'notice.masterRestartSpentPhone' : 'notice.masterRestartSpent'), 'error');
+    if (!next) return this.notice(s, t(this.remoteKeeps(s) ? 'notice.masterRestartSpentPhone' : 'notice.masterRestartSpent'), 'error');
     this.masterRestarts = next;
     const delay = MASTER_RESTART_DELAY_MS[next.length - 1];
     this.notice(s, t('notice.masterRestart', { s: Math.round(delay / 1000) }), 'info');
@@ -3426,9 +3502,9 @@ export class SessionManager extends EventEmitter {
     // Remote Control lives in the process: it ends with it, and nothing turns it back on but the user.
     // The master kept reachable gets it back with its next process (keepReachable).
     // runAccount is cleared above: remoteAllowed reads the account its next process runs on (a fallback may leave claude.ai).
-    const back = s.id === MASTER_ID && this.opts.cfg.masterRemote && !this.masterRemote.declined && this.remoteAllowed(s);
+    const back = s.id === MASTER_ID && !this.masterRemote.declined && this.remoteKeeps(s);
     if ((s.remote?.state === 'on' || s.remote?.state === 'reconnecting') && !this.quitting && !back) this.notice(s, t('notice.remoteEnded'), 'info');
-    s.remote = null;
+    this.remoteOver(s);
     // Withdrawn, not refused: nobody answered them.
     for (const finish of [...s.pending.values()]) finish(null);
     this.endActivity(s);
@@ -3653,6 +3729,7 @@ export class SessionManager extends EventEmitter {
         }
         // The master's topic calls are the hub's filing, not a step worth reading.
         const blocks = master ? all.filter((b) => b.name !== TOPIC_TOOL) : all;
+        if (s.pairing) for (const b of all) if (b.type === 'text') this.phoneConsent.wrote(String(b.text ?? ''));
         const hasText = blocks.some((b) => b.type === 'text');
         if (ev.error && s.liveId) {
           this.drop(s, s.liveId);
@@ -3704,13 +3781,16 @@ export class SessionManager extends EventEmitter {
         if (kept && ev.state === 'policy_disabled') this.masterRemote.declined = true;
         if (kept && ev.state === 'connected') this.masterRemote.failures = 0;
         // Kept on: asked again by the sweep, so a connection that keeps failing is said once.
-        if (!next && (!kept || this.keptRemoteFailed())) this.notice(s, t('notice.remoteLost'), 'error', ev.detail);
-        s.remote = next;
+        if (!next && (!kept || this.keptRemoteFailed())) this.remoteNotice(s, 'notice.remoteLost', 'error', ev.detail);
+        if (!next && ev.why) s.remoteRefused = { why: ev.why, detail: ev.detail, account: this.remoteAccount(s) };
+        if (next) s.remote = next;
+        else this.remoteOver(s);
         break;
       }
       case 'remotePrompt': {
-        // Written on claude.ai or in the Claude app: Claude Code took it in itself, no input of the hub's waits on it.
+        // Written on claude.ai, in the Claude app or the ChatGPT app: the program took it in itself, no input of the hub's waits on it.
         s.userWroteAt = Date.now();
+        if (s.pairing) this.phoneConsent.heard(ev.blocks.map((b) => (b.type === 'text' ? String(b.text ?? '') : '')).join('\n'));
         const id = `remote-${ev.id ?? randomUUID()}`;
         const item = userTextItem(ev.blocks, id);
         if (!item) break;
@@ -4598,7 +4678,7 @@ export class SessionManager extends EventEmitter {
     // "Allow everything": Claude Code still stops there on a permissions.ask rule, on a hook that asks and on its own
     // safety checks (a script it cannot read "can't rule out a dangerous removal"). The user chose not to be asked:
     // all go through, said in the conversation. Deny rules and hooks that block never come here.
-    if (s.mode === 'bypassPermissions') {
+    if (s.mode === 'bypassPermissions' && !req.phone) {
       const refused = this.refuseCommand(s, req.tool, req.input, typeof req.input.cwd === 'string' && req.input.cwd ? req.input.cwd : s.cwd);
       if (refused) return Promise.resolve({ behavior: 'deny', message: refused });
       const said = { tool: toolLabel(req.tool), summary: oneLine(toolSummary(req.tool, req.input), 200) };
@@ -4639,6 +4719,18 @@ export class SessionManager extends EventEmitter {
     const cards = this.decisions.remoteCards();
     if (cards.length === 0) return t('remote.pending.none');
     const head = t('remote.pending.head', { n: String(cards.length) });
+    // Codex asks the user nothing before the answer is given: they write its code (phoneConsent.ts).
+    const written = this.remoteApp(s) === 'chatgpt';
+    if (written) {
+      const listed: string[] = [];
+      let left = PENDING_MAX;
+      for (const [i, card] of cards.entries()) {
+        const text = `${JSON.stringify(left > PENDING_MAX / 2 ? card : this.decisions.remoteCards(true)[i])}\n${cardLines(card)}`;
+        if ((left -= text.length + 2) < 0) break;
+        listed.push(text);
+      }
+      return [head, t('remote.pending.write'), ...(listed.length < cards.length ? [t('remote.pending.brief', { n: String(listed.length) })] : []), listed.join('\n\n')].join('\n');
+    }
     const full = JSON.stringify(cards, null, 1);
     // Claude Code does not hand its model a tool's answer of more than 25,000 tokens.
     if (full.length <= PENDING_MAX) return `${head}\n${full}`;
@@ -4690,6 +4782,12 @@ export class SessionManager extends EventEmitter {
   /** The call runs: only one that went through the user's confirmation, for a request still waiting. */
   private async remoteAnswer(s: Session, args: unknown, extra: unknown): Promise<string> {
     if (!this.remoteOn(s)) throw new Error(t('remote.answer.off'));
+    if (this.remoteApp(s) === 'chatgpt') {
+      const checked = this.decisions.remoteCheck(args);
+      if (!checked.ok) throw new Error(checked.error);
+      if (!this.phoneConsent.agreed(checked.card, checked.choice)) throw new Error(t('remote.answer.unwritten', { lines: cardLines(checked.card) }));
+      return this.decisions.answerRemote(args);
+    }
     const call = (extra as { _meta?: Record<string, unknown> } | undefined)?._meta?.['claudecode/toolUseId'];
     const gate = typeof call === 'string' ? this.phoneAnswers.get(call) : undefined;
     // The very answer the user confirmed, not other arguments under the same call.
@@ -6087,14 +6185,14 @@ export class SessionManager extends EventEmitter {
           { id: z.number().int().describe(t('tool.withdrawDecision.id')), reason: z.string().nullish().describe(t('tool.withdrawDecision.reason')) },
           ({ id, reason }) => run(() => this.decisions.withdraw(id, reason ?? '')),
         ),
-        // Answering for the user from the phone: Claude Code alone has Remote Control, and asks the user at every call.
-        ...(harness === 'claude'
+        // Answering for the user from the phone: Claude Code asks them at every call, Codex goes by what they wrote there.
+        ...(harness === 'claude' || (harness === 'codex' && this.remoteApp(s) === 'chatgpt')
           ? [
               tool('pending_confirmations', t('tool.pendingConfirmations'), {}, () => run(() => this.remotePending(s))),
               {
                 ...tool(
                   REMOTE_ANSWER,
-                  t('tool.answerConfirmation'),
+                  t(harness === 'claude' ? 'tool.answerConfirmation' : 'tool.answerConfirmation.written'),
                   {
                     id: z.number().int().describe(t('tool.answerConfirmation.id')),
                     choice: z.string().describe(t('tool.answerConfirmation.choice')),
@@ -6103,7 +6201,7 @@ export class SessionManager extends EventEmitter {
                   },
                   (args, extra) => run(() => this.remoteAnswer(s, args, extra)),
                 ),
-                confirm: true,
+                ...(harness === 'claude' ? { confirm: true } : {}),
               },
             ]
           : []),
@@ -8079,6 +8177,8 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       runUltracode: false,
       remote: null,
       remoteLost: null,
+      remoteRefused: null,
+      pairing: null,
       noteSentTo: '',
       noteSending: false,
       noteDue: false,

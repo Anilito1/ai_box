@@ -296,7 +296,7 @@ export class SlashMenu {
       this.host.clearText();
       return;
     }
-    if (s.remote) {
+    if (s.remote || s.remoteRefused) {
       this.host.clearText();
       this.host.openRemote();
       return;
@@ -312,7 +312,8 @@ export class SlashMenu {
   private confirmRemote(s: SessionView, typed: boolean): void {
     const bypass = s.mode === 'bypassPermissions';
     const yes = h('button', bypass ? 'btn small danger' : 'btn small primary', t('slash.remoteYes'));
-    const text = bypass ? t('slash.remoteBypass') : t('slash.remoteConfirm', { mode: t(`mode.${s.mode ?? 'default'}`) });
+    const key = bypass ? 'slash.remoteBypass' : 'slash.remoteConfirm';
+    const text = t(s.remoteApp === 'chatgpt' ? `${key}.chatgpt` : key, { mode: t(`mode.${s.mode ?? 'default'}`) });
     // Asked from the button, the field holds a draft: Enter sends it, the question gives way.
     this.ask(text, yes, false, () => {
       const now = this.host.session();
@@ -407,7 +408,9 @@ export class SlashMenu {
     };
     // Claude Code on a claude.ai sign-in only: elsewhere the command does not exist.
     const shown = HUB_COMMANDS.filter((c) => c !== 'remote-control' || s?.remoteCapable);
-    return shown.map((c) => ({ name: c, args: args[c], description: t(c === 'remote-control' && s?.remote ? 'slash.remote-control.on' : `slash.${c}`), hub: c, cli: null }));
+    const app = s?.remoteApp === 'chatgpt' ? '.chatgpt' : '';
+    const said = (c: HubCommand) => t(c === 'remote-control' ? `slash.remote-control${s?.remote ? '.on' : ''}${app}` : `slash.${c}`);
+    return shown.map((c) => ({ name: c, args: args[c], description: said(c), hub: c, cli: null }));
   }
 
   private draw(query: string): void {

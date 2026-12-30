@@ -1439,7 +1439,7 @@ export class ChatView {
         const col = h('div', 'user-col');
         if (item.remote) {
           const from = h('div', 'user-from');
-          from.append(icon(ICONS.phone, 'ico small'), h('span', '', t('chat.fromRemote')));
+          from.append(icon(ICONS.phone, 'ico small'), h('span', '', t(this.session?.remoteApp === 'chatgpt' ? 'chat.fromRemote.chatgpt' : 'chat.fromRemote')));
           col.append(from);
         }
         if (item.images.length > 0) {

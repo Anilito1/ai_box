@@ -1,7 +1,7 @@
 import type { ZodRawShape } from 'zod';
 import type { Totals } from '../../shared/costs';
 import type { ProgramReminder } from '../../shared/reminders';
-import type { Effort, HarnessId, Mode, RateLimits } from '../../shared/types';
+import type { Effort, HarnessId, Mode, RateLimits, RemotePhone, RemoteRefusal } from '../../shared/types';
 import type { Block } from './blocks';
 import type { EffectivePolicy, ProviderCapabilities } from './capabilities';
 
@@ -61,6 +61,8 @@ export interface PermissionRequest {
   input: Record<string, unknown>;
   /** Why the program asks, in its own words (may be empty). */
   reason: string;
+  /** Asked by a turn started from the phone (Codex), under the permissions chosen there: no mode of the hub answers it. */
+  phone?: boolean;
   /** Allowing it for good is possible (the program proposed a rule). */
   canAlways: boolean;
   /** Asked only because a permission rule says "ask" (a repo's `permissions.ask`); unknown to some providers. */
@@ -155,9 +157,12 @@ export type AgentEvent =
   | { type: 'reply' }
   /** A subagent's model answered. Which subagent the program does not say of its limits and retries, so nor does this. */
   | { type: 'subagent' }
-  /** Remote Control (Claude Code): the state the program reports of its connection to claude.ai, and why it ended. */
-  | { type: 'remote'; state: string; detail: string }
-  /** A message the user wrote from claude.ai or the Claude app (Remote Control): the program takes it in itself. */
+  /**
+   * Remote Control: the state of the program's connection to its phone app, in Claude Code's words, and why it ended.
+   * `why`: the refusal behind that end, where the program tells it (Codex).
+   */
+  | { type: 'remote'; state: string; detail: string; why?: RemoteRefusal }
+  /** A message the user wrote from claude.ai, the Claude app or the ChatGPT app (Remote Control): the program takes it in itself. */
   | { type: 'remotePrompt'; id: string | null; blocks: Block[] }
   /** Something arrived that changes nothing but "the session is alive". */
   | { type: 'activity' };
@@ -173,6 +178,8 @@ export interface LaunchSpec {
   /** Folders the session reads without working in them: the files the user attaches. */
   readDirs: string[];
   readOnly: boolean;
+  /** The master on a ChatGPT sign-in: Remote Control may be asked of it, so its program is started able to take it (Codex). */
+  phone?: boolean;
   /** Only looks into another session (a diagnosis): never writes to the others, whatever its tools. */
   observer?: boolean;
   /** Empty = the program's own choice (its settings). */
@@ -255,9 +262,26 @@ export interface AgentProcess {
   reconnectMcp?(name: string): Promise<boolean | null>;
   /**
    * Remote Control: makes the session reachable from claude.ai and the Claude app under `name`, or ends that. Resolves
-   * with the session's page once on ('' once off); rejects with the program's reason. Absent: the program has none.
+   * with the session's page once on ('' once off, and for ChatGPT, which has none); rejects with the program's reason
+   * (a RemoteRefused, refused.ts, where it can be told). Absent: the program has none.
    */
   remoteControl?(on: boolean, name: string): Promise<string>;
+  /** The phones let in one by one, by a code (Codex). Absent: whoever is signed in to the account (Claude Code). */
+  readonly phones?: AgentPhones;
+}
+
+export interface AgentPhones {
+  /** The name this computer has on them. */
+  computer(): string;
+  list(): Promise<RemotePhone[]>;
+  /** A code to type on one more phone, good until `until` (ms). */
+  pair(): Promise<{ code: string; until: number }>;
+  /** A phone has used that code. */
+  paired(code: string): Promise<boolean>;
+  /** The phone can no longer come in, until paired again. */
+  remove(id: string): Promise<void>;
+  /** About to be turned off: a connection still being made is dropped without waiting for its answer. */
+  giveUp(): void;
 }
 
 /** A message of a stored conversation, as the program kept it. */

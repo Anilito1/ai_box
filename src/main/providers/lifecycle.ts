@@ -39,6 +39,11 @@ export class OperationLifecycle {
     return !!op && !!turnId && this.bind(op, turnId);
   }
 
+  /** That turn is over here: what still comes of it is a replay. */
+  retired(turnId: string): boolean {
+    return this.retiredTurns.has(turnId);
+  }
+
   finish(op: Operation, terminal: OperationTerminal): boolean {
     if (!this.owns(op)) return false;
     op.terminal = terminal;

@@ -328,7 +328,6 @@ function ensureCard(s: SessionView): Card {
   mine.hidden = true;
   const remote = h('span', 'card-tree card-remote');
   remote.append(icon(ICONS.phone));
-  remote.title = t('remote.card');
   remote.hidden = true;
   const name = h('span', 'card-name');
   row.append(remote, mine, tree, name);
@@ -411,6 +410,7 @@ function renderCard(s: SessionView): void {
   setHidden(c.tree, s.tree?.state !== 'active');
   setHidden(c.mine, !s.userOpened);
   setHidden(c.remote, !s.remote);
+  c.remote.title = t(s.remoteApp === 'chatgpt' ? 'remote.card.chatgpt' : 'remote.card');
   setText(c.name, inTeam && s.instance ? s.instance.topic : displayName(s));
   setText(c.model, [s.modelLabel, s.effort ? effortLabel(s.effort) : ''].filter(Boolean).join(' · '));
   setText(c.pct, fmtPct(m?.contextPct, m?.estimated));
@@ -635,8 +635,10 @@ function renderStatusbar(usage: UsageState | null): void {
   const today = sameDay ? snapshot.costToday.cost : 0;
   const unpriced = sameDay ? (snapshot.costToday.unpriced ?? 0) : 0;
   // Never out of sight while it is on: the sessions claude.ai or the Claude app can drive.
-  const remote = snapshot.sessions.filter((s) => s.remote).map(displayName);
-  const key = JSON.stringify([master && statusDot(master), master && statusLabel(master), workers.length, running, attention, remote, fmtCost(today), unpriced, usage, snapshot.spend, usageClock()]);
+  const driven = snapshot.sessions.filter((s) => s.remote);
+  const remote = driven.map(displayName);
+  const phone = driven.some((s) => s.remoteApp === 'chatgpt');
+  const key = JSON.stringify([master && statusDot(master), master && statusLabel(master), workers.length, running, attention, remote, phone, fmtCost(today), unpriced, usage, snapshot.spend, usageClock()]);
   if (key === statusKey) return;
   statusKey = key;
 
@@ -655,7 +657,7 @@ function renderStatusbar(usage: UsageState | null): void {
     item.addEventListener('click', openWaiting);
     left.push(item);
   }
-  if (remote.length) left.push(sbItem(t('sb.remote'), String(remote.length), 'sb-remote', t('sb.remoteTip', { names: remote.join(', ') })));
+  if (remote.length) left.push(sbItem(t('sb.remote'), String(remote.length), 'sb-remote', t(phone ? 'sb.remoteTip.chatgpt' : 'sb.remoteTip', { names: remote.join(', ') })));
   $('sb-left').replaceChildren(...left);
 
   // Today's cost; a click opens the cost by provider and by repo. Turns without a known price are not in it: "+?" says so.

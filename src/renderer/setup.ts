@@ -3,7 +3,7 @@ import { providerOfAccount } from '../shared/providers';
 import { CHAIN_MAX, FALLBACK_BACKS, isPaid, type FallbackConfig } from '../shared/fallback';
 import { DEFAULT_ACCOUNT, firstAccount, isClaudeModel } from '../shared/accounts';
 import { clientDataRule } from '../shared/clientData';
-import { remoteCapable } from '../shared/remote';
+import { remoteAppOf, remoteKept } from '../shared/remote';
 import { parseHex } from '../shared/background';
 import { applyBackground } from './background';
 import { ProvidersPanel } from './providers';
@@ -137,6 +137,8 @@ export class SetupView {
   private githubHealth: string | null = null;
   /** "Allow everything" picked, waiting for the explicit confirmation shown under it. */
   private confirmBypass = false;
+  /** The master on ChatGPT to be kept reachable, waiting for the confirmation shown under it. */
+  private confirmPhone = false;
   /** Settings typed but not saved yet (see flush). */
   private pending: SettingsPatch = {};
   /** Focused before the dialog opened: it gets the focus back. */
@@ -335,8 +337,13 @@ export class SetupView {
     }
     body.append(foot);
 
+    // Drawn again after a choice: the section stays where it was read, not back at its top.
+    content.dataset.section = this.section;
+    const before = this.card.querySelector<HTMLElement>('.setup-content');
+    const at = before?.dataset.section === this.section ? before.scrollTop : 0;
     this.card.replaceChildren(nav, body);
     if (this.card.parentElement !== this.root) this.root.replaceChildren(this.card);
+    content.scrollTop = at;
     content.querySelector<HTMLElement>('[data-autofocus]')?.focus();
   }
 
@@ -356,6 +363,7 @@ export class SetupView {
     if (this.device) this.hub.githubCancel();
     this.device = null;
     this.confirmBypass = false;
+    this.confirmPhone = false;
     this.startAnyway = false;
     this.ghWait = 0;
     this.noTerminal = false;
@@ -1354,22 +1362,54 @@ export class SetupView {
   }
 
   /**
-   * The master's Remote Control, turned on again at each start of its process. Its account must be a claude.ai one:
-   * otherwise the switch is greyed and says why, rather than failing at each start without a word.
+   * The master's Remote Control, turned on again at each start of its process. Its account must be a claude.ai or a
+   * ChatGPT one: otherwise the switch is greyed and says why, rather than failing at each start without a word. On
+   * ChatGPT, what it opens to the phone is agreed to first.
    */
   private masterRemoteField(s: HubSettings): HTMLElement {
     const kind = s.accounts.find((a) => a.id === firstAccount(s.accounts, s.masterAccount))?.kind ?? 'default';
-    const capable = remoteCapable(kind, s.provider);
+    const app = remoteAppOf(kind, s.provider, true);
+    const phone = app === 'chatgpt';
     const on = h('label', 'setup-toggle');
     const box = h('input');
     box.type = 'checkbox';
-    box.checked = s.masterRemote;
-    box.disabled = !capable;
-    box.addEventListener('change', () => void this.save({ masterRemote: box.checked }));
+    box.checked = phone ? remoteKept(s, app) : s.masterRemote;
+    box.disabled = !app;
+    box.addEventListener('change', () => {
+      if (!phone) return void this.save({ masterRemote: box.checked });
+      if (!box.checked && !this.confirmPhone) return void this.save({ masterRemote: false, masterRemoteChatgpt: false });
+      this.confirmPhone = !this.confirmPhone;
+      this.render();
+    });
     const text = h('span', 'setup-choice-text');
-    text.append(h('span', 'setup-choice-title', t('setup.sessions.masterRemote')), h('span', 'setup-choice-hint', t(capable ? 'setup.sessions.masterRemote.hint' : 'setup.sessions.masterRemote.unavailable')));
+    const hint = phone ? 'setup.sessions.masterRemote.hint.chatgpt' : app ? 'setup.sessions.masterRemote.hint' : 'setup.sessions.masterRemote.unavailable';
+    text.append(h('span', 'setup-choice-title', t(phone ? 'setup.sessions.masterRemote.chatgpt' : 'setup.sessions.masterRemote')), h('span', 'setup-choice-hint', t(hint)));
     on.append(box, text);
-    return on;
+    if (!phone || !this.confirmPhone || box.checked) return on;
+    const wrap = h('div', 'setup-field');
+    wrap.append(on, this.phoneConfirm());
+    return wrap;
+  }
+
+  /** What a phone paired through ChatGPT reaches, said before it can. */
+  private phoneConfirm(): HTMLElement {
+    const box = h('div', 'setup-confirm');
+    const row = h('div', 'setup-row');
+    const cancel = this.button(t('setup.cancel'), 'btn ghost', () => {
+      this.confirmPhone = false;
+      this.render();
+    });
+    // The question comes into sight, under the keyboard, on the answer that changes nothing.
+    cancel.dataset.autofocus = '';
+    row.append(
+      this.button(t('setup.sessions.masterRemote.enable'), 'btn danger', () => {
+        this.confirmPhone = false;
+        void this.save({ masterRemote: true, masterRemoteChatgpt: true });
+      }),
+      cancel,
+    );
+    box.append(h('p', 'setup-choice-hint', t('setup.sessions.masterRemote.confirm')), row);
+    return box;
   }
 
   /**

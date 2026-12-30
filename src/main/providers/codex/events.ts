@@ -71,7 +71,7 @@ function toolResult(item: Json): Block | null {
 }
 
 /** What a user message of Codex holds, as blocks. */
-function userBlocks(item: Json): Block[] {
+export function userBlocks(item: Json): Block[] {
   return list(item.content).flatMap((c): Block[] => {
     if (c.type === 'text') return [{ type: 'text', text: str(c.text) }];
     if (c.type === 'image' && str(c.url).startsWith('data:')) {

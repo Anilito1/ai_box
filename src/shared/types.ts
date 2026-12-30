@@ -309,6 +309,37 @@ export interface RemoteView {
   /** The session's page on claude.ai; empty until the program gives it. */
   url: string;
   since: number;
+  /** ChatGPT only (it has no page): the phones that may drive the session, and the code that adds one. */
+  phones?: RemotePhones;
+}
+
+/** The app a session is driven from: Claude's (any session of Claude Code), or ChatGPT's (the master on Codex). */
+export type RemoteApp = 'claude' | 'chatgpt';
+
+/** Why ChatGPT does not let a phone in, as far as the hub can tell; each has its way out in the interface. */
+export type RemoteRefusal = 'mfa' | 'signIn' | 'workspace' | 'plan' | 'elsewhere' | 'version' | 'network' | 'other';
+
+export interface RemotePhone {
+  id: string;
+  /** As ChatGPT names it; may be empty. */
+  name: string;
+  /** Last seen by ChatGPT (ms), 0 when unknown. */
+  seen: number;
+}
+
+export interface RemotePhones {
+  /** The phones paired with this computer; null until ChatGPT has answered. */
+  list: RemotePhone[] | null;
+  /** ChatGPT did not answer the last question about them. */
+  unread: boolean;
+  /** The name this computer has in the ChatGPT app. */
+  computer: string;
+  /** The code to type on the phone, in memory only; empty when there is none. */
+  code: string;
+  /** Until when the code is good (ms). */
+  until: number;
+  /** `asking`: a code is on its way; `expired`: the last one was not used in time; `failed`: none could be had; `paired`: a phone has just used it. */
+  pairing: '' | 'asking' | 'expired' | 'failed' | 'paired';
 }
 
 export interface SessionView {
@@ -386,10 +417,13 @@ export interface SessionView {
   ultracode: boolean;
   /** What its account's plan allows of Ultracode (see shared/ultracode.ts). */
   ultracodeAccess: UltracodeAccess;
-  /** Claude Code on a claude.ai sign-in: Remote Control can be turned on (by the user, from the composer). */
+  /** The app it can be driven from (Claude Code on a claude.ai sign-in, the master on a ChatGPT one): Remote Control can be turned on (by the user, from the composer). */
   remoteCapable: boolean;
+  remoteApp: RemoteApp;
   /** Remote Control while it is on (or being turned on or off), else null. Never saved: it ends with the process. */
   remote: RemoteView | null;
+  /** ChatGPT refused it last time: why, and its own words. Null once asked again or put aside. */
+  remoteRefused: { why: RemoteRefusal; detail: string } | null;
   /** The last analysis of its silence the user asked for (running or ended), else null. */
   diagnosis?: DiagnosisView | null;
   /** A diagnosis worker: the name of the worker it looks into. */
@@ -937,8 +971,10 @@ export interface HubSettings {
   modelRule: string;
   /** The "client data" rule in every session's system prompt (shared/clientData); on by default. */
   clientDataRule: boolean;
-  /** The master's Remote Control is turned on again whenever its process starts (claude.ai accounts only). */
+  /** The master's Remote Control is turned on again whenever its process starts. */
   masterRemote: boolean;
+  /** The user agreed to it for a master on ChatGPT too: what they chose for Claude does not count there. */
+  masterRemoteChatgpt: boolean;
   /** The workers may load the Notion connector, which only the master gets otherwise; off by default. */
   workersNotion: boolean;
   /** Searches a mission may run with the hub's web_search, for providers that run none; 0 turns it off. */
@@ -1143,6 +1179,8 @@ export interface HubApi {
   setMode(id: string, mode: Mode): void;
   /** Turns Remote Control on or off: only from the user's own action in the composer. */
   setRemote(id: string, on: boolean): void;
+  /** The phones of a master driven from the ChatGPT app: read again, a code for one more, or one removed (`phone`). */
+  remotePhones(id: string, action: 'read' | 'code' | 'remove', phone?: string): void;
   /** Moves a session to another account (an id, "default"); it restarts on it with its conversation. */
   setAccount(id: string, account: string): void;
   /** Puts a session on a provider (anthropic, openai, deepseek): it moves to the account behind it, if connected. */

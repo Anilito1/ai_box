@@ -15,6 +15,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 ### Ajouté
 
 - Réglages › Général : « Afficher les étapes dans la conversation ». Désactivé, il ne reste que tes messages et les réponses ; ce que le maître est en train de faire s'affiche en une ligne discrète sous son nom, en haut à gauche. Pareil pour les workers.
+- À l'essai : si ton maître est sur ChatGPT, tu peux lui parler depuis l'application ChatGPT de ton téléphone, dans la même conversation. Bouton « À distance » sous ta zone de message : l'app te guide. Désactivé tant que tu ne l'actives pas ; Réglages › Sessions pour le garder actif à chaque démarrage.
 
 ### Modifié
 

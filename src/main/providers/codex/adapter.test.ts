@@ -15,7 +15,7 @@ function deferred() {
 }
 class FakeClient {
   onNotification: (method: string, params: Json) => void = () => undefined;
-  onRequest = async () => ({});
+  onRequest: (req: { id: number; method: string; params: Json }) => Promise<unknown> = async () => ({});
   onExit: (info: { closed: boolean; code: number | null; stderr: string }) => void = () => undefined;
   calls: { method: string; params: Json; response: ReturnType<typeof deferred> }[] = [];
   closed = false;
@@ -35,7 +35,7 @@ class FakeClient {
   emit(method: string, params: Json = {}) { this.onNotification(method, { threadId: 'thread', ...params }); }
 }
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
-async function fixture(compactTimeoutMs?: number, client = new FakeClient()) {
+async function fixture(compactTimeoutMs?: number, client = new FakeClient(), over: Partial<LaunchSpec> = {}) {
   const input = new EventQueue<AgentInput>();
   const spec: LaunchSpec = {
     role: 'worker', name: 'test', cwd: '/tmp', extraDirs: [], readDirs: [], readOnly: true,
@@ -43,6 +43,7 @@ async function fixture(compactTimeoutMs?: number, client = new FakeClient()) {
     tools: [], mcp: null, executable: '', env: {}, conversation: { id: '', resume: false }, input,
     onSignal: () => undefined, onPermission: async () => ({ behavior: 'deny', message: '' }),
     onElicitation: async () => ({ action: 'decline' }),
+    ...over,
   };
   const process = new CodexProcess(spec, client as unknown as CodexClient, compactTimeoutMs);
   const events: AgentEvent[] = [];
@@ -278,4 +279,127 @@ test('a duplicate turn/started does not erase the answer already received', asyn
     await flush();
     assert.deepEqual(turns(f.events).map((e) => e.result), ['answer']);
   } finally { await f.done(); }
+});
+
+// ---------- driven from the ChatGPT app too ----------
+
+/** The master with a phone let in: `spec.phone`, Remote Control on. */
+async function phoneFixture(over: Partial<LaunchSpec> = {}) {
+  const f = await fixture(undefined, new FakeClient(), { phone: true, ...over });
+  const on = f.process.remoteControl(true, 'Master');
+  await flush();
+  f.client.calls.at(-1)!.response.resolve({ status: 'connected', serverName: 'Demo computer', environmentId: 'env-1' });
+  await flush();
+  const name = f.client.calls.at(-1)!;
+  name.response.resolve({});
+  await on;
+  assert.deepEqual([name.method, name.params.name], ['thread/name/set', 'Master'], 'the conversation is found by that name on the phone');
+  f.client.calls.length = 0;
+  return f;
+}
+const wrote = (id: string, text: string, clientId: string | null) => ({ item: { type: 'userMessage', id, clientId, content: [{ type: 'text', text }] } });
+
+test('a message written on the phone shows once in the open conversation, with the answer to it', async () => {
+  const f = await phoneFixture();
+  f.client.emit('turn/started', { turn: { id: 'p1' } });
+  f.client.emit('item/started', { turnId: 'p1', ...wrote('u1', 'How is the team?', null) });
+  f.client.emit('item/completed', { turnId: 'p1', ...wrote('u1', 'How is the team?', null) });
+  f.client.emit('item/completed', { turnId: 'p1', item: { type: 'agentMessage', id: 'a1', text: 'All is well.' } });
+  f.client.emit('turn/completed', { turn: { id: 'p1', status: 'completed' } });
+  await flush();
+  const prompts = f.events.filter((e) => e.type === 'remotePrompt');
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(prompts[0].type === 'remotePrompt' && prompts[0].blocks, [{ type: 'text', text: 'How is the team?' }]);
+  assert.ok(f.events.some((e) => e.type === 'assistant' && JSON.stringify(e.blocks).includes('All is well.')));
+  assert.equal(turns(f.events).length, 1, 'its turn ends like any other');
+  await f.done();
+});
+
+test('the hub\'s own message is not shown again as the phone\'s, and joins a turn the phone started', async () => {
+  const f = await phoneFixture();
+  await f.send('From the desk');
+  const start = f.client.calls.at(-1)!;
+  assert.equal(start.method, 'turn/start');
+  const id = start.params.clientUserMessageId as string;
+  assert.ok(id);
+  start.response.resolve({ turn: { id: 'h1' } });
+  f.client.emit('turn/started', { turn: { id: 'h1' } });
+  f.client.emit('item/completed', { turnId: 'h1', ...wrote('u1', 'From the desk', id) });
+  f.client.emit('turn/completed', { turn: { id: 'h1', status: 'completed' } });
+  await flush();
+  assert.equal(f.events.filter((e) => e.type === 'remotePrompt').length, 0);
+  f.client.emit('turn/started', { turn: { id: 'p1' } });
+  await f.send('And this');
+  const steer = f.client.calls.at(-1)!;
+  assert.deepEqual([steer.method, steer.params.expectedTurnId], ['turn/steer', 'p1']);
+  steer.response.resolve({});
+  await f.done();
+});
+
+test('a turn the hub did not start changes nothing while no phone is let in', async () => {
+  const f = await fixture(undefined, new FakeClient(), { phone: true });
+  f.client.emit('turn/started', { turn: { id: 'p1' } });
+  f.client.emit('turn/completed', { turn: { id: 'p1', status: 'completed' } });
+  await flush();
+  assert.equal(turns(f.events).length, 0);
+  await f.done();
+});
+
+test('a worker has no Remote Control on Codex, and its messages are sent as before', async () => {
+  const f = await fixture();
+  assert.equal(f.process.phones, undefined);
+  await assert.rejects(f.process.remoteControl(true, 'x'));
+  await f.send('Hello');
+  assert.equal('clientUserMessageId' in f.client.calls.at(-1)!.params, false);
+  await f.done();
+});
+
+test('an approval asked during a turn of the phone\'s says so; one of another conversation is left to the phone', async () => {
+  const asked: { tool: string; phone?: boolean }[] = [];
+  const f = await phoneFixture({ onPermission: async ({ tool, phone }) => (asked.push({ tool, phone }), { behavior: 'allow', always: false }) });
+  f.client.emit('turn/started', { turn: { id: 'p1' } });
+  const answer = await f.client.onRequest({ id: 1, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread', turnId: 'p1', command: 'ls', cwd: '/tmp' } });
+  assert.deepEqual(answer, { decision: 'accept' });
+  assert.deepEqual(asked, [{ tool: 'Bash', phone: true }]);
+  let answered = false;
+  void f.client.onRequest({ id: 2, method: 'item/commandExecution/requestApproval', params: { threadId: 'other', turnId: 'x', command: 'ls' } }).then(() => (answered = true));
+  await flush();
+  assert.equal(answered, false);
+  f.process.phones!.on = false;
+  await assert.rejects(f.client.onRequest({ id: 3, method: 'item/commandExecution/requestApproval', params: { threadId: 'other', turnId: 'x', command: 'ls' } }), 'no phone is let in: nobody else would answer');
+  assert.equal(asked.length, 1);
+  await f.done();
+});
+
+test('a question of Codex\'s own waits for the phone in its turn, and is answered at once otherwise', async () => {
+  const f = await phoneFixture();
+  f.client.emit('turn/started', { turn: { id: 'p1' } });
+  let answered = false;
+  const there = f.client.onRequest({ id: 7, method: 'item/tool/requestUserInput', params: { threadId: 'thread', turnId: 'p1' } }).then(() => (answered = true));
+  await flush();
+  assert.equal(answered, false, 'the phone has it');
+  f.client.emit('serverRequest/resolved', { requestId: 7 });
+  await there;
+  f.client.emit('turn/completed', { turn: { id: 'p1', status: 'completed' } });
+  await f.send('Hi');
+  f.client.calls.at(-1)!.response.resolve({ turn: { id: 'h1' } });
+  await flush();
+  assert.deepEqual(await f.client.onRequest({ id: 8, method: 'item/tool/requestUserInput', params: { threadId: 'thread', turnId: 'h1' } }), { answers: {} });
+  await f.done();
+});
+
+test('archived on the phone: taken back at once; deleted there: the program ends and says so', async () => {
+  const f = await phoneFixture();
+  f.client.emit('thread/archived');
+  await flush();
+  const back = f.client.calls.at(-1)!;
+  assert.equal(back.method, 'thread/unarchive');
+  back.response.resolve({});
+  await flush();
+  await f.send('Still here?');
+  assert.equal(f.client.calls.at(-1)!.method, 'turn/start');
+  f.client.emit('thread/deleted');
+  await flush();
+  assert.equal(f.client.closed, true);
+  await assert.rejects(f.done(), /deleted from the phone/);
 });

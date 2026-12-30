@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Totals } from '../../../shared/costs';
 import { EFFORTS, type Effort, type Mode, type RateLimits } from '../../../shared/types';
 import type { Block } from '../blocks';
@@ -6,8 +7,9 @@ import { OperationLifecycle, type Operation, type OperationTerminal } from '../l
 import { EventQueue } from '../queue';
 import type { AdapterContext, AgentEvent, AgentInput, AgentModel, AgentProcess, LaunchSpec, ProviderAdapter } from '../types';
 import { CodexClient, RpcError, type ServerRequest } from './client';
-import { CodexStream, historyOf } from './events';
+import { CodexStream, historyOf, userBlocks } from './events';
 import { clampEffort, policyOf, sandboxPolicy } from './modes';
+import { CodexRemote } from './remote';
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {});
@@ -108,6 +110,12 @@ const tail = (text: string) => text.trim().split('\n').slice(-3).join(' ').slice
 
 export class CodexProcess implements AgentProcess {
   readonly capabilities = PROVIDER_CAPABILITIES.codex;
+  /** Remote Control from the ChatGPT app: the master's alone (`spec.phone`). */
+  readonly phones?: CodexRemote;
+  /** The hub's own messages: any other of the thread was written on a phone. */
+  private readonly sent = new Set<string>();
+  private readonly phoneItems = new Set<string>();
+  private readonly phoneTurns = new WeakSet<Operation>();
   private policyState: EffectivePolicy;
   private readonly queue = new EventQueue<AgentEvent>();
   readonly events: AsyncIterable<AgentEvent> = this.queue;
@@ -137,7 +145,8 @@ export class CodexProcess implements AgentProcess {
     this.model = spec.model;
     this.roots = [spec.cwd, ...spec.extraDirs];
     this.stream = new CodexStream(() => this.model);
-    this.client = client ?? new CodexClient({ executable: spec.executable || 'codex', env: { ...spec.env, ...(spec.mcp ? { HUB_MCP_TOKEN: spec.mcp.token } : {}) }, cwd: spec.cwd, version: HUB_VERSION, onSpawn: spec.onSpawn });
+    this.client = client ?? new CodexClient({ executable: spec.executable || 'codex', env: { ...spec.env, ...(spec.mcp ? { HUB_MCP_TOKEN: spec.mcp.token } : {}) }, cwd: spec.cwd, version: HUB_VERSION, onSpawn: spec.onSpawn, phone: spec.phone });
+    if (spec.phone) this.phones = new CodexRemote((method, params, options) => this.client.request(method, params, { signal: this.abort.signal, ...options }), (event) => this.queue.push(event));
     this.readyP = this.run();
     // The failure reaches the manager through the event stream; nobody awaiting ready() must see it unhandled.
     this.readyP.catch(() => undefined);
@@ -269,7 +278,7 @@ export class CodexProcess implements AgentProcess {
     const text = textOfContent(input.content);
     if (op?.kind === 'turn' && op.turnId && !op.interrupted && !/^\/compact\b/.test(text.trim())) {
       try {
-        await this.client.request('turn/steer', { threadId: this.threadId, expectedTurnId: op.turnId, input: userInputOf(input.content) }, { signal: this.abort.signal });
+        await this.client.request('turn/steer', { threadId: this.threadId, expectedTurnId: op.turnId, ...this.mark(), input: userInputOf(input.content) }, { signal: this.abort.signal });
         if (!this.closed) this.queue.push({ type: 'promptTaken', text });
         return;
       } catch (err) {
@@ -279,6 +288,14 @@ export class CodexProcess implements AgentProcess {
     }
     this.pending.push(input);
     await this.startNext();
+  }
+
+  /** Names a message of the hub's own, which Codex says back with it: only where a phone may write in the thread too. */
+  private mark(): Json {
+    if (!this.phones) return {};
+    const id = `hub-${randomUUID()}`;
+    this.sent.add(id);
+    return { clientUserMessageId: id };
   }
 
   private async startNext(): Promise<void> {
@@ -298,11 +315,14 @@ export class CodexProcess implements AgentProcess {
     try {
       const res = obj(await this.client.request(
         op.kind === 'compact' ? 'thread/compact/start' : 'turn/start',
-        op.kind === 'compact' ? { threadId: this.threadId } : turnStartParams({
-          threadId: this.threadId, input: input.content, cwd: this.spec.cwd, model: this.model,
-          effort: this.effort, efforts: this.effortsOf(this.model), mode: this.mode,
-          readOnly: this.spec.readOnly, roots: this.roots,
-        }),
+        op.kind === 'compact' ? { threadId: this.threadId } : {
+          ...turnStartParams({
+            threadId: this.threadId, input: input.content, cwd: this.spec.cwd, model: this.model,
+            effort: this.effort, efforts: this.effortsOf(this.model), mode: this.mode,
+            readOnly: this.spec.readOnly, roots: this.roots,
+          }),
+          ...this.mark(),
+        },
         { signal: this.abort.signal },
       ));
       // A turn can complete before turn/start replies. Never resurrect it from that late response.
@@ -345,8 +365,16 @@ export class CodexProcess implements AgentProcess {
     if (this.closed) return;
     const threadId = str(params.threadId);
     if (threadId && this.threadId && threadId !== this.threadId) return;
-    const op = this.lifecycle.active;
+    if (method === 'remoteControl/status/changed') return this.phones?.status(params);
     const turnId = str(params.turnId) || str(obj(params.turn).id);
+    // A turn the hub did not start, in its own thread: a phone did. Followed like any other.
+    if (method === 'turn/started' && this.phones?.on && threadId && turnId && !this.lifecycle.active && !this.lifecycle.retired(turnId)) {
+      const op = this.lifecycle.begin('turn');
+      this.lifecycle.bind(op, turnId);
+      this.phoneTurns.add(op);
+    }
+    if (this.phones && threadId && (method === 'thread/archived' || method === 'thread/deleted')) return void this.threadGone(method === 'thread/archived');
+    const op = this.lifecycle.active;
     // Ignore replayed/stale turns before touching the stream's answer or usage state.
     if (turnId && !this.lifecycle.matches(turnId)) return;
     if ((method.startsWith('turn/') || method.startsWith('item/') || method === 'thread/compacted') && !op) return;
@@ -361,6 +389,7 @@ export class CodexProcess implements AgentProcess {
       this.asks.get(params.requestId as string | number)?.abort();
       return;
     }
+    if (this.phones && (method === 'item/started' || method === 'item/completed')) this.fromPhone(obj(params.item));
     const events = this.stream.handle(method, params);
     if (method === 'turn/completed' && op) {
       const turn = events.find((e) => e.type === 'turn');
@@ -378,16 +407,52 @@ export class CodexProcess implements AgentProcess {
     }
   }
 
+  /** A message of the thread written elsewhere than here: shown once, the program has it already. */
+  private fromPhone(item: Json): void {
+    // Without the field, this Codex does not say who wrote it: taken for the hub's.
+    if (item.type !== 'userMessage' || !('clientId' in item) || this.sent.has(str(item.clientId))) return;
+    const id = str(item.id);
+    if (this.phoneItems.has(id)) return;
+    this.phoneItems.add(id);
+    const blocks = userBlocks(item);
+    if (blocks.length > 0) this.queue.push({ type: 'remotePrompt', id: id || null, blocks });
+  }
+
+  /**
+   * The thread was archived or deleted on the phone while this session lives on it. Archived, it is taken back at once:
+   * left there, the next start would find no conversation. Deleted, it is gone: the program ends, and says so.
+   */
+  private async threadGone(archived: boolean): Promise<void> {
+    const op = this.lifecycle.active;
+    if (op) this.terminal(op, 'interrupted', undefined, false);
+    try {
+      if (!archived) throw new Error('the conversation was deleted from the phone');
+      await this.client.request('thread/unarchive', { threadId: this.threadId }, { signal: this.abort.signal });
+      this.acknowledgePolicy(obj(await this.openThread(true)));
+      await this.startNext();
+    } catch (err) {
+      if (this.closed) return;
+      this.queue.fail(err);
+      this.close();
+    }
+  }
+
   // ---------- requests of the server: approvals ----------
 
   private async onRequest(req: ServerRequest): Promise<unknown> {
     if (this.closed) throw new RpcError('codex process is closed', -32600);
     const p = req.params;
+    if (this.phones && str(p.threadId) && str(p.threadId) !== this.threadId) {
+      // A conversation of the phone's own: the first answer wins, so the hub gives none.
+      if (this.phones.on) return new Promise(() => undefined);
+      throw new RpcError('not a conversation of the hub', -32600);
+    }
     const turnId = str(p.turnId);
     if (turnId && !this.lifecycle.matches(turnId)) throw new RpcError('stale turn request', -32600);
     switch (req.method) {
       case 'item/commandExecution/requestApproval': {
-        const available = Array.isArray(p.availableDecisions) ? (p.availableDecisions as unknown[]) : [];
+        // Listed only to a client of the experimental commands (the master's), and without what Codex takes all the same.
+        const available = !this.phones && Array.isArray(p.availableDecisions) ? (p.availableDecisions as unknown[]) : [];
         const canAlways = available.length === 0 || available.includes('acceptForSession');
         const answer = await this.ask(req.id, 'Bash', { command: str(p.command), cwd: str(p.cwd) }, str(p.reason), canAlways);
         return { decision: answer.behavior === 'allow' ? (answer.always && canAlways ? 'acceptForSession' : 'accept') : 'decline' };
@@ -408,7 +473,9 @@ export class CodexProcess implements AgentProcess {
         return { permissions: granted, scope: 'turn' };
       }
       case 'item/tool/requestUserInput':
-        // Questions to the user go through the master and the hub's tools: nothing is answered here.
+        // Questions to the user go through the master and the hub's tools: nothing is answered here. In a turn of the
+        // phone's, they are asked there: left to it until it answers, or the turn ends.
+        if (this.onPhone()) await this.answeredThere(req.id);
         return { answers: {} };
       case 'mcpServer/elicitation/request': {
         const controller = new AbortController();
@@ -438,13 +505,39 @@ export class CodexProcess implements AgentProcess {
     const controller = new AbortController();
     this.asks.set(id, controller);
     try {
-      return await this.spec.onPermission({ tool, input, reason, canAlways, signal: controller.signal });
+      return await this.spec.onPermission({ tool, input, reason, canAlways, signal: controller.signal, ...(this.onPhone() ? { phone: true } : {}) });
     } finally {
       this.asks.delete(id);
     }
   }
 
+  /** The turn in progress was started from a phone. */
+  private onPhone(): boolean {
+    const op = this.lifecycle.active;
+    return !!op && this.phoneTurns.has(op);
+  }
+
+  private async answeredThere(id: string | number): Promise<void> {
+    const controller = new AbortController();
+    this.asks.set(id, controller);
+    await new Promise((resolve) => controller.signal.addEventListener('abort', resolve, { once: true }));
+    this.asks.delete(id);
+  }
+
   // ---------- control ----------
+
+  /** Remote Control from the ChatGPT app: the thread takes the session's name, the one looked for on the phone. */
+  async remoteControl(on: boolean, name: string): Promise<string> {
+    if (!this.phones) throw new Error('Remote Control is the master\'s alone');
+    if (!on) {
+      await this.phones.turnOff();
+      return '';
+    }
+    await this.phones.turnOn();
+    // Not waited for: turning it off again must not wait either.
+    void this.client.request('thread/name/set', { threadId: this.threadId, name }, { signal: this.abort.signal }).catch(() => undefined);
+    return '';
+  }
 
   async interrupt(): Promise<void> {
     const op = this.lifecycle.active;

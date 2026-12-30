@@ -99,7 +99,7 @@ Your password may be asked once (git, or the security sandbox on Ubuntu 23.10+).
 
 | | |
 |---|---|
-| Remote control | `/remote-control` (or `/rc`) drives a Claude conversation from claude.ai or the Claude app; link, QR code and Stop. |
+| Remote control | `/remote-control` (or `/rc`) drives a Claude conversation from claude.ai or the Claude app; link, QR code and Stop. On trial: a master on ChatGPT, from the ChatGPT app of a phone paired once with a code. |
 | Reachable master | Optional (Settings › Sessions): the master stays reachable from your phone, even after a restart. |
 | Approvals | From the phone, ask the master to accept or refuse a worker's pending request; each answer is confirmed. |
 | Permission modes | From asking before each action to allowing everything; your own hooks still get their confirmation card. |

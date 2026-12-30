@@ -1,13 +1,25 @@
-import type { AccountKind, Provider, RemoteView } from './types';
+import type { AccountKind, Provider, RemoteApp, RemoteView } from './types';
 
-// Remote Control: a Claude Code session driven from claude.ai/code or the Claude app as well. Claude Code keeps the
-// connection; the hub only turns it on or off when the user asks, and shows what the program says of it.
+// Remote Control: a Claude Code session driven from claude.ai/code or the Claude app as well, or the master on Codex
+// from the ChatGPT app. The program keeps the connection; the hub only turns it on or off when the user asks, and shows
+// what the program says of it.
 
 /**
  * Remote Control needs Claude Code signed in to claude.ai: a Claude account, or the user's own sign-in unless the
  * settings give the sessions an API key. A key, a compatible server or another provider cannot have it.
  */
 export const remoteCapable = (kind: AccountKind | 'default', provider: Provider) => kind === 'claude' || (kind === 'default' && provider !== 'api-key');
+
+/**
+ * The app a session can be driven from, null when none can. ChatGPT's reaches the whole folder of its account, so it is
+ * offered for the master alone, and only on a ChatGPT sign-in (an OpenAI key has no phone app).
+ */
+export const remoteAppOf = (kind: AccountKind | 'default', provider: Provider, master: boolean): RemoteApp | null =>
+  remoteCapable(kind, provider) ? 'claude' : kind === 'codex' && master ? 'chatgpt' : null;
+
+/** The master is to be kept reachable, by the app it can be driven from. */
+export const remoteKept = (cfg: { masterRemote: boolean; masterRemoteChatgpt: boolean }, app: RemoteApp | null) =>
+  app !== null && cfg.masterRemote && (app === 'claude' || cfg.masterRemoteChatgpt);
 
 /** The session's page as Claude Code gives it, kept only when it is claude.ai's: anything else is neither shown nor opened. */
 export function remoteLink(url: unknown): string {

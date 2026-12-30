@@ -1315,6 +1315,7 @@ class Hub {
     on('session:ultracode', (id, on_) => isStr(id) && typeof on_ === 'boolean' && mgr.setUltracode(id, on_));
     on('session:mode', (id, mode) => isStr(id) && MODES.includes(mode as Mode) && mgr.setMode(id, mode as Mode));
     on('session:remote', (id, on_) => isStr(id) && typeof on_ === 'boolean' && mgr.setRemote(id, on_));
+    on('session:phones', (id, action, phone) => isStr(id) && (action === 'read' || action === 'code' || action === 'remove') && isStr(phone) && phone.length <= 200 && mgr.remotePhones(id, action, phone));
     on('session:account', (id, account) => isStr(id) && (account === '' || isAccountRef(account)) && mgr.setAccount(id, account as string));
     handle('decisions:submit', (answers) => mgr.submitDecisions(answers));
     handle('decisions:detail', (id) => mgr.decisionDetail(id));
@@ -1435,7 +1436,7 @@ class Hub {
         master: JSON.stringify([this.cfg.master, this.cfg.workspaces[0]]),
         masterRun: { model: this.cfg.master.model, effort: this.cfg.master.effort },
         allFolders: this.cfg.allowAllFolders,
-        masterRemote: this.cfg.masterRemote,
+        masterRemote: JSON.stringify([this.cfg.masterRemote, this.cfg.masterRemoteChatgpt]),
         autonomy: this.cfg.autonomy,
       };
       const bad = applyPatch(this.cfg, (patch ?? {}) as SettingsPatch);
@@ -1447,7 +1448,7 @@ class Hub {
       if (before.repos !== this.cfg.mainRepos.join('\n')) this.setWatchers();
       if (this.masterStarted && before.master !== JSON.stringify([this.cfg.master, this.cfg.workspaces[0]])) mgr.updateMaster(before.masterRun);
       if (!before.allFolders && this.cfg.allowAllFolders) mgr.allowAskedFolders();
-      if (before.masterRemote !== this.cfg.masterRemote) mgr.masterRemoteChanged();
+      if (before.masterRemote !== JSON.stringify([this.cfg.masterRemote, this.cfg.masterRemoteChatgpt])) mgr.masterRemoteChanged();
       if (JSON.stringify(before.autonomy) !== JSON.stringify(this.cfg.autonomy)) mgr.autonomyChanged();
       // The master's or the workers' account may have changed.
       mgr.accountsChanged();

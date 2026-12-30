@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { keepRemoteDue, KEEP_RETRY_MS, MASTER_RESTARTS, masterRestart, remoteAfter, remoteCapable, remoteChip, remoteLink } from './remote';
+import { keepRemoteDue, KEEP_RETRY_MS, MASTER_RESTARTS, masterRestart, remoteAfter, remoteAppOf, remoteCapable, remoteChip, remoteKept, remoteLink } from './remote';
 import type { RemoteView } from './types';
 
 const view = (state: RemoteView['state'], connected = false): RemoteView => ({ state, connected, url: 'https://claude.ai/code/session_01abc', since: 1 });
@@ -10,6 +10,23 @@ test('remoteCapable: only Claude Code signed in to claude.ai', () => {
   assert.equal(remoteCapable('default', 'claude-code'), true);
   assert.equal(remoteCapable('default', 'api-key'), false);
   for (const kind of ['anthropic-key', 'anthropic-compatible', 'openai', 'codex', 'gemini', 'gemini-key'] as const) assert.equal(remoteCapable(kind, 'claude-code'), false, kind);
+});
+
+test('remoteAppOf: Claude\'s app for Claude Code, ChatGPT\'s for a master signed in to it, none otherwise', () => {
+  assert.equal(remoteAppOf('claude', 'api-key', false), 'claude');
+  assert.equal(remoteAppOf('default', 'claude-code', true), 'claude');
+  assert.equal(remoteAppOf('codex', 'claude-code', true), 'chatgpt');
+  assert.equal(remoteAppOf('codex', 'claude-code', false), null, 'a worker');
+  for (const kind of ['anthropic-key', 'anthropic-compatible', 'openai', 'gemini', 'gemini-key'] as const) assert.equal(remoteAppOf(kind, 'claude-code', true), null, kind);
+});
+
+test('remoteKept: one setting, which ChatGPT takes only once the user agreed to it there', () => {
+  const cfg = (masterRemote: boolean, masterRemoteChatgpt: boolean) => ({ masterRemote, masterRemoteChatgpt });
+  assert.equal(remoteKept(cfg(true, false), 'claude'), true);
+  assert.equal(remoteKept(cfg(true, false), 'chatgpt'), false, 'chosen for Claude');
+  assert.equal(remoteKept(cfg(true, true), 'chatgpt'), true);
+  assert.equal(remoteKept(cfg(false, true), 'chatgpt'), false);
+  assert.equal(remoteKept(cfg(true, true), null), false);
 });
 
 test('remoteChip: the button says what Claude Code said, and only where the session can have it', () => {

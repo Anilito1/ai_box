@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -57,6 +57,54 @@ test('a broken pipe under a write rejects start() instead of an uncaught EPIPE',
   assert.equal(exits.length, 1);
   await assert.rejects(client.request('x'), /closed/);
 }, 'process.stdin.resume();'));
+
+/** A server that answers the handshake, and says in `starts` how it was started. */
+const server = (refuses: string) => `
+const { appendFileSync } = require('node:fs');
+const args = process.argv.slice(1).join(' ');
+appendFileSync('starts', args + '\\n');
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.method !== 'initialize') return;
+  if (${refuses}) { process.stderr.write('unexpected option'); process.exit(2); }
+  appendFileSync('starts', JSON.stringify(m.params.capabilities ?? null) + '\\n');
+  process.stdout.write(JSON.stringify({ id: m.id, result: {} }) + '\\n');
+});`;
+/** Its starts, in the folder it runs in. */
+const phoneStart = (refuses: string, check: (starts: string[]) => void) => async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'codex-phone-'));
+  const windows = process.platform === 'win32';
+  const executable = windows ? process.execPath : join(dir, 'codex');
+  writeFileSync(join(dir, windows ? 'app-server' : 'server.cjs'), server(refuses));
+  if (!windows) {
+    writeFileSync(executable, `#!/bin/sh\nexec "${process.execPath}" "${join(dir, 'server.cjs')}" "$@"\n`);
+    chmodSync(executable, 0o755);
+  }
+  const exits: number[] = [];
+  const client = new CodexClient({ executable, cwd: dir, env: { PATH: process.env.PATH ?? '' }, version: 'test', phone: true });
+  client.onExit = () => exits.push(1);
+  try {
+    await client.start();
+    check(readFileSync(join(dir, 'starts'), 'utf8').trim().split('\n'));
+    assert.deepEqual(exits, [], 'a start that did not take is not the end of the session');
+  } finally {
+    client.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
+  }
+};
+
+test('the master starts able to take Remote Control', phoneStart('false', (starts) => {
+  assert.match(starts[0], /thread_unload_delay_secs=0/);
+  assert.match(starts[0], /agents\.enabled=false/, 'the model could write in its own conversation what passes for the phone\'s');
+  assert.equal(starts[1], '{"experimentalApi":true}');
+  assert.equal(starts.length, 2);
+}));
+
+test('a future Codex that refuses to start that way: the master starts all the same, without', phoneStart('m.params.capabilities', (starts) => {
+  assert.equal(starts.length, 3, starts.join(' | '));
+  assert.doesNotMatch(starts[1], /thread_unload_delay_secs|agents/);
+  assert.equal(starts[2], 'null');
+}));
 
 /** Deterministic pipe fixture: no executable, wall-clock timeout or real provider. */
 function pipeClient() {
