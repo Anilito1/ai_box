@@ -267,6 +267,20 @@ test('completion before turn/started cannot reuse the previous turn answer', asy
   } finally { await f.done(); }
 });
 
+test('a conversation opened again says the usage of its last turn: the prompt just sent is not taken for that turn', async () => {
+  const f = await fixture();
+  try {
+    await f.send('one');
+    f.client.emit('thread/tokenUsage/updated', { turnId: 'before', tokenUsage: { total: { inputTokens: 100, outputTokens: 10 }, last: { inputTokens: 100, outputTokens: 10 } } });
+    f.client.calls[0].response.resolve({ turn: { id: 'one' } });
+    f.client.emit('turn/started', { turn: { id: 'one' } });
+    f.client.emit('item/completed', { turnId: 'one', item: { id: 'answer-one', type: 'agentMessage', text: 'answer' } });
+    f.client.emit('turn/completed', { turn: { id: 'one', status: 'completed' } });
+    await flush();
+    assert.deepEqual(turns(f.events).map((e) => e.result), ['answer'], 'or it stays at work for ever');
+  } finally { await f.done(); }
+});
+
 test('a duplicate turn/started does not erase the answer already received', async () => {
   const f = await fixture();
   try {

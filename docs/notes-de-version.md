@@ -21,6 +21,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 - Pendant la dictée, un clic sur Envoyer (ou Entrée) arrête l'enregistrement et envoie le message dès que le texte est prêt. Le micro, lui, arrête toujours sans envoyer.
 - La dictée ne baisse plus le volume du micro de ton ordinateur.
+- Un agent ChatGPT réveillé par un message ne reste plus bloqué sur « en cours » sans répondre.
 
 ## 2026-12-28
 

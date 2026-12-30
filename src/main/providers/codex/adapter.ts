@@ -376,6 +376,8 @@ export class CodexProcess implements AgentProcess {
     if (this.phones && threadId && (method === 'thread/archived' || method === 'thread/deleted')) return void this.threadGone(method === 'thread/archived');
     const op = this.lifecycle.active;
     // Ignore replayed/stale turns before touching the stream's answer or usage state.
+    // A conversation just opened says the usage of its last turn again: it never names the one just asked for.
+    if (method === 'thread/tokenUsage/updated' && turnId && op?.turnId !== turnId) return;
     if (turnId && !this.lifecycle.matches(turnId)) return;
     if ((method.startsWith('turn/') || method.startsWith('item/') || method === 'thread/compacted') && !op) return;
     if (method === 'turn/completed' && !turnId) return;
