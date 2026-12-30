@@ -151,3 +151,10 @@ test('a network failure is an error; audio past the limit is left out', async ()
   await run(new ApiEngine(groq, service.send), [Buffer.alloc(MAX_PCM_BYTES), second]);
   assert.equal(((service.calls[0]!.init.body as FormData).get('file') as Blob).size, 44 + MAX_PCM_BYTES);
 });
+
+test('a recording past what a service takes says its end was not heard', async () => {
+  const quiet = fake(200, '{"text":"le début"}');
+  const events = await run(new ApiEngine(groq, quiet.send), [Buffer.alloc(MAX_PCM_BYTES), Buffer.alloc(2), Buffer.alloc(0)]);
+  assert.deepEqual(events.at(-1), { type: 'final', text: 'le début', cut: true });
+  assert.equal((quiet.calls[0].init.body as FormData).get('file') instanceof Blob, true);
+});

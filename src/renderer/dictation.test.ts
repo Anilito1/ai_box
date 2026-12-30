@@ -141,46 +141,37 @@ test('a machine without dictation shows no microphone, and the buttons around it
   await reload(true);
 });
 
-test('Enter ends the speech and sends nothing; once the text has settled, Enter sends it, once', async () => {
+test('Enter ends the speech, waits for the final words and sends them, once', async () => {
   const { stops } = await dictating('Bonjour', 'lance les tes');
   await field().press('Enter');
   await until((s) => s.stops === stops + 1);
   assert.deepEqual((await spy()).sent, []);
   assert.deepEqual(await composer(), { value: 'Bonjour lance les tes', readOnly: true, sendOff: true });
   await fromEngine({ type: 'final', text: 'lance les tests' });
-  await hasText('Bonjour lance les tests');
-  assert.deepEqual(await composer(), { value: 'Bonjour lance les tests', readOnly: false, sendOff: false });
-  assert.deepEqual((await spy()).sent, [], 'the text waits in the composer');
-  await field().press('Enter');
   await until((s) => s.sent.length > 0);
+  await hasText('');
   assert.deepEqual((await spy()).sent, ['Bonjour lance les tests']);
   await reset();
 });
 
-test('the send button is off during a dictation', async () => {
-  const { stops } = await dictating('Salut', 'mot');
-  await page.evaluate(() => [...document.querySelectorAll<HTMLButtonElement>('.send')].forEach((b) => b.click()));
-  await flush();
-  assert.deepEqual((await spy()).sent, []);
-  assert.equal((await composer()).sendOff, true);
-  await field().press('Enter');
-  await until((s) => s.stops === stops + 1);
-  await fromEngine({ type: 'final', text: 'mot' });
-  await hasText('Salut mot');
-  await reset();
-});
-
-test('an Enter held down does not send what has just settled', async () => {
+test('an Enter held down sends once, and the microphone button ends the speech without sending', async () => {
   const { stops } = await dictating('Salut', 'mot');
   await page.keyboard.down('Enter');
   await until((s) => s.stops === stops + 1);
   await fromEngine({ type: 'final', text: 'mot juste' });
-  await hasText('Salut mot juste');
+  await until((s) => s.sent.length > 0);
+  await field().fill('Suite');
   await page.keyboard.down('Enter'); // A second down without an up: the key's repeat.
   await flush();
   await page.keyboard.up('Enter');
-  assert.deepEqual((await spy()).sent, []);
-  assert.equal((await composer()).value, 'Salut mot juste');
+  assert.deepEqual((await spy()).sent, ['Salut mot juste']);
+  await reset();
+  const next = await dictating('Salut', 'mot');
+  await mic().click();
+  await until((s) => s.stops === next.stops + 1);
+  await fromEngine({ type: 'final', text: 'mot' });
+  await hasText('Salut mot');
+  assert.deepEqual((await spy()).sent, [], 'the text waits in the composer');
   await reset();
 });
 
@@ -228,7 +219,7 @@ test('with a service: the field says it listens, then that it transcribes, and t
   await until((s) => s.stops === stops + 1);
   await page.waitForSelector('.cbtn-mic.transcribing', { state: 'attached' });
   assert.ok((await mirror()).includes('Transcription…'));
-  assert.equal((await composer()).sendOff, true);
+  assert.equal((await composer()).sendOff, false, 'send may still be asked for');
   await fromEngine({ type: 'final', text: 'ajoute un test' });
   await hasText('Note : ajoute un test');
   assert.deepEqual(await composer(), { value: 'Note : ajoute un test', readOnly: false, sendOff: false });

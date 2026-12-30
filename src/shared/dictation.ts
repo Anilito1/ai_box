@@ -113,5 +113,6 @@ export const canSend = (c: { hasContent: boolean; preparing: number; dictating: 
 export type DictationEvent =
   | { type: 'ready' }
   | { type: 'partial'; text: string }
-  | { type: 'final'; text: string }
+  /** `cut`: the recording ran past what a service takes, and its end was not heard. */
+  | { type: 'final'; text: string; cut?: boolean }
   | { type: 'error'; code: string; message: string };

@@ -10,6 +10,13 @@ réécrire une ligne déjà publiée : modifiée, elle serait montrée à nouvea
 n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis la dernière modification de ce fichier ;
 `npm test` vérifie sa forme.
 
+## 2026-12-30
+
+### Modifié
+
+- Pendant la dictée, un clic sur Envoyer (ou Entrée) arrête l'enregistrement et envoie le message dès que le texte est prêt. Le micro, lui, arrête toujours sans envoyer.
+- La dictée ne baisse plus le volume du micro de ton ordinateur.
+
 ## 2026-12-28
 
 ### Ajouté

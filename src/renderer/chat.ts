@@ -32,7 +32,7 @@ import { Avatar } from './avatar';
 import { cliUpdateBox } from './cliUpdate';
 import { clockText, copyButton, displayName, failed, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, openLightbox, openMenu, setClass, setHidden, setText, setTitle, statusDot, statusLabel, techDetails } from './dom';
 import { backHint, decidedText, pickedByHand } from './decided';
-import { cancelDictation, createDictationUi, isDictating, stopDictation } from './dictation';
+import { cancelDictation, createDictationUi, isAwaited, isDictating, isSending, leaveDictation, returnDictation, sendDictation, stopDictation } from './dictation';
 import { openFileActions, type FileOpener } from './fileActions';
 import { effortLabel, LANG, PLATFORM, t, tn } from './i18n';
 import { favoritePicker } from './favoritePicker';
@@ -203,6 +203,8 @@ export class ChatView {
   /** Images still being decoded or re-encoded: sending waits for them so none is dropped. */
   private preparing = 0;
   private submitting = false;
+  /** Where the dictation asked to be sent was spoken; `gone`: the topics removed while its words were awaited. */
+  private spoken: { id: string; topic: string | null; key: string; gone: string[] } | null = null;
   private noteTimer = 0;
   private session: SessionView | null = null;
   private items: Items | undefined;
@@ -311,11 +313,11 @@ export class ChatView {
     this.input.addEventListener('blur', () => this.slash.close());
     this.input.addEventListener('keydown', (e) => {
       const enter = e.key === 'Enter' && !e.shiftKey && !e.isComposing;
-      // Words still being recognised: the menu and the history leave them alone, and Enter ends the speech, it sends nothing.
+      // Words still being recognised: the menu and the history leave them alone, and Enter sends them once they are in.
       if (isDictating(this.input)) {
         if (enter) {
           e.preventDefault();
-          stopDictation(this.input);
+          if (!e.repeat) this.sendSpoken();
         }
         return;
       }
@@ -419,12 +421,18 @@ export class ChatView {
     this.ctx = { root: ctxRoot, arc, text: ctxText };
 
     this.sendBtn = h('button', 'send');
-    this.sendBtn.addEventListener('click', () => (this.isBusy() && !this.hasContent() ? this.interrupt() : this.submit()));
+    this.sendBtn.addEventListener('click', (e) => {
+      if (isDictating(this.input)) return this.sendSpoken();
+      // The second click of a double one never interrupts the turn the first one's message started.
+      if (this.isBusy() && !this.hasContent()) return e.detail > 1 ? undefined : this.interrupt();
+      void this.submit();
+    });
 
     const voice = createDictationUi({
       input: this.input,
       terms: () => this.dictationTerms(),
-      note: (text) => this.attachError(text),
+      // Long enough to read: it may say that nothing was sent.
+      note: (text) => this.attachError(text, 8000),
       changed: () => this.syncSend(),
     });
     // Autonomy check rounds, right of the "/" button and on the master's pane only: it turns them on and off.
@@ -486,6 +494,7 @@ export class ChatView {
 
   /** Releases the drafts (and their images) of a session that no longer exists. */
   forget(id: string): void {
+    if (this.spoken?.id === id && isAwaited(this.input)) cancelDictation(this.input);
     for (const key of this.drafts.keys()) if (draftSession(key) === id) this.drafts.delete(key);
     for (const key of this.places.keys()) if (key.startsWith(`${id}\n`)) this.places.delete(key);
     this.older.forget(id);
@@ -610,9 +619,10 @@ export class ChatView {
     return draftKeyOf(this.sessionId ?? '', this.topic?.id ?? null);
   }
 
-  /** Puts aside what is being written, before its conversation or its topic leaves the composer. A dictation ends with them. */
+  /** Puts aside what is being written, before its conversation or its topic leaves the composer. A dictation ends with them,
+   * unless it was asked to be sent. */
   private keepDraft(): void {
-    cancelDictation(this.input);
+    leaveDictation(this.input);
     // A menu opened by its button holds the text it found: closed, it gives it back.
     this.slash.close();
     if (!this.session) return;
@@ -628,6 +638,7 @@ export class ChatView {
     this.renderAttachments();
     this.slash.reset();
     this.history.reset();
+    if (this.spoken?.key === this.draftKey()) returnDictation(this.input);
     this.syncSend();
   }
 
@@ -635,6 +646,11 @@ export class ChatView {
   topicGone(topic: string): void {
     if (!this.session) return;
     const from = draftKeyOf(this.session.id, topic);
+    // A dictation is still to settle into a draft: the drafts are merged once it has.
+    if (this.spoken && isAwaited(this.input)) {
+      this.spoken.gone.push(topic);
+      return;
+    }
     const draft = this.drafts.get(from);
     if (!draft) return;
     this.drafts.delete(from);
@@ -866,12 +882,15 @@ export class ChatView {
   }
 
   private syncSend(): void {
-    const stop = this.isBusy() && !this.hasContent() && this.preparing === 0;
+    const dictating = isDictating(this.input);
+    const waiting = dictating && isSending(this.input);
+    const stop = !dictating && this.isBusy() && !this.hasContent() && this.preparing === 0;
     setButton(this.sendBtn, stop ? 'stop' : 'send', () => [icon(stop ? ICONS.stop : ICONS.send)]);
     this.sendBtn.classList.toggle('stop', stop);
-    const disabled = !stop && !this.sendable();
+    // During a dictation it sends what is being said: on over an empty field too, off once asked.
+    const disabled = !stop && (dictating ? waiting || this.preparing > 0 : !this.sendable());
     if (this.sendBtn.disabled !== disabled) this.sendBtn.disabled = disabled;
-    setTitle(this.sendBtn, stop ? t('chat.interrupt') : this.preparing > 0 ? t('chat.preparing') : t('chat.send'));
+    setTitle(this.sendBtn, stop ? t('chat.interrupt') : waiting ? t('dictation.transcribing') : this.preparing > 0 ? t('chat.preparing') : t('chat.send'));
   }
 
   /** Up/down in the field recall the messages already sent here; the draft comes back after the newest. */
@@ -890,9 +909,59 @@ export class ChatView {
     return true;
   }
 
+  /** Send during a dictation: the speech ends and, once its words are in, everything leaves from where it was spoken. */
+  private sendSpoken(): void {
+    if (!this.session || isSending(this.input)) return;
+    // Attachments still being read: the speech ends, and the send waits for the user.
+    if (this.preparing > 0) return stopDictation(this.input);
+    const gone = this.spoken && isAwaited(this.input) ? this.spoken.gone : [];
+    const spoken = { id: this.session.id, topic: this.topic?.id ?? null, key: this.draftKey(), gone };
+    this.spoken = spoken;
+    sendDictation(this.input, (text, send) => void this.heard(spoken, text, send));
+    this.syncSend();
+  }
+
+  private async heard({ id, topic, key, gone }: NonNullable<ChatView['spoken']>, text: string, send: boolean): Promise<void> {
+    // An attachment added during the wait and still being read would be left behind; a removed topic takes no message.
+    const held = send && (this.preparing > 0 || (topic !== null && gone.includes(topic)));
+    if (held) this.attachError(t('dictation.notSent'), 8000);
+    if (this.draftKey() !== key) await this.sendAway(id, topic, key, text, send && !held);
+    else if (send && !held) await this.submit();
+    for (const removed of gone) this.topicGone(removed);
+  }
+
+  /** The words of a dictation whose conversation left the composer meanwhile: they leave from its own draft. */
+  private async sendAway(id: string, topic: string | null, key: string, text: string, send: boolean): Promise<void> {
+    const attachments = this.drafts.get(key)?.attachments ?? [];
+    // The draft holds them until they have left.
+    if (text || attachments.length || this.preparing) this.drafts.set(key, { text, attachments });
+    else this.drafts.delete(key);
+    if (!send || (!text.trim() && attachments.length === 0)) return;
+    // A "/" command runs in the conversation on screen: it waits for the user in its own draft.
+    if (text.trim().startsWith('/')) return this.attachError(t('dictation.notSentAway'), 8000);
+    let files: FileInput[];
+    try {
+      files = await this.filesOf(attachments);
+    } catch (err) {
+      return this.attachError(err instanceof Error ? err.message : String(err));
+    }
+    // Opened again while the files were read: it is in the composer, the user's to send.
+    if (this.draftKey() === key) return;
+    this.post(id, text.trim(), attachments, topic, files);
+    this.drafts.delete(key);
+  }
+
+  private filesOf(attachments: Attachment[]): Promise<FileInput[]> {
+    return Promise.all(attachments.flatMap((a) => (a.kind === 'file' ? [fileInput(a)] : [])));
+  }
+
+  private post(id: string, text: string, attachments: Attachment[], topic: string | null, files: FileInput[]): void {
+    this.hub.send(id, text, attachments.flatMap((a) => (a.kind === 'image' ? [a.image] : [])), topic, files);
+  }
+
   /** A "/" command runs here (or is refused with a note, nothing sent); anything else goes to the session. */
-  private submit(): void {
-    if (!this.sendable() || !this.session || this.submitting) return;
+  private submit(): Promise<void> {
+    if (!this.sendable() || !this.session || this.submitting) return Promise.resolve();
     const id = this.session.id;
     const draft = this.draftKey();
     const text = this.input.value;
@@ -900,25 +969,19 @@ export class ChatView {
     const topic = this.topic?.id ?? null;
     // Claude Code's commands may still be loading: one submit at a time.
     this.submitting = true;
-    void this.slash
+    return this.slash
       .intercept(text.trim())
       .then(async (r) => {
         // Another conversation or topic was opened while the commands loaded: the draft stays where it was.
         if (r.handled || this.draftKey() !== draft) return;
         let files: FileInput[];
         try {
-          files = await Promise.all(attachments.flatMap((a) => (a.kind === 'file' ? [fileInput(a)] : [])));
+          files = await this.filesOf(attachments);
         } catch (err) {
           return this.attachError(err instanceof Error ? err.message : String(err));
         }
         if (this.draftKey() !== draft) return;
-        this.hub.send(
-          id,
-          r.text,
-          attachments.flatMap((a) => (a.kind === 'image' ? [a.image] : [])),
-          topic,
-          files,
-        );
+        this.post(id, r.text, attachments, topic, files);
         // Only what was sent leaves the composer: text typed or images added meanwhile stay.
         if (this.input.value === text) this.input.value = '';
         this.history.reset();

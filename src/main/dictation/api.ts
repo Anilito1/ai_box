@@ -96,6 +96,8 @@ export class ApiEngine implements DictationEngine {
   private listener: (event: DictationEvent) => void = () => undefined;
   private chunks: Buffer[] = [];
   private size = 0;
+  /** Audio was left out: the text to come is not the whole speech. */
+  private cut = false;
   private options: DictationOptions = { language: 'en', terms: [] };
   /** Listening: start() was called, and neither stop() nor cancel() yet. */
   private open = false;
@@ -116,13 +118,18 @@ export class ApiEngine implements DictationEngine {
     this.options = options;
     this.chunks = [];
     this.size = 0;
+    this.cut = false;
     this.open = true;
     this.ended = false;
     this.emit({ type: 'ready' });
   }
 
   feed(pcm: Buffer): void {
-    if (!this.open || this.size + pcm.length > MAX_PCM_BYTES) return;
+    if (!this.open) return;
+    if (this.cut || this.size + pcm.length > MAX_PCM_BYTES) {
+      this.cut = true;
+      return;
+    }
     this.chunks.push(pcm);
     this.size += pcm.length;
   }
@@ -155,7 +162,7 @@ export class ApiEngine implements DictationEngine {
       if (this.request !== request) return;
       if (!r.ok) return this.emit({ type: 'error', ...errorOf(r.status, body) });
       const text = textOf(body);
-      this.emit(text === null ? { type: 'error', code: 'service', message: 'Unreadable answer' } : { type: 'final', text });
+      this.emit(text === null ? { type: 'error', code: 'service', message: 'Unreadable answer' } : { type: 'final', text, ...(this.cut && { cut: true }) });
     } catch (err) {
       if (this.request !== request) return;
       const timedOut = request.signal.aborted;
