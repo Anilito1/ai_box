@@ -23,12 +23,20 @@ const BOX = 40;
 const AHEAD = 8;
 /** Height a row is given until it is laid out. */
 const ROW_PX = 80;
+/** One who comes down this near the end follows it again. */
+const NEAR_PX = 48;
+/** Less is a rounding, not a move. */
+const MOVE_PX = 0.5;
+/** What a gesture has to show its first move. */
+const GESTURE_MS = 200;
+const goesUp = (e: KeyboardEvent) => ['ArrowUp', 'PageUp', 'Home'].includes(e.key) || (e.key === ' ' && e.shiftKey);
 
 /**
  * The scrolling column of a conversation. The browser watches each element that may be skipped off screen, at every
  * frame: a thousand messages one by one cost a third of a core at rest, so the older ones are watched by boxes of
  * `BOX`, drawn when they come near. It stays at the end as it grows when it was there, and holds its place otherwise
- * (the browser's scroll anchoring).
+ * (the browser's scroll anchoring). Only a move up leaves the end, however small: being far from it says nothing, a
+ * page that is slow to draw is far from it each time it grows.
  */
 export class Stream {
   readonly root = h('div', 'chat');
@@ -44,6 +52,12 @@ export class Stream {
   private bringing = 0;
   /** At the end: it stays there as the stream grows (see the ResizeObserver). */
   private pinned = true;
+  /** How far down it was put, or last seen, what was left below, and how tall it all was. */
+  private top = 0;
+  private below = 0;
+  private height = 0;
+  /** A gesture has just begun: the end waits (see `makeWay`). */
+  private way = 0;
   /** The one its messages were last laid out at. */
   private width = 0;
   private readonly near = new IntersectionObserver((entries) => entries.forEach((e) => e.isIntersecting && this.reach(e.target)), { root: this.root, rootMargin: '200% 0px' });
@@ -58,14 +72,47 @@ export class Stream {
   ) {
     this.inner.append(first, last);
     this.root.append(this.inner);
+    this.root.addEventListener('scroll', () => (this.rewrapped() && this.pinned ? this.toEnd() : this.scrolled()), { passive: true });
     // Pinned to the end while the stream grows (a reply streaming, an image loading, messages laid out as they
-    // scroll into view), measured after layout: no script forces one.
-    this.root.addEventListener('scroll', () => (this.rewrapped() && this.pinned ? this.toEnd() : this.pin(this.atEnd())), { passive: true });
-    new ResizeObserver(() => {
+    // scroll into view) or its pane shrinks, measured after layout: no script forces one.
+    const resized = new ResizeObserver(() => {
+      if (this.root.clientHeight === 0) return; // Out of view: its place is found again with it.
       this.rewrapped();
-      if (this.pinned) this.root.scrollTop = this.root.scrollHeight;
-      else this.pin(this.atEnd()); // It shrank to where one is: no scroll says so.
-    }).observe(this.inner);
+      if (this.pinned && !this.way) this.toEnd();
+      else this.scrolled(); // The browser scrolls smoothly, and may have moved before it says so.
+    });
+    resized.observe(this.inner);
+    resized.observe(this.root);
+    const makeWay = () => this.makeWay();
+    this.root.addEventListener('wheel', (e) => {
+      if (e.deltaY < 0) makeWay();
+      else if (e.deltaY > 0 && !e.ctrlKey && !this.pinned && this.left() <= 1) this.pin(true); // Nothing left to scroll: no scroll will say it.
+    }, { passive: true });
+    this.root.addEventListener('touchmove', makeWay, { passive: true });
+    this.root.addEventListener('pointerdown', makeWay, { passive: true }); // Its scroll bar.
+    // A step one closes brings the end to where one is, and no scroll says so. One that folds by itself under a reader
+    // does too, but the reader did not ask for the end.
+    this.root.addEventListener('click', () => requestAnimationFrame(() => requestAnimationFrame(() => this.root.clientHeight > 0 && this.left() <= 1 && this.pin(true))));
+    // The browser scrolls what was last clicked, whatever has the focus.
+    document.addEventListener('keydown', (e) => goesUp(e) && makeWay(), { passive: true });
+  }
+
+  /**
+   * One may be going up: a move to the end as text comes would stop the browser's smooth scrolling before it shows.
+   * Nothing moved by then (a list inside a message did, or a key typed a text): the end is followed again.
+   */
+  private makeWay(): void {
+    if (!this.pinned) return;
+    window.clearTimeout(this.way);
+    const way = window.setTimeout(() => {
+      // In a frame, once it has told what moved: a slow machine may not have drawn any meanwhile.
+      requestAnimationFrame(() => {
+        if (this.way !== way) return; // Another gesture since.
+        this.way = 0;
+        if (this.pinned) this.toEnd();
+      });
+    }, GESTURE_MS);
+    this.way = way;
   }
 
   /** The width changed (a pane opened beside): the scroll that comes of it is not the user's. */
@@ -93,13 +140,34 @@ export class Stream {
     this.moved();
   }
 
-  private atEnd(): boolean {
-    return this.root.scrollHeight - this.root.scrollTop - this.root.clientHeight < 48;
+  /** What is left below the view. */
+  private left(): number {
+    return this.root.scrollHeight - this.root.scrollTop - this.root.clientHeight;
+  }
+
+  /** It may not be where it was put any more: only someone who moved it leaves the end, or comes back to it. */
+  private scrolled(): void {
+    const by = this.root.scrollTop - this.top;
+    const left = this.left();
+    if (this.pinned) {
+      // Not higher: its own move to the end, told late. It has grown since, and the observer takes it there again.
+      // Higher in a stream that shrank: what folded above took the view up with it.
+      if (left > 1 && by <= -MOVE_PX && this.root.scrollHeight >= this.height) this.pin(false);
+      // Nearer the end than it was: when messages above take their real height, the browser moves the view as well.
+    } else if (by >= MOVE_PX && left <= this.below - 1 && left < NEAR_PX) this.pin(true);
+    this.seen();
+  }
+
+  private seen(): void {
+    this.top = this.root.scrollTop;
+    this.below = this.left();
+    this.height = this.root.scrollHeight;
   }
 
   toEnd(): void {
     this.pin(true);
     this.root.scrollTop = this.root.scrollHeight;
+    this.seen();
   }
 
   /** Where one is reading; null at the end, undefined while the conversation is not on screen. */
@@ -135,15 +203,21 @@ export class Stream {
       requestAnimationFrame(() => requestAnimationFrame(() => around.classList.remove('laid-out')));
     }
     const node = this.nodes.get(row.key) as HTMLElement;
-    this.root.scrollTop += node.getBoundingClientRect().top - this.root.getBoundingClientRect().top - offset;
+    const by = node.getBoundingClientRect().top - this.root.getBoundingClientRect().top - offset;
+    if (by !== 0) this.root.scrollTop += by; // Set to what it is, it would still stop one who is scrolling.
+    this.seen();
+    if (fresh && this.left() <= 1) this.pin(true);
     return true;
   }
 
-  /** Older rows come or go: what one is reading stays where it is, also at the very top, which no anchor holds. */
+  /**
+   * Older rows come or go: what one is reading stays where it is, also at the very top, which no anchor holds. Nothing
+   * left of it, nor of what followed: the end, as when a conversation opens.
+   */
   hold(change: () => void): void {
     const place = this.place();
     change();
-    if (place) this.goTo(place);
+    if (place && !this.goTo(place)) this.toEnd();
   }
 
   clear(): void {
@@ -185,7 +259,7 @@ export class Stream {
       if (el === this.root) break;
     }
     if (again > 0) this.bringing = window.requestAnimationFrame(() => this.bring(range, again - 1));
-    else this.pin(this.atEnd());
+    else this.pin(this.left() <= 1);
   }
 
   private redraw(row: Row, keepOpen = true): void {
@@ -205,6 +279,7 @@ export class Stream {
     while (start < shared && old[start].key === next[start].key) start++;
     let end = 0;
     while (end < shared - start && old[old.length - 1 - end].key === next[next.length - 1 - end].key) end++;
+    if (start + end === 0) this.way = this.top = 0; // Nothing is left of what a gesture was moving, nor of its place.
     const grown = next.filter((row, i) => {
       const was = i < start ? old[i] : i >= next.length - end ? old[old.length - next.length + i] : undefined;
       return was && (was.ids.length !== row.ids.length || was.ids.some((id, j) => id !== row.ids[j]));
