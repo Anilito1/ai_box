@@ -121,8 +121,11 @@ export class Stream {
    * are laid out at once, or the middle of a long message is looked for in one the browser still counts as a line.
    */
   goTo(place: Place, fresh = false): boolean {
-    const row = place.ids.map((id) => this.rowOf.get(id)).find((r) => r !== undefined);
+    const id = place.ids.find((i) => this.rowOf.has(i));
+    const row = id && this.rowOf.get(id);
     if (!row) return false;
+    // The one read is gone: the next one is shown from its start, not as far in as the other was.
+    const offset = id === place.ids[0] ? place.offset : Math.max(0, place.offset);
     const box = this.boxOf.get(row.key);
     if (box) this.draw(box);
     this.pin(false);
@@ -132,7 +135,7 @@ export class Stream {
       requestAnimationFrame(() => requestAnimationFrame(() => around.classList.remove('laid-out')));
     }
     const node = this.nodes.get(row.key) as HTMLElement;
-    this.root.scrollTop += node.getBoundingClientRect().top - this.root.getBoundingClientRect().top - place.offset;
+    this.root.scrollTop += node.getBoundingClientRect().top - this.root.getBoundingClientRect().top - offset;
     return true;
   }
 

@@ -26,6 +26,7 @@ import { canSend } from '../shared/dictation';
 import { HistoryCursor, sentMessages, wantsHistory } from '../shared/inputHistory';
 import { effortsFor, splitRecent } from '../shared/models';
 import { modelKey } from '../shared/news';
+import { hiddenStep, madeFiles } from '../shared/quietView';
 import { isProviderId } from '../shared/providers';
 import { asFile, fileChip, fileInput, toAttachment, type Attachment } from './attachments';
 import { Avatar } from './avatar';
@@ -43,9 +44,10 @@ import { shortcut } from './palette';
 import { openSketch } from './sketch';
 import { RemoteControl } from './remote';
 import { SlashMenu } from './slash';
+import { StepLine } from './stepLine';
 import { Stream, type Place } from './stream';
 import { draftKeyOf, draftSession } from './viewState';
-import { activityOf, lastOf, WorkingLine } from './working';
+import { activityOf, lastOf, stepOf, WorkingLine } from './working';
 
 const linkRenderer = new Renderer();
 const localHref = (href: string) => {
@@ -177,6 +179,9 @@ export class ChatView {
   private autonomyMinutes = 20;
   /** The session's Clawd, large, in the header of a panel that asks for one. */
   private readonly mascot: Avatar | null;
+  /** Hidden steps: the one under way, under the mission. The master's is on its card (app.ts). */
+  private readonly stepLine = new StepLine(h('div', 'ph-step step-line'));
+  private showSteps = true;
   /** Where one was reading, by conversation and topic; none: at its end. */
   private readonly places = new Map<string, Place & { unread: boolean }>();
   /** Goes to the end of the conversation; says when messages came there meanwhile. */
@@ -238,7 +243,8 @@ export class ChatView {
       const title = h('div', 'ph-title');
       title.append(this.head.name, this.head.status, this.head.cwd);
       const text = h('div', 'ph-text');
-      text.append(title, this.head.mission);
+      text.append(title, this.head.mission, this.stepLine.root);
+      this.stepLine.root.hidden = true;
       head.append(this.mascot.root, text);
     } else {
       head.append(this.head.dot, this.head.name, this.head.status, this.head.mission, action ?? this.head.cwd);
@@ -583,6 +589,29 @@ export class ChatView {
   }
 
   private shows(item: ChatItem): boolean {
+    return this.inTopic(item) && (this.showSteps || !hiddenStep(item, this.session?.role ?? 'master'));
+  }
+
+  /** The steps in the conversation, or out of it: they stay among its items, to come back where they were. */
+  setShowSteps(on: boolean): void {
+    if (on === this.showSteps) return;
+    const place = this.stream.place();
+    this.showSteps = this.working.showSteps = on;
+    setHidden(this.stepLine.root, on);
+    this.stepLine.clear();
+    this.find.close();
+    this.live = null;
+    // Nearly every row changes: drawn afresh by boxes, as when the conversation opens.
+    this.stream.clear();
+    this.stream.set(this.rows());
+    if (!place || !this.stream.goTo(place, true)) this.stream.toEnd();
+    this.syncEmpty();
+    this.syncWorking();
+    this.syncJump();
+    this.older.watch();
+  }
+
+  private inTopic(item: ChatItem): boolean {
     return !this.topic || item.topic === this.topic.id || !!item.also?.includes(this.topic.id);
   }
 
@@ -602,6 +631,7 @@ export class ChatView {
     this.items = items;
     if (!session) this.mascot?.dispose(); // Hidden panel: its Clawd leaves the stage.
     if (switched) {
+      this.stepLine.clear();
       // Another conversation in the same panel: it fades in rather than replacing the last one in a flash.
       if (session && previous && !reducedMotion.matches) this.stream.root.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
       this.openDraft();
@@ -714,16 +744,21 @@ export class ChatView {
   /** Items left the conversation (the oldest of a long one), already out of its map. */
   remove(items: ChatItem[], oldest: boolean): void {
     if (this.live && items.some((item) => item.id === this.live?.id)) this.live = null;
-    if (oldest) this.older.left(this.sessionId ?? '', items.filter((item) => this.shows(item)), !this.stream.following);
+    if (oldest) this.older.left(this.sessionId ?? '', items.filter((item) => this.inTopic(item)), !this.stream.following);
     this.stream.hold(() => this.stream.set(this.rows()));
     this.syncEmpty();
     this.older.watch();
   }
 
-  /** Messages, not steps, after this item in the conversation in view. */
+  /** Worth a word to one who reads higher up: a message; without the steps, all that is left. */
+  private isNews(item: ChatItem): boolean {
+    return this.shows(item) && (!this.showSteps || isMessage(item));
+  }
+
+  /** News after this item in the conversation in view. */
   private newsAfter(id: string): boolean {
-    const shown = [...(this.items?.values() ?? [])].filter((item) => this.shows(item));
-    return shown.slice(shown.findIndex((item) => item.id === id) + 1).some(isMessage);
+    const all = [...(this.items?.values() ?? [])].filter((item) => this.inTopic(item));
+    return all.slice(all.findIndex((item) => item.id === id) + 1).some((item) => this.isNews(item));
   }
 
   private syncJump(): void {
@@ -736,12 +771,13 @@ export class ChatView {
   /** What the conversation shows: the items of the topic in view, those read from the disk first. */
   private listed(): ChatItem[] {
     const held = [...(this.items?.values() ?? [])].filter((item) => this.shows(item));
-    return [...this.older.items.filter((item) => !this.items?.has(item.id)), ...held];
+    return [...this.older.items.filter((item) => !this.items?.has(item.id) && this.shows(item)), ...held];
   }
 
   private rows(): ChatRow[] {
     this.olderById = new Map(this.older.items.map((item) => [item.id, item]));
-    return chatRows(this.listed());
+    // The few left without the steps stand alone: nothing among them folds.
+    return this.showSteps ? chatRows(this.listed()) : this.listed().map((item) => ({ key: item.id, ids: [item.id] }));
   }
 
   /** Nothing to show, now that all there is has been read. */
@@ -756,7 +792,7 @@ export class ChatView {
       const shown = this.shows(item);
       if (shown !== this.stream.has(item.id)) {
         moved = true;
-        if (shown && !this.stream.following && isMessage(item)) this.unread = true;
+        if (!this.stream.following && this.isNews(item)) this.unread = true;
         // Filed under another topic (or not yet): out of this view.
         if (!shown && this.live?.id === item.id) this.live = null;
       } else if (!shown) continue;
@@ -780,6 +816,11 @@ export class ChatView {
     const s = this.session;
     const last = lastOf(this.items);
     this.working.update(s, activityOf(last));
+    if (this.mascot && !this.showSteps) {
+      const step = stepOf(s, last);
+      if (step === null) this.stepLine.clear();
+      else this.stepLine.show(step);
+    }
     if (s) this.mascot?.update(s, last, sessionMascot(s, this.accounts));
   }
 
@@ -1487,6 +1528,9 @@ export class ChatView {
         return d;
       }
       case 'tool': {
+        const made = madeFiles(item);
+        // Its step is hidden: what it made for the user stays in view.
+        if (!this.showSteps && made.length > 0) return this.madeMedia(made);
         const state = item.result === null ? 'running' : item.isError ? 'error' : 'done';
         const d = h('details', `step tool ${state}`);
         d.dataset.key = item.id;
@@ -1502,22 +1546,7 @@ export class ChatView {
           if (text) body.append(this.code(text, false, item.isError ? 'result error' : 'result'));
           if (item.images) body.append(this.toolImages(item.id, item.images));
         }
-        if (item.result) {
-          // A file a tool made (generate_video's "[name](<path>)"): shown under its result too.
-          const made = item.isError ? [] : [...item.result.matchAll(/\[[^\]\n]*\]\(<([^<>\n]+)>\)/g)].map((m) => m[1]).filter((path) => mediaType(path));
-          if (made.length > 0) {
-            const box = h('div', 'step-media');
-            for (const path of new Set(made)) {
-              const a = h('a', '', path.split(/[\\/]/).pop());
-              a.setAttribute('href', LOCAL_FILE_PREFIX + encodeURIComponent(path));
-              const line = h('p');
-              line.append(a);
-              box.append(line);
-            }
-            body.append(box);
-            decorateMedia(box, this.mediaHost());
-          }
-        }
+        if (made.length > 0) body.append(this.madeMedia(made));
         d.append(sum, body);
         return d;
       }
@@ -1555,6 +1584,20 @@ export class ChatView {
         return el;
       }
     }
+  }
+
+  /** The files a tool made (generate_video's "[name](<path>)"), shown under its result too. */
+  private madeMedia(paths: string[]): HTMLElement {
+    const box = h('div', 'step-media');
+    for (const path of paths) {
+      const a = h('a', '', path.split(/[\\/]/).pop());
+      a.setAttribute('href', LOCAL_FILE_PREFIX + encodeURIComponent(path));
+      const line = h('p');
+      line.append(a);
+      box.append(line);
+    }
+    decorateMedia(box, this.mediaHost());
+    return box;
   }
 
   private cacheKey(id: string): string {

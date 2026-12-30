@@ -29,10 +29,11 @@ import { initDictation } from './dictation';
 import { initNews } from './news';
 import { initSpace } from './space';
 import { initSounds } from './sounds';
+import { StepLine } from './stepLine';
 import { initCliUpdates } from './cliUpdate';
 import { showReleaseNotes } from './releaseNotes';
 import { checkForUpdates, initUpdates } from './update';
-import { activityOf, lastOf } from './working';
+import { activityOf, lastOf, stepOf } from './working';
 import { fileActionsOpen } from './fileActions';
 import { newConversationOpen, openNewConversation } from './newConversation';
 import { openSubagent, refreshSubagent, renderSubagentRows, setSubagentSource } from './subagents';
@@ -157,6 +158,8 @@ interface Card {
   pct: HTMLSpanElement;
   fill: HTMLDivElement;
   sub: HTMLDivElement;
+  /** Writes the step under way on `sub`, while the conversations hide them. */
+  step: StepLine;
   /** Its subagents, one indented row each. */
   subs: HTMLDivElement;
   actions: HTMLDivElement;
@@ -168,7 +171,7 @@ const repoPanel = new RepoPanel(hub);
 const store = new Map<string, Map<string, ChatItem>>();
 /** The hub sent its state: before it, an empty queue only means that nothing is known yet. */
 let known = false;
-let snapshot: HubSnapshot = { sessions: [], costToday: { day: 0, cost: 0 }, models: [], catalogs: {}, usage: null, spend: null, topics: [], accounts: [], providers: [], decisions: [], closedDecisions: [], services: [], autonomy: { enabled: false, minutes: 20, nextAt: null, pending: false, latest: false } };
+let snapshot: HubSnapshot = { sessions: [], costToday: { day: 0, cost: 0 }, models: [], catalogs: {}, usage: null, spend: null, topics: [], accounts: [], providers: [], decisions: [], closedDecisions: [], services: [], autonomy: { enabled: false, minutes: 20, nextAt: null, pending: false, latest: false }, showSteps: true };
 // Worker whose conversation is open beside the master; null = the master alone.
 let opened: string | null = null;
 /** A conversation the user just opened: shown beside the master as soon as a snapshot has it. */
@@ -346,7 +349,7 @@ function ensureCard(s: SessionView): Card {
     else openWorker(opened === s.id ? null : s.id);
   });
   if (s.role === 'master') masterSlot.append(root);
-  const card = { root, avatar, tree, mine, remote, name, model, pct, fill, sub, subs, actions, actionsKey: '' };
+  const card = { root, avatar, tree, mine, remote, name, model, pct, fill, sub, step: new StepLine(sub), subs, actions, actionsKey: '' };
   cards.set(s.id, card);
   return card;
 }
@@ -414,9 +417,18 @@ function renderCard(s: SessionView): void {
   // A scale on the compositor rather than a width: the meter moves without a layout.
   c.fill.style.transform = `scaleX(${Math.min(100, m?.contextPct ?? 0) / 100})`;
   setClass(c.fill, `meter-fill ${level(m?.contextPct)}`);
-  const sub = cardSub(s, last);
-  setText(c.sub, sub.text);
-  setClass(c.sub, `card-sub ${sub.cls}`);
+  // The conversations do not show the steps: the master's card says the one under way, a worker's view its own.
+  const step = snapshot.showSteps || s.role !== 'master' ? null : stepOf(s, last);
+  if (step !== null) {
+    setClass(c.sub, 'card-sub step-line');
+    c.step.show(step);
+  } else {
+    if (c.sub.classList.contains('step-line')) c.step.clear();
+    const sub = cardSub(s, last);
+    setText(c.sub, sub.text);
+    setClass(c.sub, `card-sub ${sub.cls}`);
+  }
+  c.root.classList.toggle('quiet', !snapshot.showSteps);
   // A closed card stays compact: what its subagents did is in its view.
   if (isClosed(s)) setHidden(c.subs, true);
   else renderSubagentRows(c.subs, s, 'card', openSub);
@@ -680,6 +692,7 @@ function render(): void {
     forgetClawd(id);
   }
   noteFleet(sessions);
+  for (const view of [masterView, workerView]) view.setShowSteps(snapshot.showSteps);
   if (opened && !ids.has(opened)) opened = null;
 
   for (const s of sessions) renderCard(s);

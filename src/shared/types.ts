@@ -667,6 +667,8 @@ export interface HubSnapshot {
   closedDecisions: ClosedDecision[];
   /** Autonomy check rounds: whether they run, their interval, and when the next one is due. */
   autonomy: AutonomyState;
+  /** The conversations show the agents' steps (HubSettings.showSteps). */
+  showSteps: boolean;
   /** Services and jobs the hub holds for the sessions (main/services.ts): queued and running first, then the last ended. */
   services: ServiceView[];
 }
@@ -951,6 +953,8 @@ export interface HubSettings {
   allowAllFolders: boolean;
   /** December's snow and snowman over the window (renderer/season.ts); on by default, nothing the other months. */
   seasonDecor: boolean;
+  /** Conversations show the agents' steps (commands, reads, thinking); off, one line under the session's name says the one under way. On by default. */
+  showSteps: boolean;
   /** Neither the screens nor the computer go to sleep while the app is open (main/awake.ts); off by default. */
   keepAwake: boolean;
   /** Claude sessions signed in to claude.ai start with Claude in Chrome (the user's browser, through its extension); on by default. */

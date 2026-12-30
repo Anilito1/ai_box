@@ -12,6 +12,10 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 
 ## 2026-12-30
 
+### Ajouté
+
+- Réglages › Général : « Afficher les étapes dans la conversation ». Désactivé, il ne reste que tes messages et les réponses ; ce que le maître est en train de faire s'affiche en une ligne discrète sous son nom, en haut à gauche. Pareil pour les workers.
+
 ### Modifié
 
 - Pendant la dictée, un clic sur Envoyer (ou Entrée) arrête l'enregistrement et envoie le message dès que le texte est prêt. Le micro, lui, arrête toujours sans envoyer.

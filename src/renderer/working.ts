@@ -68,6 +68,17 @@ export function activityOf(last: ChatItem | undefined): string {
   return '';
 }
 
+/** The step under way, for the line that stands for the hidden steps: '' between two of them, null out of a turn. */
+export function stepOf(s: SessionView | null | undefined, last: ChatItem | undefined): string | null {
+  if (s?.status !== 'busy' || s.limit) return null;
+  if (s.compacting) return t('slash.compacting');
+  // Several at once: the last one may be done, or a message have come since, while another still runs.
+  const tool = last?.kind === 'tool' && last.result === null ? last : activityOf(last) ? null : s.tool;
+  if (!tool) return activityOf(last);
+  const text = oneLine(tool.summary).slice(0, 200);
+  return text ? t('work.step', { name: tool.name, text }) : tool.name;
+}
+
 function fmtShort(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   return total < 60 ? `${total} s` : `${Math.floor(total / 60)} min`;
@@ -116,6 +127,8 @@ export class WorkingLine {
   private activity = '';
   private session: SessionView | undefined;
   private mode: 'busy' | 'waiting' = 'busy';
+  /** The conversation shows the steps: without them, this line tells that work goes on, not which. */
+  showSteps = true;
 
   /** `open`: how a link leaves the app (the default browser). `analyze`: asks why a worker is silent ('' once started, else the refusal). */
   constructor(
@@ -207,7 +220,7 @@ export class WorkingLine {
   update(session: SessionView | null | undefined, activity: string): void {
     this.session = session ?? undefined;
     const { turn, tasks } = workView(session);
-    this.subs.update(session ?? undefined);
+    this.subs.update(this.showSteps ? (session ?? undefined) : undefined);
     this.showTasks(tasks, session?.backgroundPorts ?? {}, session ?? undefined);
     if (session?.id !== this.diagFor) {
       // Another conversation in this view: its own diagnosis, nothing of the previous one's.
@@ -225,6 +238,7 @@ export class WorkingLine {
     }
     this.mode = session?.status === 'attention' ? 'waiting' : 'busy';
     this.line.classList.toggle('waiting', this.mode === 'waiting');
+    this.line.classList.toggle('quiet', !this.showSteps);
     this.activity = activity;
     const start = session?.busySince ?? (this.since || Date.now());
     if (start !== this.since) {
@@ -239,7 +253,7 @@ export class WorkingLine {
   /** "En arrière-plan" and one line per task; rebuilt only when the list changes (it renders 25 times a second while a reply streams). */
   private showTasks(all: string[], ports: Record<string, number>, session: SessionView | undefined): void {
     // A subagent listed above is not listed again: its line here points to its row.
-    const { tasks, linked } = splitBackground(all, session?.subagents);
+    const { tasks, linked } = splitBackground(all, this.showSteps ? session?.subagents : undefined);
     setHidden(this.tasks, all.length === 0);
     const key = [...tasks.map((task) => `${task}\t${ports[task] ?? ''}`), ...linked.map((l) => `${l.label}\t${l.id}`)].join('\n');
     if (key === this.tasksKey) return;
@@ -282,8 +296,8 @@ export class WorkingLine {
 
   /** "(2 min 14 s · Bash npm test": cut when short of room. The tool's length and the tokens keep theirs, in `facts`. */
   private tickInfo(s: SessionView, now: number): void {
-    const tool = this.mode === 'waiting' ? null : s.tool;
-    const doing = tool ? oneLine(`${tool.name} ${tool.summary}`).slice(0, 90) : this.activity;
+    const tool = this.mode === 'waiting' || !this.showSteps ? null : s.tool;
+    const doing = !this.showSteps ? '' : tool ? oneLine(`${tool.name} ${tool.summary}`).slice(0, 90) : this.activity;
     const head = [fmtElapsed(now - this.since), doing].filter(Boolean).join(' · ');
     const length = tool && now - tool.since >= TOOL_SHOWN_MS ? t('work.toolFor', { time: fmtShort(now - tool.since) }) : '';
     const { tokens, estimated } = s.pulse;

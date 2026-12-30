@@ -645,13 +645,18 @@ export class SetupView {
     }
     f.append(seg);
     el.append(f);
-    if (this.mode !== 'onboarding') el.append(this.backgroundField(v.settings.background), this.seasonField(v.settings.seasonDecor), this.awakeField(v.settings.keepAwake));
+    if (this.mode !== 'onboarding') el.append(this.stepsField(v.settings.showSteps), this.backgroundField(v.settings.background), this.seasonField(v.settings.seasonDecor), this.awakeField(v.settings.keepAwake));
     if (this.mode !== 'onboarding') this.alertsBlock(el, v.settings.alerts);
     if (this.mode === 'onboarding') {
       const list = h('ul', 'setup-list');
       for (const key of ['setup.welcome.p1', 'setup.welcome.p2'] as const) list.append(h('li', '', t(key)));
       el.append(list, h('p', 'setup-fine', t('setup.welcome.later')));
     }
+  }
+
+  /** The agents' steps in the conversations: on by default, applied at once (it comes back with the hub's state). */
+  private stepsField(on: boolean): HTMLElement {
+    return this.switchField(on, t('setup.steps'), t('setup.steps.hint'), (showSteps) => this.save({ showSteps }));
   }
 
   /** December's snow and snowman: on by default, nothing the other months whatever the switch says. */

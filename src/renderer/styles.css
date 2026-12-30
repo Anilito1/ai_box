@@ -1687,6 +1687,22 @@ button.scm-file-label:focus-visible {
     text-shadow: 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent);
   }
 }
+/* The step under way, while the conversations hide them: one quiet line, never two. */
+.step-line {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-sub.step-line {
+  display: block;
+}
+/* At rest too: the end of the work moves nothing under the card. */
+.card.master.quiet .card-sub {
+  -webkit-line-clamp: 1;
+}
 /* Done: a compact card, its name a step quieter and its mascot asleep (no fading: its text keeps its contrast). */
 .card.closed {
   grid-template-columns: 32px minmax(0, 1fr);
@@ -2303,6 +2319,9 @@ button.scm-file-label:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.working.quiet .working-meta {
+  flex: none; /* No step in it: the time alone. */
+}
 .working-facts {
   flex: 0 1 auto;
   min-width: 0;
@@ -2646,6 +2665,14 @@ button.scm-file-label:focus-visible {
   top: calc((var(--head-h) - var(--ctl-md)) / 2);
   right: var(--sp-2);
   margin: 0;
+}
+/* Its room is kept between two turns, taken for a part from the space under the header. */
+.pane-head.portrait .ph-step {
+  height: 1.4em;
+  margin: -2px 0 -6px;
+}
+.pane-head.portrait .ph-step[hidden] {
+  display: none;
 }
 /* A narrow panel leaves the title row to the name and the status: the folder chip goes. */
 @container (max-width: 400px) {
