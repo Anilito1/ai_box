@@ -85,6 +85,13 @@ const api: HubApi = {
   showCost: (id) => ipcRenderer.send('session:cost', id),
   analyze: (id) => ipcRenderer.invoke('session:analyze', id),
   costHistory: (from, to) => ipcRenderer.invoke('cost:history', from, to),
+  tokenReport: (filters) => ipcRenderer.invoke('tokens:report', filters),
+  tokenDetail: (filters, category) => ipcRenderer.invoke('tokens:detail', filters, category),
+  onTokenProgress: (cb) => {
+    const listener = (_e: unknown, progress: Parameters<typeof cb>[0]) => cb(progress);
+    ipcRenderer.on('hub:token-progress', listener);
+    return () => ipcRenderer.removeListener('hub:token-progress', listener);
+  },
   openLocalFile: (id, path, action, digest) => ipcRenderer.invoke('session:open-file', id, path, action, digest),
   openExternal: (url) => ipcRenderer.send('open-external', url),
   resolveMedia: (id, path) => ipcRenderer.invoke('media:resolve', id, path),

@@ -24,6 +24,7 @@ import { PROVIDER_DEFS } from '../shared/providers';
 import type { HubApi, ProviderBadge } from '../shared/types';
 import { fmtCost, h, icon, ICONS, openMenu } from './dom';
 import { LANG, t, tn } from './i18n';
+import { openTokens } from './tokens';
 
 const exactUsd = (v: number) => `$${v.toFixed(4)}`;
 const compact = new Intl.NumberFormat(LANG, { notation: 'compact', maximumFractionDigits: 1 });
@@ -120,7 +121,13 @@ class CostPanel {
     }
     head.append(this.providerBtn, info, this.periodSeg);
 
-    this.root.append(head, this.body);
+    // The same spending by what caused it, on its own screen.
+    const tokens = h('button', 'btn small cost-tokens', t('tok.open'));
+    tokens.addEventListener('click', () => {
+      this.close();
+      openTokens(this.hub, this.anchorEl());
+    });
+    this.root.append(head, this.body, tokens);
     document.body.append(this.root);
     this.renderProvider();
     this.place();

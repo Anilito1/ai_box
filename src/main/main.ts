@@ -99,6 +99,9 @@ import { setGitSignIn } from './git';
 import { ProviderChecks } from './providerChecks';
 import { RepoWatcher } from './repoStatus';
 import { GitReader } from './gitReader';
+import { TokenReader } from './tokenReader';
+import { parseCategory, parseFilters, periodBounds, type TokenFilters, type TokenState } from '../shared/tokens';
+import type { Scope } from './tokens/query';
 import { findRepos, remoteOf, repoOf } from './repos';
 import { parseAction, readBranches, readDetails, readGraph } from './scm';
 import { Secrets } from './secrets';
@@ -149,6 +152,7 @@ let relaunching = false;
 let reopening = false;
 let repoWatchers: RepoWatcher[] = [];
 const gitReader = new GitReader(join(here, 'git-worker.cjs'));
+let tokenReader: TokenReader | null = null;
 let rendererReady = false;
 
 const send = (channel: string, ...args: unknown[]) => {
@@ -1283,6 +1287,23 @@ class Hub {
     }
   }
 
+  /** What the token index reads: every CLI's journals, of the user's own folders and of the accounts' own. */
+  private tokenSetup() {
+    const roots = transcriptRoots(baseConfigDir(), this.cfg.accounts.map((a) => accountDir(this.dataDir, a.id)));
+    const of = (format: 'claude' | 'codex') => roots.filter((r) => r.format === format).map((r) => r.dir);
+    const usage = join(this.dataDir, 'usage');
+    return { db: join(usage, 'tokens.sqlite'), sources: { claude: of('claude'), codex: of('codex'), usage }, listed: this.prices.listed() };
+  }
+
+  /** The bounds of the asked period and the plan's own measure of it, when it is one of the plan's windows. */
+  private tokenScope(filters: TokenFilters): { scope: Scope; window: { used: number; resetsAt: number } | null } {
+    const { roster, limits } = this.mgr.tokenRoster();
+    const { from, to, plan } = periodBounds(filters.period, Date.now(), { fiveHour: limits?.fiveHourResetsAt ?? null, sevenDay: limits?.sevenDayResetsAt ?? null });
+    const [used, reset] = filters.period === 'window5h' ? [limits?.fiveHourPct, limits?.fiveHourResetsAt] : [limits?.sevenDayPct, limits?.sevenDayResetsAt];
+    const claude = !filters.provider || filters.provider === 'anthropic';
+    return { scope: { filters, from, to, roster }, window: plan && claude && used != null && reset != null ? { used, resetsAt: reset * 1000 } : null };
+  }
+
   registerIpc(): void {
     const mgr = this.mgr;
     // Only a checkout (main folder or worktree) listed by one of the configured repos: no other folder ever reaches git.
@@ -1343,6 +1364,21 @@ class Hub {
     on('topic:delete', (topic) => isTopicId(topic) && mgr.deleteTopic(topic));
     on('topic:move', (topic, group) => isTopicId(topic) && (group === null || (isStr(group) && group.length <= 1000)) && mgr.moveTopic(topic, group ?? undefined));
     on('session:cost', (id) => isStr(id) && void mgr.showCost(id));
+    const tokens = (tokenReader = new TokenReader(
+      join(here, 'token-worker.mjs'),
+      () => this.tokenSetup(),
+      (progress) => send('hub:token-progress', progress),
+    ));
+    handle('tokens:report', async (filters) => {
+      const { scope, window } = this.tokenScope(parseFilters(filters));
+      const state = await tokens.report(scope);
+      return { ...state, report: { ...state.report, window } } satisfies TokenState;
+    });
+    handle('tokens:detail', (filters, category) => {
+      const asked = parseCategory(category);
+      if (!asked) throw new Error('unknown category');
+      return tokens.detail(this.tokenScope(parseFilters(filters)).scope, asked);
+    });
     handle('cost:history', async (from, to) => {
       const ok = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
       if (!ok(from) || !ok(to) || from >= to) throw new Error(t('cost.badRange'));
@@ -1931,6 +1967,7 @@ if (!app.requestSingleInstanceLock()) {
     updater?.stop();
     for (const repo of repoWatchers) repo.stop();
     gitReader.stop();
+    tokenReader?.stop();
     manager?.killAll(reopening);
     stayAwake.release();
     dictation?.cancel();

@@ -10357,3 +10357,430 @@ input[type='radio']:focus-visible {
   stroke: color-mix(in srgb, #000 18%, #d23f3f);
   stroke-width: 0.6px;
 }
+
+/* ---------- where the tokens went (tokens.ts): a sheet over the dimmed window ---------- */
+.tok-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 28px;
+  background: var(--scrim);
+  transition: opacity var(--dur-2);
+}
+.tok-overlay.closing {
+  opacity: 0;
+  pointer-events: none;
+}
+.tok-card {
+  /* The two parts of a line: the first time it was paid, and every time it was read again. */
+  --tok-direct: var(--accent-fill-hover);
+  --tok-reread: color-mix(in srgb, var(--accent-fill-hover) 42%, var(--elevated));
+  display: flex;
+  flex-direction: column;
+  width: min(1160px, 100%);
+  height: min(800px, 100%);
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-xl);
+  background: var(--elevated);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  font-size: var(--fs-md);
+}
+.tok-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5) var(--sp-3);
+}
+.tok-title {
+  margin: 0;
+  margin-right: auto;
+  font-family: var(--font-display);
+  font-size: var(--fs-2xl);
+  font-weight: 600;
+}
+.tok-periods {
+  flex: none;
+  margin: 0;
+}
+.tok-periods .seg {
+  white-space: nowrap;
+  padding: 0 var(--sp-3);
+}
+.tok-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-5) var(--sp-3);
+  border-bottom: 1px solid var(--hairline);
+}
+.tok-filters .tok-select {
+  width: auto;
+  min-width: 0;
+  max-width: 220px;
+  text-overflow: ellipsis;
+}
+.tok-select.set {
+  border-color: var(--accent);
+}
+.tok-split {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.tok-progress {
+  display: grid;
+  gap: 6px;
+  padding: var(--sp-2) var(--sp-5);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.tok-progress[hidden] {
+  display: none;
+}
+.tok-progress-track {
+  height: 2px;
+  background: var(--hover-strong);
+}
+.tok-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--dur-3) var(--ease-out);
+}
+.tok-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  flex: 1;
+  min-height: 0;
+}
+.tok-body.stale .tok-main,
+.tok-body.stale .tok-aside {
+  opacity: 0.55;
+  transition: opacity var(--dur-2) 120ms;
+}
+.tok-main,
+.tok-aside {
+  min-width: 0;
+  overflow-y: auto;
+  padding: var(--sp-4) var(--sp-5) var(--sp-6);
+}
+.tok-aside {
+  border-left: 1px solid var(--hairline);
+}
+.tok-aside:empty {
+  border-left-color: transparent;
+}
+.tok-summary {
+  display: grid;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-5);
+}
+.tok-total {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+.tok-total-value {
+  font-family: var(--font-display);
+  font-size: var(--fs-3xl);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tok-total-unit,
+.tok-kinds,
+.tok-window {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.tok-window {
+  color: var(--text);
+}
+.tok-section {
+  margin-bottom: var(--sp-6);
+}
+.tok-section h3,
+.tok-section-head h3 {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+}
+.tok-section h4 {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.tok-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-2);
+}
+.tok-head-share {
+  margin-left: auto;
+  font-size: var(--fs-2xl);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tok-legend {
+  display: flex;
+  gap: var(--sp-3);
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.tok-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.tok-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.tok-swatch.direct,
+.tok-bar i.direct {
+  background: var(--tok-direct);
+}
+.tok-swatch.reread,
+.tok-bar i.reread {
+  background: var(--tok-reread);
+}
+.tok-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tok-row {
+  display: grid;
+  grid-template-columns: minmax(130px, 220px) minmax(40px, 1fr) repeat(2, 60px) 56px 56px;
+  align-items: center;
+  column-gap: var(--sp-3);
+  width: 100%;
+  min-height: 32px;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  text-align: left;
+}
+.tok-pick {
+  cursor: pointer;
+}
+.tok-pick:hover {
+  background: var(--hover);
+}
+.tok-columns {
+  min-height: 24px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+.tok-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tok-row.unknown .tok-name {
+  color: var(--text-2);
+}
+.tok-bar {
+  display: flex;
+  gap: 1px;
+  height: 8px;
+}
+.tok-bar i {
+  height: 100%;
+  min-width: 1px;
+}
+.tok-bar i:last-child {
+  border-radius: 0 3px 3px 0;
+}
+.tok-card .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tok-soft {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.tok-share {
+  font-weight: 600;
+}
+.tok-note {
+  margin: 0 0 var(--sp-3);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.tok-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.tok-table th {
+  padding: 0 var(--sp-2) 6px;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  text-align: left;
+}
+.tok-table th:nth-child(1) {
+  width: 32%;
+}
+.tok-table th:nth-child(2) {
+  width: 104px;
+}
+.tok-table th:nth-child(n + 4) {
+  width: 76px;
+}
+.tok-table th.num {
+  text-align: right;
+}
+.tok-table td {
+  padding: 6px var(--sp-2);
+  border-bottom: 1px solid var(--hairline);
+  vertical-align: top;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tok-what-name,
+.tok-what-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tok-what-label,
+.tok-when {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.tok-link {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  cursor: pointer;
+}
+.tok-link:hover {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+.tok-advice {
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.tok-advice h4 {
+  margin: 0 0 var(--sp-1);
+}
+.tok-advice p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.tok-advice .tok-gain {
+  margin-top: 6px;
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tok-method {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.tok-method summary {
+  color: var(--text);
+  cursor: pointer;
+}
+.tok-method p {
+  margin: var(--sp-2) 0 0;
+}
+.tok-notes {
+  margin-top: var(--sp-4);
+}
+.tok-state {
+  margin-bottom: var(--sp-3);
+  color: var(--text-2);
+}
+.tok-skeleton {
+  display: grid;
+  gap: var(--sp-3);
+}
+.tok-skeleton span {
+  height: 14px;
+  border-radius: var(--r-xs);
+  background: var(--hover-strong);
+  animation: tok-wait 1.4s var(--ease-out) infinite alternate;
+}
+.tok-skeleton span:nth-child(even) {
+  width: 72%;
+}
+@keyframes tok-wait {
+  to {
+    opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tok-skeleton span {
+    animation: none;
+  }
+}
+@media (max-width: 900px) {
+  .tok-overlay {
+    padding: 12px;
+  }
+  .tok-head {
+    flex-wrap: wrap;
+  }
+  .tok-body {
+    display: block;
+    overflow-y: auto;
+  }
+  .tok-main,
+  .tok-aside {
+    overflow: visible;
+  }
+  .tok-aside {
+    border-top: 1px solid var(--hairline);
+    border-left: 0;
+  }
+  .tok-aside:empty {
+    display: none;
+  }
+  .tok-row {
+    grid-template-columns: minmax(110px, 1fr) minmax(40px, 1fr) 56px 56px;
+  }
+  .tok-row > :nth-child(3),
+  .tok-row > :nth-child(4) {
+    display: none;
+  }
+  .tok-table th:nth-child(2),
+  .tok-table td:nth-child(2) {
+    display: none;
+  }
+}

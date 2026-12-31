@@ -160,6 +160,11 @@ export class PriceBook {
     }
   }
 
+  /** Every listed price by model, whatever the provider: what the token screen prices the models it reads with. */
+  listed(): Record<string, Rate> {
+    return Object.assign({}, ...Object.values(this.book));
+  }
+
   /** A model's price at a provider: its list's, else the one the hub keeps. */
   rate(provider: string, model: string, at = Date.now()): Rate | undefined {
     const listed = own(this.book, provider);

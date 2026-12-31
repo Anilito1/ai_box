@@ -1,3 +1,4 @@
+import type { Category, TokenDetail, TokenFilters, TokenProgress, TokenState } from './tokens';
 import type { AttachedFile, FileInput } from './attachments';
 import type { AutonomySettings, AutonomyState } from './autonomy';
 import type { Capabilities, CapResult, ConnectResult, McpDraft, McpSource } from './capabilities';
@@ -1153,6 +1154,11 @@ export interface HubApi {
   analyze(id: string): Promise<string>;
   /** Turns logged in [from, to), oldest first, and when the log started. */
   costHistory(from: number, to: number): Promise<{ records: TurnRecord[]; since: number; missions?: MissionEvent[]; reports?: MissionReport[] }>;
+  /** Where the tokens went (the token index, built on this computer from the CLIs' journals). */
+  tokenReport(filters: TokenFilters): Promise<TokenState>;
+  /** The costliest actions of one category, under the same filters. */
+  tokenDetail(filters: TokenFilters, category: Category): Promise<TokenDetail>;
+  onTokenProgress(cb: (progress: TokenProgress) => void): () => void;
   /** Loads the conversation of a closed session so it can be read without resuming it. */
   open(id: string): void;
   /** `topic`: the master's topic the message is written in, else null. */

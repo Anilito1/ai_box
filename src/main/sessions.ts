@@ -38,6 +38,7 @@ import { portOf } from '../shared/backgroundTask';
 import { SCRATCH_DIR, SCRATCH_ENV, SCRATCH_IGNORE, SCRATCH_PARENT, scratchName } from '../shared/purge';
 import type { ActivityRecord } from './purgeIndex';
 import { atLaunch, atMessage } from './pluginGovernance';
+import type { Roster } from './tokens/query';
 import { outputFileOf, portOfRun, runFor, runOf, type BackgroundRun } from './backgroundPorts';
 import { busyReasons, type BusyReason } from './busy';
 import { Subagents } from './subagents';
@@ -4532,6 +4533,22 @@ export class SessionManager extends EventEmitter {
     if (after === undefined || !size) return this.notice(s, t('notice.compacted'), 'info');
     this.setContext(s, after, size);
     this.notice(s, t('notice.compactedTo', { before: tokens(before), after: tokens(after), pct: Math.max(1, Math.round((after / size) * 100)) }), 'info');
+  }
+
+  /** What the token screen needs of the hub: who holds which name, the topics, and Claude's plan limits. */
+  tokenRoster(): { roster: Roster; limits: RateLimits | null } {
+    // The screen sets Claude's use against these: the master's account when it is Claude's, never another provider's.
+    const shown = this.shownUsageAccount();
+    const claude = this.providerOf(shown) === 'anthropic' ? shown : this.canon(DEFAULT_ACCOUNT);
+    const sessions = [...this.sessions.values()];
+    return {
+      roster: {
+        masters: sessions.filter((s) => s.role === 'master').map((s) => s.name),
+        workers: sessions.filter((s) => s.role === 'worker').map((s) => s.name),
+        topics: this.topics.list().map((t) => ({ id: t.id, title: t.title, workers: t.workers })),
+      },
+      limits: this.usage.get(claude)?.limits ?? null,
+    };
   }
 
   /** The account whose plan limits the status bar shows: the master's. */

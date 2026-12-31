@@ -29,6 +29,7 @@ await Promise.all([
   // Installs an update once the hub has closed, run by the user's Node.js: Node's own modules only.
   build({ ...common, entryPoints: ['src/main/updateHelper.ts'], outfile: 'dist/update-helper.mjs', platform: 'node', format: 'esm' }),
   build({ ...common, entryPoints: ['src/main/gitWorker.ts'], outfile: 'dist/git-worker.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
+  build({ ...common, entryPoints: ['src/main/tokens/worker.ts'], outfile: 'dist/token-worker.mjs', platform: 'node', format: 'esm' }),
   build({ ...renderer, entryPoints: ['src/renderer/app.ts'], outfile: 'dist/renderer/app.js' }),
   // The microphone's audio thread (voice dictation) loads its own file.
   build({ ...renderer, entryPoints: ['src/renderer/dictationWorklet.ts'], outfile: 'dist/renderer/dictation-worklet.js' }),

@@ -10,6 +10,13 @@ réécrire une ligne déjà publiée : modifiée, elle serait montrée à nouvea
 n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis la dernière modification de ce fichier ;
 `npm test` vérifie sa forme.
 
+## 2026-12-31
+
+### Ajouté
+
+- « Où partent les tokens » : clique sur le coût en bas à droite, puis « Voir où partent les tokens ». Tu vois ce qui pèse le plus sur ta limite (commandes, lecture de fichiers, Claude in Chrome, recherche web, serveurs MCP…), sur la fenêtre de 5 h, la semaine ou tout l'historique.
+- Sur ce même écran : les actions les plus coûteuses de chaque type, et ce que tu peux changer avec le gain estimé. Tout est calculé sur ton ordinateur, sans consommer de tokens.
+
 ## 2026-12-30
 
 ### Ajouté
