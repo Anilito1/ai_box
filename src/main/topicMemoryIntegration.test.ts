@@ -239,6 +239,11 @@ test('naming an active worker on another topic grants explicit access without mo
     manager.sessions = new Map([['worker', worker]]);
     manager.topics = new TopicTracker(() => undefined);
     manager.changed = () => undefined;
+    // What a write may go to now; what a session was on stays open to it too (topicMemoryTool.test.ts).
+    const topicFor = (s: unknown, asked?: string) => {
+      const caller = manager.memoryCaller(s);
+      return memoryTopicOf('worker', caller.linked, asked, caller.listed);
+    };
     const nameWorker = (id: string) => {
       manager.fileFrame([{ type: 'tool_use', name: 'mcp__hub__topic', input: { id, title: id, workers: [name] } }], []);
       manager.topics.end();
@@ -252,14 +257,14 @@ test('naming an active worker on another topic grants explicit access without mo
     assert.ok(again.get('b')?.workers.includes(name));
     again.replay([{ kind: 'topic', call: { id: 'b', title: 'B', workers: [name], awaiting: false, question: '' } }]);
     manager.topics = again;
-    assert.equal(manager.memoryTopicFor(worker), 'a');
-    assert.equal(manager.memoryTopicFor(worker, 'b'), 'b');
-    memory.compact(manager.memoryTopicFor(worker, 'b'), 'EXPLICIT', provenance, 1);
+    assert.equal(topicFor(worker), 'a');
+    assert.equal(topicFor(worker, 'b'), 'b');
+    memory.compact(topicFor(worker, 'b'), 'EXPLICIT', provenance, 1);
     assert.equal(memory.get('b')?.summary, 'EXPLICIT');
-    assert.equal(memory.get(manager.memoryTopicFor(worker))?.summary, 'ANONYMIZED_A');
+    assert.equal(memory.get(topicFor(worker))?.summary, 'ANONYMIZED_A');
     nameWorker('a');
     again.declare({ id: 'other', title: 'Other', workers: [], awaiting: false, question: '' });
-    assert.throws(() => manager.memoryTopicFor(worker, 'other'), /Your topic is a/);
+    assert.throws(() => topicFor(worker, 'other'), /Your topic is a/);
     Object.assign(worker, { status: 'idle', turnOver: true });
     nameWorker('b');
     assert.equal(manager.topics.linkOf(name), 'b');

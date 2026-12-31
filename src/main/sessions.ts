@@ -46,7 +46,8 @@ import { GIVE_UP_MS, Outages, type CutSession, type Outage } from './outages';
 import { memoryKills, outsideEnd, RAN_MS, TOGETHER_MS, type OutsideEnd } from './outsideEnd';
 import { leftByLastRun, ownerOf, type StateOwner } from './stateOwner';
 import { StateWriter } from './stateWriter';
-import { memoryTopicOf, stateDelta, TopicMemory, type Provenance, type TopicState } from './topicMemory';
+import { stateDelta, TopicMemory, type Provenance, type TopicState } from './topicMemory';
+import { memoryCall, memoryShape, type MemoryArgs, type MemoryCaller } from './topicMemoryTool';
 import { contentOnRemote, git } from './git';
 import { uncommittedIn, uncommittedKey, uncommittedText } from './uncommitted';
 import { repoStates } from './handoverGit';
@@ -4933,6 +4934,7 @@ export class SessionManager extends EventEmitter {
     const topic = s.role === 'worker' ? this.topics.linkOf(s.name) : prompt.topic;
     if (!topic) return prompt;
     try {
+      if (s.role === 'worker') this.contextMemory.join(s.id, topic);
       const state = this.contextMemory.get(topic);
       if (s.id === MASTER_ID) {
         const previous = this.memoryTopic;
@@ -5044,8 +5046,17 @@ export class SessionManager extends EventEmitter {
     return news.text ? { ...prompt, text: `${prompt.text}\n\n${news.text}` } : prompt;
   }
 
-  private memoryTopicFor(s: Session, asked?: string): string {
-    return memoryTopicOf(s.role, this.topics.linkOf(s.name), asked, id => this.topics.get(id)?.workers.includes(s.name) === true);
+  private memoryCaller(s: Session): MemoryCaller {
+    return {
+      id: s.id,
+      name: s.name,
+      role: s.role,
+      linked: this.topics.linkOf(s.name),
+      listed: (topic) => this.topics.get(topic)?.workers.includes(s.name) === true,
+      declared: (topic) => !!this.topics.get(topic),
+      seen: (topic) => this.memorySeen.get(`${s.id}:${topic}`),
+      saw: (topic, wrote) => this.sawMemory(s, topic, wrote),
+    };
   }
 
   private trackTopicEvent(s: Session, declared?: string): void {
@@ -5918,47 +5929,7 @@ export class SessionManager extends EventEmitter {
     // Videos are made by the hub with a provider's video model, for any session that asks; such a model runs none.
     // The videos one of its calls queues are this session's spending.
     const video = this.opts.video ? videoTools(this.opts.video, () => s.cwd, (fn) => run(() => videoSpending.run((v) => this.videoSpent(s, v), fn))) : [];
-    const memory = tool('topic_memory', t(role === 'worker' ? 'tool.topicMemory.worker' : 'tool.topicMemory'),
-      {
-        topic: z.string().optional(), action: z.enum(['read', 'update', 'decision', 'remember', 'compact']),
-        version: z.number().int().nonnegative().optional(), covered_event: z.number().int().nonnegative().optional(), source: z.string().max(160).optional(),
-        anonymized: z.literal(true).optional(), text: z.string().max(12000).optional(), supersedes: z.string().optional(),
-        state: z.object({ objective: z.string().max(2000).optional(), summary: z.string().max(6000).optional(),
-          constraints: z.array(z.string().max(1000)).max(30).optional(), tasks: z.array(z.string().max(500)).max(30).optional(),
-          blockers: z.array(z.string().max(500)).max(20).optional(), artifacts: z.array(z.string().max(500)).max(30).optional(),
-          nextStep: z.string().max(1000).optional() }).optional(),
-      }, (args) => run(() => {
-        const topic = this.memoryTopicFor(s, args.topic);
-        if (this.contextMemory.status.mode !== 'sqlite') return JSON.stringify(this.contextMemory.status);
-        if (args.action === 'read') {
-          this.sawMemory(s, topic);
-          return JSON.stringify({ lastEvent: this.contextMemory.lastEvent(topic), packet: this.contextMemory.get(topic) ? this.contextMemory.packet(topic) : null, pressure: this.contextMemory.pressure(topic) });
-        }
-        if (args.anonymized !== true) throw new Error('Anonymize first, then pass anonymized: true');
-        // A user decision names the message it comes from; the session's own notes are its own.
-        if (args.action === 'decision' && !args.source) throw new Error('A decision needs its source: the user message it comes from');
-        const provenance: Provenance = { actor: s.name, source: args.source ?? s.name, anonymized: true };
-        // A worker's topic is its own (memoryTopicFor); the master's is one the topic tool declared, or one with a memory.
-        if (s.role !== 'worker' && !this.contextMemory.get(topic) && !this.topics.get(topic)) throw new Error(`Unknown topic "${topic}": name one the topic tool declared`);
-        if (args.action === 'remember') return JSON.stringify(this.contextMemory.remember(topic, args.text ?? '', provenance));
-        // Left out, covered_event is what this session last saw of the topic (its read, the packet the hub gave it, its
-        // own last write): the notes other sessions stored since are told back with the handoff, never a refusal. A
-        // decision or a handoff only adds to the latest state, from any version read before; an update replaces fields,
-        // so it needs the version last seen: a field another session changed since is never overwritten.
-        const seen = this.memorySeen.get(`${s.id}:${topic}`);
-        const current = this.contextMemory.get(topic)?.version ?? 0;
-        const covered = args.covered_event ?? seen?.event ?? this.contextMemory.lastEvent(topic);
-        // A write counts as a read of the topic up to now: the notes it had not seen come back with it, or it would
-        // never see them.
-        const unseen = this.contextMemory.notesAfter(topic, covered, s.name).map(({ note }) => ({ from: note.provenance.actor, text: note.text }));
-        const written = (result: object) => {
-          this.sawMemory(s, topic, true);
-          return JSON.stringify(unseen.length && !('notes_since_read' in result) ? { ...result, notes_since_read: unseen } : result);
-        };
-        if (args.action === 'decision') return written(this.contextMemory.decision(topic, args.text ?? '', provenance, args.version ?? current, args.supersedes));
-        if (args.action === 'compact') return written(this.contextMemory.compact(topic, args.text ?? args.state?.summary ?? '', provenance, args.version, covered));
-        return written(this.contextMemory.update(topic, args.state ?? {}, provenance, args.version ?? seen?.version ?? current));
-      }));
+    const memory = tool('topic_memory', t(role === 'worker' ? 'tool.topicMemory.worker' : 'tool.topicMemory'), memoryShape, (args) => run(() => memoryCall(this.contextMemory, this.memoryCaller(s), args as MemoryArgs)));
     if (role === 'worker') {
       const toMaster = tool('message_master', t('tool.messageMaster'), { message: z.string().describe(t('tool.messageMaster.message')) }, ({ message }) =>
         run(() => this.messageMaster(s, message)),

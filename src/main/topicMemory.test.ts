@@ -18,7 +18,7 @@ test('topic state, provenance and immutable decision revisions survive restart',
   const revised = m.decision('topic-a', 'Keep local with export', { ...p, source: 'MESSAGE_002' }, 2, decided.decisions[0].id);
   assert.equal(revised.decisions.length, 2);
   assert.equal(revised.decisions[1].supersedes, decided.decisions[0].id);
-  assert.throws(() => m.update('topic-a', { summary: 'stale' }, p, 1), /conflict/);
+  assert.throws(() => m.update('topic-a', { tasks: ['TASK_002'] }, p, 0), /conflict/);
   assert.throws(() => m.update('topic-a', { decisions: [] } as never, p, 3), /append-only/);
   m.close(); m = new TopicMemory(path);
   assert.deepEqual(m.get('topic-a'), revised);
@@ -203,7 +203,7 @@ test('a handoff from an older read passes: notes others stored since stay and ar
     assert.deepEqual(done.state.tasks, ['TASK_OTHER'], 'on top of the latest state');
     assert.deepEqual(memory.notesSince('a', 0, '', 10).map((n) => n.text), ['OTHER_1', 'OTHER_2'], 'only what it covered went');
     assert.throws(() => memory.compact('a', 'TOO_NEW', p, done.state.version + 1), /version conflict/);
-    assert.throws(() => memory.update('a', { nextStep: 'STALE' }, p, read.state.version), /version conflict/, 'an update still needs the latest version');
+    assert.throws(() => memory.update('a', { tasks: ['STALE'] }, p, read.state.version), /version conflict/, 'an update never overwrites a field changed since its read');
   } finally { memory.close(); }
 });
 

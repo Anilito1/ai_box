@@ -13,6 +13,10 @@ export interface TopicState {
 }
 export interface MemoryLimits { warning: number; compact: number; hard: number; summaryTokens: number; packetTokens: number; recentMessages: number }
 const DEFAULTS: MemoryLimits = { warning: 8000, compact: 12000, hard: 16000, summaryTokens: 1600, packetTokens: 4000, recentMessages: 4 };
+const FIELDS = ['objective', 'summary', 'constraints', 'tasks', 'blockers', 'artifacts', 'nextStep'] as const;
+const LISTS = ['constraints', 'tasks', 'blockers', 'artifacts'];
+type Field = (typeof FIELDS)[number];
+type Patch = Partial<Pick<TopicState, Field>>;
 // Conservative UTF-8 estimate, including non-Latin text. This is a budget, not provider token accounting.
 export const estimateTokens = (value: unknown): number => Math.ceil(Buffer.byteLength(typeof value === 'string' ? value : JSON.stringify(value), 'utf8') / 3);
 export const cleanId = (s: string) => { if (!/^[a-zA-Z0-9:_./-]{1,160}$/.test(s)) throw new Error('Invalid memory identifier'); return s; };
@@ -49,6 +53,7 @@ export class TopicMemory {
         CREATE INDEX IF NOT EXISTS messages_topic ON messages(topic,seq);
         CREATE TABLE IF NOT EXISTS handoffs(topic TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(topic,version));
         CREATE TABLE IF NOT EXISTS events(topic TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS members(session TEXT NOT NULL, topic TEXT NOT NULL, PRIMARY KEY(session,topic));
         PRAGMA user_version=2; COMMIT;`);
       this.status = { mode: 'sqlite' };
     } catch {
@@ -87,15 +92,42 @@ export class TopicMemory {
   history(topic: string, limit = 10): TopicState[] {
     return this.database().prepare('SELECT body FROM states WHERE topic=? ORDER BY version DESC LIMIT ?').all(cleanId(topic), Math.min(50, Math.max(1, limit))).map(r => JSON.parse(String(r.body)));
   }
-  update(topic: string, patch: Partial<Pick<TopicState, 'objective' | 'summary' | 'constraints' | 'tasks' | 'blockers' | 'artifacts' | 'nextStep'>>, provenance: Provenance, expectedVersion: number): TopicState {
+  /** A session the topic was the mission of keeps it after its mission moves on (memoryTopicOf): kept across restarts. */
+  join(session: string, topic: string): void {
+    this.database().prepare('INSERT OR IGNORE INTO members VALUES(?,?)').run(session, cleanId(topic));
+  }
+  joined(session: string, topic: string): boolean {
+    return !!this.database().prepare('SELECT 1 FROM members WHERE session=? AND topic=?').get(session, cleanId(topic));
+  }
+  /**
+   * Replaces the fields of the patch. From an older version than the latest, it goes through when nothing it replaces
+   * changed since: what another session wrote in the other fields stays. A summary speaks of the whole state, so any
+   * change since refuses it: it would be served as current.
+   */
+  update(topic: string, patch: Patch, provenance: Provenance, expectedVersion: number): TopicState {
     check(patch, provenance);
-    const allowed = ['objective', 'summary', 'constraints', 'tasks', 'blockers', 'artifacts', 'nextStep'];
-    if (Object.keys(patch).some(key => !allowed.includes(key))) throw new Error('Unsupported state field; decisions require append-only API');
+    if (Object.keys(patch).some(key => !(FIELDS as readonly string[]).includes(key))) throw new Error('Unsupported state field; decisions require append-only API');
     for (const [key, value] of Object.entries(patch)) {
-      const list = ['constraints', 'tasks', 'blockers', 'artifacts'].includes(key);
-      if (list ? !Array.isArray(value) || value.length > 30 || value.some(v => typeof v !== 'string') : typeof value !== 'string') throw new Error('Invalid state field');
+      if (LISTS.includes(key) ? !Array.isArray(value) || value.length > 30 || value.some(v => typeof v !== 'string') : typeof value !== 'string') throw new Error('Invalid state field');
     }
-    return this.transaction(() => this.writeState(topic, patch, provenance, expectedVersion));
+    return this.transaction(() => {
+      const latest = this.get(topic), current = latest?.version ?? 0;
+      if (!latest || expectedVersion >= current) return this.writeState(topic, patch, provenance, expectedVersion);
+      const seen = this.at(topic, expectedVersion);
+      const value = (state: TopicState | null, field: Field) => JSON.stringify(state?.[field] ?? (LISTS.includes(field) ? [] : ''));
+      const changed = [...FIELDS.filter(f => value(seen, f) !== value(latest, f)), ...((seen?.decisions.length ?? 0) !== latest.decisions.length ? ['decisions' as const] : [])];
+      const replaced = (Object.keys(patch) as Field[]).filter(f => changed.includes(f) && JSON.stringify(patch[f]) !== value(latest, f));
+      const clash = patch.summary !== undefined && patch.summary !== latest.summary ? changed : replaced;
+      if (clash.length) {
+        const now = Object.fromEntries(clash.map(f => [f, latest[f]]));
+        throw new Error(`Memory version conflict: since version ${expectedVersion}, another session changed ${clash.join(', ')}. Now at version ${current}: ${JSON.stringify(now)}. Merge your change into these values and send it again with version: ${current}.`);
+      }
+      return this.writeState(topic, patch, provenance, current);
+    });
+  }
+  private at(topic: string, version: number): TopicState | null {
+    const row = this.database().prepare('SELECT body FROM states WHERE topic=? AND version=?').get(cleanId(topic), version);
+    return row ? JSON.parse(String(row.body)) : null;
   }
   /** `append`: a write that only adds to the latest state (decision, handoff) goes on it from any version read before. */
   private writeState(topic: string, patch: Partial<TopicState>, provenance: Provenance, expectedVersion: number, append = false): TopicState {
@@ -105,8 +137,12 @@ export class TopicMemory {
     const substantive = Object.keys(patch).some(key => key !== 'summary' && key !== 'summaryVersion');
     const lastEvent = !old || substantive ? this.trackEvent(topic) : this.lastEvent(topic);
     const state: TopicState = { summaryEvent: -1, objective: '', summary: '', decisions: [], constraints: [], tasks: [], blockers: [], artifacts: [], nextStep: '', summaryVersion: 0, createdAt: now, ...old, ...patch, topic, lastEvent, ...(patch.summary !== undefined ? { summaryEvent: lastEvent } : {}), version: current + 1, updatedAt: now, provenance };
-    if (estimateTokens(state.summary) > this.limits.summaryTokens) throw new Error('Summary exceeds budget; shorten explicitly');
-    if (estimateTokens(state) > Math.min(this.limits.packetTokens, this.limits.compact) - 256) throw new Error('Structured state exceeds packet budget; resolve tasks or compact constraints (decisions retained)');
+    const summary = estimateTokens(state.summary), size = estimateTokens(state), most = Math.min(this.limits.packetTokens, this.limits.compact) - 256;
+    if (summary > this.limits.summaryTokens) throw new Error(`Summary exceeds budget: about ${summary} tokens, ${this.limits.summaryTokens} at most (${this.limits.summaryTokens * 3} bytes). Shorten it and send it again.`);
+    if (size > most) {
+      const largest = [...FIELDS, 'decisions' as const].map(f => [f, estimateTokens(state[f])] as const).sort((a, b) => b[1] - a[1]).slice(0, 3);
+      throw new Error(`Structured state exceeds packet budget: about ${size} tokens, ${most} at most. Largest: ${largest.map(([f, n]) => `${f} ~${n}`).join(', ')}. Shorten the summary, or send shorter tasks, constraints, blockers or artifacts with update. Decisions are retained: when they are what fills it, carry on under a new topic.`);
+    }
     this.database().prepare('INSERT INTO states VALUES(?,?,?)').run(topic, state.version, JSON.stringify(state));
     return state;
   }
@@ -239,12 +275,15 @@ export function stateDelta(before: TopicState, after: TopicState): Record<string
   return delta;
 }
 
-/** Workers default to their mission and may explicitly select another topic listing them. */
-export function memoryTopicOf(role: string, linked: string | undefined, asked: string | undefined, listed?: (id: string) => boolean): string {
+/**
+ * The topic a call is about. A worker's is its mission's unless it names another that is open to it (`open`: the caller
+ * says which, more for a read than for a write).
+ */
+export function memoryTopicOf(role: string, linked: string | undefined, asked: string | undefined, open?: (id: string) => boolean): string {
   if (role === 'worker') {
-    if (asked && listed?.(asked)) return asked;
-    if (!linked) throw new Error('No topic is linked to this worker');
-    if (asked && asked !== linked) throw new Error(`Your topic is ${linked}: leave topic out or name a topic that lists you`);
+    if (asked && (asked === linked || open?.(asked))) return asked;
+    if (!linked) throw new Error('No topic is linked to this worker: ask the master to name you on one (topic tool, workers)');
+    if (asked) throw new Error(`Your topic is ${linked}: leave topic out to use it. To write to "${asked}", ask the master to name you on it (topic tool, workers).`);
     return linked;
   }
   if (!asked) throw new Error('Name the topic: its id, as the topic tool gives it');

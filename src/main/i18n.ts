@@ -336,9 +336,9 @@ const en = {
   'memory.rules.worker':
     '## Topic memory\nOmit topic for your mission ({topic}). Specify another topic only if it lists you. Read it when you start; at the end of meaningful work, update the state (tasks, blockers, artifacts, nextStep) and compact a short handoff (text). Anonymized only: never client content, transcripts or secrets.',
   'tool.topicMemory':
-    'Short local memory of a topic, anonymized: read (bounded packet, never a transcript), update (structured state), decision (a user decision, append-only, source = its message), remember (short note), compact (handoff summary in text). version and covered_event are optional: the hub fills the current ones. No client data or secrets.',
+    'Short local memory of a topic, anonymized: read (bounded packet, never a transcript), update (structured state), decision (a user decision, append-only, source = its message), remember (short note), compact (handoff summary in text). version and covered_event are optional: the hub fills the current ones. No client data or secrets: every write passes anonymized: true.',
   'tool.topicMemory.worker':
-    'Anonymized local memory (omit topic for this mission or name a topic listing you): read (bounded packet), update (structured state), remember (short note), compact (handoff summary in text), decision (a user decision, source = its message). version and covered_event are optional: the hub fills the current ones. No client data or secrets.',
+    'Anonymized local memory (omit topic for this mission; any topic is read by its id, only yours or one naming you is written): read (bounded packet), update (structured state), remember (short note), compact (handoff summary in text), decision (a user decision, source = its message). version and covered_event are optional: the hub fills the current ones. No client data or secrets: every write passes anonymized: true.',
   'workers.team': 'Team (permanent workers):',
   'workers.adhoc': 'Ad-hoc workers:',
   'workers.post': '  post: {text} · model {model}, effort {effort}',
@@ -1330,9 +1330,9 @@ const fr: Record<Key, string> = {
   'memory.rules.worker':
     "## Mémoire du sujet\nPour ta mission ({topic}), omets topic. Précise un autre sujet seulement s’il te nomme. Lis-la en commençant ; à la fin d'un travail utile, mets l'état à jour (tasks, blockers, artifacts, nextStep) et compacte une courte passation (text). Anonymisé seulement : jamais de contenu client, de transcription ni de secret.",
   'tool.topicMemory':
-    "Mémoire locale courte d'un sujet, anonymisée : read (paquet borné, jamais une transcription), update (état structuré), decision (décision de l'utilisateur, en ajout seul, source = son message), remember (note courte), compact (résumé de passation dans text). version et covered_event sont facultatifs : le hub met les valeurs courantes. Ni donnée client ni secret.",
+    "Mémoire locale courte d'un sujet, anonymisée : read (paquet borné, jamais une transcription), update (état structuré), decision (décision de l'utilisateur, en ajout seul, source = son message), remember (note courte), compact (résumé de passation dans text). version et covered_event sont facultatifs : le hub met les valeurs courantes. Ni donnée client ni secret : toute écriture passe anonymized: true.",
   'tool.topicMemory.worker':
-    "Mémoire locale anonymisée (omets topic pour ta mission ou précise un sujet qui te nomme) : read (paquet borné), update (état structuré), remember (note courte), compact (résumé de passation dans text), decision (décision de l'utilisateur, source = son message). version et covered_event sont facultatifs : le hub met les valeurs courantes. Ni donnée client ni secret.",
+    "Mémoire locale anonymisée (omets topic pour ta mission ; tout sujet se lit par son id, seuls le tien ou un sujet qui te nomme s'écrivent) : read (paquet borné), update (état structuré), remember (note courte), compact (résumé de passation dans text), decision (décision de l'utilisateur, source = son message). version et covered_event sont facultatifs : le hub met les valeurs courantes. Ni donnée client ni secret : toute écriture passe anonymized: true.",
   'workers.team': 'Équipe (workers permanents) :',
   'workers.adhoc': 'Workers ponctuels :',
   'workers.post': '  poste : {text} · modèle {model}, effort {effort}',
