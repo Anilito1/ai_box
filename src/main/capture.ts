@@ -25,10 +25,10 @@ const SHOW_MS = 8_000;
 const BLUR_MS = 150;
 
 /**
- * A picture given in the screen's place (`npm run ui` and the tests): those runs never look at the user's real screen,
- * nor take a key from them. Read in a temporary instance only, never in the user's.
+ * What a temporary instance (`npm run ui`, the tests, a named one opened beside the user's own) gives in the screen's
+ * place: it never looks at the user's real screen, nor takes a key from their own AI Box.
  */
-const testPicture = (): string => (temporary ? (process.env.AI_BOX_CAPTURE_IMAGE ?? '') : '');
+const TEST_PICTURE = join(here, '..', 'scripts', 'ui-fixtures', 'capture.png');
 
 interface Shot {
   display: Display;
@@ -61,7 +61,7 @@ export class ScreenCapture {
   constructor(private readonly host: CaptureHost) {}
 
   private method(): 'test' | 'screens' | 'wayland' | null {
-    if (testPicture()) return 'test';
+    if (temporary) return 'test';
     if (process.platform !== 'linux') return 'screens';
     if (process.env.WAYLAND_DISPLAY) return screenCapture() ? 'wayland' : null;
     return process.env.DISPLAY ? 'screens' : null;
@@ -89,7 +89,7 @@ export class ScreenCapture {
 
   private register(): void {
     if (this.registered || this.reading || !this.shortcut || !this.method()) return;
-    if (testPicture()) return void (this.registered = true); // Said as it would be, without taking the user's keys.
+    if (temporary) return void (this.registered = true); // Said as it would be, without taking the user's keys.
     try {
       this.registered = globalShortcut.register(this.shortcut, () => void this.fromShortcut());
     } catch {
@@ -98,7 +98,7 @@ export class ScreenCapture {
   }
 
   private release(): void {
-    if (this.registered && !testPicture()) globalShortcut.unregister(this.shortcut);
+    if (this.registered && !temporary) globalShortcut.unregister(this.shortcut);
     this.registered = false;
   }
 
@@ -114,7 +114,7 @@ export class ScreenCapture {
   /** The app's window comes forward, with the capture in it. */
   private front(): void {
     const win = this.host.window();
-    if (!win || win.isDestroyed() || testPicture()) return;
+    if (!win || win.isDestroyed() || temporary) return;
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
@@ -127,8 +127,7 @@ export class ScreenCapture {
     try {
       const method = this.method();
       if (method === 'test') {
-        const file = testPicture();
-        const image = existsSync(file) ? nativeImage.createFromBuffer(readFileSync(file)) : null;
+        const image = existsSync(TEST_PICTURE) ? nativeImage.createFromBuffer(readFileSync(TEST_PICTURE)) : null;
         return image && !image.isEmpty() ? asPicture(image) : refused('failed');
       }
       if (method === 'wayland') {
@@ -207,11 +206,17 @@ export class ScreenCapture {
       const under = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id;
       const first = shots.find((s) => s.display.id === under) ?? shots[0];
       const away = () => !over && !alive().some((w) => w.isFocused());
-      for (const shot of shots) covers.set(shot.display.id, this.cover(shot, shot === first, end, away));
+      try {
+        for (const shot of shots) covers.set(shot.display.id, this.cover(shot, shot === first, end, away, () => over));
+      } catch (err) {
+        // One screen without its window: the others go, with the key they hold.
+        console.error('Screen capture: no window over a screen:', err);
+        end('failed');
+      }
     });
   }
 
-  private cover(shot: Shot, focused: boolean, end: (choice: Choice) => void, away: () => boolean): BrowserWindow {
+  private cover(shot: Shot, focused: boolean, end: (choice: Choice) => void, away: () => boolean, over: () => boolean): BrowserWindow {
     const w = new BrowserWindow({
       ...shot.display.bounds,
       show: false,
@@ -245,6 +250,8 @@ export class ScreenCapture {
     const size = shot.image.getSize();
     page.ipc.on('capture:ready', () => page.send('capture:picture', { pixels: shot.pixels, ...size, hint: t(shot.blank ? 'capture.blank' : 'capture.hint') }));
     page.ipc.on('capture:drawn', () => {
+      // Picked or given up on another screen before this one was painted: it stays out of sight.
+      if (over()) return;
       // Once more: made on a screen of another scale, the window took its size from the main one's.
       w.setBounds((screen.getAllDisplays().find((d) => d.id === shot.display.id) ?? shot.display).bounds);
       if (!focused) return w.showInactive();

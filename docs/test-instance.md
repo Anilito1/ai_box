@@ -37,6 +37,8 @@ node scripts/test-instance.mjs --real-agents # avec les vrais agents, sur le com
 - **Détachée** : sous Windows, le Planificateur de tâches lance `electron.exe` lui-même (tâche unique, supprimée
   aussitôt), hors de l'objet job du lanceur, qu'une session du hub ferme avec tout ce qu'il contient. L'environnement
   est celui de l'utilisateur. `ouvrir.cmd`, dans le dossier de données, la rouvre d'un double-clic.
+- **Capture d'écran** : une instance de test ne prend pas le raccourci global et ne regarde jamais l'écran ; elle ouvre
+  toujours la même image factice (`scripts/ui-fixtures/capture.png`). La vraie capture ne s'essaie que dans la vraie app.
 - **Services (`--services`)** : `scripts/ui-fixtures/services-seed.mjs` remplit le registre des services. Quelques
   secondes après l'ouverture, un serveur et un job long tournent (de petits programmes réels, dans le bac à sable), un
   job attend derrière chacun (« Lancer maintenant » le démarre vraiment) et trois sont finis, avec leur journal. À
