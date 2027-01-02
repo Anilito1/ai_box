@@ -1,6 +1,6 @@
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
-import { globTest, nameSignals } from '../../../shared/purge';
+import { globTest, nameSignals, SECRET_EXT } from '../../../shared/purge';
 import { t } from '../../i18n';
 
 // What a session that only looks may call (the sorting of ephemeral files, docs/purge-ephemeres.md). Checked at every
@@ -60,8 +60,19 @@ function leadsTo(path: string, disk: Disk): string | null {
   return null;
 }
 
-/** Names of the usual secrets, for the patterns that would match one without naming it. */
-const SECRET_NAMES = ['.env', '.env.local', '.npmrc', '.yarnrc', '.netrc', '.pypirc', '.pgpass', '.git', '.ssh', '.aws', '.docker', 'auth.json', 'credentials', 'credentials.json', 'id_rsa', 'id_ed25519', 'cookies.txt', 'token', 'secrets.yml', 'prod.env', 'server.pem', 'server.key'];
+/**
+ * Names of the usual secrets, for the patterns that would match one without naming it. Not every ending a secret may
+ * have: patterns for code, notes, logs and tables ("*.ts", "*.md", "*.log", "*.csv") must still pass.
+ */
+const SECRET_NAMES = [
+  ...['', '.local', '.dev', '.development', '.test', '.ci', '.staging', '.stage', '.preview', '.prod', '.production', '.bak', '.backup', '.old', '.orig', '.save', '.swp', '~'].map((end) => `.env${end}`),
+  '.envrc', '.npmrc', '.yarnrc', '.yarnrc.yml', '.netrc', '_netrc', '.pypirc', '.pgpass', '.my.cnf', '.dockercfg', '.git-credentials', '.htpasswd',
+  '.git', '.ssh', '.aws', '.azure', '.gnupg', '.kube', '.docker',
+  ...['json', 'yml', 'yaml', 'toml', 'ini', 'conf', 'cfg', 'xml', 'properties', 'txt', 'enc'].map((ext) => `secrets.${ext}`),
+  'auth.json', 'credentials', 'credentials.json', 'service-account.json', 'api_key', 'api-key', 'private_key', 'private-key', 'password', 'passwd', 'token',
+  'cookies.txt', 'cookies.sqlite', 'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519', 'terraform.tfstate.backup',
+  ...[...SECRET_EXT].flatMap((ext) => [`server.${ext}`, `prod.${ext}`]),
+];
 
 /** The patterns a `glob` holds (spaces, and commas outside braces, separate them), braces spelled out; null when it is too much to spell out. */
 function spelled(glob: string): string[] | null {
@@ -93,7 +104,11 @@ function letsSecretsIn(glob: string): boolean {
       if (!last && /^\*+$/.test(part)) return false; // Any folder on the way.
       if (['', 'x'].some((v) => nameSignals(part.replace(/[*?]/g, v)).secret) || nameSignals(`${part}/x`).secret) return true;
       const fits = globTest(part, true);
-      return !fits || SECRET_NAMES.some((name) => fits(name));
+      if (!fits || SECRET_NAMES.some((name) => fits(name))) return true;
+      // "deploy*.p?2": the ending of a key, under a name of its own.
+      const dot = part.lastIndexOf('.');
+      const ending = dot > 0 ? globTest(part.slice(dot + 1), true) : null;
+      return !!ending && [...SECRET_EXT].some((ext) => ending(ext));
     });
   });
 }

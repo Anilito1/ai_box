@@ -151,7 +151,7 @@ const DELIVERABLE_DIR =
 const DELIVERABLE_NAME = /final|livrable|deliverable|livraison|d[ée]finitif|valid[ée]|approved/i;
 const SECRET_NAME =
   /^\.env|^id_(?:rsa|ed25519|ecdsa|dsa)|credential|secret|password|passwd|token|^[._](?:npmrc|yarnrc|netrc|pypirc|pgpass|dockercfg|my\.cnf)|^auth\.json$|api[-_]?key|private[-_]?key|service[-_]?account|^cookies?\./i;
-const SECRET_EXT = new Set(['pem', 'key', 'p8', 'p12', 'pfx', 'pkcs12', 'ppk', 'jwk', 'kdbx', 'keystore', 'jks', 'asc', 'gpg', 'age', 'ovpn', 'env', 'tfvars', 'tfstate']);
+export const SECRET_EXT = new Set(['pem', 'key', 'p8', 'p12', 'pfx', 'pkcs12', 'ppk', 'jwk', 'kdbx', 'keystore', 'jks', 'asc', 'gpg', 'age', 'ovpn', 'env', 'tfvars', 'tfstate']);
 /** Folders whose files hold keys and sign-ins under any name (a remote's address in `.git/config` may carry one). */
 const SECRET_DIR = /^\.(?:git|ssh|aws|azure|gnupg|kube|docker)$/i;
 

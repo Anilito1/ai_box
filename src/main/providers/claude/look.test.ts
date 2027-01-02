@@ -59,6 +59,18 @@ test('no Grep by a pattern that lets a file of secrets in: its yes or no, asked 
     for (const glob of ['*.ts', '*.{ts,tsx}', 'src/**/*.md', '*.ts,*.css', '*.ts *.md', '!.env', 'main.ts', '**/qc/*.html', undefined]) assert.equal(grep(glob), null, String(glob));
   }));
 
+test('a pattern by its ending alone lets no usual secret in either, and still takes the files of a project', () =>
+  withFolders(({ why }) => {
+    const grep = (glob: string) => why('Grep', { pattern: '^KEY=a', glob });
+    const endings = ['production', 'prod', 'development', 'staging', 'bak', 'yaml', 'toml', 'tf*', 'p?', 'p1?', 'o*'];
+    const others = ['*ecdsa', '*.old', '*.backup', '*.tfvar?', 'deploy*.p?2', 'vpn-?.ov*', '*.k?bx', '*.ppk', '*.ini', '*~', '*rc', '*.g?g', '*sswd', 'config/**/*.y*ml'];
+    for (const glob of [...endings.map((e) => `*.${e}`), ...endings.map((e) => `*.{md,${e}}`), `*.{${endings.join(',')}}`, '**/*.production', '*{ecdsa,.ts}', ...others]) {
+      assert.match(grep(glob) ?? '', /secret/i, glob);
+    }
+    const plain = ['ts', 'tsx', 'js', 'mjs', 'md', 'py', 'log', 'csv', 'html', 'css', 'png', 'svg', 'sh', 'ps1', 'sql', 'go', 'rs'];
+    for (const glob of [...plain.map((e) => `*.${e}`), `**/*.{${plain.join(',')}}`, 'package.json', 'tsconfig*.json', '*.test.ts', 'frame_*.png', 'docs/**/*.md', 'capture-?.png']) assert.equal(grep(glob), null, glob);
+  }));
+
 test('nothing outside these folders is reached: by its path, from the home folder, by a pattern, on another machine', () =>
   withFolders(({ shop, other, why }) => {
     const out = (tool: string, input: object) => assert.ok(why(tool, input), `${tool} ${JSON.stringify(input)}`);
