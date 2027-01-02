@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { concerns, count, rows, split } from '../../scripts/messages-study/count.mjs';
 import { setLang, tn } from './i18n';
@@ -45,7 +49,7 @@ for (const lang of ['en', 'fr'] as const) {
     setLang(lang);
     const n = count([
       call('a', 'message_worker', { name: 'w', info: 'x' }),
-      answer('a', `${tn('info.kept', 10, { name: 'hub-w' })}\n${lostInfo('hub-w', [note('old')])}`),
+      answer('a', `${tn('info.kept', 10, { name: 'hub-w', when: '' })}\n${lostInfo('hub-w', [note('old')])}`),
       call('b', 'message_worker', { name: 'w', message: 'Go', info: 'y' }),
       answer('b', `Sent.\n${tn('info.given', 2)}`),
       call('c', 'message_worker', { name: 'w', message: 'Go' }),
@@ -74,6 +78,26 @@ test('the window, a copied entry and a subagent are left out', () => {
   assert.equal(count([opens(m)], { until: AT }).atRest.messages, 0);
   assert.equal(count([{ ...opens(m), isSidechain: true }]).atRest.messages, 0);
   assert.equal(split('Just a text'), null);
+});
+
+test('the script prints numbers, never a path nor a name, and saves them where it is told', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-study-'));
+  try {
+    const project = join(dir, '.claude', 'projects', 'SECRET-project');
+    mkdirSync(project, { recursive: true });
+    const now = { timestamp: new Date().toISOString() };
+    const lines = [{ type: 'agent-name', agentName: 'hub-SECRET' }, { ...opens(`${tags('fr').mission('hub-SECRET')}\nSECRET`), ...now }, { ...during(`${tags('fr').master}\nSECRET`), ...now }];
+    writeFileSync(join(project, 'a.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n'));
+    const out = join(dir, 'SECRET-folder', 'numbers.json');
+    const run = spawnSync(process.execPath, ['scripts/messages-study/load.mjs', '--out', out], { encoding: 'utf8', env: { ...process.env, HOME: dir, USERPROFILE: dir } });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /read at work +1\b/);
+    assert.match(run.stdout, /1 sessions\. Saved: numbers\.json\s*$/);
+    assert.doesNotMatch(run.stdout, /SECRET|[\\/]/);
+    assert.ok(existsSync(out));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('the lines it reads hold all it counts, and the report holds numbers only', () => {

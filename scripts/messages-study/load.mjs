@@ -1,6 +1,7 @@
 // Reads the Claude Code transcripts of the hub's sessions over a time window and counts the master's messages to its
 // workers: how many per mission, the share read in the middle of a turn, the characters the master wrote and those the
 // hub added, and what became of the notes sent as `info`. Numbers only: no text, no name and no path leaves this script.
+// They are saved as <first day>.json, in messages-study/ of AIBOX_SCRATCH_DIR, else of the system's temporary folder.
 // A worker on another program (Codex, Gemini) keeps its transcript elsewhere: it is not counted. By default, the last 14 days.
 //
 //   node scripts/messages-study/load.mjs [--since <YYYY-MM-DD>] [--until <YYYY-MM-DD>] [--out <file>]
@@ -47,4 +48,4 @@ fs.mkdirSync(path.dirname(out), { recursive: true });
 fs.writeFileSync(out, JSON.stringify(now, null, 1));
 const old = before ? rows(before.counts) : [];
 console.log(table(rows(all).map(([label, value], i) => [label, ...(before ? [old[i][1]] : []), value]), ['', ...[...(before ? [before] : []), now].map((w) => `${w.since} > ${w.until}`)]));
-console.log(`\n${sessions} sessions. Saved: ${path.relative(process.cwd(), out)}`);
+console.log(`\n${sessions} sessions. Saved: ${path.basename(out)}`);

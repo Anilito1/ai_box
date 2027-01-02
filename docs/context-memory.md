@@ -20,11 +20,23 @@ Toutes les écritures demandent `anonymized: true` et une provenance `source` no
 
 Puis `compact`, avec la version retournée et `text` contenant le handoff. La compaction est guidée par le modèle ; AI Box ne prétend pas pouvoir résumer sémantiquement une conversation sans modèle et n'appelle aucun modèle externe en arrière-plan.
 
-Les messages envoyés dans un sujet connu et les retours de workers routés à un sujet reçoivent un paquet ciblé dans un bloc interne invisible dans la conversation. Les commandes slash restent intactes. Un worker en plein tour ne reçoit que les décisions et les contraintes qu'il n'a pas encore : le reste n'est pas compté comme lu, part avec le premier message qu'il reçoit au repos, et se lit entre-temps par l'outil. Changer de sujet ne renouvelle pas la conversation du maître : à 90 % de sa fenêtre seulement, au repos et sans message en file, il repart à neuf avec le résumé enregistré du sujet qu'il quitte (après un redémarrage, celui du sujet de destination). La liste des sujets et les messages déjà affichés restent conservés pendant l'exécution ; le fournisseur ne reçoit que le nouveau message et le paquet compact, plus les instructions habituelles de l'application.
+Les messages envoyés dans un sujet connu et les retours de workers routés à un sujet reçoivent un paquet ciblé dans un bloc interne invisible dans la conversation. Les commandes slash restent intactes. Un worker en plein tour ne reçoit que les décisions qu'il n'a pas encore et les contraintes ajoutées ou levées : le reste n'est pas compté comme lu, part avec le premier message qu'il reçoit au repos, et se lit entre-temps par l'outil. Un message envoyé avec `interrupt` ouvre un nouveau tour : rien n'en est retranché. Changer de sujet ne renouvelle pas la conversation du maître : à 90 % de sa fenêtre seulement, au repos et sans message en file, il repart à neuf avec le résumé enregistré du sujet qu'il quitte (après un redémarrage, celui du sujet de destination). La liste des sujets et les messages déjà affichés restent conservés pendant l'exécution ; le fournisseur ne reçoit que le nouveau message et le paquet compact, plus les instructions habituelles de l'application.
 
 Après un redémarrage de l'application, la conversation fournisseur courante et les états compacts sont récupérés. Les anciens transcripts fournisseur ne sont pas effacés, mais cette version ne les agrège pas automatiquement dans l'interface après un renouvellement.
 
 Une session active, une file de messages, une tâche en arrière-plan ou une validation en attente empêchent le renouvellement : aucun travail en cours n'est interrompu pour changer de sujet. Sans résumé, le comportement de conversation existant est conservé. Les handoffs et `freshStart` des workers gardent leur fonctionnement actuel. Les workers reçoivent le paquet ciblé en complément de leur mécanisme de passation existant.
+
+## Notes `info` gardées pour un worker
+
+`message_worker` prend `info` à côté de `message` : ce que le worker peut ignorer sans fausser son travail. Avec un `message`, il part avec, à part. Seul, il est gardé sans ouvrir de tour (10 notes, 2 000 caractères chacune, 8 000 au total ; les plus anciennes sortent) et part avec le prochain `message` du maître ou du chef de groupe, qui nomme l'auteur quand c'est un autre. Il part aussi avec la réponse de `list_workers` quand le worker l'appelle lui-même : l'appel d'un sous-agent, ou d'un programme autre que Claude Code, qui ne dit pas d'où vient l'appel, laisse les notes en attente.
+
+Une note vit autant que la conversation pour laquelle elle a été écrite. Elle est abandonnée quand :
+
+- un worker ponctuel est fermé par le maître ou l'utilisateur, retiré de la liste, ou perd son worktree ;
+- la conversation repart à neuf : `/clear`, ou fermeture, même pour inactivité, après un vrai travail, quand le worker a écrit sa note de passation ;
+- un permanent reçoit une nouvelle mission, pour les notes écrites pendant la précédente, ou son poste est supprimé.
+
+Un worker fermé pour inactivité après peu de travail reprend la même conversation : ses notes l'attendent. Chaque auteur est averti des siennes, dans la réponse de l'outil si c'est son appel qui les abandonne, sinon avec son prochain message, même s'il est passé entre-temps à une conversation neuve.
 
 ## Modèle et bornes
 

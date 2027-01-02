@@ -256,6 +256,37 @@ test('in the middle of a turn a worker gets the new decisions and constraints on
   } finally { memory.close(); }
 });
 
+test('a constraint lifted in the middle of a turn is told at once', () => {
+  const { memory, manager, session } = fixture();
+  try {
+    session.role = 'worker';
+    const say = () => manager.withTopicMemory(session, { text: 'Go', images: [], topic: 'a' }).text as string;
+    memory.update('a', { constraints: ['READ_ONLY_FOR_NOW', 'LOCAL_ONLY_AND_NOTHING_ELSE'] }, provenance, 1);
+    say();
+    session.status = 'busy';
+    memory.update('a', { constraints: ['LOCAL_ONLY_AND_NOTHING_ELSE'], nextStep: 'LATER_STEP' }, provenance, 2);
+    const lifted = say();
+    assert.match(lifted, /"constraints":(\{"removed":\["READ_ONLY_FOR_NOW"\]\}|\["LOCAL_ONLY_AND_NOTHING_ELSE"\])/);
+    assert.doesNotMatch(lifted, /LATER_STEP/);
+    assert.equal(say(), 'Go', 'told once');
+  } finally { memory.close(); }
+});
+
+test('a message that cuts the turn brings the whole memory, even before the end of that turn is heard', () => {
+  const { memory, manager, session } = fixture();
+  try {
+    session.role = 'worker';
+    const say = (more: object = {}) => manager.withTopicMemory(session, { text: 'Go', images: [], topic: 'a', ...more }).text as string;
+    say();
+    session.status = 'busy';
+    memory.update('a', { nextStep: 'LATER_STEP' }, provenance, 1);
+    assert.equal(say(), 'Go');
+    assert.match(say({ cut: true }), /LATER_STEP/);
+    manager.forgetTold(Object.assign(session, { launchSeen: '', seen: '' }));
+    assert.match(say({ cut: true }), /"estimatedTokens"/, 'the full packet when it has nothing yet');
+  } finally { memory.close(); }
+});
+
 test('a worker first told in the middle of a turn still gets the full packet at rest, even after a write of its own', () => {
   const { memory, manager, session } = fixture();
   try {
