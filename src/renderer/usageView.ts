@@ -130,6 +130,8 @@ export function usageSection(hub: HubApi, toggle: HTMLElement): HTMLElement {
     draw();
   };
   const read = async () => {
+    // After the watch of the sections (track.ts) has seen this one open.
+    await Promise.resolve();
     reportUsage();
     report = await hub.usageReport();
   };
