@@ -4866,7 +4866,7 @@ button.scm-file-label:focus-visible {
   max-width: 100%;
   max-height: 100%;
 }
-.sketch-card:focus-visible {
+.notes-card.sketch-card:focus-visible {
   outline: none;
 }
 .sketch-bar {

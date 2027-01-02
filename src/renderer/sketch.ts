@@ -175,15 +175,13 @@ export function openSketch(to: ((file: File) => void) | CaptureEdit): boolean {
   const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const mod = PLATFORM === 'darwin' ? '⌘' : 'Ctrl';
   const dpr = window.devicePixelRatio || 1;
-  const cssW = Math.max(240, Math.min(720, window.innerWidth - 112));
   /** What is not the page: the margins, the tools, the buttons, and below a capture its message and its session. */
   const around = capture ? 318 : 208;
-  const cssH = Math.max(160, Math.min(440, window.innerHeight - around));
+  /** The room for the page in the app's window as it is now. A screenshot may use all of it. */
+  const room = () => ({ w: Math.max(240, window.innerWidth - 112), h: Math.max(160, window.innerHeight - around) });
+  const first = room();
   /** The white page: the window's canvas, in screen pixels. */
-  const white: Page = { kind: 'page', image: null, w: Math.round(cssW * dpr), h: Math.round(cssH * dpr) };
-  /** A screenshot may use the whole window. */
-  const maxW = Math.max(cssW, window.innerWidth - 112);
-  const maxH = Math.max(cssH, window.innerHeight - around);
+  const white: Page = { kind: 'page', image: null, w: Math.round(Math.min(720, first.w) * dpr), h: Math.round(Math.min(440, first.h) * dpr) };
   const history = new History(capture ? { kind: 'page', image: capture.image, w: capture.image.width, h: capture.image.height } : null);
   const page = () => history.page() ?? white;
   /** How the page shows: its size in CSS pixels and how many page pixels one covers. */
@@ -328,10 +326,14 @@ export function openSketch(to: ((file: File) => void) | CaptureEdit): boolean {
       });
     }
   };
+  const fitted = (p: Page) => {
+    const max = room();
+    return fitPage(p.w, p.h, dpr, max.w, max.h);
+  };
   /** The canvases take the page's shape, shrunk to fit; they draw in its pixels. */
   const layout = (p: Page) => {
     laidOut = p;
-    view = fitPage(p.w, p.h, dpr, maxW, maxH);
+    view = fitted(p);
     stage.style.width = `${view.w}px`;
     stage.style.height = `${view.h}px`;
     for (const { c, ctx } of [bg, ink, cache]) {
@@ -461,6 +463,16 @@ export function openSketch(to: ((file: File) => void) | CaptureEdit): boolean {
     field.style.lineHeight = String(lineHeight(1));
     field.style.color = pick.color;
     field.style.setProperty('--halo', haloOf(pick.color));
+  };
+  /** The app's window changed size: so does the page shown, or the buttons below it would be pushed out of sight. */
+  const refit = () => {
+    box = null;
+    const { w, h: height } = fitted(page());
+    if (w === view.w && height === view.h) return;
+    laidOut = null;
+    rebuild();
+    if (typed) Object.assign(typed, textPlace(typed.at, letterSize(), page()));
+    styleText();
   };
   const startText = (p: Point) => {
     const field = h('textarea', 'sketch-text');
@@ -754,6 +766,7 @@ export function openSketch(to: ((file: File) => void) | CaptureEdit): boolean {
     window.removeEventListener('keydown', onKey, true);
     document.removeEventListener('paste', onPaste, true);
     window.removeEventListener('focus', onFocus);
+    window.removeEventListener('resize', refit);
     window.clearInterval(poll);
     for (const b of bitmaps) b.close();
     overlay.classList.add('closing');
@@ -766,6 +779,7 @@ export function openSketch(to: ((file: File) => void) | CaptureEdit): boolean {
   sendBtn.addEventListener('click', () => submit(true));
   // Before the windows below this one, which listen on the document.
   window.addEventListener('keydown', onKey, true);
+  window.addEventListener('resize', refit);
   const onFocus = () => void peek();
   let poll = 0;
 
