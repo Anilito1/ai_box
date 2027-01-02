@@ -29,7 +29,8 @@ export const USES = [
   'ideas.list', 'ideas.write', 'ideas.drafts', 'ideas.read', 'ideas.vote', 'ideas.send', 'ideas.filter', 'ideas.refresh',
   'mcp.add', 'mcp.refresh', 'mcp.connect', 'skills.add', 'skills.switch',
   'purge.project', 'purge.trees', 'purge.add-project', 'purge.open-folder', 'purge.scan', 'purge.tab-scan', 'purge.tab-history', 'purge.tab-rules',
-  'purge.tab-help', 'purge.empty-scratch', 'purge.trash', 'purge.restore',
+  'purge.tab-help', 'purge.empty-scratch', 'purge.trash', 'purge.trash-confirm', 'purge.restore',
+  'purge.agent-start', 'purge.agent-start-group', 'purge.agent-start-folder', 'purge.agent-stop', 'purge.agent-delete-group', 'purge.agent-delete-folder',
   'services.stop', 'services.start-now', 'services.log', 'services.graph-range', 'services.graph-help',
   // The git panel.
   'git.fold', 'git.repo', 'git.branch', 'git.fetch', 'git.pull', 'git.push', 'git.sync', 'git.more', 'git.commit', 'git.stage', 'git.unstage',

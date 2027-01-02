@@ -659,7 +659,7 @@ export class PurgeView {
           this.confirming = false;
           this.render();
         });
-        const go = h('button', 'btn danger', this.trashing ? t('purge.trashing') : t('purge.trashGo'));
+        const go = mark(h('button', 'btn danger', this.trashing ? t('purge.trashing') : t('purge.trashGo')), 'purge.trash-confirm');
         go.disabled = this.trashing || this.scanning;
         go.addEventListener('click', () => void this.trash());
         foot.append(cancel, go);
