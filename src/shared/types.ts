@@ -11,6 +11,7 @@ import type { DictationEvent, DictationSettings, DictationSupport, SttPresetId }
 import type { ForumAction, ForumResult } from './forum';
 import type { Lang } from './i18n';
 import type { DecidedBy } from './team';
+import type { MachineHistoryView } from './machineHistory';
 import type { MachineView, ServiceView } from './services';
 import type { NewsToast, ProviderNews } from './news';
 import type { GovView, PluginRules } from './pluginGovernance';
@@ -1139,6 +1140,8 @@ export interface HubApi {
   /** The machine's figures come every few seconds while `on` (the Services panel is open). */
   watchMachine(on: boolean): void;
   onMachine(cb: (m: MachineView) => void): void;
+  /** Its curves, meanwhile: the last quarter of an hour at once, then each new reading. */
+  onMachineHistory(cb: (h: MachineHistoryView) => void): void;
   /** Claude Code's commands and skills for a session's composer (those it runs as typed). */
   sessionCommands(id: string): Promise<CliCommand[]>;
   compact(id: string, instructions: string): void;

@@ -1,19 +1,19 @@
 import { execFile } from 'node:child_process';
 import { cpus, freemem, totalmem } from 'node:os';
-import { shownMachine, type GpuView, type MachineView } from '../shared/services';
+import type { GpuView, MachineView } from '../shared/services';
 
-// What the computer has left: the cores, the RAM, and the NVIDIA cards' memory and load (nvidia-smi). Read only when
-// someone asks: a heavy job about to start, the window's Services panel open, a tool. The cores and the RAM cost
-// nothing to read; nvidia-smi is a program, run at most every few seconds, and not looked for again for a while once
-// it is known to be missing.
+// What the computer has left: the cores, the RAM, and the NVIDIA cards' memory and load (nvidia-smi). The cores and the
+// RAM cost nothing to read. nvidia-smi is a program: run only when someone asks (a heavy job about to start, a tool), at
+// most every few seconds, and not looked for again for a while once it is known to be missing. While the Services panel
+// follows the cards (machineHistory.ts), its figures serve here too.
 
 const SMI_ARGS = ['--query-gpu=name,utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'];
 /** Where NVIDIA's older Windows drivers put it, outside the PATH. */
-const SMI_WIN = 'C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe';
+export const SMI_WIN = 'C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe';
 const SMI_TIMEOUT_MS = 4_000;
 /** Missing (no NVIDIA card or driver): looked for again after this long. Failing: after a minute. */
-const SMI_MISSING_MS = 10 * 60_000;
-const SMI_FAILING_MS = 60_000;
+export const SMI_MISSING_MS = 10 * 60_000;
+export const SMI_FAILING_MS = 60_000;
 const MIB = 1024 ** 2;
 
 /** nvidia-smi's CSV, one card a line: `name, load %, used MiB, total MiB`. A card it cannot read a figure of says `[N/A]`. */
@@ -67,42 +67,6 @@ export function freeRam(platform: string, available: (() => number) | null = pro
   return platform === 'darwin' && available ? available() : free();
 }
 
-/**
- * The Services panel's gauges: a reading every few seconds while the panel is open, on a channel of their own and only
- * when a figure it shows moved. Never through the hub's snapshot, which would then travel (and be saved) at each one.
- */
-export class MachineWatch {
-  private timer: NodeJS.Timeout | null = null;
-  private last = '';
-
-  constructor(
-    private readonly machine: Pick<Machine, 'sample'>,
-    private readonly send: (m: MachineView) => void,
-    private readonly everyMs = 3_000,
-  ) {}
-
-  set(on: boolean): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
-    this.last = '';
-    if (!on) return;
-    const tick = () =>
-      void this.machine.sample(1_000).then(
-        (m) => {
-          const shown = shownMachine(m);
-          const text = JSON.stringify(shown);
-          if (!this.timer || text === this.last) return;
-          this.last = text;
-          this.send(shown);
-        },
-        () => undefined,
-      );
-    this.timer = setInterval(tick, this.everyMs);
-    this.timer.unref();
-    tick();
-  }
-}
-
 export class Machine {
   private times = cpuTimes();
   private timesAt = Date.now();
@@ -112,6 +76,8 @@ export class Machine {
   private smiFile = 'nvidia-smi';
   private smiAfter = 0;
   private gpus: GpuView[] | null = null;
+  /** The cards as something else follows them now; undefined: nothing does, they are read here. */
+  liveGpus: () => GpuView[] | null | undefined = () => undefined;
 
   constructor(private readonly opts: { smi?: Smi; platform?: NodeJS.Platform } = {}) {}
 
@@ -127,18 +93,26 @@ export class Machine {
     return this.inflight;
   }
 
-  private async read(): Promise<MachineView> {
+  /** The cores and the RAM alone, at once. Not kept as the last reading: it would pass for one of the cards too. */
+  glance(): MachineView {
     const now = Date.now();
     const times = cpuTimes();
-    // Readings a few hundred milliseconds apart say little: the share of before stands.
-    if (now - this.timesAt >= 500) {
+    // Readings a few hundred milliseconds apart say little: the share of before stands. Either way: the clock may go back.
+    if (Math.abs(now - this.timesAt) >= 500) {
       this.cpu = busyShare(this.times, times) ?? this.cpu;
       this.times = times;
       this.timesAt = now;
     }
-    if (now >= this.smiAfter) this.gpus = await this.readGpus(now);
     const ramTotal = totalmem();
-    this.last = { at: Date.now(), cpu: this.cpu, cores: cpus().length, ramUsed: ramTotal - freeRam(this.opts.platform ?? process.platform), ramTotal, gpus: this.gpus };
+    return { at: now, cpu: this.cpu, cores: cpus().length, ramUsed: ramTotal - freeRam(this.opts.platform ?? process.platform), ramTotal, gpus: null };
+  }
+
+  private async read(): Promise<MachineView> {
+    const live = this.liveGpus();
+    const now = Date.now();
+    if (live !== undefined) this.gpus = live;
+    else if (now >= this.smiAfter) this.gpus = await this.readGpus(now);
+    this.last = { ...this.glance(), gpus: this.gpus };
     return this.last;
   }
 

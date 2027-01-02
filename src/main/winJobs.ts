@@ -11,6 +11,9 @@ import { createInterface } from 'node:readline';
 //
 // The same process lists every process of Windows in a few milliseconds, where a PowerShell started for each listing
 // takes seconds, and longer than its timeout on a loaded machine.
+//
+// It also reads what the drives, the network cards and the pagination counted (Io), for the machine's curves: under a
+// millisecond, without administrator rights, and without the translated names Windows' own counter tools ask for.
 
 const SOURCE = `
 using System;
@@ -37,6 +40,11 @@ public static class HubJobs {
   [StructLayout(LayoutKind.Sequential)] struct IO { public ulong a, b, c, d, e, f; }
   [StructLayout(LayoutKind.Sequential)] struct EXT { public BASIC Basic; public IO Io; public UIntPtr ProcessMemory, JobMemory, PeakProcess, PeakJob; }
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct ENTRY { public uint size, usage, pid; public IntPtr heap; public uint module, threads, ppid; public int priority; public uint flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string exe; }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr sec, uint mode, uint flags, IntPtr template);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool DeviceIoControl(IntPtr dev, uint code, IntPtr input, uint inLen, IntPtr output, uint outLen, out uint got, IntPtr overlapped);
+  [DllImport("iphlpapi.dll")] static extern int GetIfTable2(out IntPtr table);
+  [DllImport("iphlpapi.dll")] static extern void FreeMibTable(IntPtr table);
+  [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int cls, IntPtr buf, int len, out int got);
   struct P { public int pid, ppid; public long created; }
   static readonly Dictionary<string, IntPtr> jobs = new Dictionary<string, IntPtr>();
   // The handle of each job in the owner's process, as that process numbers it.
@@ -88,6 +96,47 @@ public static class HubJobs {
   public static string Procs() {
     var sb = new StringBuilder();
     foreach (var p in List()) sb.Append(p.pid).Append(' ').Append(p.ppid).Append(' ').Append(p.created).Append(';');
+    return sb.ToString();
+  }
+
+  // What was counted since Windows started, in bytes: "T ms;D drive read written;N card received sent;P read written;".
+  // Each part on its own: one that cannot be read is left out.
+  public static string Io() {
+    var sb = new StringBuilder("T " + DateTime.UtcNow.Ticks / 10000 + ";");
+    IntPtr buf = Marshal.AllocHGlobal(1024);
+    try {
+      // IOCTL_DISK_PERFORMANCE, on a handle opened without any access to the drive.
+      try {
+        for (int i = 0; i < 32; i++) {
+          IntPtr h = CreateFileW(@"\\\\.\\PhysicalDrive" + i, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+          if (h == new IntPtr(-1)) continue;
+          uint got;
+          if (DeviceIoControl(h, 0x70020, IntPtr.Zero, 0, buf, 1024, out got, IntPtr.Zero))
+            sb.Append("D ").Append(i).Append(' ').Append(Marshal.ReadInt64(buf, 0)).Append(' ').Append(Marshal.ReadInt64(buf, 8)).Append(';');
+          CloseHandle(h);
+        }
+      } catch (Exception) { }
+      // MIB_IF_ROW2, 1352 bytes each. The hardware cards alone: the filters above a card, the virtual switches and the
+      // VPNs count the same bytes again.
+      try {
+        IntPtr table;
+        if (GetIfTable2(out table) == 0) {
+          int n = Marshal.ReadInt32(table);
+          for (int i = 0; i < n; i++) {
+            IntPtr row = new IntPtr(table.ToInt64() + 8 + (long)i * 1352);
+            if ((Marshal.ReadByte(row, 1152) & 3) != 1) continue;
+            sb.Append("N ").Append(Marshal.ReadInt32(row, 8)).Append(' ').Append(Marshal.ReadInt64(row, 1208)).Append(' ').Append(Marshal.ReadInt64(row, 1280)).Append(';');
+          }
+          FreeMibTable(table);
+        }
+      } catch (Exception) { }
+      // SYSTEM_PERFORMANCE_INFORMATION: PageReadCount, and DirtyPagesWriteCount (the page file).
+      try {
+        int got;
+        if (NtQuerySystemInformation(2, buf, 1024, out got) == 0 && got >= 100)
+          sb.Append("P ").Append((long)(uint)Marshal.ReadInt32(buf, 80) * Environment.SystemPageSize).Append(' ').Append((long)(uint)Marshal.ReadInt32(buf, 96) * Environment.SystemPageSize).Append(';');
+      } catch (Exception) { }
+    } finally { Marshal.FreeHGlobal(buf); }
     return sb.ToString();
   }
 
@@ -164,7 +213,7 @@ const LOOP = [
   'while ($null -ne ($line = [Console]::In.ReadLine())) {',
   "  $p = $line.Split(' ')",
   '  try {',
-  "    $out = switch ($p[1]) { 'assign' { [HubJobs]::Assign($p[2], [int]$p[3]) } 'pids' { [HubJobs]::Pids($p[2]) } 'end' { [HubJobs]::End($p[2]) } 'procs' { [HubJobs]::Procs() } default { throw 'unknown' } }",
+  "    $out = switch ($p[1]) { 'assign' { [HubJobs]::Assign($p[2], [int]$p[3]) } 'pids' { [HubJobs]::Pids($p[2]) } 'end' { [HubJobs]::End($p[2]) } 'procs' { [HubJobs]::Procs() } 'io' { [HubJobs]::Io() } default { throw 'unknown' } }",
   '    [Console]::Out.WriteLine("$($p[0]) ok $out")',
   '  } catch { [Console]::Out.WriteLine("$($p[0]) err $($_.Exception.Message)") }',
   '}',
@@ -274,6 +323,15 @@ export class WinJobs {
   async procs(): Promise<string | null> {
     const out = await this.ask('procs');
     return out === null ? null : out.split(';').join('\n');
+  }
+
+  /**
+   * What the drives, the network cards and the pagination counted (`Io` above), null when the helper cannot say. Asked
+   * every two seconds: only of a helper already there. Where it cannot run (Add-Type forbidden), asking would start a
+   * PowerShell a minute for as long as the app runs; the commands that need it start it again.
+   */
+  async io(): Promise<string | null> {
+    return this.child ? this.ask('io') : null;
   }
 
   stop(): void {
