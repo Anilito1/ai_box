@@ -111,6 +111,102 @@ test('a forum that answers with an error says so, with a way to try again', asyn
   await run.answer('forum', { ok: true, state: { ...state, listing: { posts: [], admin: false } } });
   await page.getByRole('button', { name: 'Réessayer' }).click();
   await page.locator('.forum-list .caps-empty').waitFor();
+  await page.keyboard.press('Escape');
+});
+
+test('an idea is noted by Enter, goes into a new conversation or the forum\'s form, and leaves the list once done', async () => {
+  const { page } = run;
+  const rows = page.locator('.ideas-row');
+  const open = () => page.getByRole('button', { name: 'Idées' }).first().click();
+  await run.answer('forum', { ok: true, state: { available: true, online: true, listing: { posts: [], admin: false }, listedAt: null, signedIn: false, moderator: false, secureStorage: true } });
+  const entry = { id: 'a:b', label: 'B', hint: '', target: { kind: 'model', provider: 'a', model: 'b' }, efforts: [] };
+  await run.answer('conversation:choices', { groups: [{ id: 'a', label: 'A', entries: [entry] }], folders: [], cwd: repo });
+  await run.answer('conversation:new', { ok: true, id: 'made', name: 'made', cwd: repo, branch: '' });
+  // From the forum, without leaving it; Escape closes the field only.
+  await open();
+  await page.locator('[data-track="ideas.quick-add"]').click();
+  await page.locator('.ideas-quick .ideas-input:focus').waitFor();
+  await page.keyboard.type('Trier les captures');
+  await page.keyboard.press('Enter');
+  await page.getByText('Idée notée').waitFor();
+  assert.equal(await page.locator('.ideas-input:focus').inputValue(), '');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.ideas-quick').count(), 0);
+  await page.getByRole('tab', { name: 'Mes idées' }).click();
+  await page.locator('.ideas-input:focus').waitFor();
+  await page.keyboard.type('Une autre idée');
+  await page.keyboard.press('Enter');
+  await rows.nth(1).waitFor();
+  assert.equal(await page.locator('.ideas-input:focus').inputValue(), '', 'ready for the next one');
+  await page.locator('[data-track="ideas.delete"]').first().click();
+  await page.locator('[data-track="ideas.delete-confirm"]').click();
+  await rows.nth(1).waitFor({ state: 'detached' });
+
+  // The window closed without a conversation: the idea is not launched.
+  await page.locator('[data-track="ideas.launch"]').click();
+  await page.locator('#conv-message').waitFor();
+  assert.equal(await page.locator('#conv-message').inputValue(), 'Trier les captures');
+  await page.keyboard.press('Escape');
+  await page.locator('#conv-message').waitFor({ state: 'detached' });
+  assert.equal(await rows.count(), 1, 'the notebook is still open');
+  assert.equal(await page.locator('.ideas-row.st-launched').count(), 0);
+  await page.locator('[data-track="ideas.launch"]').click();
+  await page.locator('.conv-create').click();
+  await rows.first().waitFor({ state: 'detached' });
+  await open();
+  await page.getByRole('tab', { name: 'Mes idées' }).click();
+  await page.locator('.ideas-row.st-launched').waitFor();
+
+  await page.locator('[data-track="ideas.publish"]').click();
+  assert.equal(await page.locator('.forum-text').inputValue(), 'Trier les captures');
+  await page.getByRole('tab', { name: 'Mes idées' }).click();
+  await page.locator('[data-track="ideas.done"]').click();
+  await page.locator('[data-track="ideas.show-done"]').waitFor();
+  assert.equal(await rows.count(), 0);
+  await page.keyboard.press('Escape');
+});
+
+test('an idea launched but not marked keeps the notebook open to say so', async () => {
+  const { page } = run;
+  const ideas = [{ id: 'i', text: 'Trier les captures', createdAt: 1, state: 'todo', source: 'user' }];
+  await run.answer('ideas', { ok: true, ideas });
+  await page.getByRole('button', { name: 'Idées' }).first().click();
+  await page.getByRole('tab', { name: 'Mes idées' }).click();
+  await page.locator('[data-track="ideas.launch"]').click();
+  await page.locator('#conv-message').waitFor();
+  await run.answer('ideas', { ok: false, error: 'write', ideas });
+  await page.locator('.conv-create').click();
+  await page.locator('.ideas-error', { hasText: 'La conversation est créée' }).waitFor();
+  await run.answer('ideas', { ok: true, ideas });
+  await page.keyboard.press('Escape');
+});
+
+test('a message the forum answers late leaves alone the idea opened in its form meanwhile', async () => {
+  const { page } = run;
+  const state = { available: true, online: true, listing: { posts: [], me: null, admin: false }, listedAt: null, signedIn: true, moderator: false, secureStorage: true };
+  await run.app.evaluate(({ ipcMain }, s) => {
+    ipcMain.removeHandler('forum');
+    ipcMain.handle('forum', (_e, a: { type: string }) =>
+      a.type === 'post' ? new Promise((done) => ((globalThis as unknown as { answerPost: () => void }).answerPost = () => done({ ok: true, state: s }))) : { ok: true, state: s },
+    );
+  }, state);
+  await page.evaluate(() => localStorage.removeItem('forumDrafts'));
+  await page.getByRole('button', { name: 'Idées' }).first().click();
+  await page.locator('[data-focus="nav:compose"]').click();
+  await page.locator('.forum-form .caps-chip').first().click();
+  await page.locator('[data-focus="form-area"]').selectOption('ui');
+  await page.locator('[data-focus="title"]').fill('Un thème plus clair');
+  await page.locator('.forum-text').fill('Le fond gris fatigue les yeux en plein jour.');
+  await page.locator('[data-focus="send"]').click();
+  await page.getByRole('tab', { name: 'Mes idées' }).click();
+  await page.locator('[data-track="ideas.publish"]').click();
+  await run.app.evaluate(() => (globalThis as unknown as { answerPost: () => void }).answerPost());
+  await page.getByText('Message publié').waitFor();
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator('.forum-text').inputValue(), 'Trier les captures');
+  assert.equal(await page.evaluate(() => localStorage.getItem('forumDrafts')), '[]', 'the message sent is no longer a draft');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
 });
 
 test('a disk that is full takes the place of the card that said it was nearly full', async () => {

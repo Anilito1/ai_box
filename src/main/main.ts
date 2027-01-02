@@ -93,6 +93,7 @@ import { TokenPlanCli } from './tokenPlanCli';
 import { PriceBook } from './providers/pricing';
 import { errorCode } from './errors';
 import { Forum } from './forum';
+import { Ideas } from './ideas';
 import { clientIdOf, cloneRepo, DEFAULT_CLIENT_ID, DeviceFlow, ghLogin, ghPath, githubGitEnv, githubLogin, githubRepos, githubSignIn, SLUG } from './github';
 import { lang as currentLang, setLang, t, tn } from './i18n';
 import { setGitSignIn } from './git';
@@ -416,6 +417,7 @@ class Hub {
   readonly modelLists = new ModelLists(join(this.dataDir, 'model-lists.json'));
   readonly tokenPlan = new TokenPlanCli();
   readonly forum = new Forum(this.dataDir, this.secrets, app.getVersion());
+  readonly ideas = new Ideas(this.dataDir);
   readonly mgr: SessionManager;
   private readonly checks = new ProviderChecks((id) => this.mgr.answeredAt(id));
   readonly caps: CapabilityStore;
@@ -1538,6 +1540,7 @@ class Hub {
     });
     handle('team:agents', () => agentFiles(this.cfg));
     handle('forum', (action) => this.forum.run(action));
+    handle('ideas', (action) => this.ideas.run(action));
     // The MCP and Skills panels: the list from the files at once, the servers' state when Claude Code has checked them.
     handle('purge:projects', () => this.purge.projects());
     handle('purge:suggest', () => this.purge.suggestions());

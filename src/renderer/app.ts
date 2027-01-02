@@ -133,7 +133,7 @@ const seasonFromSettings = () => void hub.getSettings().then((v) => season.set(v
 seasonFromSettings();
 window.addEventListener('hub-settings', seasonFromSettings);
 const capsView = new CapsView(hub);
-const forumView = new ForumView(hub);
+const forumView = new ForumView(hub, (text, made) => newConversation(text, made));
 const purgeView = new PurgeView(hub);
 const servicesView = new ServicesView(hub);
 const pastView = new PastView(hub, { hasTopic: (id) => snapshot.topics.some((x) => x.id === id), openTopic });
@@ -186,11 +186,17 @@ newButton.append(icon(ICONS.plus), h('span', '', t('side.newConversation')));
 masterSlot.after(newButton);
 newButton.addEventListener('click', () => newConversation());
 
-function newConversation(): void {
-  void openNewConversation(hub, (id) => {
-    pendingOpen = id;
-    openPending();
-  });
+/** `text`: a first message already written; `made`: gets what shows the conversation once it exists, to call in its time. */
+function newConversation(text = '', made: (show: () => void) => void = (show) => show()): void {
+  void openNewConversation(
+    hub,
+    (id) =>
+      made(() => {
+        pendingOpen = id;
+        openPending();
+      }),
+    text,
+  );
 }
 
 function openPending(): void {
@@ -811,10 +817,11 @@ function commands(): Command[] {
   if (topicsView.shown) list.push({ title: t('palette.topic', { title: t('topics.all') }), run: () => openTopic(null) });
   for (const x of snapshot.topics) if (x.id !== topicsView.shown) list.push({ title: t('palette.topic', { title: x.title }), run: () => openTopic(x.id) });
   if (opened) list.push({ title: t('palette.hideWorker'), run: () => openWorker(null) });
-  list.push({ title: t('side.newConversation'), keys: shortcut('N'), run: newConversation });
+  list.push({ title: t('side.newConversation'), keys: shortcut('N'), run: () => newConversation() });
   list.push(
     { title: t('side.settings'), keys: shortcut(','), run: () => void setup.open('settings') },
-    { title: t('forum.title'), run: () => void forumView.open() },
+    { title: t('ideas.palette'), run: () => void forumView.open('notebook') },
+    { title: t('forum.title'), run: () => void forumView.open('forum') },
     { title: t('caps.mcp'), run: () => void capsView.open('mcp') },
     { title: t('caps.skills'), run: () => void capsView.open('skills') },
     { title: t('purge.title'), run: () => void purgeView.open() },

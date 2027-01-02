@@ -144,6 +144,7 @@ const api: HubApi = {
   deleteGroup: (id) => ipcRenderer.invoke('group:delete', id),
   agentFiles: () => ipcRenderer.invoke('team:agents'),
   forum: (action) => ipcRenderer.invoke('forum', action),
+  ideas: (action) => ipcRenderer.invoke('ideas', action),
   purgeProjects: () => ipcRenderer.invoke('purge:projects'),
   purgeSuggest: () => ipcRenderer.invoke('purge:suggest'),
   purgeScan: (root) => ipcRenderer.invoke('purge:scan', root),
