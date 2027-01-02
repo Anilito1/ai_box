@@ -17,8 +17,10 @@ let on = false;
 let reportTimer = 0;
 let awayTimer = 0;
 
-const pane = document.getElementById('pane-master') as HTMLElement;
-const workspace = document.getElementById('workspace') as HTMLElement;
+// Made in `initUsage`: a module that loads this one without the app's page (a test) asks nothing of it.
+let pane: HTMLElement;
+let workspace: HTMLElement;
+let views: MutationObserver;
 const now = () => performance.now();
 
 type KeyId = Extract<UseId, `key.${string}`>;
@@ -62,10 +64,10 @@ function look(): void {
   counter.show(over ? [...under, over] : under, over ? [over] : under, now());
 }
 
-const views = new MutationObserver((records) => {
+function onViews(records: MutationRecord[]): void {
   for (const r of records) for (const el of r.addedNodes) if (el instanceof HTMLElement && el.dataset.view) watchView(el);
   look();
-});
+}
 const watchView = (el: HTMLElement) => views.observe(el, { attributes: true, attributeFilter: ['hidden', 'class', 'data-view'] });
 
 /** Time counts while someone is at the window. */
@@ -120,6 +122,9 @@ async function follow(): Promise<void> {
 
 export function initUsage(api: HubApi): void {
   hub = api;
+  pane = document.getElementById('pane-master') as HTMLElement;
+  workspace = document.getElementById('workspace') as HTMLElement;
+  views = new MutationObserver(onViews);
   onPresence(attend);
   window.addEventListener('pagehide', reportUsage);
   window.addEventListener('beforeunload', reportUsage);
