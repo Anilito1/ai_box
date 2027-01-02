@@ -129,6 +129,8 @@ const AWAITED = new Set<string>([
   'ideas.tab-notebook', 'ideas.tab-forum', 'ideas.quick-add', 'ideas.add', 'ideas.see-notebook', 'ideas.launch', 'ideas.done', 'ideas.publish', 'ideas.delete',
   'ideas.delete-confirm', 'ideas.delete-cancel', 'ideas.reopen', 'ideas.show-done', 'services.graph-range', 'services.graph-help',
   'purge.agent-start', 'purge.agent-start-group', 'purge.agent-start-folder', 'purge.agent-stop', 'purge.agent-delete-group', 'purge.agent-delete-folder',
+  'capture.start', 'capture.sketch', 'capture.retake', 'capture.tool-text', 'capture.target', 'capture.cancel', 'capture.attach', 'capture.send',
+  'capture.retry', 'capture.dismiss', 'capture.shortcut-change', 'capture.shortcut-off', 'capture.shortcut-on', 'capture.shortcut-cancel',
 ]);
 const placed = (id: string) => sources.includes(`'${id}'`) || sources.includes(`"${id}"`) || COMPOSED.some(([code, ids]) => ids.includes(id) && sources.includes(code));
 

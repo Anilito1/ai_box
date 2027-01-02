@@ -18,6 +18,9 @@ export const USES = [
   // The message field and its buttons.
   'composer.attach', 'composer.sketch', 'composer.mode', 'composer.remote', 'composer.model', 'composer.favorites', 'composer.effort',
   'composer.slash', 'composer.autonomy', 'composer.dictation', 'composer.send', 'composer.stop',
+  // The screenshot window, its button in the drawing window and its shortcut in the settings.
+  'capture.start', 'capture.sketch', 'capture.retake', 'capture.tool-text', 'capture.target', 'capture.cancel', 'capture.attach', 'capture.send',
+  'capture.retry', 'capture.dismiss', 'capture.shortcut-change', 'capture.shortcut-off', 'capture.shortcut-on', 'capture.shortcut-cancel',
   // A conversation.
   'chat.copy-message', 'chat.copy-code', 'chat.report-more', 'chat.to-end', 'chat.hide-worker', 'chat.allow', 'chat.always', 'chat.deny',
   'chat.answer', 'chat.subagent',
@@ -53,7 +56,7 @@ export type ViewId = (typeof VIEWS)[number];
 
 const zoneOf = (id: string) => id.split('.')[0];
 /** Where an id can belong: the zones of both lists, and those only unnamed controls are found in. */
-export const ZONES: ReadonlySet<string> = new Set([...USES.map(zoneOf), ...VIEWS.map(zoneOf), 'capture', 'menu', 'app']);
+export const ZONES: ReadonlySet<string> = new Set([...USES.map(zoneOf), ...VIEWS.map(zoneOf), 'menu', 'app']);
 /** What an unnamed control is. */
 export const ROLES: ReadonlySet<string> = new Set(['button', 'link', 'summary', 'select', 'checkbox', 'radio', 'tab', 'switch', 'option', 'menuitem', 'input']);
 
