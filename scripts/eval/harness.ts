@@ -116,6 +116,7 @@ function testManager(cfg: HubConfig, dir: string): Inner {
     persist: () => undefined,
     costLog: { limits: () => undefined, append: () => undefined } as unknown as CostLog,
     capabilities: async () => '',
+    uiUsage: async () => '{}',
   } as ConstructorParameters<typeof SessionManager>[0]) as unknown as Inner;
 }
 

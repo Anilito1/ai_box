@@ -1,6 +1,6 @@
 import { addFolder, FOLDER_LIMITS, moveFolder, NO_FOLDERS, placePost, removeFolder, renameFolder, toggleFolder, type Arranged, type TeamFolder, type TeamFolderPrefs } from '../shared/teamFolders';
 import type { HubApi, SessionView } from '../shared/types';
-import { h, icon, ICONS, openMenu, setHidden } from './dom';
+import { h, icon, ICONS, mark, openMenu, setHidden } from './dom';
 import { t, tn } from './i18n';
 
 /** A post with what the sidebar shows under it (its instances at work, its group's posts): it moves as one. */
@@ -60,7 +60,7 @@ export class TeamFolders {
     label: HTMLElement,
     private readonly changed: () => void,
   ) {
-    const add = h('button', 'side-add');
+    const add = mark(h('button', 'side-add'), 'side.folder-add');
     add.type = 'button';
     add.title = t('folder.new');
     add.setAttribute('aria-label', add.title);
@@ -178,7 +178,7 @@ export class TeamFolders {
     const root = h('section', 'team-folder');
     root.dataset.folder = id;
     const head = h('div', 'team-folder-head');
-    const toggle = h('button', 'team-folder-toggle');
+    const toggle = mark(h('button', 'team-folder-toggle'), 'side.folder-toggle');
     toggle.type = 'button';
     const name = h('span', 'team-folder-name');
     toggle.append(icon(ICONS.chevron, 'ico small team-folder-chevron'), name);

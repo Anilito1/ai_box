@@ -22,7 +22,7 @@ import {
   type StoredDraft,
 } from '../shared/forum';
 import type { HubApi } from '../shared/types';
-import { ago, errorNote, h, icon, ICONS } from './dom';
+import { ago, errorNote, h, icon, ICONS, mark } from './dom';
 import { LANG, t, tn, type Key } from './i18n';
 import { DEFAULT_TAB, IDEAS_TABS, Notebook, type IdeasTab } from './ideas';
 import { newConversationOpen } from './newConversation';
@@ -335,6 +335,7 @@ export class ForumView {
       body.append(content, this.foot(t('ideas.foot')));
       return this.draw(this.tabs(), body);
     }
+    this.root.dataset.view = `ideas.${this.view}`;
     const nav = h('nav', 'setup-nav');
     nav.append(h('div', 'setup-nav-title', t('forum.title')));
     const items: [View, string, string][] = [
@@ -343,7 +344,7 @@ export class ForumView {
       ['drafts', this.drafts.length ? `${t('forum.nav.drafts')} · ${this.drafts.length}` : t('forum.nav.drafts'), ICONS.folder],
     ];
     for (const [view, label, path] of items) {
-      const b = h('button', `setup-nav-item${view === this.view ? ' active' : ''}`);
+      const b = mark(h('button', `setup-nav-item${view === this.view ? ' active' : ''}`), view === 'compose' ? 'ideas.write' : `ideas.${view}`);
       b.append(icon(path), h('span', '', label));
       b.dataset.focus = `nav:${view}`;
       b.addEventListener('click', () => (view === 'compose' && this.view !== 'compose' ? this.compose(null) : this.go(view)));
@@ -412,7 +413,7 @@ export class ForumView {
     bar.setAttribute('role', 'radiogroup');
     bar.setAttribute('aria-label', label);
     for (const [id, text] of options) {
-      const b = h('button', `caps-chip${id === value ? ' active' : ''}`, text);
+      const b = mark(h('button', `caps-chip${id === value ? ' active' : ''}`, text), 'ideas.filter');
       b.type = 'button';
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', String(id === value));
@@ -424,7 +425,7 @@ export class ForumView {
   }
 
   private select<T extends string>(options: [T, string][], value: T, label: string, pick: (v: T) => void, focus: string): HTMLSelectElement {
-    const s = h('select', 'setup-select forum-select');
+    const s = mark(h('select', 'setup-select forum-select'), 'ideas.filter');
     s.setAttribute('aria-label', label);
     s.dataset.focus = focus;
     for (const [id, text] of options) {
@@ -457,7 +458,7 @@ export class ForumView {
       this.sort = v;
       this.fillRows();
     }, 'sort');
-    const reload = h('button', 'icon-btn');
+    const reload = mark(h('button', 'icon-btn'), 'ideas.refresh');
     reload.type = 'button';
     reload.title = t('forum.refresh');
     reload.setAttribute('aria-label', t('forum.refresh'));
@@ -493,7 +494,7 @@ export class ForumView {
       }, 'area'),
     );
     if (s?.signedIn) {
-      const mine = h('button', `caps-chip forum-mine${this.mine ? ' active' : ''}`, t('forum.mine'));
+      const mine = mark(h('button', `caps-chip forum-mine${this.mine ? ' active' : ''}`, t('forum.mine')), 'ideas.filter');
       mine.type = 'button';
       mine.setAttribute('aria-pressed', String(this.mine));
       mine.dataset.focus = 'mine';
@@ -519,7 +520,7 @@ export class ForumView {
     const e = h('div', 'caps-empty');
     if (listing.posts.length === 0) {
       e.append(h('p', '', t('forum.empty')));
-      const write = h('button', 'btn primary', t('forum.nav.write'));
+      const write = mark(h('button', 'btn primary', t('forum.nav.write')), 'ideas.write');
       write.addEventListener('click', () => this.compose(null));
       e.append(write);
     } else e.append(h('p', '', this.query.trim() ? t('caps.noMatch', { q: this.query.trim() }) : t('caps.emptyFilter')));
@@ -529,7 +530,7 @@ export class ForumView {
   private row(p: ForumPost): HTMLElement {
     const open = this.openId === p.id;
     const row = h('div', `forum-row${open ? ' open' : ''}${p.hidden ? ' hidden-post' : ''}`);
-    const vote = h('button', `forum-vote${p.voted ? ' on' : ''}`);
+    const vote = mark(h('button', `forum-vote${p.voted ? ' on' : ''}`), 'ideas.vote');
     vote.type = 'button';
     vote.dataset.focus = `vote:${p.id}`;
     vote.setAttribute('aria-pressed', String(p.voted));
@@ -539,7 +540,7 @@ export class ForumView {
     vote.append(icon(ICONS.up), h('span', 'forum-vote-n', String(p.votes)));
     vote.addEventListener('click', () => this.needPseudo() && void this.act({ type: 'vote', id: p.id, on: !p.voted }));
 
-    const main = h('button', 'forum-main');
+    const main = mark(h('button', 'forum-main'), 'ideas.read');
     main.type = 'button';
     main.dataset.focus = `post:${p.id}`;
     main.setAttribute('aria-expanded', String(open));
@@ -708,7 +709,7 @@ export class ForumView {
       retry.addEventListener('click', () => void this.refresh());
       row.append(retry);
     }
-    const write = h('button', 'btn', t('forum.down.write'));
+    const write = mark(h('button', 'btn', t('forum.down.write')), 'ideas.write');
     write.addEventListener('click', () => this.compose(null));
     row.append(write);
     e.append(row);
@@ -822,7 +823,7 @@ export class ForumView {
     const status = h('span', 'forum-saved', this.savedShown ? t('forum.draft.saved') : '');
     status.setAttribute('role', 'status');
     const blocked = this.sendBlock();
-    const send = h('button', 'btn primary', t('forum.form.send'));
+    const send = mark(h('button', 'btn primary', t('forum.form.send')), 'ideas.send');
     send.type = 'button';
     send.dataset.focus = 'send';
     send.disabled = this.busy || !!blocked;

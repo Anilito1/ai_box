@@ -130,6 +130,7 @@ Your password may be asked once (git, or the security sandbox on Ubuntu 23.10+).
 | Mascots | Each session wears its provider's 3D mascot and shows what it is doing. |
 | Ideas | A forum to suggest ideas, report problems and +1 others. |
 | What's new | The app lists what changed at the next start. |
+| Your usage | Settings › Usage: what you use in the app and what you never open, counted on your computer only. Switch it off, export it or erase it. [Details, in French](docs/usage-locale.md) |
 | Seasonal decor | In December: snowfall, snow on the composer and a snowman. Settings › General to turn it off. |
 
 <p align="center"><img src="docs/readme/workers.webp" width="900" alt="A worker's conversation next to the master's: its tool calls, its two sub-agents and an activity line with real tokens and time"></p>
@@ -201,7 +202,7 @@ AI Box checks this repository at start and every few hours. When `main` has some
 `npm install`, then `npm start`. Before a merge: `npm run typecheck`, `npm test`, `npm run build`. `npm run ui` drives an isolated instance for UI checks ([CLAUDE.md](CLAUDE.md)). `npm run dist` builds a standalone installer that does not update itself: prefer the install above.
 
 > [!WARNING]
-> Agents act as you: they read and change files and run commands, within the permission mode you choose. Only send them into repos you trust. AI Box has no telemetry, never sees your passwords (accounts sign in through each provider's own CLI) and stores API keys encrypted by your OS.
+> Agents act as you: they read and change files and run commands, within the permission mode you choose. Only send them into repos you trust. AI Box has no telemetry (the count in Settings › Usage never leaves your computer), never sees your passwords (accounts sign in through each provider's own CLI) and stores API keys encrypted by your OS.
 
 ## License
 

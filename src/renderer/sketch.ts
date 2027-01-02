@@ -201,6 +201,7 @@ export function openSketch(to: ((file: File, closed: () => boolean) => Promise<s
   let closed = false;
 
   const overlay = h('div', 'notes-overlay sketch-overlay');
+  overlay.dataset.view = 'sketch';
   const card = h('div', 'notes-card sketch-card');
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-modal', 'true');

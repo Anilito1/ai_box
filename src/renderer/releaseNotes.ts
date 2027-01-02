@@ -13,6 +13,7 @@ export async function showReleaseNotes(hub: HubApi, busy: () => boolean): Promis
   hub.releaseNotesSeen();
   const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const overlay = h('div', 'notes-overlay');
+  overlay.dataset.view = 'release-notes';
   const card = h('div', 'notes-card');
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-modal', 'true');

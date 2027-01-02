@@ -11353,3 +11353,117 @@ input[type='radio']:focus-visible {
     display: none;
   }
 }
+
+/* ---------- settings › usage (usageView.ts): what is used in the app, and what never is ---------- */
+.usage-path {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.usage-periods {
+  width: 200px;
+  margin: 0 0 var(--sp-4);
+}
+.usage-part {
+  align-items: stretch;
+  max-width: 620px;
+}
+.usage-part > .btn {
+  align-self: flex-start;
+}
+.usage-bars {
+  display: flex;
+  gap: 2px;
+  height: 88px;
+  border-bottom: 1px solid var(--line-strong);
+}
+/* The whole height of a day answers the pointer, not its bar alone. */
+.usage-day {
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  justify-content: center;
+  border-radius: 4px 4px 0 0;
+}
+.usage-day:hover {
+  background: var(--hover-strong);
+}
+.usage-bar {
+  width: 100%;
+  max-width: 28px;
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+  background: var(--accent);
+}
+.usage-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-top: 6px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+.usage-rank,
+.usage-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.usage-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px var(--sp-3);
+  padding: 6px 0;
+  font-size: var(--fs-sm);
+}
+.usage-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.usage-zone {
+  margin-right: var(--sp-2);
+  color: var(--text-3);
+}
+.usage-value {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.usage-share {
+  grid-column: 1 / -1;
+  height: 3px;
+  border-radius: var(--r-full);
+  background: linear-gradient(var(--accent), var(--accent)) 0 / calc(var(--share) * 100%) 100% no-repeat var(--hover-strong);
+}
+.usage-unused {
+  display: grid;
+  grid-template-columns: minmax(96px, max-content) minmax(0, 1fr);
+  gap: 10px var(--sp-4);
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.usage-unused dt {
+  padding-top: 3px;
+  color: var(--text-3);
+}
+.usage-unused dd {
+  margin: 0;
+}
+.usage-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.usage-item {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+}
+.usage-item.never {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.usage-times {
+  margin-left: 6px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}

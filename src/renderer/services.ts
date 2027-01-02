@@ -1,6 +1,6 @@
 import { GB, gaugeTone, isLocalUrl, type MachineView, type ServiceView } from '../shared/services';
 import type { HubApi, ServiceDetail } from '../shared/types';
-import { ago, h } from './dom';
+import { ago, h, mark } from './dom';
 import { LANG, t, type Key } from './i18n';
 import { MachineGraph } from './machineGraph';
 
@@ -68,7 +68,7 @@ function ask(b: HTMLButtonElement, run: () => Promise<void>): void {
 /** Stops a running service, or takes a queued one out of the queue. */
 export function stopButton(v: ServiceView, hub: HubApi, cls = 'btn ghost small'): HTMLButtonElement {
   const queued = v.state === 'queued';
-  const b = h('button', cls, t(queued ? 'svc.cancel' : 'svc.stop'));
+  const b = mark(h('button', cls, t(queued ? 'svc.cancel' : 'svc.stop')), 'services.stop');
   b.type = 'button';
   b.dataset.key = `stop:${v.id}`;
   b.setAttribute('aria-label', t(queued ? 'svc.cancel.label' : 'svc.stop.label', { name: v.name }));
@@ -78,7 +78,7 @@ export function stopButton(v: ServiceView, hub: HubApi, cls = 'btn ghost small')
 
 /** Starts a queued job at once: the queue makes it wait, it never forbids. */
 function nowButton(v: ServiceView, hub: HubApi): HTMLButtonElement {
-  const b = h('button', 'btn small', t('svc.now'));
+  const b = mark(h('button', 'btn small', t('svc.now')), 'services.start-now');
   b.type = 'button';
   b.dataset.key = `now:${v.id}`;
   b.title = t('svc.now.title');
@@ -271,7 +271,7 @@ export class ServicesView {
     const link = v.state === 'running' ? serviceLink(v, (url) => this.hub.openExternal(url)) : null;
     if (link) top.append(link);
     const unfolded = this.logOf === v.id;
-    const log = h('button', 'btn ghost small', t(unfolded ? 'svc.logHide' : 'svc.log'));
+    const log = mark(h('button', 'btn ghost small', t(unfolded ? 'svc.logHide' : 'svc.log')), 'services.log');
     log.type = 'button';
     log.dataset.key = `log:${v.id}`;
     log.setAttribute('aria-expanded', String(unfolded));

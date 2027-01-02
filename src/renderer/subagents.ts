@@ -1,6 +1,6 @@
 import { ENDED_SHOWN, subagentRows, subagentTime } from '../shared/subagentList';
 import type { SessionView, SubagentView } from '../shared/types';
-import { h, oneLine, setHidden, setText } from './dom';
+import { h, mark, oneLine, setHidden, setText } from './dom';
 import { LANG, t, tn } from './i18n';
 
 // A session's subagents: indented rows under its card, a "Sous-agents" section in its view, and the read-only
@@ -54,7 +54,7 @@ function timeEl(a: SubagentView, cls: string, short = false): HTMLElement {
 const kindOf = (a: SubagentView) => [a.agentType, a.model, a.background ? t('sub.background') : ''].filter(Boolean).join(' · ');
 
 function row(s: SessionView, a: SubagentView, short: boolean, open: (session: SessionView, id: string) => void): HTMLElement {
-  const el = h('button', `sub-row s-${a.status}`);
+  const el = mark(h('button', `sub-row s-${a.status}`), short ? 'side.subagent' : 'chat.subagent');
   el.type = 'button';
   el.dataset.sub = a.id;
   el.title = [a.description, kindOf(a), statusText(a), a.activity].filter(Boolean).join('\n');
@@ -201,6 +201,7 @@ export function openSubagent(session: string, id: string): void {
   closeSubagent();
   const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const overlay = h('div', 'notes-overlay sub-overlay');
+  overlay.dataset.view = 'subagent';
   const card = h('div', 'notes-card sub-card');
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-modal', 'true');

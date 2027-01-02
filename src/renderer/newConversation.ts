@@ -38,6 +38,7 @@ export async function openNewConversation(hub: HubApi, opened: (id: string) => v
   const choices = await hub.conversationChoices().catch(() => null);
 
   const overlay = h('div', 'notes-overlay');
+  overlay.dataset.view = 'new-conversation';
   const card = h('form', 'notes-card conv-card');
   card.noValidate = true;
   card.setAttribute('role', 'dialog');

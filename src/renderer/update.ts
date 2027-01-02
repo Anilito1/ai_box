@@ -1,7 +1,7 @@
 import { NOTE_SECTIONS } from '../shared/releaseNotes';
 import type { HubApi } from '../shared/types';
 import { UPDATE_MODES, type UpdateChoice, type UpdateHold, type UpdateMode, type UpdateOffer, type UpdateState } from '../shared/update';
-import { ago, h, icon, ICONS, techDetails } from './dom';
+import { ago, h, icon, ICONS, mark, techDetails } from './dom';
 import { t, tn } from './i18n';
 
 // The hub's own updates: a badge in the master's header that opens a confirmation (a card for what has no action), and
@@ -156,7 +156,7 @@ function details(s: UpdateState): HTMLElement[] {
 
 // ---------- the badge, and the card it opens ----------
 
-const chip = h('button', 'update-chip');
+const chip = mark(h('button', 'update-chip'), 'nav.update');
 const chipText = h('span');
 const card = h('div', 'update-card');
 const text = h('div', 'update-card-text');

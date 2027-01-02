@@ -10,7 +10,7 @@ import {
 } from '../shared/purge';
 import { LOW_BYTES, type PurgeSpace } from '../shared/space';
 import type { HubApi } from '../shared/types';
-import { ago, errorNote, h, icon, ICONS } from './dom';
+import { ago, errorNote, h, icon, ICONS, mark } from './dom';
 import { LANG, t, tn, type Key } from './i18n';
 import { OldTreesPane } from './oldTrees';
 import { Triage } from './triage';
@@ -238,7 +238,7 @@ export class PurgeView {
     const nav = h('nav', 'setup-nav purge-nav');
     nav.append(h('div', 'setup-nav-title', t('purge.title')));
     const item = (p: PurgeProject) => {
-      const b = h('button', `setup-nav-item${p.root === this.current && !this.inTrees ? ' active' : ''}`);
+      const b = mark(h('button', `setup-nav-item${p.root === this.current && !this.inTrees ? ' active' : ''}`), 'purge.project');
       b.title = p.root;
       b.append(icon(ICONS.folder), h('span', '', p.source === 'appScratch' ? t('purge.appScratch') : p.name));
       b.addEventListener('click', () => {
@@ -249,7 +249,7 @@ export class PurgeView {
       return b;
     };
     if (this.inTrees || this.trees.view.trees.length) {
-      const b = h('button', `setup-nav-item${this.inTrees ? ' active' : ''}`);
+      const b = mark(h('button', `setup-nav-item${this.inTrees ? ' active' : ''}`), 'purge.trees');
       b.append(icon(ICONS.branch), h('span', '', t('trees.title')));
       b.addEventListener('click', () => {
         this.inTrees = true;
@@ -266,7 +266,7 @@ export class PurgeView {
       nav.append(h('div', 'setup-nav-title purge-nav-sub', t('purge.suggested')));
       for (const p of this.suggested) nav.append(item(p));
     }
-    const add = h('button', 'setup-nav-item purge-add');
+    const add = mark(h('button', 'setup-nav-item purge-add'), 'purge.add-project');
     add.append(icon(ICONS.plus), h('span', '', t('purge.add')));
     add.addEventListener('click', () => void this.add());
     nav.append(add);
@@ -311,7 +311,7 @@ export class PurgeView {
     title.id = 'purge-title';
     title.title = p.root;
     head.append(title, h('span', 'spacer'));
-    const open = h('button', 'icon-btn');
+    const open = mark(h('button', 'icon-btn'), 'purge.open-folder');
     open.title = t('purge.openFolder');
     open.setAttribute('aria-label', t('purge.openFolder'));
     open.append(icon(ICONS.folder));
@@ -323,6 +323,7 @@ export class PurgeView {
       head.append(remove);
     }
     const scan = h('button', this.report ? 'btn small' : 'btn strong small', this.scanning ? t('purge.scanning') : this.report ? t('purge.rescan') : t('purge.scan'));
+    mark(scan, 'purge.scan');
     scan.disabled = this.scanning || this.trashing;
     scan.addEventListener('click', () => void this.scan());
     if (this.report?.entries.some((e) => e.category !== 'protected')) head.append(this.triage.button());
@@ -335,7 +336,7 @@ export class PurgeView {
     const chips = h('div', 'caps-chips');
     chips.setAttribute('role', 'tablist');
     for (const tab of ['scan', 'history', 'rules', 'help'] as const) {
-      const c = h('button', `caps-chip${tab === this.tab ? ' active' : ''}`, t(`purge.tab.${tab}`));
+      const c = mark(h('button', `caps-chip${tab === this.tab ? ' active' : ''}`, t(`purge.tab.${tab}`)), `purge.tab-${tab}`);
       c.setAttribute('role', 'tab');
       c.setAttribute('aria-selected', String(tab === this.tab));
       if (tab === 'history' && this.history.length) c.append(h('span', 'caps-chip-n', String(this.history.length)));
@@ -382,7 +383,7 @@ export class PurgeView {
     if (!r) {
       const e = h('div', 'caps-empty');
       e.append(h('p', '', t('purge.intro')));
-      const go = h('button', 'btn strong', t('purge.scan'));
+      const go = mark(h('button', 'btn strong', t('purge.scan')), 'purge.scan');
       go.addEventListener('click', () => void this.scan());
       e.append(go);
       el.append(e);
@@ -602,7 +603,7 @@ export class PurgeView {
         h('span', 'caps-desc', `${tn('purge.files', count)} · ${size(entry.bytes)} · ${where}`),
       );
       if (quarantined.length) {
-        const restore = h('button', 'btn small', t('purge.restore'));
+        const restore = mark(h('button', 'btn small', t('purge.restore')), 'purge.restore');
         restore.addEventListener('click', () => void this.restore(entry.id));
         row.append(restore);
       } else row.append(h('span', ''));
@@ -668,7 +669,7 @@ export class PurgeView {
       foot.append(h('span', 'setup-hint purge-sel', chosen.length ? tn('purge.selected', chosen.length, { size: size(bytes) }) : t('purge.noneSelected')), h('span', 'spacer'));
       const scratch = r.entries.filter((e) => e.category !== 'protected' && (e.signals.includes('scratch') || inScratch(e.rel)));
       if (scratch.length) {
-        const all = h('button', 'btn ghost', t('purge.emptyScratch'));
+        const all = mark(h('button', 'btn ghost', t('purge.emptyScratch')), 'purge.empty-scratch');
         all.title = t('purge.emptyScratch.hint');
         all.addEventListener('click', () => {
           for (const e of scratch) this.selected.add(e.id);
@@ -676,7 +677,7 @@ export class PurgeView {
         });
         foot.append(all);
       }
-      const trash = h('button', 'btn primary', t('purge.trash'));
+      const trash = mark(h('button', 'btn primary', t('purge.trash')), 'purge.trash');
       trash.disabled = chosen.length === 0 || this.trashing || this.scanning;
       trash.addEventListener('click', () => {
         this.sorted = null;

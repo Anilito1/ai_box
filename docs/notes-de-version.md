@@ -19,6 +19,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - « Idées » a maintenant un carnet privé, « Mes idées », à côté du forum : clique sur « + », écris une ligne, Entrée, c'est noté. « Lancer » ouvre une nouvelle conversation avec ton idée déjà écrite. Le carnet reste sur ton ordinateur.
 - Capture d'écran annotée : Ctrl+Maj+Impr. écran depuis n'importe quelle application, ou le nouveau bouton sous ta zone de message. Délimite une zone, dessine ou écris dessus, et envoie-la dans la session de ton choix. Raccourci à changer ou à désactiver dans Réglages › Général.
 - Croquis : un outil Texte (touche T) pour écrire sur le dessin, et un bouton pour capturer l'écran sans quitter la fenêtre.
+- Réglages › Usage : vois ce que tu utilises dans l'app et ce que tu n'ouvres jamais. Le comptage des sections et des boutons est activé d'office, mais tout reste sur ton ordinateur, sans aucun de tes textes ; tu peux le couper, l'exporter ou tout effacer.
 
 ## 2026-12-31
 

@@ -1,4 +1,5 @@
 import type { SessionView } from '../shared/types';
+import type { UseId } from '../shared/uiUsage';
 import { LANG, t } from './i18n';
 
 export const displayName = (s: SessionView) =>
@@ -33,6 +34,12 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?
   const el = document.createElement(tag);
   if (cls) el.className = cls;
   if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+/** Names a control for the local usage count (docs/usage-locale.md): a fixed name of the code, never what it shows. */
+export function mark<T extends HTMLElement>(el: T, id: UseId): T {
+  if (el.dataset.track !== id) el.dataset.track = id;
   return el;
 }
 

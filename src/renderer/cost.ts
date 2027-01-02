@@ -22,7 +22,7 @@ import {
 } from '../shared/costs';
 import { PROVIDER_DEFS } from '../shared/providers';
 import type { HubApi, ProviderBadge } from '../shared/types';
-import { fmtCost, h, icon, ICONS, openMenu } from './dom';
+import { fmtCost, h, icon, ICONS, mark, openMenu } from './dom';
 import { LANG, t, tn } from './i18n';
 import { openTokens } from './tokens';
 
@@ -96,10 +96,11 @@ class CostPanel {
     private readonly anchor: HTMLElement,
     private readonly providers: () => ProviderBadge[],
   ) {
+    this.root.dataset.view = 'cost';
     this.root.setAttribute('role', 'dialog');
     this.root.setAttribute('aria-label', t('cost.title'));
     const head = h('div', 'cost-head');
-    this.providerBtn.setAttribute('aria-haspopup', 'menu');
+    mark(this.providerBtn, 'cost.provider').setAttribute('aria-haspopup', 'menu');
     this.providerBtn.setAttribute('aria-label', t('cost.provider'));
     this.providerBtn.addEventListener('click', () => this.providerMenu());
     const info = h('span', 'cost-info');
@@ -112,7 +113,7 @@ class CostPanel {
     this.periodSeg.setAttribute('aria-label', t('cost.period'));
     this.periodSeg.addEventListener('keydown', this.onArrow);
     for (const p of PERIODS) {
-      const b = h('button', 'seg', t(`cost.periodShort.${p}`));
+      const b = mark(h('button', 'seg', t(`cost.periodShort.${p}`)), 'cost.period');
       b.dataset.period = p;
       b.title = t(`cost.period.${p}`);
       b.setAttribute('role', 'radio');
@@ -122,7 +123,7 @@ class CostPanel {
     head.append(this.providerBtn, info, this.periodSeg);
 
     // The same spending by what caused it, on its own screen.
-    const tokens = h('button', 'btn small cost-tokens', t('tok.open'));
+    const tokens = mark(h('button', 'btn small cost-tokens', t('tok.open')), 'cost.tokens');
     tokens.addEventListener('click', () => {
       this.close();
       openTokens(this.hub, this.anchorEl());

@@ -17,7 +17,7 @@ import {
   type RepoTree,
   type SessionView,
 } from '../shared/types';
-import { ago, copyButton, displayName, errorNote, h, icon, ICONS, openMenu, techDetails } from './dom';
+import { ago, copyButton, displayName, errorNote, h, icon, ICONS, mark, openMenu, techDetails } from './dom';
 import { openFileActions, type FileOpener } from './fileActions';
 import { LANG, PLATFORM, t, tn, type Key } from './i18n';
 import {
@@ -256,7 +256,7 @@ export class RepoPanel {
         this.commit(false);
       }
     });
-    this.commitBtn.append(icon(ICONS.check));
+    mark(this.commitBtn, 'git.commit').append(icon(ICONS.check));
     this.commitBtn.addEventListener('click', () => this.commit(false));
     this.commitBox.append(this.message, this.commitBtn);
 
@@ -427,7 +427,8 @@ export class RepoPanel {
   private buildHead(repo: RepoStatus, tree: RepoTree): void {
     const chevron = iconButton(ICONS.chevron, this.collapsed ? t('scm.expand') : t('scm.collapse'), () => this.setCollapsed(!this.collapsed), 'icon-btn scm-chevron');
 
-    const repoBtn = h('button', 'scm-repo');
+    mark(chevron, 'git.fold');
+    const repoBtn = mark(h('button', 'scm-repo'), 'git.repo');
     repoBtn.append(h('span', 'scm-repo-name', repo.name));
     if (tree.label) repoBtn.append(h('span', 'scm-repo-tree', tree.label));
     repoBtn.title = `${tree.path}\n${t('scm.pickRepo')}`;
@@ -436,7 +437,7 @@ export class RepoPanel {
       this.openRepoPicker(repoBtn);
     });
 
-    const branch = h('button', 'scm-branch');
+    const branch = mark(h('button', 'scm-branch'), 'git.branch');
     branch.append(icon(ICONS.branch, 'ico small'), h('span', '', tree.error ? t('scm.unreadable') : tree.branch || (tree.oid ? t('scm.detached', { oid: tree.oid.slice(0, 7) }) : t('scm.noCommit'))));
     if (tree.changes > 0) branch.append(h('span', 'scm-dirty', '*'));
     branch.title = t('scm.switchBranch');
@@ -448,7 +449,7 @@ export class RepoPanel {
     this.remoteButtons = {};
     this.syncButton = null;
     const remote = (kind: 'fetch' | 'pull' | 'push', path: string, label: string) => {
-      const btn = iconButton(path, label, () => void this.run({ kind }));
+      const btn = mark(iconButton(path, label, () => void this.run({ kind })), `git.${kind}`);
       this.remoteButtons[kind] = btn;
       return btn;
     };
@@ -459,7 +460,7 @@ export class RepoPanel {
     if (tree.branch) {
       // VS Code's status bar item: sync counts, or publish when the branch has no remote of its own.
       const own = ownUpstream(tree.branch, tree.upstream);
-      const sync = h('button', 'scm-sync');
+      const sync = mark(h('button', 'scm-sync'), 'git.sync');
       if (own) {
         sync.append(icon(ICONS.sync, 'ico small'));
         if (tree.ahead + tree.behind > 0) sync.append(h('span', '', `${tree.behind}↓${tree.ahead}↑`));
@@ -476,6 +477,7 @@ export class RepoPanel {
       items.push(sync);
     }
     const more = iconButton(ICONS.more, t('scm.more'), () => this.openMoreMenu(more));
+    mark(more, 'git.more');
     items.push(more);
     this.head.replaceChildren(...items);
   }
@@ -616,8 +618,8 @@ export class RepoPanel {
         if (list.length === 0) return;
         const head = h('div', 'scm-group');
         head.append(h('span', 'scm-group-name', label));
-        if (action === 'stage') head.append(iconButton(ICONS.plus, t('scm.stageAll'), () => void this.run({ kind: 'stage-all' }), 'icon-btn scm-row-action'));
-        else head.append(iconButton(ICONS.minus, t('scm.unstageAll'), () => void this.run({ kind: 'unstage-all' }), 'icon-btn scm-row-action'));
+        if (action === 'stage') head.append(mark(iconButton(ICONS.plus, t('scm.stageAll'), () => void this.run({ kind: 'stage-all' }), 'icon-btn scm-row-action'), 'git.stage'));
+        else head.append(mark(iconButton(ICONS.minus, t('scm.unstageAll'), () => void this.run({ kind: 'unstage-all' }), 'icon-btn scm-row-action'), 'git.unstage'));
         head.append(h('span', 'scm-count', String(list.length)));
         rows.push(head);
         for (const change of list) rows.push(this.changeRow(change, action));
@@ -638,8 +640,8 @@ export class RepoPanel {
     label.append(h('span', 'scm-file-name', name), h('span', 'scm-file-dir', dir));
     if (change.letter !== 'D') label.addEventListener('click', (e) => e.detail <= 1 && this.openFile(change.path, e.altKey));
     row.append(label);
-    if (action === 'stage') row.append(iconButton(ICONS.plus, t('scm.stage'), () => void this.run({ kind: 'stage', paths: [change.path] }), 'icon-btn scm-row-action'));
-    else row.append(iconButton(ICONS.minus, t('scm.unstage'), () => void this.run({ kind: 'unstage', paths: [change.path] }), 'icon-btn scm-row-action'));
+    if (action === 'stage') row.append(mark(iconButton(ICONS.plus, t('scm.stage'), () => void this.run({ kind: 'stage', paths: [change.path] }), 'icon-btn scm-row-action'), 'git.stage'));
+    else row.append(mark(iconButton(ICONS.minus, t('scm.unstage'), () => void this.run({ kind: 'unstage', paths: [change.path] }), 'icon-btn scm-row-action'), 'git.unstage'));
     row.append(h('span', `scm-letter l-${change.letter === '!' ? 'conflict' : change.letter}`, change.letter));
     row.title = change.file.from ? `${change.file.from} → ${change.path}` : change.path;
     return row;
@@ -663,7 +665,7 @@ export class RepoPanel {
 
   private sectionTitle(section: 'changes' | 'graph', label: string, count: number | null): HTMLElement {
     const open = this.sections[section];
-    const toggle = h('button', open ? 'scm-section-toggle open' : 'scm-section-toggle');
+    const toggle = mark(h('button', open ? 'scm-section-toggle open' : 'scm-section-toggle'), 'git.section');
     toggle.append(icon(ICONS.chevron, 'ico small'), h('span', '', label));
     if (count !== null && count > 0) toggle.append(h('span', 'scm-count', String(count)));
     toggle.addEventListener('click', () => {
@@ -764,7 +766,7 @@ export class RepoPanel {
   }
 
   private filterButton(): HTMLElement {
-    const btn = h('button', 'scm-filter');
+    const btn = mark(h('button', 'scm-filter'), 'git.filter');
     btn.append(icon(ICONS.filter, 'ico small'), h('span', '', t(FILTERS[this.filter].name)));
     btn.title = t('scm.filterTooltip', { title: t('scm.filterTitle'), hint: t(FILTERS[this.filter].hint) });
     btn.addEventListener('click', (e) => {

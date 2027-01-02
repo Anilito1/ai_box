@@ -31,6 +31,7 @@ import type { ClosedDecision, DecisionCard, GivenAnswer, PastDecision } from './
 import type { LifecycleSettings } from './lifecycle';
 import type { UltracodeAccess } from './ultracode';
 import type { UpdateChoice, UpdateMode, UpdateState } from './update';
+import type { ExportFormat, UsageBatch, UsageReport } from './uiUsage';
 
 export { APP_NAME } from './brand';
 
@@ -999,6 +1000,8 @@ export interface HubSettings {
   keepAwake: boolean;
   /** The keys that capture the screen from any application (shared/shortcut.ts); '' for none. */
   captureShortcut: string;
+  /** Which sections and controls are used is counted, on this computer only (main/uiUsage.ts); on by default. */
+  usageStats: boolean;
   /** Claude sessions signed in to claude.ai start with Claude in Chrome (the user's browser, through its extension); on by default. */
   claudeInChrome: boolean;
   github: {
@@ -1438,6 +1441,14 @@ export interface HubApi {
   /** Keeps (checked with the service first) or, with null, forgets the key of a transcription service. */
   dictationKey(preset: SttPresetId, key: string | null): Promise<SettingsView & Result>;
   onDictation(cb: (event: DictationEvent) => void): void;
+  /** What the page counted of its own use since the last time (shared/uiUsage.ts): kept on this computer. */
+  usageAdd(batch: UsageBatch): void;
+  usageReport(): Promise<UsageReport>;
+  /** Writes every day kept to a file the user picks; `path` is '' when they changed their mind. */
+  usageExport(format: ExportFormat): Promise<Result & { path: string }>;
+  /** Erases all that was counted. */
+  usageClear(): Promise<Result>;
+  usageOpenFolder(): void;
 }
 
 /** What became of the answers sent. `changed`: a question went or changed meanwhile, nothing left; `failed`: `detail` says why. */
