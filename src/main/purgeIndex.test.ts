@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ClaudeReader, CodexReader, geminiFacts, geminiHash, patchPaths, placePath, TranscriptIndex } from './purgeIndex';
+import { TRIAGE_MARK } from '../shared/triage';
 
 const at = (s: number) => new Date(Date.UTC(2026, 10, 10, 10, 0, s)).toISOString();
 const ms = (s: number) => Date.parse(at(s));
@@ -74,6 +75,38 @@ test('Codex rollout: shell calls with their folder, apply_patch files and messag
   assert.ok(f.cites.includes('final/hero.png'));
   assert.ok(f.cites.includes('shots/b.png'));
   assert.deepEqual(patchPaths('*** Update File: a.ts\n*** Move to: b/c.ts'), ['a.ts', 'b/c.ts']);
+});
+
+test('the conversation of a sorting agent cites nothing and made nothing; what the user says in it later counts', () => {
+  const mission = `Sort the ephemeral files of this project.\n\n${TRIAGE_MARK}`;
+  const claude = new ClaudeReader();
+  for (const l of [
+    { type: 'user', timestamp: at(0), cwd: 'C:\\Proj', message: { content: `[Mission] hub-tri\n${mission}` } },
+    { type: 'assistant', timestamp: at(1), cwd: 'C:\\Proj', message: { content: [{ type: 'text', text: 'I look at `qc/old.png`.' }, { type: 'tool_use', id: 't1', name: 'mcp__hub__triage_verdicts', input: { verdicts: [{ id: 'f1', verdict: 'deletable', reason: 'qc/old.png is a trial' }] } }] } },
+    { type: 'user', timestamp: at(2), cwd: 'C:\\Proj', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } },
+    { type: 'user', timestamp: at(9), cwd: 'C:\\Proj', message: { content: 'Keep `qc/mine.png`.' } },
+  ]) claude.line(JSON.stringify(l));
+  const codex = new CodexReader();
+  for (const l of [
+    { timestamp: at(0), type: 'session_meta', payload: { id: 'abcdef123456', cwd: '/home/u/p' } },
+    { timestamp: at(0), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'environment context' }] } },
+    { timestamp: at(1), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: mission }] } },
+    { timestamp: at(2), type: 'response_item', payload: { type: 'function_call', name: 'shell', call_id: 'c1', arguments: JSON.stringify({ command: ['ls', 'qc/old.png'], workdir: '/home/u/p' }) } },
+    { timestamp: at(3), type: 'response_item', payload: { type: 'function_call_output', call_id: 'c1', output: 'ok' } },
+    { timestamp: at(4), type: 'event_msg', payload: { type: 'agent_message', message: 'A trial: `qc/old.png`' } },
+    { timestamp: at(9), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Keep qc/mine.png' }] } },
+  ]) codex.line(JSON.stringify(l));
+  const gemini = geminiFacts(
+    JSON.stringify({
+      sessionId: '0123456789', projectHash: geminiHash('/home/u/g'),
+      messages: [{ type: 'user', timestamp: at(0), content: mission }, { type: 'gemini', timestamp: at(1), content: [{ text: 'See qc/old.png' }] }, { type: 'user', timestamp: at(9), content: 'Keep qc/mine.png' }],
+    }), 'x', () => '/home/u/g');
+  for (const f of [claude.facts('x'), codex.facts('x'), gemini]) {
+    assert.ok(f);
+    assert.deepEqual(f.acts, [], `${f.format}: no file was born of it`);
+    assert.ok(!f.cites.includes('qc/old.png'), `${f.format}: judged, not asked for`);
+    assert.ok(f.cites.includes('qc/mine.png'), `${f.format}: the user's own words`);
+  }
 });
 
 test('Gemini CLI chat: its project from the hash, writes and shell commands', () => {

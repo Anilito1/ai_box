@@ -9520,6 +9520,51 @@ input[type='radio']:focus-visible {
   margin: 0;
 }
 
+/* what a sorting agent says (renderer/triage.ts): a line above the list, a tag next to each element */
+.purge-triage {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.purge-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.purge-sort svg {
+  width: 14px;
+  height: 14px;
+}
+.purge-verdict {
+  flex: none;
+  max-width: none;
+  color: var(--text);
+}
+.purge-verdict::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--text-3);
+  vertical-align: 1px;
+}
+.purge-verdict.deletable::before {
+  background: var(--ok);
+}
+.purge-verdict.keep::before {
+  background: var(--accent);
+}
+.purge-verdict.check::before {
+  background: var(--warn);
+}
+.purge-all {
+  flex: none;
+}
+
 /* Autonomy check rounds: the composer bar's button (master's pane only). Grey off, accent on with a small dot. */
 .cbtn-autonomy {
   position: relative;

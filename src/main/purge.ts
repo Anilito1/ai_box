@@ -20,6 +20,7 @@ import {
   type PurgeReport,
   type PurgeRestoreResult,
   type PurgeSettingsView,
+  type PurgeSignal,
   type PurgeSkip,
   type PurgeTrashResult,
 } from '../shared/purge';
@@ -77,6 +78,8 @@ interface Seen {
 interface Scan {
   id: string;
   root: string;
+  /** The project as the list names it: `root` may be elsewhere, through a link. */
+  project: string;
   appScratch: boolean;
   repos: string[];
   /** Every file seen, by key. */
@@ -85,8 +88,50 @@ interface Scan {
   dirty: Set<string>;
   /** Folders not entered, for what they weigh. */
   skipped: string[];
-  entries: Map<number, { seen: Seen; category: PurgeCategory }>;
+  entries: Map<number, Listed>;
+  /** git's word on the files of this scan, for the opinions shown next to them: asked again once it is old. */
+  git?: { at: number; sets: Promise<GitSets> };
 }
+
+/** An entry of a scan, as the scan classed it. */
+interface Listed {
+  seen: Seen;
+  category: PurgeCategory;
+  signals: PurgeSignal[];
+  sessions: string[];
+}
+
+/** By repo: the files git tracks, and those it lists as new without ignoring them; null when git could not be read. */
+interface GitSets {
+  tracked: Map<string, Set<string> | null>;
+  fresh: Map<string, Set<string> | null>;
+}
+
+/** What git says of a file: new and not committed, ignored by its rules, in no repo; `unknown`: it could not be read. */
+export type GitState = 'uncommitted' | 'ignored' | 'none' | 'unknown';
+
+/** A session still open: its name, and its scratch folder ('' without one). */
+export interface OpenSession {
+  name: string;
+  scratch: string;
+}
+
+/** A file of a scan that may go, with what an opinion on it rests on (purgeTriage.ts). */
+export interface FileLook {
+  id: number;
+  rel: string;
+  size: number;
+  mtime: number;
+  category: PurgeCategory;
+  signals: PurgeSignal[];
+  sessions: string[];
+  git: GitState;
+  /** A session still open made it, or has it in its scratch folder. */
+  alive: boolean;
+}
+
+/** Time git's word on a scan's files holds for display; a deletion always asks again. */
+const LOOK_MS = 15_000;
 
 /** A purge as the journal keeps it: the view only gets its PurgeLogEntry side. */
 interface LogItem extends PurgeLogItem {
@@ -246,6 +291,43 @@ export class PurgeService {
     return typeof root === 'string' && isAbsolute(root) && this.allowed.has(this.key(root));
   }
 
+  /**
+   * The files of a scan that may go, with what git says of them and whether a session still needs them. Null when the
+   * scan is not current any more. `now`: git is asked again, whatever it said a moment ago.
+   */
+  async look(scanId: string, open: OpenSession[], now = false): Promise<{ root: string; project: string; files: FileLook[] } | null> {
+    const scan = this.scans.get(scanId);
+    if (!scan) return null;
+    if (now || !scan.git || this.now() - scan.git.at > LOOK_MS) scan.git = { at: this.now(), sets: this.gitSets(scan) };
+    const { tracked, fresh } = await scan.git.sets;
+    const within = (a: string, b: string) => this.within(a, b);
+    const scratches = open.filter((s) => s.scratch).map((s) => this.realKey(s.scratch));
+    const names = new Set(open.map((s) => s.name));
+    const files: FileLook[] = [];
+    for (const [id, e] of scan.entries) {
+      if (e.category === 'protected') continue;
+      const { seen: s, category, signals, sessions } = e;
+      const isNew = trackedState(fresh, s.key, within);
+      const isTracked = trackedState(tracked, s.key, within);
+      const inRepo = [...tracked.keys()].some((repo) => within(repo, s.key));
+      // Tracked since the scan: it was added to git meanwhile, work in progress like a new file.
+      const git: GitState = !inRepo ? 'none' : isNew === null || isTracked === null ? 'unknown' : isNew || isTracked ? 'uncommitted' : 'ignored';
+      const made = signals.includes('agentWrite') || signals.includes('agentCommand');
+      const alive = scratches.some((dir) => within(dir, s.key)) || (made && sessions.some((name) => names.has(name)));
+      files.push({ id, rel: s.rel, size: s.size, mtime: s.mtime, category, signals, sessions, git, alive });
+    }
+    return { root: scan.root, project: scan.project, files };
+  }
+
+  private async gitSets(scan: Scan): Promise<GitSets> {
+    const [tracked, fresh] = await Promise.all([
+      this.trackedSets(scan.root, scan.repos),
+      // New files one by one: a new folder git would name alone holds files of the list.
+      this.trackedSets(scan.root, scan.repos, ['--others', '--exclude-standard']),
+    ]);
+    return { tracked, fresh };
+  }
+
   /** The file of an entry of a scan still current, to show it in the file manager. */
   pathOf(scanId: unknown, id: unknown): string | null {
     const scan = typeof scanId === 'string' ? this.scans.get(scanId) : undefined;
@@ -305,7 +387,7 @@ export class PurgeService {
     const busy = this.opts.busyScratch().map((d) => this.realKey(d));
     const now = this.now();
 
-    const scan: Scan = { id: randomUUID(), root: realRoot, appScratch, repos: walk.repos, files: new Map(), dirty: walk.dirty, skipped: walk.skipped, entries: new Map() };
+    const scan: Scan = { id: randomUUID(), root: realRoot, project: project.root, appScratch, repos: walk.repos, files: new Map(), dirty: walk.dirty, skipped: walk.skipped, entries: new Map() };
     const entries: PurgeEntry[] = [];
     const totals = Object.fromEntries(PURGE_CATEGORIES.map((c) => [c, { count: 0, bytes: 0 }])) as PurgeReport['totals'];
     let bytes = 0;
@@ -330,7 +412,7 @@ export class PurgeService {
       if (!classed) continue;
       const id = entries.length;
       entries.push({ id, rel: f.rel, size: f.size, mtime: f.mtime, ...classed, sessions: p.sessions });
-      scan.entries.set(id, { seen: f, category: classed.category });
+      scan.entries.set(id, { seen: f, category: classed.category, signals: classed.signals, sessions: p.sessions });
       totals[classed.category].count++;
       totals[classed.category].bytes += f.size;
     }
@@ -442,15 +524,15 @@ export class PurgeService {
     return { files, repos, dirty, skipped, partial };
   }
 
-  /** Tracked files of each repo under (or around) the root; null for a repo git could not read. */
-  private async trackedSets(root: string, repos: string[]): Promise<Map<string, Set<string> | null>> {
+  /** Tracked files of each repo under (or around) the root, or those `which` asks for; null for a repo git could not read. */
+  private async trackedSets(root: string, repos: string[], which = ['--cached']): Promise<Map<string, Set<string> | null>> {
     const dirs = [...repos];
     if (!repos.some((r) => this.key(r) === this.key(root)) && repoAbove(root)) dirs.push(root);
     const out = new Map<string, Set<string> | null>();
     await Promise.all(
       dirs.map(async (dir) => {
         try {
-          const list = await this.opts.git(dir, ['ls-files', '-z', '--cached']);
+          const list = await this.opts.git(dir, ['ls-files', '-z', ...which]);
           out.set(this.key(dir), new Set(list.split('\0').filter(Boolean).map((p) => this.key(join(dir, p)))));
         } catch {
           out.set(this.key(dir), null);

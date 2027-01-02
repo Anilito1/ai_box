@@ -110,6 +110,8 @@ import { captureArea, markTaken, peekClip, screenCapture, takeClip } from './ske
 import { PageCrashes } from './pageCrashes';
 import { OldTrees } from './oldTrees';
 import { PurgeService } from './purge';
+import { PurgeTriage, triageLabel } from './purgeTriage';
+import { NO_TRIAGE, readScope, TREES_TARGET } from '../shared/triage';
 import { Space } from './space';
 import { powerBoxSwitch } from './networkWatch';
 import { TranscriptIndex, transcriptRoots } from './purgeIndex';
@@ -420,6 +422,7 @@ class Hub {
   readonly space: Space;
   /** The purge of ephemeral files, project by project (docs/purge-ephemeres.md). */
   readonly purge: PurgeService;
+  private readonly triage: PurgeTriage;
   /** The worktrees of workers that left the list. */
   readonly oldTrees: OldTrees;
   readonly updater: Updater;
@@ -526,6 +529,7 @@ class Hub {
       wideFolders: () => this.wideFolders(),
       space: this.space,
       onActivity: (record) => this.purge.recordActivity(record),
+      triage: { tools: (run) => this.triage.tools(run), ended: (run, error) => this.triage.ended(run, error) },
       oldTrees: this.oldTrees,
       network: {
         interfaces: networkInterfaces,
@@ -551,6 +555,15 @@ class Hub {
       broad: () => this.wideFolders(),
       busyScratch: () => this.mgr.busyScratch(),
       git: (cwd, args) => git(cwd, args, { hooks: false, timeout: 60_000 }),
+    });
+    this.triage = new PurgeTriage({
+      purge: this.purge,
+      trees: this.oldTrees,
+      open: () => this.mgr.openWorkers(),
+      launch: (l) => this.mgr.startTriage(l),
+      stop: (id) => this.mgr.stop(id),
+      changed: () => send('hub:triage', null),
+      lang: currentLang,
     });
     this.caps = new CapabilityStore({
       cfg: this.cfg,
@@ -1571,6 +1584,25 @@ class Hub {
     handle('trees:open', (path) => {
       if (this.oldTrees.view().trees.some((o) => o.path === path)) void shell.openPath(String(path));
     });
+    // The sorting by an agent: opinions only. What goes takes the same way out as above, once checked again.
+    handle('triage:start', (target, scanId, scope) => {
+      const s = readScope(scope);
+      if (target === TREES_TARGET) return this.triage.startTrees(s.paths ?? null, t('triage.copies'));
+      if (!this.purge.isAllowed(target)) throw new Error('unknown project');
+      return this.triage.startFiles(target, isStr(scanId) ? scanId : '', s, triageLabel(target));
+    });
+    handle('triage:view', (target, scanId) => {
+      if (target === TREES_TARGET) return this.triage.viewTrees();
+      return this.purge.isAllowed(target) ? this.triage.viewFiles(target, isStr(scanId) ? scanId : '') : NO_TRIAGE;
+    });
+    handle('triage:stop', (target) => {
+      if (target === TREES_TARGET || this.purge.isAllowed(target)) this.triage.stop(String(target));
+    });
+    handle('triage:trash', (root, scanId, ids) => {
+      if (!this.purge.isAllowed(root)) throw new Error('unknown project');
+      return this.triage.trash(root, isStr(scanId) ? scanId : '', ids);
+    });
+    handle('triage:clean', (list) => this.triage.clean(paths(list)));
     handle('caps:get', () => this.caps.inventory());
     handle('caps:check', async () => {
       await this.caps.check();

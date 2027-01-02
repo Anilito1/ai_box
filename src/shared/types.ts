@@ -18,6 +18,7 @@ import type { GovView, PluginRules } from './pluginGovernance';
 import type { TokenPlanView } from './tokenPlan';
 import type { CliRun, UpdateAction } from './cliUpdate';
 import type { OldTreesCleaned, OldTreesView } from './oldTrees';
+import type { TriageScope, TriageView } from './triage';
 import type { KeepReason, Parallel } from './parallel';
 import type { PendingNotes } from './releaseNotes';
 import type { CliCommand } from './slash';
@@ -1329,6 +1330,20 @@ export interface HubApi {
   trashDrafts(id: string): Promise<boolean>;
   leaveDrafts(id: string): Promise<void>;
   onOldTrees(cb: (view: OldTreesView) => void): void;
+  /**
+   * Has an agent sort a scan, a part of it, or the copies of projects (TREES_TARGET). '' once started, else why not:
+   * one of TRIAGE_ERRORS, or a sentence.
+   */
+  triageStart(target: string, scanId: string, scope: TriageScope): Promise<string>;
+  /** Its progress and its opinions, lowered by the facts as they are now. */
+  triageView(target: string, scanId: string): Promise<TriageView>;
+  triageStop(target: string): Promise<void>;
+  /** Sends to the trash those of these files still judged deletable once checked again. */
+  triageTrash(root: string, scanId: string, ids: number[]): Promise<PurgeTrashResult>;
+  /** The same for copies of projects. */
+  triageClean(paths: string[]): Promise<OldTreesCleaned>;
+  /** A sorting moved on: what is shown is asked for again. */
+  onTriage(cb: () => void): void;
   /** MCP servers, skills and plugins of the user's Claude Code, with the servers' state of the last check. */
   capabilities(): Promise<Capabilities>;
   /** Asks Claude Code for each server's state (some seconds). */

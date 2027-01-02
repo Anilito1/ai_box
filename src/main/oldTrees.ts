@@ -6,7 +6,7 @@ import type { OldTreesCleaned, OldTreesView, OldTreeView } from '../shared/oldTr
 import { isSafeBranch, KEEP_REASONS, type KeepReason } from '../shared/parallel';
 import { foldersInUse } from './folderUse';
 import { realPath, samePath } from './repos';
-import { judgeTree, listTrees, retireTree, touchedAt, treeBase, type Retired, type WorkTree } from './worktrees';
+import { judgeTree, listTrees, retireTree, touchedAt, treeBase, treeState, type Retired, type TreeState, type WorkTree } from './worktrees';
 
 // Worktrees whose worker is gone from the list: nothing pointed at them any more, they stayed on the disk for good. Kept
 // here, looked at again once a day by the very rule that closes a worker's worktree (retireTree, never forced), and
@@ -37,6 +37,12 @@ interface Saved {
   /** The user answered about them, or there was none to ask about. */
   answered: boolean;
   trees: OldTree[];
+}
+
+/** One of them as the window shows it, and as git sees it right now (null: it could not tell). */
+export interface TreeLook {
+  view: OldTreeView;
+  state: TreeState | null;
 }
 
 export interface OldTreesOptions {
@@ -116,10 +122,17 @@ export class OldTrees {
   }
 
   view(): OldTreesView {
-    const trees = this.saved.trees.filter((t) => existsSync(t.path)).map(
-      (t): OldTreeView => ({ path: t.path, name: basename(t.path), repo: basename(t.repo), branch: t.branch, worker: t.worker, bytes: t.bytes, touchedAt: t.touchedAt, why: t.why, files: t.files, never: t.never }),
-    );
+    const trees = this.saved.trees.filter((t) => existsSync(t.path)).map((t) => this.viewOf(t));
     return { trees, ask: !this.saved.answered && this.busy === 0 && trees.some((t) => !t.never && t.why?.length === 0), busy: this.busy > 0 };
+  }
+
+  private viewOf(t: OldTree): OldTreeView {
+    return { path: t.path, name: basename(t.path), repo: basename(t.repo), branch: t.branch, worker: t.worker, bytes: t.bytes, touchedAt: t.touchedAt, why: t.why, files: t.files, never: t.never };
+  }
+
+  /** The main folder of the repo one belongs to; empty when it is not in the list. */
+  repoOf(path: string): string {
+    return this.saved.trees.find((t) => t.path === path)?.repo ?? '';
   }
 
   /** The worktrees of a worker that leaves the list. */
@@ -138,9 +151,29 @@ export class OldTrees {
     });
   }
 
-  /** The user's answer: `go` leave now, or once nothing keeps them; `leave` were unticked, never touched again. */
-  clean(go: string[], leave: string[]): Promise<OldTreesCleaned> {
+  /**
+   * What the code knows of some of them, for an opinion (purgeTriage.ts). `fresh`: each is judged first, as look()
+   * does, origin asked; else read on this computer alone. One left alone for good, or gone, is not in the answer.
+   */
+  facts(paths: string[], fresh: boolean): Promise<Map<string, TreeLook>> {
+    return this.oneAtATime(async () => {
+      const out = new Map<string, TreeLook>();
+      for (const t of this.saved.trees.filter((o) => paths.includes(o.path) && !o.never)) {
+        if (fresh) await this.settle(t, false);
+        if (!this.saved.trees.includes(t) || !existsSync(t.path)) continue;
+        out.set(t.path, { view: this.viewOf(t), state: await treeState(t) });
+      }
+      return out;
+    });
+  }
+
+  /**
+   * The user's answer: `go` leave now, or once nothing keeps them; `leave` were unticked, never touched again.
+   * `once`: now or not at all, one that stays is not put away later without being asked about again.
+   */
+  clean(go: string[], leave: string[], once = false): Promise<OldTreesCleaned> {
     const chosen = new Set(go);
+    const before = new Map(this.saved.trees.map((t) => [t, t.agreed]));
     for (const t of this.saved.trees) {
       if (leave.includes(t.path)) Object.assign(t, { agreed: false, never: true });
       else if (chosen.has(t.path) && !t.never) t.agreed = true;
@@ -153,7 +186,10 @@ export class OldTrees {
         if (await this.settle(t, true, true)) {
           done.removed++;
           done.bytes += t.bytes ?? 0;
-        } else done.kept++;
+        } else {
+          done.kept++;
+          if (once) t.agreed = before.get(t) ?? false;
+        }
       }
       return done;
     });

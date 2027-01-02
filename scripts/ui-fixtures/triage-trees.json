@@ -1,0 +1,47 @@
+{
+ "run": {
+  "state": "done",
+  "worker": "hub-tri-copies",
+  "startedAt": 1798880000000,
+  "endedAt": 1798880300000,
+  "total": 6,
+  "judged": 6,
+  "skipped": 0,
+  "error": ""
+ },
+ "marks": [
+  {
+   "verdict": "deletable",
+   "said": "deletable",
+   "reason": "Refonte de l’en-tête fusionnée ; rien d’autre dans la copie.",
+   "caps": [],
+   "stale": false
+  },
+  {
+   "verdict": "check",
+   "said": "deletable",
+   "reason": "Connexion livrée, mais un commit reste local.",
+   "caps": [
+    "unpushed"
+   ],
+   "stale": false
+  },
+  {
+   "verdict": "keep",
+   "said": "keep",
+   "reason": "out/report.csv n’existe nulle part ailleurs.",
+   "caps": [
+    "ignored"
+   ],
+   "stale": false
+  }
+ ],
+ "of": {
+  "/x/shop-header-redesign": 0,
+  "/x/shop-a-very-long-topic-name-that-goes-on-and-on-until-it-does-not-fit": 0,
+  "/x/api-login": 0,
+  "/x/shop-catalogue": 2,
+  "/x/api-retry": 1,
+  "/x/api-cache": 1
+ }
+}

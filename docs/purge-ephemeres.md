@@ -167,6 +167,40 @@ rien de précis. Les conversations lues sont celles des sessions qui ont travail
   L'historique de la vue en découle ; « Restaurer » remet un fichier en quarantaine à sa place (s'il n'y en a pas un
   autre) ; un fichier envoyé à la corbeille se restaure depuis la corbeille du système (« Remettre »).
 
+### Tri par un agent
+
+« Faire trier par un agent » (en tête de la vue, sur une catégorie, sur un dossier, et de même pour les copies de projets)
+lance un worker de plus, qui donne un avis sur chaque élément : **supprimable**, **à garder** ou **à vérifier**, avec une
+raison d'une ligne. Quand tout un groupe est supprimable, « Tout supprimer » l'envoie à la corbeille en une fois, après
+une confirmation qui dit le nombre d'éléments et la taille totale.
+
+Le code vérifie, l'agent juge (`src/main/purgeTriage.ts`, règles dans `src/shared/triage.ts`) :
+
+| | Faits vérifiés par le code | Ce que l'agent apprécie |
+| --- | --- | --- |
+| Fichier d'un repo | taille, date, état git (nouveau, ignoré), worker ouvert qui l'a créé ou dont c'est le brouillon | à quoi il sert, résultat jamais récupéré |
+| Fichier hors git | taille, date, worker ouvert ; **rien ne dit si une autre copie existe** | tout le reste : son avis est le seul |
+| Copie de projet | encore enregistrée, verrou, opération git en cours, non commité, non poussé, fusion dans la branche principale, fichiers qui n'existent que là, et les protections de la section 1 | à quoi elle servait, résultat jamais récupéré |
+
+Règles, dans l'ordre :
+
+1. **L'agent ne supprime rien.** Il n'a que la lecture (Read, Grep, Glob sous Claude Code, refus vérifié à chaque appel) et trois outils du
+   hub : la liste des workers, les éléments à trier, ses verdicts. Un fichier de secrets lui est refusé.
+2. **Un fait l'emporte sur l'avis.** Non commité, non poussé, git illisible, worker encore ouvert, ou n'importe quelle raison de
+   garder une copie : « supprimable » devient « à vérifier », et la raison s'affiche. « Non poussé » est plus strict ici que pour le
+   nettoyage quotidien : un commit gardé par une autre branche locale reste non poussé.
+3. **Un avis se périme.** Il est gardé avec une empreinte de l'élément : taille, date et état git d'un fichier ; `HEAD`, branche,
+   `git status` et dates des fichiers modifiés d'une copie. Si elle change, l'élément redevient « à vérifier ».
+4. **« Tout supprimer » revérifie.** git est relu, l'empreinte et les règles repassent sur chaque élément ; ce qui tient encore
+   suit le chemin habituel (`PurgeService.trash`, `OldTrees.clean`) avec toutes ses protections, le reste est laissé et compté.
+5. **Ce que l'agent écrit est une donnée.** Il désigne un élément par l'identifiant reçu (`d3`, `f12`, `t1`), jamais par un chemin ;
+   un identifiant inconnu, un verdict inventé ou une raison vide est refusé. La raison est réduite à une ligne de texte.
+
+Sa conversation est reconnue à une marque dans son premier message : l'analyse n'y lit ni citation ni activité, sinon parler
+d'un fichier suffirait à le protéger. Par défaut, il tourne sur le modèle le plus capable que les Réglages autorisent aux workers
+(opus sur Claude), en effort `high` ou à l'effort maximum des workers s'il est plus bas. Il compte dans la limite de workers
+et se ferme une fois ses verdicts rendus. Ses avis restent affichés jusqu'à la fermeture de l'app.
+
 ### Place sur le disque
 
 - Au retrait d'un worker, `src/main/space.ts` pèse le brouillon qu'il laisse (celui de son dossier, ou celui déplacé
@@ -211,3 +245,6 @@ ils sont à lui et le système les nettoie.
 - Les transcripts d'un fournisseur inconnu ne sont pas lus : seul le journal d'activité du hub sert.
 - Un fichier de la corbeille du système se restaure depuis elle : Electron ne sait pas l'en sortir.
 - Le brouillon d'un worker distant n'existe pas encore.
+- Un tri porte sur 150 dossiers au plus : au-delà, les voisins sont regroupés, puis les plus petits attendent le tri suivant.
+- Le tri par un agent Codex ou Gemini s'appuie sur leur propre mode lecture seule (bac à sable, mode plan) ; les serveurs MCP que
+  l'utilisateur y a branchés lui-même restent à sa portée, alors que Claude Code n'en charge aucun.

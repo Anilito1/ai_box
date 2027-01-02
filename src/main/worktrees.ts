@@ -1,10 +1,11 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { cleanupVerdict, firstFree, isRegenerated, isReinstalled, isSafeBranch, mayBeResult, treeNames, type KeepReason } from '../shared/parallel';
 import { SCRATCH_DIR, SCRATCH_IGNORE, SCRATCH_PARENT } from '../shared/purge';
-import { contentOnRemote, git } from './git';
+import { contentIn, contentOnRemote, git } from './git';
 import { realPath, repoOf, samePath } from './repos';
 import { parseStatus, repoState, STATUS_ARGS } from './scm';
 import { shareCommand } from './sharedDeps';
@@ -319,6 +320,78 @@ export async function touchedAt(path: string): Promise<number> {
   const dir = (await git(path, ['rev-parse', '--absolute-git-dir']).catch(() => '')).trim();
   const seen = [path, ...(dir ? ['HEAD', 'index', 'logs/HEAD'].map((name) => join(dir, name)) : [])];
   return Math.max(...(await Promise.all(seen.map((file) => lstat(file).then((s) => s.mtimeMs, () => 0)))));
+}
+
+/** Names of changed files and commit subjects given for a worktree: enough to tell what it was for. */
+const STATE_NAMES = 12;
+
+/** A worktree as it stands, read on this computer alone: what an opinion on it is about (main/purgeTriage.ts). */
+export interface TreeState {
+  /** git still lists the folder as a worktree of its repo. */
+  registered: boolean;
+  locked: boolean;
+  operation: boolean;
+  /** Files changed or new, not committed, and the first of their names. */
+  changes: number;
+  changed: string[];
+  /**
+   * Commits of HEAD and of its branch on no remote branch, by themselves or by their content. Stricter than what
+   * removes a worktree, where a commit another local branch holds is safe. Without a remote: not in the main branch.
+   */
+  unpushed: number;
+  /** The main branch, and whether it holds everything the worktree's commits bring; null when there is none to compare with. */
+  main: string;
+  merged: boolean | null;
+  /** Subjects of its commits the main branch does not hold, latest first. */
+  subjects: string[];
+  /** What git ignores and only this folder holds: files, scratch folders, and outputs that may be a result. */
+  files: string[];
+  scratch: string[];
+  results: string[];
+  /** Changes with any of this: an opinion given on another print is out of date. */
+  print: string;
+}
+
+/** The repo's main branch: origin's, or the local main or master where there is no remote. */
+async function mainBranch(repo: string): Promise<string> {
+  const base = await defaultBase(repo);
+  if (base) return `refs/remotes/${base.ref}`;
+  for (const ref of ['refs/heads/main', 'refs/heads/master']) if (await git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).then(ok, no)) return ref;
+  return '';
+}
+
+/** Reads a worktree's state without the network and without changing anything; null when git cannot tell. */
+export async function treeState(t: WorkTree): Promise<TreeState | null> {
+  try {
+    const mine = (await listTrees(t.repo)).find((w) => samePath(w.path, t.path));
+    const status = await git(t.path, [...STATUS_ARGS, '--untracked-files=all']);
+    const { files: changed, total: changes } = parseStatus(status, STATE_NAMES);
+    const operation = repoState((await git(t.path, ['rev-parse', '--absolute-git-dir'])).trim()) !== '';
+    const oid = async (ref: string) => (await git(t.repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).catch(() => '')).trim();
+    const head = (await git(t.path, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).catch(() => '')).trim();
+    const tip = await oid(`refs/heads/${t.branch}`);
+    const tips = [...new Set([head, tip])].filter(Boolean);
+    const remote = (await git(t.repo, ['remote'])).trim() !== '';
+    const main = await mainBranch(t.repo);
+    const count = async (not: string[]) => (tips.length ? Number((await git(t.repo, ['rev-list', '--count', ...tips, ...not])).trim()) : 0);
+    const held = async (holds: (rev: string) => Promise<boolean>) => (await Promise.all(tips.map(holds))).every(Boolean);
+    const ahead = main ? await count(['--not', main]) : 0;
+    const merged = main ? ahead === 0 || (await held((rev) => contentIn(t.repo, main, rev))) : null;
+    let unpushed = remote ? await count(['--not', '--remotes']) : merged ? 0 : await count(main ? ['--not', main] : []);
+    if (remote && unpushed > 0 && (await held((rev) => contentOnRemote(t.repo, rev)))) unpushed = 0;
+    const subjects = tips.length && main && ahead > 0 ? (await git(t.repo, ['log', '--format=%s', `--max-count=${STATE_NAMES}`, ...tips, '--not', main])).split('\n').filter(Boolean) : [];
+    const { files, scratch, results } = await onlyHere(t, isReinstalled);
+    // A change inside a file already changed leaves the status as it was: its date tells.
+    const dates = await Promise.all(parseStatus(status, Infinity).files.map((f) => lstat(join(t.path, f.path)).then((s) => `${f.path}:${s.size}:${s.mtimeMs}`, () => `${f.path}:-`)));
+    // Without the "# branch" lines: a fetch moves them while nothing changed here.
+    const entries = status.split('\0').filter((line) => !line.startsWith('# '));
+    const print = createHash('sha256')
+      .update(JSON.stringify([!!mine, mine?.branch ?? '', head, tip, operation, entries, dates, files, scratch, results, await touchedAt(t.path)]))
+      .digest('hex');
+    return { registered: !!mine, locked: !!mine?.locked, operation, changes, changed: changed.map((f) => f.path), unpushed, main: main.replace(/^refs\/(?:heads|remotes)\//, ''), merged, subjects, files, scratch, results, print };
+  } catch {
+    return null;
+  }
 }
 
 async function examine(t: WorkTree, passOver: (path: string) => boolean) {

@@ -29,12 +29,12 @@ export class ClearedWorkers {
   }
 
   /**
-   * Kept as they are now, in place of what was known of them. Not the user's own conversation nor a diagnosis: the master
+   * Kept as they are now, in place of what was known of them. Not the user's own conversation, a diagnosis nor a sorting: the master
    * has no business starting them again. Nor one that never started: it has no conversation.
    */
   add(sessions: Session[]): void {
     const kept = sessions
-      .filter((s) => !s.userOpened && !s.diagOf && s.started)
+      .filter((s) => !s.userOpened && !s.diagOf && !s.triageOf && s.started)
       // Away on a fallback account: that was for a while, its own is the one to come back on.
       .map((s) => ({ ...(Object.fromEntries(KEPT.map((k) => [k, s[k]])) as unknown as ClearedWorker), accountId: s.home ?? s.accountId }));
     if (kept.length === 0) return;
