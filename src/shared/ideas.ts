@@ -1,6 +1,9 @@
 // The notebook "My ideas": what an idea is and the rules of its list. Private: it lives in one file of the app's data
 // folder (main/ideas.ts) and has nothing to do with the forum (shared/forum.ts), which every user reads.
 
+/** The file's format. Raise it with any new state or source: an older app then leaves the file alone, where it would take these ideas for damaged ones. */
+export const IDEAS_VERSION = 1;
+
 export const IDEA_STATES = ['todo', 'launched', 'done'] as const;
 export type IdeaState = (typeof IDEA_STATES)[number];
 /** Who noted it. */
@@ -17,8 +20,11 @@ export interface Idea {
 
 export const IDEA_LIMITS = { textMax: 1000, count: 500 } as const;
 
-/** `unreadable`: the file cannot be read now (locked, no right); nothing is written over it. `write`: the save failed. */
-export type IdeaError = 'empty' | 'long' | 'full' | 'not_found' | 'unreadable' | 'write' | 'invalid';
+/**
+ * `unreadable`: the file cannot be read now (locked, no right); `newer`: a later version of the app wrote it. Nothing is
+ * written over it in either case. `write`: the save failed.
+ */
+export type IdeaError = 'empty' | 'long' | 'full' | 'not_found' | 'unreadable' | 'newer' | 'write' | 'invalid';
 
 export type IdeasAction = { type: 'list' } | { type: 'add'; text: string } | { type: 'state'; id: string; state: IdeaState } | { type: 'delete'; id: string };
 /** Every call answers with the whole list, as it is after the action. */
@@ -56,21 +62,23 @@ function toIdea(v: unknown): Idea | null {
   return { id: x.id, text: x.text, createdAt: x.createdAt, state: x.state as IdeaState, source: x.source as IdeaSource };
 }
 
-/** The file's content; null when it is no notebook at all. `whole`: every entry was understood. */
-export function parseIdeas(raw: string): { ideas: Idea[]; whole: boolean } | null {
-  let list: unknown;
+/** The file's content; null when it is no notebook at all, 'newer' when a later version wrote it. `whole`: every entry was understood. */
+export function parseIdeas(raw: string): { ideas: Idea[]; whole: boolean } | 'newer' | null {
+  let file: { version?: unknown; ideas?: unknown } | null;
   try {
-    list = (JSON.parse(raw) as { ideas?: unknown } | null)?.ideas;
+    file = JSON.parse(raw) as typeof file;
   } catch {
     return null;
   }
+  if (typeof file?.version === 'number' && file.version > IDEAS_VERSION) return 'newer';
+  const list = file?.ideas;
   if (!Array.isArray(list)) return null;
   const seen = new Set<string>();
   const ideas = list.map(toIdea).filter((x): x is Idea => x !== null && !seen.has(x.id) && !!seen.add(x.id));
   return { ideas, whole: ideas.length === list.length };
 }
 
-export const ideasText = (ideas: Idea[]): string => JSON.stringify({ version: 1, ideas }, null, 2);
+export const ideasText = (ideas: Idea[]): string => JSON.stringify({ version: IDEAS_VERSION, ideas }, null, 2);
 
 /** An action as the renderer sent it; null when it is not one. */
 export function toIdeasAction(v: unknown): IdeasAction | null {

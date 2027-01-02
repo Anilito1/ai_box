@@ -16,7 +16,7 @@ interface Host {
   /** Draws the sheet again, this tab in it (`fill`). */
   redraw(): void;
   /** Opens "New conversation" with this message; `made` runs once the conversation exists. */
-  launch(text: string, made: () => void): void;
+  launch(text: string, made: () => Promise<void>): void;
   close(): void;
   openNotebook(): void;
   /** Opens the forum's form with this text. */
@@ -28,7 +28,8 @@ export class Notebook {
   private loaded = false;
   /** The idea being written, in this tab or over the forum: kept while the sheet is closed. */
   private text = '';
-  private error: IdeaError | null = null;
+  /** `launch`: the conversation exists, but its idea could not be marked. */
+  private error: IdeaError | 'launch' | null = null;
   /** The idea whose deletion waits for its confirmation. */
   private asking = '';
   private showDone = false;
@@ -220,9 +221,11 @@ export class Notebook {
 
   /** The window may be closed without a conversation: the idea is launched only once there is one. */
   private launch(x: Idea): void {
-    this.host.launch(x.text, () => {
-      this.host.close();
-      void this.act({ type: 'state', id: x.id, state: 'launched' });
+    this.host.launch(x.text, async () => {
+      if (await this.act({ type: 'state', id: x.id, state: 'launched' })) return this.host.close();
+      // The sheet stays, to say so: a plain "try again" would have the user open a second conversation.
+      this.error = 'launch';
+      this.host.redraw();
     });
   }
 

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import type { Idea } from '../shared/ideas';
+import { IDEAS_VERSION, type Idea } from '../shared/ideas';
 import { Ideas } from './ideas';
 
 function folder(t: TestContext): { dir: string; file: string } {
@@ -71,6 +71,33 @@ test('one damaged entry: the others are shown, and the whole file is copied asid
   assert.equal(readFileSync(`${file}.corrupt`, 'utf8'), raw);
   new Ideas(dir).run({ type: 'list' });
   assert.deepEqual(readdirSync(dir).sort(), ['ideas.json', 'ideas.json.corrupt'], 'copied once, not at each start');
+});
+
+test('one damaged entry, and a file that cannot be replaced: one copy whatever the number of tries, the good ideas shown', (t) => {
+  const { dir, file } = folder(t);
+  const good = { id: 'a', text: 'Bonne', createdAt: 1, state: 'todo', source: 'user' };
+  const raw = JSON.stringify({ version: 1, ideas: [good, { id: 'b' }] });
+  writeFileSync(file, raw);
+  mkdirSync(`${file}.tmp-sync`); // The save's temporary file cannot be opened.
+  const book = new Ideas(dir);
+  for (let i = 0; i < 3; i++) assert.deepEqual(book.run({ type: 'list' }), { ok: true, ideas: [good] });
+  assert.deepEqual(book.run({ type: 'add', text: 'Pas encore' }), { ok: false, error: 'write', ideas: [good] });
+  assert.deepEqual(readdirSync(dir).sort(), ['ideas.json', 'ideas.json.corrupt', 'ideas.json.tmp-sync']);
+  assert.equal(readFileSync(file, 'utf8'), raw);
+  rmSync(`${file}.tmp-sync`, { recursive: true });
+  assert.equal(book.run({ type: 'add', text: 'Maintenant' }).ok, true);
+  assert.deepEqual(kept(file).map((x) => x.text), ['Maintenant', 'Bonne']);
+  assert.equal(readFileSync(`${file}.corrupt`, 'utf8'), raw);
+});
+
+test('the notebook of a later version is said, and left exactly as it is', (t) => {
+  const { dir, file } = folder(t);
+  const raw = JSON.stringify({ version: IDEAS_VERSION + 1, ideas: [{ id: 'a', text: 'D’un worker', createdAt: 1, state: 'todo', source: 'worker' }] });
+  writeFileSync(file, raw);
+  const book = new Ideas(dir);
+  for (const action of [{ type: 'list' }, { type: 'add', text: 'Une autre' }, { type: 'delete', id: 'a' }]) assert.deepEqual(book.run(action), { ok: false, error: 'newer', ideas: [] });
+  assert.equal(readFileSync(file, 'utf8'), raw);
+  assert.deepEqual(readdirSync(dir), ['ideas.json']);
 });
 
 test('a file that cannot be read now is left alone, then read once it can be', (t) => {

@@ -106,13 +106,25 @@ export class ForumView {
   private savedShown = false;
   private replies = new Map<string, string>();
   private returnFocus: HTMLElement | null = null;
+  /** Shows the conversation just launched: it takes the focus, so not behind the sheet. */
+  private afterClose: (() => void) | null = null;
 
-  /** `launch`: opens "New conversation" with this message, and tells once the conversation exists. */
+  /** `launch`: opens "New conversation" with this message; `made` gets what shows the conversation, once it exists. */
   constructor(
     private readonly hub: HubApi,
-    launch: (text: string, made: () => void) => void,
+    launch: (text: string, made: (show: () => void) => void) => void,
   ) {
-    this.notebook = new Notebook(hub, { redraw: () => this.render(), launch, close: () => this.close(), openNotebook: () => void this.show('notebook'), publish: (text) => this.publish(text) });
+    this.notebook = new Notebook(hub, {
+      redraw: () => this.render(),
+      launch: (text, made) =>
+        launch(text, (show) => {
+          this.afterClose = show;
+          void made();
+        }),
+      close: () => this.close(),
+      openNotebook: () => void this.show('notebook'),
+      publish: (text) => this.publish(text),
+    });
     this.root.setAttribute('role', 'dialog');
     this.root.setAttribute('aria-modal', 'true');
     this.root.setAttribute('aria-labelledby', 'forum-title');
@@ -167,6 +179,9 @@ export class ForumView {
     this.root.replaceChildren();
     this.returnFocus?.focus();
     this.returnFocus = null;
+    const show = this.afterClose;
+    this.afterClose = null;
+    show?.();
   }
 
   private escape(): void {
@@ -898,13 +913,19 @@ export class ForumView {
     this.touched = new Set(['kind', 'area', 'title', 'body']);
     const check = checkPost(this.draft);
     if (!check.ok) return this.updateChecks();
+    // Another message may be in the form once the forum answers (a draft, an idea of the notebook): not this one's business.
+    const sent = this.draft.id;
     if (!this.state?.signedIn && !(await this.register())) return;
     const r = await this.act({ type: 'post', draft: check.value }, t('forum.sent'));
+    if (this.draft.id !== sent) {
+      if (r.ok) this.deleteDraft(sent, false);
+      return this.render();
+    }
     if (!r.ok) {
       this.serverFields = r.fields ?? {};
       return this.updateChecks();
     }
-    this.deleteDraft(this.draft.id, false);
+    this.deleteDraft(sent, false);
     this.draft = this.blank();
     this.sort = 'new';
     this.kind = 'all';
@@ -917,8 +938,11 @@ export class ForumView {
   // ---------- drafts ----------
 
   private deleteDraft(id: string, show: boolean): void {
-    window.clearTimeout(this.saveTimer);
-    this.saveTimer = 0;
+    // The pending save is that of the message in the form: another one's stays due.
+    if (this.draft.id === id) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = 0;
+    }
     this.drafts = loadDrafts().filter((d) => d.id !== id);
     storeDrafts(this.drafts);
     if (!show) return;

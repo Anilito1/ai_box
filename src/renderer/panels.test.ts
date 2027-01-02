@@ -166,6 +166,49 @@ test('an idea is noted by Enter, goes into a new conversation or the forum\'s fo
   await page.keyboard.press('Escape');
 });
 
+test('an idea launched but not marked keeps the notebook open to say so', async () => {
+  const { page } = run;
+  const ideas = [{ id: 'i', text: 'Trier les captures', createdAt: 1, state: 'todo', source: 'user' }];
+  await run.answer('ideas', { ok: true, ideas });
+  await page.getByRole('button', { name: 'Idées' }).first().click();
+  await page.getByRole('tab', { name: 'Mes idées' }).click();
+  await page.locator('[data-track="ideas.launch"]').click();
+  await page.locator('#conv-message').waitFor();
+  await run.answer('ideas', { ok: false, error: 'write', ideas });
+  await page.locator('.conv-create').click();
+  await page.locator('.ideas-error', { hasText: 'La conversation est créée' }).waitFor();
+  await run.answer('ideas', { ok: true, ideas });
+  await page.keyboard.press('Escape');
+});
+
+test('a message the forum answers late leaves alone the idea opened in its form meanwhile', async () => {
+  const { page } = run;
+  const state = { available: true, online: true, listing: { posts: [], me: null, admin: false }, listedAt: null, signedIn: true, moderator: false, secureStorage: true };
+  await run.app.evaluate(({ ipcMain }, s) => {
+    ipcMain.removeHandler('forum');
+    ipcMain.handle('forum', (_e, a: { type: string }) =>
+      a.type === 'post' ? new Promise((done) => ((globalThis as unknown as { answerPost: () => void }).answerPost = () => done({ ok: true, state: s }))) : { ok: true, state: s },
+    );
+  }, state);
+  await page.evaluate(() => localStorage.removeItem('forumDrafts'));
+  await page.getByRole('button', { name: 'Idées' }).first().click();
+  await page.locator('[data-focus="nav:compose"]').click();
+  await page.locator('.forum-form .caps-chip').first().click();
+  await page.locator('[data-focus="form-area"]').selectOption('ui');
+  await page.locator('[data-focus="title"]').fill('Un thème plus clair');
+  await page.locator('.forum-text').fill('Le fond gris fatigue les yeux en plein jour.');
+  await page.locator('[data-focus="send"]').click();
+  await page.getByRole('tab', { name: 'Mes idées' }).click();
+  await page.locator('[data-track="ideas.publish"]').click();
+  await run.app.evaluate(() => (globalThis as unknown as { answerPost: () => void }).answerPost());
+  await page.getByText('Message publié').waitFor();
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator('.forum-text').inputValue(), 'Trier les captures');
+  assert.equal(await page.evaluate(() => localStorage.getItem('forumDrafts')), '[]', 'the message sent is no longer a draft');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+});
+
 test('a disk that is full takes the place of the card that said it was nearly full', async () => {
   const cards = async (notice: SpaceNotice) => {
     await run.send('hub:space', notice);

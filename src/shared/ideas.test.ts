@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addIdea, checkIdea, IDEA_LIMITS, ideasText, parseIdeas, removeIdea, setIdeaState, toIdeasAction, type Idea } from './ideas';
+import { addIdea, checkIdea, IDEA_LIMITS, IDEAS_VERSION, ideasText, parseIdeas, removeIdea, setIdeaState, toIdeasAction, type Idea } from './ideas';
 
 const idea = (id: string, more: Partial<Idea> = {}): Idea => ({ id, text: `Idée ${id}`, createdAt: 1, state: 'todo', source: 'user', ...more });
 
@@ -45,6 +45,11 @@ test('the file is read as it was written; what is not an idea is left out and sa
   for (const raw of ['', '{', 'null', '[]', '{"ideas":{}}']) assert.equal(parseIdeas(raw), null, raw);
   const odd = JSON.stringify({ version: 1, ideas: [idea('a'), idea('a'), { id: 'c' }, null, { ...idea('d'), state: 'later' }] });
   assert.deepEqual(parseIdeas(odd), { ideas: [idea('a')], whole: false });
+});
+
+test('a notebook of a later version is recognised as such, whatever it holds; one without a version is read', () => {
+  for (const ideas of [[idea('a')], [{ ...idea('b'), source: 'worker' }], 'autre forme']) assert.equal(parseIdeas(JSON.stringify({ version: IDEAS_VERSION + 1, ideas })), 'newer');
+  assert.deepEqual(parseIdeas(JSON.stringify({ ideas: [idea('a')] })), { ideas: [idea('a')], whole: true });
 });
 
 test('only known actions reach the notebook', () => {

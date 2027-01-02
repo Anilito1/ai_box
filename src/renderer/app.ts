@@ -186,15 +186,15 @@ newButton.append(icon(ICONS.plus), h('span', '', t('side.newConversation')));
 masterSlot.after(newButton);
 newButton.addEventListener('click', () => newConversation());
 
-/** `text`: a first message already written; `made`: told once the conversation exists. */
-function newConversation(text = '', made?: () => void): void {
+/** `text`: a first message already written; `made`: gets what shows the conversation once it exists, to call in its time. */
+function newConversation(text = '', made: (show: () => void) => void = (show) => show()): void {
   void openNewConversation(
     hub,
-    (id) => {
-      made?.();
-      pendingOpen = id;
-      openPending();
-    },
+    (id) =>
+      made(() => {
+        pendingOpen = id;
+        openPending();
+      }),
     text,
   );
 }
