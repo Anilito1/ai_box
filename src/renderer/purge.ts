@@ -180,6 +180,9 @@ export class PurgeView {
       const report = await this.hub.purgeScan(root);
       if (root !== this.current) return;
       this.report = report;
+      // Asked about the files of the report before: the same ids name others now.
+      this.confirming = false;
+      this.sorted = null;
       this.triage.show(root, report.scanId);
       this.space = null;
       void this.hub.purgeSpace(report.scanId).then((space) => {
@@ -487,7 +490,7 @@ export class PurgeView {
       const verdict = this.triage.group(ids);
       row.classList.toggle('judged', !!verdict);
       if (verdict) label.append(this.triage.tag(verdict));
-      if (verdict === 'deletable' && !this.trashing) label.append(this.triage.deleteAll(() => this.askAll(ids), 'purge.agent-delete-group'));
+      if (verdict === 'deletable' && !this.trashing && !this.scanning) label.append(this.triage.deleteAll(() => this.askAll(ids), 'purge.agent-delete-group'));
       row.append(this.triage.groupButton({ category: c }, t('triage.startGroup'), 'purge.agent-start-group'));
     }
     return row;
@@ -520,7 +523,7 @@ export class PurgeView {
     from.title = from.textContent ?? '';
     if (verdict) {
       name.append(this.triage.tag(verdict));
-      if (verdict === 'deletable' && !this.trashing) name.append(h('span', 'spacer'), this.triage.deleteAll(() => this.askAll(ids), 'purge.agent-delete-folder'));
+      if (verdict === 'deletable' && !this.trashing && !this.scanning) name.append(h('span', 'spacer'), this.triage.deleteAll(() => this.askAll(ids), 'purge.agent-delete-folder'));
       row.append(this.judged(name, this.triage.shared(ids) || this.triage.mixed(ids), from.title));
     } else row.append(name, from);
     row.append(
@@ -655,7 +658,7 @@ export class PurgeView {
           this.render();
         });
         const go = h('button', 'btn danger', this.trashing ? t('purge.trashing') : t('purge.trashGo'));
-        go.disabled = this.trashing;
+        go.disabled = this.trashing || this.scanning;
         go.addEventListener('click', () => void this.trash());
         foot.append(cancel, go);
         queueMicrotask(() => go.focus());
