@@ -417,7 +417,8 @@ export class PurgeView {
         list.append(this.folderRow(f));
         if (this.openFolders.has(f.key)) {
           const shown = this.moreFolders.has(f.key) ? f.entries : f.entries.slice(0, FOLDER_ROWS);
-          for (const e of shown) list.append(this.fileRow(e, !!this.triage.shared(f.entries.map((o) => o.id))));
+          const told = !!this.triage.shared(f.entries.map((o) => o.id)); // Once for the folder: it reads every file of it.
+          for (const e of shown) list.append(this.fileRow(e, told));
           if (shown.length < f.entries.length) {
             const more = h('button', 'btn ghost small purge-more', tn('purge.more', f.entries.length - shown.length));
             more.addEventListener('click', () => {
