@@ -89,6 +89,8 @@ interface Scan {
   /** Folders not entered, for what they weigh. */
   skipped: string[];
   entries: Map<number, Listed>;
+  /** When each session worked here, by its name. */
+  turns: Map<string, Window[]>;
   /** git's word on the files of this scan, for the opinions shown next to them: asked again once it is old. */
   git?: { at: number; sets: Promise<GitSets> };
 }
@@ -110,10 +112,14 @@ interface GitSets {
 /** What git says of a file: new and not committed, ignored by its rules, in no repo; `unknown`: it could not be read. */
 export type GitState = 'uncommitted' | 'ignored' | 'none' | 'unknown';
 
-/** A session still open: its name, and its scratch folder ('' without one). */
+/** A session of the hub's list, one asleep included: a message is enough for it to take its work up again. */
 export interface OpenSession {
   name: string;
-  scratch: string;
+  /** Its scratch folder, and those its worktrees left when they were removed. */
+  scratch: string[];
+  cwd: string;
+  /** Start of its turn under way, null at rest: the journal only has a turn once it is over. */
+  busySince: number | null;
 }
 
 /** A file of a scan that may go, with what an opinion on it rests on (purgeTriage.ts). */
@@ -126,7 +132,7 @@ export interface FileLook {
   signals: PurgeSignal[];
   sessions: string[];
   git: GitState;
-  /** A session still open made it, or has it in its scratch folder. */
+  /** A session still in the list has it in its scratch folder, made it, or worked here when it was made or last changed. */
   alive: boolean;
 }
 
@@ -301,8 +307,7 @@ export class PurgeService {
     if (now || !scan.git || this.now() - scan.git.at > LOOK_MS) scan.git = { at: this.now(), sets: this.gitSets(scan) };
     const { tracked, fresh } = await scan.git.sets;
     const within = (a: string, b: string) => this.within(a, b);
-    const scratches = open.filter((s) => s.scratch).map((s) => this.realKey(s.scratch));
-    const names = new Set(open.map((s) => s.name));
+    const holders = open.map((o) => ({ name: o.name, since: o.busySince, cwd: this.realKey(o.cwd), scratch: o.scratch.filter(Boolean).map((dir) => this.realKey(dir)), turns: scan.turns.get(o.name) ?? [] }));
     const files: FileLook[] = [];
     for (const [id, e] of scan.entries) {
       if (e.category === 'protected') continue;
@@ -312,9 +317,14 @@ export class PurgeService {
       const inRepo = [...tracked.keys()].some((repo) => within(repo, s.key));
       // Tracked since the scan: it was added to git meanwhile, work in progress like a new file.
       const git: GitState = !inRepo ? 'none' : isNew === null || isTracked === null ? 'unknown' : isNew || isTracked ? 'uncommitted' : 'ignored';
-      const made = signals.includes('agentWrite') || signals.includes('agentCommand');
-      const alive = scratches.some((dir) => within(dir, s.key)) || (made && sessions.some((name) => names.has(name)));
-      files.push({ id, rel: s.rel, size: s.size, mtime: s.mtime, category, signals, sessions, git, alive });
+      // However weak the proof: a script it ran names none of its outputs, and some disks give no creation date.
+      const held = holders.filter(
+        (h) =>
+          h.scratch.some((dir) => within(dir, s.key)) ||
+          sessions.includes(h.name) ||
+          [s.birth, s.mtime].some((at) => findWindow(h.turns, at) || (h.since !== null && at >= h.since - SLACK_MS && within(h.cwd, s.key))),
+      );
+      files.push({ id, rel: s.rel, size: s.size, mtime: s.mtime, category, signals, sessions: [...new Set([...held.map((h) => h.name), ...sessions])], git, alive: held.length > 0 });
     }
     return { root: scan.root, project: scan.project, files };
   }
@@ -387,7 +397,7 @@ export class PurgeService {
     const busy = this.opts.busyScratch().map((d) => this.realKey(d));
     const now = this.now();
 
-    const scan: Scan = { id: randomUUID(), root: realRoot, project: project.root, appScratch, repos: walk.repos, files: new Map(), dirty: walk.dirty, skipped: walk.skipped, entries: new Map() };
+    const scan: Scan = { id: randomUUID(), root: realRoot, project: project.root, appScratch, repos: walk.repos, files: new Map(), dirty: walk.dirty, skipped: walk.skipped, entries: new Map(), turns: prov.turns };
     const entries: PurgeEntry[] = [];
     const totals = Object.fromEntries(PURGE_CATEGORIES.map((c) => [c, { count: 0, bytes: 0 }])) as PurgeReport['totals'];
     let bytes = 0;
@@ -585,10 +595,17 @@ export class PurgeService {
       }
     }
     const merged = mergeWindows(windows);
+    const own = new Map<string, typeof windows>();
+    for (const w of windows) {
+      const list = own.get(w.session);
+      if (list) list.push(w);
+      else own.set(w.session, [w]);
+    }
     const born = (t: number, w: { start: number; end: number }) => t >= w.start - SLACK_MS && t <= w.end + SLACK_MS;
     const active = (t: number) => findWindow(merged, t) !== null;
     return {
       active,
+      turns: new Map([...own].map(([name, list]) => [name, mergeWindows(list)])),
       cited: (absKey: string, relKey: string) => citationKeys(absKey, relKey).some((k) => cites.has(k)),
       of: (f: Seen): { kind: 'write' | 'command' | 'session' | null; last: number; sessions: string[] } => {
         const explicit = (kind: 'write' | 'command', last: number, sessions: string[]) =>
@@ -937,6 +954,7 @@ interface Window {
   sessions: Set<string>;
 }
 
+/** The stretches of work, those that touch put together; of the sessions of one, the first four are named. */
 function mergeWindows(list: { start: number; end: number; session: string }[]): Window[] {
   const sorted = list.filter((w) => Number.isFinite(w.start) && Number.isFinite(w.end)).sort((a, b) => a.start - b.start);
   const out: Window[] = [];

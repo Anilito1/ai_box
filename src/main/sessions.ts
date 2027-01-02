@@ -36,6 +36,7 @@ import { NetworkWatch, type NetworkWatchDeps } from './networkWatch';
 import { tokensOf, TurnTokens } from '../shared/pulse';
 import { portOf } from '../shared/backgroundTask';
 import { SCRATCH_DIR, SCRATCH_ENV, SCRATCH_IGNORE, SCRATCH_PARENT, scratchName } from '../shared/purge';
+import type { OpenSession } from './purge';
 import type { ActivityRecord } from './purgeIndex';
 import { atLaunch, atMessage } from './pluginGovernance';
 import type { Roster } from './tokens/query';
@@ -1588,13 +1589,18 @@ export class SessionManager extends EventEmitter {
     }
     // Last: a worktree that goes moves the scratch it held to its repo.
     if (this.quitting) return;
-    const left = gone.map((s) => ({ name: displayName(s), dirs: [this.scratchDir(s) ?? '', ...this.sessionTrees(s).flatMap((tree) => tree.scratch ?? [])] }));
+    const left = gone.map((s) => ({ name: displayName(s), dirs: this.scratchOf(s) }));
     await this.opts.space?.removed(left).catch(() => undefined);
   }
 
   /** The scratch folders of the sessions still there, asleep ones included. */
   scratchFolders(): string[] {
-    return [...this.sessions.values()].flatMap((s) => [this.scratchDir(s) ?? '', ...this.sessionTrees(s).flatMap((tree) => tree.scratch ?? [])]).filter(Boolean);
+    return [...this.sessions.values()].flatMap((s) => this.scratchOf(s));
+  }
+
+  /** A session's scratch folder, and those its worktrees left in their repo when they were removed. */
+  private scratchOf(s: Session): string[] {
+    return [this.scratchDir(s) ?? '', ...this.sessionTrees(s).flatMap((tree) => tree.scratch ?? [])].filter(Boolean);
   }
 
   /** The hub quits. `reopening`: it opens again right after (an update, a restart button), and its demo servers stay up. */
@@ -4357,9 +4363,9 @@ export class SessionManager extends EventEmitter {
     return [...new Set([...this.sessions.values()].filter((s) => !s.triageOf).map((s) => s.cwd))];
   }
 
-  /** The workers whose program runs, at work or not, with their scratch folder: what they made may still serve them. */
-  openWorkers(): { name: string; scratch: string }[] {
-    return this.running().filter((s) => !s.triageOf && !s.diagOf).map((s) => ({ name: s.name, scratch: s.scratch ?? '' }));
+  /** The sessions of the list, those asleep included: what they made, or have in their scratch, serves them when they wake up. */
+  openSessions(): OpenSession[] {
+    return [...this.sessions.values()].filter((s) => !s.triageOf && !s.diagOf).map((s) => ({ name: s.name, scratch: this.scratchOf(s), cwd: s.cwd, busySince: s.busySince }));
   }
 
   private modeOf(s: Session): Mode | null {

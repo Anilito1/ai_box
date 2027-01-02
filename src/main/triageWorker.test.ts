@@ -117,18 +117,22 @@ test('the end of its turn ends the sorting; a turn that failed leaves that to th
 });
 
 test('it is no reason to keep the copies it sorts, nor a session whose files are still of use', async (t) => {
-  const { m, inner, repo, launched, start } = hub(t);
+  const { m, inner, dir, repo, launched, start } = hub(t);
   const s = start();
   await launched(1);
   const copy = { path: join(repo, '..', 'shop-old'), repo, branch: 'hub/old' };
   s.activeAt = Date.now();
   assert.equal(m.treeHold(copy as never), null);
-  assert.deepEqual(m.openWorkers(), []);
+  assert.deepEqual(m.openSessions(), []);
   assert.deepEqual(m.sessionFolders(), []);
   const w = inner.create('w-1', 'worker', 'hub-w', 'TASK', repo, '', null);
   Object.assign(w, { inbox: { close: () => undefined }, status: 'busy' });
   assert.equal(m.treeHold(copy as never), 'repoBusy', 'a worker at work there still is');
-  assert.deepEqual(m.openWorkers().map((x) => x.name), ['hub-w']);
+  assert.deepEqual(m.openSessions().map((x) => x.name), ['hub-w']);
+  // Asleep, its program closed: a message wakes it up in the same scratch. So do those its removed worktree left.
+  const left = join(dir, 'left');
+  Object.assign(w, { inbox: null, status: 'idle', scratch: null, busySince: null, tree: { path: join(dir, 'gone'), repo, branch: 'hub/w', state: 'removed', scratch: [left] } });
+  assert.deepEqual(m.openSessions(), [{ name: 'hub-w', scratch: [join(repo, '.aibox', 'scratch', 'hub-w'), left], cwd: repo, busySince: null }]);
 });
 
 test('a new pass on the same files takes the place of the one before in the list', async (t) => {

@@ -39,7 +39,7 @@ export interface TriageLaunch {
 export interface TriageOptions {
   purge: Pick<PurgeService, 'look' | 'trash' | 'key'>;
   trees: Pick<OldTrees, 'facts' | 'clean' | 'view' | 'repoOf'>;
-  /** Sessions still open, the sorting agents aside. */
+  /** The sessions of the list, asleep or not, the sorting agents aside. */
   open(): OpenSession[];
   /** Starts the worker: its session's id and name, or why it cannot. */
   launch(l: TriageLaunch): { id: string; name: string } | { error: string };
@@ -259,7 +259,8 @@ export class PurgeTriage {
     const dates = lot.files.map((f) => f.mtime);
     const held = lot.files.filter((f) => fileCaps(f).length > 0);
     const capped = [...new Set(held.flatMap(fileCaps))];
-    const sessions = [...new Set(lot.files.flatMap((f) => f.sessions))].slice(0, 6);
+    // The ones still open first: they are why the files are held.
+    const sessions = [...new Set(lot.files.flatMap((f) => f.sessions))].sort((a, b) => Number(open.has(b)) - Number(open.has(a))).slice(0, 6);
     return {
       id,
       folder: short(lot.dir) || '.',

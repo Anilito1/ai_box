@@ -178,16 +178,18 @@ Le code vérifie, l'agent juge (`src/main/purgeTriage.ts`, règles dans `src/sha
 
 | | Faits vérifiés par le code | Ce que l'agent apprécie |
 | --- | --- | --- |
-| Fichier d'un repo | taille, date, état git (nouveau, ignoré), worker ouvert qui l'a créé ou dont c'est le brouillon | à quoi il sert, résultat jamais récupéré |
-| Fichier hors git | taille, date, worker ouvert ; **rien ne dit si une autre copie existe** | tout le reste : son avis est le seul |
+| Fichier d'un repo | taille, date, état git (nouveau, ignoré), lien avec un worker encore dans la liste | à quoi il sert, résultat jamais récupéré |
+| Fichier hors git | taille, date, lien avec un worker encore dans la liste ; **rien ne dit si une autre copie existe** | tout le reste : son avis est le seul |
 | Copie de projet | encore enregistrée, verrou, opération git en cours, non commité, non poussé, fusion dans la branche principale, fichiers qui n'existent que là, et les protections de la section 1 | à quoi elle servait, résultat jamais récupéré |
 
 Règles, dans l'ordre :
 
 1. **L'agent ne supprime rien.** Il n'a que la lecture (Read, Grep, Glob sous Claude Code, refus vérifié à chaque appel) et trois outils du
    hub : la liste des workers, les éléments à trier, ses verdicts. Un fichier de secrets lui est refusé.
-2. **Un fait l'emporte sur l'avis.** Non commité, non poussé, git illisible, worker encore ouvert, ou n'importe quelle raison de
-   garder une copie : « supprimable » devient « à vérifier », et la raison s'affiche. « Non poussé » est plus strict ici que pour le
+2. **Un fait l'emporte sur l'avis.** Non commité, non poussé, git illisible, lien avec un worker encore dans la liste, ou n'importe
+   quelle raison de garder une copie : « supprimable » devient « à vérifier », et la raison s'affiche. Un worker compte même endormi
+   (un message le réveille, avec son brouillon), et la preuve la plus faible suffit : le fichier est dans son brouillon, vient de lui,
+   ou est né ou a changé pendant qu'il travaillait dans ce projet, tour en cours compris. Le retirer de la liste libère ses fichiers. « Non poussé » est plus strict ici que pour le
    nettoyage quotidien : un commit gardé par une autre branche locale reste non poussé.
 3. **Un avis se périme.** Il est gardé avec une empreinte de l'élément : taille, date et état git d'un fichier ; `HEAD`, branche,
    `git status` et dates des fichiers modifiés d'une copie. Si elle change, l'élément redevient « à vérifier ».

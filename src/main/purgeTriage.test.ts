@@ -56,6 +56,8 @@ interface Files {
   bin: string;
   purge: PurgeService;
   triage: PurgeTriage;
+  /** What the transcripts say of who worked where. */
+  facts: TranscriptFacts[];
   launched: TriageLaunch[];
   stopped: string[];
   open: OpenSession[];
@@ -64,6 +66,9 @@ interface Files {
   scan(root?: string): Promise<PurgeReport>;
   view(r: PurgeReport, root?: string): Promise<TriageView>;
 }
+
+/** A session of the hub's list, asleep unless said otherwise. */
+const session = (name: string, over: Partial<OpenSession> = {}): OpenSession => ({ name, scratch: [], cwd: '', busySince: null, ...over });
 
 /** A repo with scratch files git ignores and captures it does not know, and a folder outside any repo. */
 async function withFiles(body: (f: Files) => Promise<void>): Promise<void> {
@@ -101,7 +106,7 @@ async function withFiles(body: (f: Files) => Promise<void>): Promise<void> {
       now: () => Date.now() + HOUR,
       systemDirs: [join(base, 'system')],
     });
-    const f = { root, outside, bin, purge, launched: [] as TriageLaunch[], stopped: [] as string[], open: [] as OpenSession[], refuse: '' } as Files;
+    const f = { root, outside, bin, purge, facts, launched: [] as TriageLaunch[], stopped: [] as string[], open: [] as OpenSession[], refuse: '' } as Files;
     f.triage = new PurgeTriage({
       purge,
       trees: new OldTrees({ dataDir: base, fresh: false, repos: () => [], posts: () => [], hold: () => null, owned: () => [], trash: async () => undefined, changed: () => undefined, inUse: async () => new Set() }),
@@ -212,11 +217,49 @@ test('what a session still open made or holds is not deletable', () =>
     await f.triage.startFiles(f.root, r.scanId, {}, 'shop');
     for (const c of await f.bot.cards()) await f.bot.say([c.id, 'deletable']);
     assert.equal(verdictOf(await f.view(r), r, 'out/frames/f_001.png')?.verdict, 'deletable');
-    f.open = [{ name: 'hub-other', scratch: join(f.root, '.aibox', 'scratch', 'hub-old') }];
+    f.open = [session('hub-other', { scratch: [join(f.root, 'elsewhere'), join(f.root, '.aibox', 'scratch', 'hub-old')] })];
     assert.deepEqual(verdictOf(await f.view(r), r, '.aibox/scratch/hub-old/trial.py')?.caps, ['alive']);
-    f.open = [{ name: 'hub-qa', scratch: '' }];
+    f.open = [session('hub-qa')];
     assert.deepEqual(verdictOf(await f.view(r), r, 'out/frames/f_001.png')?.caps, ['alive']);
     assert.equal((await f.triage.trash(f.root, r.scanId, [idOf(r, 'out/frames/f_001.png')])).trashed, 0);
+  }));
+
+test('a file only born while a session of the list worked there is not deletable, however many worked at once', () =>
+  withFiles(async (f) => {
+    // A script wrote these: no command names them, so nothing but the time ties them to a session.
+    const images = ['renders/shot_1.png', 'renders/shot_2.png'];
+    for (const rel of images) put(join(f.root, rel), 'SYNTHETIC');
+    appendFileSync(join(f.root, '.gitignore'), 'renders/\n');
+    const [start, end] = [Date.now() - 2000, Date.now() + 2000];
+    for (const n of [1, 2, 3, 4, 5, 6]) f.facts.push({ format: 'activity', session: `hub-${n}`, cwds: [f.root], acts: [{ kind: 'turn', start, end, cwd: f.root, paths: [] }], cites: [] });
+    const r = await f.scan();
+    const e = r.entries.find((x) => x.rel === images[0]);
+    assert.deepEqual([e?.signals.includes('agentSession'), e?.sessions.length, e?.sessions.includes('hub-6')], [true, 4, false], 'four names are shown');
+    f.open = [session('hub-6')];
+    await f.triage.startFiles(f.root, r.scanId, {}, 'shop');
+    const card = (await f.bot.cards()).find((c) => c.folder === 'renders');
+    assert.deepEqual([card?.capped, card?.madeBy?.[0]], [['alive'], { name: 'hub-6', open: true }], 'the agent is told which one');
+    await f.bot.say([card?.id ?? '', 'deletable']);
+    assert.deepEqual(verdictOf(await f.view(r), r, images[0])?.caps, ['alive']);
+    const ids = (report: PurgeReport) => images.map((rel) => idOf(report, rel));
+    assert.equal((await f.triage.trash(f.root, r.scanId, ids(r))).trashed, 0);
+    assert.ok(existsSync(join(f.root, images[0])));
+    // Gone from the list, it holds nothing any more.
+    f.open = [session('hub-elsewhere')];
+    const again = await f.scan();
+    assert.equal((await f.triage.trash(f.root, again.scanId, ids(again))).trashed, 2);
+  }));
+
+test('what was born or changed during the turn under way is not deletable: the journal only has a turn once it is over', () =>
+  withFiles(async (f) => {
+    const r = await f.scan();
+    await f.triage.startFiles(f.root, r.scanId, {}, 'shop');
+    for (const c of await f.bot.cards()) await f.bot.say([c.id, 'deletable']);
+    const held = async (...open: OpenSession[]) => ((f.open = open), verdictOf(await f.view(r), r, 'out/frames/f_001.png')?.caps);
+    assert.deepEqual(await held(session('hub-now', { cwd: f.root, busySince: Date.now() - 60_000 })), ['alive']);
+    assert.deepEqual(await held(session('hub-now', { cwd: f.root, busySince: Date.now() + 60_000 })), [], 'its turn began later');
+    assert.deepEqual(await held(session('hub-now', { cwd: f.outside, busySince: Date.now() - 60_000 })), [], 'it works elsewhere');
+    assert.deepEqual(await held(session('hub-now', { cwd: f.root })), [], 'asleep, and never at work here');
   }));
 
 test('a file may be the exception to its folder, whatever the order they come in', () =>
@@ -256,7 +299,7 @@ test('outside git the code says so to the agent, and still holds to the date, th
     await f.bot.say([card.id, 'deletable']);
     const rel = '.aibox/scratch/hub-qa/capture.png';
     assert.equal(verdictOf(await f.view(r, f.outside), r, rel)?.verdict, 'deletable');
-    f.open = [{ name: 'hub-other', scratch: join(f.outside, '.aibox', 'scratch', 'hub-qa') }];
+    f.open = [session('hub-other', { scratch: [join(f.outside, '.aibox', 'scratch', 'hub-qa')] })];
     assert.equal(verdictOf(await f.view(r, f.outside), r, rel)?.verdict, 'check');
     f.open = [];
     appendFileSync(join(f.outside, rel), ' MORE');
