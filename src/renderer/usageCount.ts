@@ -75,6 +75,12 @@ export function clickId(target: ElementNames | null): string | null {
   return null;
 }
 
+/**
+ * Whether a click is one more use. Not one the code makes itself, nor those a button takes from Enter held down on it
+ * (`held`): the browser makes one each time the key repeats, without a pointer's `detail`.
+ */
+export const isUserClick = (e: { readonly isTrusted: boolean; readonly detail: number }, held: boolean): boolean => e.isTrusted && !(held && e.detail === 0);
+
 /** Time is counted at least once a minute (track.ts): a longer gap is the computer asleep, which the clock of Windows counts. */
 const GAP_MAX_MS = 2 * 60_000;
 

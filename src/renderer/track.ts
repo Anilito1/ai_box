@@ -5,7 +5,7 @@
 import type { HubApi } from '../shared/types';
 import type { UseId } from '../shared/uiUsage';
 import { onPresence, presence } from './presence';
-import { clickId, UsageCounter } from './usageCount';
+import { clickId, isUserClick, UsageCounter } from './usageCount';
 
 const REPORT_MS = 60_000;
 /** The window in front but untouched (`presence.untouched`, a minute) for this much longer: nobody reads it any more. */
@@ -43,9 +43,13 @@ export function reportUsage(): void {
   if (batch) hub.usageAdd(batch);
 }
 
+/** A key is held down: it repeats. */
+let held = false;
+const onKey = (e: KeyboardEvent) => {
+  held = e.type === 'keydown' && e.repeat;
+};
 const onClick = (e: MouseEvent) => {
-  // A click the code makes itself is not the user's.
-  if (!e.isTrusted || !(e.target instanceof Element)) return;
+  if (!isUserClick(e, held) || !(e.target instanceof Element)) return;
   const id = clickId(e.target);
   if (id) counter.use(id);
 };
@@ -84,6 +88,8 @@ function rest(): void {
 function start(): void {
   on = true;
   document.addEventListener('click', onClick, { capture: true, passive: true });
+  // On the window: the drawing window lets no key reach the document.
+  for (const type of ['keydown', 'keyup'] as const) window.addEventListener(type, onKey, { capture: true, passive: true });
   // Only the body's own children (a panel opened) and a few elements' attributes: never the conversations being written.
   views.observe(document.body, { childList: true });
   for (const el of document.querySelectorAll<HTMLElement>('body > [data-view]')) watchView(el);
@@ -93,6 +99,8 @@ function start(): void {
 }
 function stop(): void {
   document.removeEventListener('click', onClick, true);
+  for (const type of ['keydown', 'keyup'] as const) window.removeEventListener(type, onKey, true);
+  held = false;
   views.disconnect();
   window.clearTimeout(awayTimer);
   window.clearInterval(reportTimer);

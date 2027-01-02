@@ -40,7 +40,7 @@ import { fileActionsOpen } from './fileActions';
 import { newConversationOpen, openNewConversation } from './newConversation';
 import { openSubagent, refreshSubagent, renderSubagentRows, setSubagentSource } from './subagents';
 import { onPresence, presence, sinceActed } from './presence';
-import { initUsage, noteKey } from './track';
+import { initUsage, noteKey, noteUse } from './track';
 import { Unshown } from './unshown';
 import { SnapshotReceiver } from '../shared/snapshotWire';
 import { splitBackground } from '../shared/subagentList';
@@ -819,6 +819,12 @@ function openTopic(id: string | null): void {
   masterView.focus();
 }
 
+/** Counted as the button is: the same capture, by another way. */
+function captureFromPalette(): void {
+  noteUse('capture.start');
+  void startCapture(null, 200);
+}
+
 /** Everything the hub can do from the keyboard, with its shortcut when it has one. */
 function commands(): Command[] {
   const list: Command[] = [{ title: t('palette.master'), keys: shortcut('1'), run: () => openWorker(null) }];
@@ -842,7 +848,7 @@ function commands(): Command[] {
     { title: t('palette.speedrun'), run: () => speedrun.toggle() },
     { title: t('past.title'), run: () => void pastView.open() },
     { title: t('palette.sketch'), run: () => inConversation((view) => view.use('sketch')) },
-    ...(canCapture() ? [{ title: t('palette.capture'), keys: captureKeys() || undefined, run: () => void startCapture(null, 200) }] : []),
+    ...(canCapture() ? [{ title: t('palette.capture'), keys: captureKeys() || undefined, run: captureFromPalette }] : []),
     { title: t('palette.dictation'), run: () => inConversation((view) => view.use('dictation')) },
     { title: t('palette.git'), keys: shortcut('G', true), run: () => repoPanel.toggle() },
     { title: t('palette.favorites'), keys: shortcut('M', true), run: openFavorites },

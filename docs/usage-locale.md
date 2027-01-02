@@ -62,9 +62,16 @@ Le maître et un worker affichés côte à côte comptent tous les deux : la som
 - Une section est nommée par `data-view` (`VIEWS`). Le panneau « Idées » en a quatre : `ideas.notebook` (le carnet), et
   `ideas.list`, `ideas.compose` et `ideas.drafts` (le forum).
 
-Au clavier, un élément pressé avec Entrée ou Espace compte comme un clic, sous le même identifiant. Ne sont pas comptés :
-un choix fait au clavier dans le menu « / » ou dans les favoris, et Entrée (ou Ctrl+Entrée) pour valider un champ, sauf
-pour envoyer un message, commiter ou refuser une autorisation en disant quoi faire.
+Au clavier, un élément pressé avec Entrée ou Espace compte comme un clic, sous le même identifiant. Entrée compte aussi
+comme le bouton qu'elle remplace pour commiter, noter une idée, joindre un croquis, envoyer une capture et refuser une
+autorisation en disant quoi faire. Ne sont pas comptés :
+
+- un choix fait au clavier dans le menu « / » ou dans les favoris ;
+- Entrée (ou Ctrl+Entrée) pour valider un autre champ (envoyer un message compte `key.send`) ;
+- Alt+↑ et Alt+↓, qui déplacent un sujet ou un groupe.
+
+`capture.start` compte toute capture demandée : par le bouton, par la palette (Ctrl+K) et par le raccourci global. Une
+capture annulée compte aussi, sauf par le raccourci global : la page ne sait alors pas qu'elle a commencé.
 
 Un identifiant retiré du code reste lisible dans les anciens jours. Un renommage casse la série : préférer garder le nom.
 

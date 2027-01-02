@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { addBatch, dayText, emptyDay } from '../shared/uiUsage';
-import { clickId, UsageCounter, type ElementNames } from './usageCount';
+import { clickId, isUserClick, UsageCounter, type ElementNames } from './usageCount';
 
 /** An element as the page has them, its text included: reading the text, the title, the link or the value fails the test. */
 function el(tag: string, attrs: Record<string, string> = {}, parent: ElementNames | null = null): ElementNames {
@@ -49,6 +49,16 @@ test('a key held counts once', () => {
   for (const repeat of [false, true, true]) c.use('key.decisions', { repeat });
   c.use('key.decisions', { repeat: false });
   assert.deepEqual(c.take(0), { uses: { 'key.decisions': 2 }, views: {} });
+});
+
+test('a click counts when it is the user who makes it, once for a key held down', () => {
+  const mouse = { isTrusted: true, detail: 1 };
+  const key = { isTrusted: true, detail: 0 };
+  assert.ok(isUserClick(mouse, false));
+  assert.ok(isUserClick(key, false));
+  assert.ok(!isUserClick(key, true), 'Enter held on a button: a click each time it repeats');
+  assert.ok(isUserClick(mouse, true), 'the mouse, a key being held');
+  assert.ok(!isUserClick({ isTrusted: false, detail: 0 }, false), 'made by the code');
 });
 
 test('a click on no control counts for nothing, nor one in a text field', () => {

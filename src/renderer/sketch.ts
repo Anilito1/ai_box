@@ -2,6 +2,7 @@ import { h, icon, ICONS } from './dom';
 import { PLATFORM, t } from './i18n';
 import type { CaptureError, CaptureResult, SketchClip, SketchPicture } from '../shared/types';
 import { alphaBounds, arrowHead, cropBox, farEnough, fitPage, haloOf, History, lineHeight, strokePath, textPlace, wrapText, type Op, type Page, type Point, type Tool } from './sketchModel';
+import { notePress } from './track';
 
 // The sketch window: the user draws with the mouse, then the picture joins the draft like a pasted image. Three layers:
 // the page (white, or a screenshot, which the eraser leaves alone), the ink committed so far (kept in an offscreen
@@ -732,7 +733,10 @@ export function openSketch(to: ((file: File, closed: () => boolean) => Promise<s
       if (e.repeat) return;
       if (inText) endText(true);
       // As a click, so that both ways are one.
-      else primary.click();
+      else if (!primary.disabled) {
+        notePress(e, primary);
+        primary.click();
+      }
     } else if (isMod(e) && !e.altKey && (key === 'z' || key === 'y')) {
       if (fieldUndoes) return;
       e.preventDefault();
