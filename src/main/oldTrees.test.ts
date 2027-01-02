@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -110,6 +110,24 @@ test('one the user unticks is theirs for good; "later" takes nothing', () =>
     await next.look();
     assert.ok(existsSync(a.path));
     assert.equal(next.view().ask, false);
+  }));
+
+test('"now or not at all" writes no yes down: not after it, nor for an app that stops in the middle', () =>
+  inPlace(async ({ dir, hold, open, tree }) => {
+    const t = await tree('once');
+    const written: boolean[] = [];
+    const yes = () => (JSON.parse(readFileSync(join(dir, 'old-worktrees.json'), 'utf8')) as { trees: { agreed: boolean }[] }).trees.some((o) => o.agreed);
+    let asked = false;
+    const old = open({ hold: (o) => (asked && written.push(yes()), hold.get(o.path) ?? null) });
+    await old.look();
+    hold.set(t.path, 'repoBusy');
+    asked = true;
+    assert.equal((await old.clean([t.path], [], true)).kept, 1);
+    assert.deepEqual([written.length > 0, written.includes(true), yes()], [true, false, false]);
+    hold.clear();
+    await open().look();
+    assert.ok(existsSync(t.path), 'the daily look does not take it');
+    assert.equal((await old.clean([t.path], [], true)).removed, 1, 'asked again, it goes');
   }));
 
 test('the worktree of a worker that left the list goes once nothing keeps it', () =>

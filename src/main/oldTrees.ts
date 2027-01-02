@@ -169,14 +169,14 @@ export class OldTrees {
 
   /**
    * The user's answer: `go` leave now, or once nothing keeps them; `leave` were unticked, never touched again.
-   * `once`: now or not at all, one that stays is not put away later without being asked about again.
+   * `once`: now or not at all. The yes is never written down, so that one that stays, or an app that stops in the
+   * middle, puts nothing away later without asking again.
    */
   clean(go: string[], leave: string[], once = false): Promise<OldTreesCleaned> {
     const chosen = new Set(go);
-    const before = new Map(this.saved.trees.map((t) => [t, t.agreed]));
     for (const t of this.saved.trees) {
       if (leave.includes(t.path)) Object.assign(t, { agreed: false, never: true });
-      else if (chosen.has(t.path) && !t.never) t.agreed = true;
+      else if (chosen.has(t.path) && !t.never && !once) t.agreed = true;
     }
     this.saved.answered = true;
     this.save();
@@ -186,10 +186,7 @@ export class OldTrees {
         if (await this.settle(t, true, true)) {
           done.removed++;
           done.bytes += t.bytes ?? 0;
-        } else {
-          done.kept++;
-          if (once) t.agreed = before.get(t) ?? false;
-        }
+        } else done.kept++;
       }
       return done;
     });
