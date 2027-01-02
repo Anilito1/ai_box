@@ -26,6 +26,9 @@ await Promise.all([
     loader: { '.md': 'text' },
   }),
   build({ ...common, entryPoints: ['src/preload/preload.ts'], outfile: 'dist/preload.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
+  // The window over each screen while the user picks what to capture: its own page, and a bridge with nothing of the hub.
+  build({ ...common, entryPoints: ['src/preload/capturePreload.ts'], outfile: 'dist/capture-preload.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
+  build({ ...renderer, entryPoints: ['src/renderer/captureOverlay.ts'], outfile: 'dist/renderer/capture-overlay.js' }),
   // Installs an update once the hub has closed, run by the user's Node.js: Node's own modules only.
   build({ ...common, entryPoints: ['src/main/updateHelper.ts'], outfile: 'dist/update-helper.mjs', platform: 'node', format: 'esm' }),
   build({ ...common, entryPoints: ['src/main/gitWorker.ts'], outfile: 'dist/git-worker.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
@@ -48,6 +51,7 @@ await Promise.all([
 
 mkdirSync('dist/renderer', { recursive: true });
 cpSync('src/renderer/index.html', 'dist/renderer/index.html');
+cpSync('src/renderer/capture.html', 'dist/renderer/capture.html');
 cpSync('src/renderer/styles.css', 'dist/renderer/styles.css');
 cpSync('assets/logo.png', 'dist/renderer/logo.png');
 // Still pictures of every mascot, Clawd's too: placeholders until the 3D one is drawn, and the providers' cards.

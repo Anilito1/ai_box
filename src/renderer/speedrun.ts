@@ -238,6 +238,11 @@ export class SpeedrunView {
     this.focusRoot();
   }
 
+  /** The master's conversation comes in view: something was just put in its message field. */
+  uncover(): void {
+    if (this.covering) this.peek(true);
+  }
+
   /** Back to the conversation the user came from. */
   private leave(): void {
     this.visiting = false;

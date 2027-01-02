@@ -3,7 +3,7 @@ import type { AccountSpend } from '../shared/costs';
 import './background';
 import { Avatar, clawdEvent, forgetClawd, noteFleet } from './avatar';
 import { CapsView } from './capabilities';
-import { ChatView } from './chat';
+import { ChatView, providerName } from './chat';
 import { ForumView } from './forum';
 import { SeasonDecor } from './season';
 import { SpeedrunView } from './speedrun';
@@ -26,6 +26,8 @@ import { SetupView } from './setup';
 import { TopicsView } from './topics';
 import './tooltip';
 import { initDictation } from './dictation';
+import { canCapture, captureKeys, initCapture, startCapture } from './capture';
+import { sketchOpen } from './sketch';
 import { initNews } from './news';
 import { initSpace } from './space';
 import { initSounds } from './sounds';
@@ -831,6 +833,7 @@ function commands(): Command[] {
     { title: t('palette.speedrun'), run: () => speedrun.toggle() },
     { title: t('past.title'), run: () => void pastView.open() },
     { title: t('palette.sketch'), run: () => inConversation((view) => view.use('sketch')) },
+    ...(canCapture() ? [{ title: t('palette.capture'), keys: captureKeys() || undefined, run: () => void startCapture(null, 200) }] : []),
     { title: t('palette.dictation'), run: () => inConversation((view) => view.use('dictation')) },
     { title: t('palette.git'), keys: shortcut('G', true), run: () => repoPanel.toggle() },
     { title: t('palette.favorites'), keys: shortcut('M', true), run: openFavorites },
@@ -854,6 +857,27 @@ function openFavorites(): void {
 }
 
 const openFind = () => inConversation((view) => view.openFind());
+
+initCapture({
+  hub,
+  targets: () => {
+    const { team, active } = layout(snapshot.sessions);
+    return [...snapshot.sessions.filter((s) => s.role === 'master'), ...team, ...active];
+  },
+  // The pane the focus is in (kept while another application is in front), else the open worker's, else the master's.
+  shown: () => [$('pane-master').contains(document.activeElement) ? masterView.sessionId : opened, masterView.sessionId],
+  topic: () => snapshot.topics.find((x) => x.id === topicsView.shown) ?? null,
+  hasTopic: (id) => snapshot.topics.some((x) => x.id === id),
+  provider: (s) => providerName(s, snapshot.accounts, snapshot.providers),
+  open: (id, toWrite, topic) => {
+    if (!viewFor(id)) openWorker(id);
+    if (id === masterView.sessionId) {
+      if (topicsView.shown !== topic) topicsView.show(topic);
+      if (toWrite) speedrun.uncover();
+    }
+    return viewFor(id);
+  },
+});
 
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.isComposing || setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || servicesView.isOpen || pastView.isOpen) return;
@@ -1028,7 +1052,7 @@ initSounds(hub);
 initCliUpdates(hub);
 hub.ready();
 // An unattended restart waits while a message is being written or the settings are open.
-const windowOpen = () => setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || servicesView.isOpen || pastView.isOpen || paletteOpen() || newConversationOpen() || fileActionsOpen();
+const windowOpen = () => setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || servicesView.isOpen || pastView.isOpen || paletteOpen() || newConversationOpen() || fileActionsOpen() || sketchOpen();
 initUpdates(hub, () => (windowOpen() ? 'open' : [...document.querySelectorAll('textarea')].some((el) => el.value.trim() !== '') ? 'draft' : ''), updateSlot);
 masterView.focus();
 // A first run opens the setup; so does a language change made in the middle of it (the page reloads).

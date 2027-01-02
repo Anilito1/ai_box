@@ -997,6 +997,8 @@ export interface HubSettings {
   showSteps: boolean;
   /** Neither the screens nor the computer go to sleep while the app is open (main/awake.ts); off by default. */
   keepAwake: boolean;
+  /** The keys that capture the screen from any application (shared/shortcut.ts); '' for none. */
+  captureShortcut: string;
   /** Claude sessions signed in to claude.ai start with Claude in Chrome (the user's browser, through its extension); on by default. */
   claudeInChrome: boolean;
   github: {
@@ -1110,6 +1112,18 @@ export interface SketchPicture {
   hash: string;
 }
 
+/** Why a capture of the screen gave nothing. `blank`: the screen's picture is all black (a game in exclusive full screen). */
+export type CaptureError = 'cancelled' | 'busy' | 'permission' | 'blank' | 'failed';
+export type CaptureResult = { ok: true; picture: SketchPicture } | { ok: false; error: CaptureError };
+/** Whether this computer can capture its screen, and the shortcut that starts it from any application. */
+export interface CaptureState {
+  supported: boolean;
+  /** As the settings hold it (shared/shortcut.ts), '' for none. */
+  shortcut: string;
+  /** The system gave the app those keys; false when another program has them. */
+  registered: boolean;
+}
+
 export interface HubApi {
   onSnapshot(cb: (snapshot: SnapshotWire) => void): void;
   onItems(cb: (sessionId: string, items: ChatItem[], reset: boolean) => void): void;
@@ -1176,10 +1190,13 @@ export interface HubApi {
   sketchTake(onlyFresh: boolean): Promise<SketchPicture | null>;
   /** The clipboard picture of this fingerprint is the page now: it is not offered again. */
   sketchTaken(hash: string): void;
-  /** An area of the screen can be picked from the sketch window (Wayland with grim and slurp). */
-  sketchCanCapture(): Promise<boolean>;
-  /** The user picks an area of the screen; null when cancelled. */
-  sketchCapture(): Promise<SketchPicture | null>;
+  captureState(): Promise<CaptureState>;
+  /** The user picks a zone of the screen, or all of it. Only right after a click or a key of theirs: cancelled otherwise. */
+  capture(): Promise<CaptureResult>;
+  /** The settings read new keys: the current shortcut leaves them alone meanwhile. */
+  captureReading(on: boolean): void;
+  /** A capture started by the shortcut, from any application. */
+  onCapture(cb: (result: CaptureResult) => void): void;
   interrupt(id: string): void;
   setModel(id: string, model: string): void;
   setEffort(id: string, effort: Effort): void;

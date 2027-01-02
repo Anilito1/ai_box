@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
+    <title></title>
+    <!-- Over a picture of the screen, whatever the app's theme: its own few rules, dark on any picture. -->
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #000;
+        cursor: crosshair;
+        user-select: none;
+      }
+      canvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      #zone {
+        position: fixed;
+        box-sizing: border-box;
+        outline: 1.5px solid #fff;
+        box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.5);
+        pointer-events: none;
+      }
+      /* Nothing dragged yet: the whole screen under a light veil says the capture is on. */
+      body:not(.dragging) #zone {
+        inset: 0;
+        outline: 3px solid rgba(255, 255, 255, 0.85);
+        outline-offset: -3px;
+        background: rgba(0, 0, 0, 0.28);
+      }
+      #size,
+      #hint {
+        position: fixed;
+        padding: 3px 8px;
+        border-radius: 6px;
+        background: rgba(18, 18, 22, 0.92);
+        color: #fff;
+        font:
+          600 12px/18px 'Segoe UI',
+          system-ui,
+          sans-serif;
+        white-space: nowrap;
+        pointer-events: none;
+      }
+      #size {
+        font-variant-numeric: tabular-nums;
+      }
+      #hint {
+        top: 28px;
+        left: 50%;
+        padding: 8px 16px;
+        border-radius: 10px;
+        font-size: 14px;
+        line-height: 20px;
+        transform: translateX(-50%);
+      }
+      body.dragging #hint,
+      body:not(.dragging) #size {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="screen"></canvas>
+    <div id="zone"></div>
+    <div id="size"></div>
+    <div id="hint" role="status"></div>
+    <script src="capture-overlay.js"></script>
+  </body>
+</html>

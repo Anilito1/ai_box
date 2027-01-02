@@ -107,7 +107,8 @@ import { findRepos, remoteOf, repoOf } from './repos';
 import { parseAction, readBranches, readDetails, readGraph } from './scm';
 import { Secrets } from './secrets';
 import { SessionManager } from './sessions';
-import { captureArea, markTaken, peekClip, screenCapture, takeClip } from './sketchClip';
+import { ScreenCapture } from './capture';
+import { markTaken, peekClip, takeClip } from './sketchClip';
 import { PageCrashes } from './pageCrashes';
 import { OldTrees } from './oldTrees';
 import { PurgeService } from './purge';
@@ -168,6 +169,9 @@ const snapshots = new SnapshotSender();
 
 /** The computer stays awake for the user's setting or for a long service (awake.ts). */
 const stayAwake = new StayAwake(powerSaveBlocker);
+
+/** Pictures of the screen, on the user's own gesture (capture.ts). */
+const screenCapture = new ScreenCapture({ window: () => win, taken: (result) => send('hub:capture', result) });
 
 /** The background colour of the settings ("#rrggbb"), empty for the system's appearance. */
 let background = '';
@@ -252,6 +256,7 @@ function createWindow(mgr: SessionManager, lang: Lang): void {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.on('did-start-loading', () => {
     rendererReady = false;
+    screenCapture.setReading(false); // The settings that were reading keys went with the page.
   });
   win.webContents.on('render-process-gone', (_e, { reason, exitCode }) => {
     rendererReady = false;
@@ -457,6 +462,7 @@ class Hub {
     setToolsDir(join(this.dataDir, 'tools'));
     setLang(this.cfg.language);
     stayAwake.set({ setting: this.cfg.keepAwake });
+    screenCapture.setShortcut(this.cfg.captureShortcut);
     this.releaseNotes = new ReleaseNotes(this.dataDir, !this.cfg.onboarded);
     this.news = new ProviderNewsWatch({
       dataDir: this.dataDir,
@@ -1498,6 +1504,7 @@ class Hub {
       this.save();
       setLang(this.cfg.language);
       stayAwake.set({ setting: this.cfg.keepAwake });
+      screenCapture.setShortcut(this.cfg.captureShortcut);
       mgr.forgetRepos();
       if (before.repos !== this.cfg.mainRepos.join('\n')) this.setWatchers();
       if (this.masterStarted && before.master !== JSON.stringify([this.cfg.master, this.cfg.workspaces[0]])) mgr.updateMaster(before.masterRun);
@@ -1827,8 +1834,9 @@ class Hub {
     handle('sketch:peek', () => peekClip());
     handle('sketch:take', (onlyFresh) => takeClip(onlyFresh === true));
     on('sketch:taken', (hash) => typeof hash === 'string' && markTaken(hash));
-    handle('sketch:can-capture', () => screenCapture());
-    handle('sketch:capture', () => captureArea());
+    handle('capture:state', () => screenCapture.state());
+    handle('capture:pick', () => screenCapture.pick());
+    on('capture:reading', (on_) => typeof on_ === 'boolean' && screenCapture.setReading(on_));
     handle('dictation:support', () => this.dictation.support());
     handle('dictation:permission', async () => ((await this.dictation.permission()) ? { ok: true, error: '' } : { ok: false, error: 'denied' }));
     handle('dictation:start', async (terms) => ((await this.dictation.start(terms)) ? { ok: true, error: '' } : { ok: false, error: 'unavailable' }));
@@ -2009,6 +2017,7 @@ if (!app.requestSingleInstanceLock()) {
     manager?.killAll(reopening);
     stayAwake.release();
     machineHistory?.stop();
+    screenCapture.stop();
     dictation?.cancel();
     bridge?.stop();
     mcpHubRef?.stop();

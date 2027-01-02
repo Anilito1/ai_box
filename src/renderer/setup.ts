@@ -7,6 +7,7 @@ import { remoteAppOf, remoteKept } from '../shared/remote';
 import { parseHex } from '../shared/background';
 import { applyBackground } from './background';
 import { ProvidersPanel } from './providers';
+import { CaptureSetting } from './captureSetting';
 import { LANG_NAMES, LANGS } from '../shared/i18n';
 import { NO_LIMIT, PARALLEL_LIMITS } from '../shared/parallel';
 import { inRange, LIFECYCLE_LIMITS, type LifecycleSettings } from '../shared/lifecycle';
@@ -120,6 +121,7 @@ export class SetupView {
   private mode: Kind = 'settings';
   private section: Section = 'general';
   private view: SettingsView | null = null;
+  private readonly captureSetting: CaptureSetting;
   /** The GitHub CLI on this computer; null until checked. */
   private gh: { installed: boolean; login: string } | null = null;
   private ghChecking = false;
@@ -192,6 +194,7 @@ export class SetupView {
     private readonly sessionList: () => SessionView[] = () => [],
   ) {
     this.providers = new ProvidersPanel(hub, { rerender: () => this.render(), errorText: (code) => this.accountErrorText(code), visible: () => !this.root.hidden && this.section === 'accounts', badges: () => this.providerList() });
+    this.captureSetting = new CaptureSetting(hub, (captureShortcut) => this.save({ captureShortcut }));
     this.root.setAttribute('role', 'dialog');
     // Before the field left by this click or key tells its value.
     for (const gesture of ['mousedown', 'keydown']) this.root.addEventListener(gesture, () => (this.refused = ''), true);
@@ -273,6 +276,7 @@ export class SetupView {
     if (!(await this.flush(false)) || !(await this.saveDraft())) return;
     if (this.device) this.hub.githubCancel();
     this.device = null;
+    this.captureSetting.stop();
     this.root.hidden = true;
     sessionStorage.removeItem(RESUME_KEY);
     // Emptied once its closing transition is over.
@@ -353,6 +357,7 @@ export class SetupView {
       void this.saveDraft().then((ok) => ok && this.go(section));
       return;
     }
+    this.captureSetting.stop();
     this.draft = null;
     this.agents = null;
     this.confirmDelete = '';
@@ -597,8 +602,8 @@ export class SetupView {
   private async save(patch: SettingsPatch): Promise<void> {
     const r = await this.run(() => this.hub.saveSettings(patch));
     this.view = r;
-    // The composers show or hide their microphone button; the window its December decoration.
-    if (patch.dictation || patch.seasonDecor !== undefined || patch.autonomy !== undefined) window.dispatchEvent(new Event('hub-settings'));
+    // The composers show or hide their microphone button, or say the capture's new keys; the window its December decoration.
+    if (patch.dictation || patch.seasonDecor !== undefined || patch.autonomy !== undefined || patch.captureShortcut !== undefined) window.dispatchEvent(new Event('hub-settings'));
     const lost = this.refused ? ({ text: this.refused, tone: 'error' } as const) : null;
     this.refused = '';
     this.note = r.ok ? lost : { text: this.invalidText(r.error), tone: 'error', invalid: true };
@@ -653,7 +658,7 @@ export class SetupView {
     }
     f.append(seg);
     el.append(f);
-    if (this.mode !== 'onboarding') el.append(this.stepsField(v.settings.showSteps), this.backgroundField(v.settings.background), this.seasonField(v.settings.seasonDecor), this.awakeField(v.settings.keepAwake));
+    if (this.mode !== 'onboarding') el.append(this.stepsField(v.settings.showSteps), this.backgroundField(v.settings.background), this.seasonField(v.settings.seasonDecor), this.awakeField(v.settings.keepAwake), this.captureSetting.field());
     if (this.mode !== 'onboarding') this.alertsBlock(el, v.settings.alerts);
     if (this.mode === 'onboarding') {
       const list = h('ul', 'setup-list');

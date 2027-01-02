@@ -3,22 +3,26 @@
 // sketch.ts. Points and widths are in the page's own pixels (a screenshot's pixels), whatever size it shows at.
 
 export type Point = { x: number; y: number };
-export type Tool = 'pen' | 'eraser' | 'arrow' | 'rect' | 'ellipse';
+export type Tool = 'pen' | 'eraser' | 'arrow' | 'rect' | 'ellipse' | 'text';
 export type Rect = { x: number; y: number; w: number; h: number };
 
 export type Op =
   | { kind: 'stroke'; tool: 'pen' | 'eraser'; color: string; width: number; points: Point[] }
   | { kind: 'shape'; tool: 'arrow' | 'rect' | 'ellipse'; color: string; width: number; from: Point; to: Point }
+  /** Words written on the page, cut into lines; `at`: the top left of the first one, `size`: the letters' height. */
+  | { kind: 'text'; color: string; size: number; at: Point; lines: string[] }
   /** A new page, white or a screenshot, of that size: what was drawn before it is gone. */
   | { kind: 'page'; image: CanvasImageSource | null; w: number; h: number }
   /** The ink goes, the page stays. */
   | { kind: 'clear' };
 export type Page = Extract<Op, { kind: 'page' }>;
 
-/** Operations kept, the last ones undone (lost at the next new one). */
+/** Operations kept, the last ones undone (lost at the next new one). `base`: the page to start on, which nothing undoes. */
 export class History {
   private done: Op[] = [];
   private undone: Op[] = [];
+
+  constructor(private readonly base: Page | null = null) {}
 
   push(op: Op): void {
     this.done.push(op);
@@ -45,13 +49,13 @@ export class History {
     return this.undone.length > 0;
   }
 
-  /** The page drawn on, null for the first white one. */
+  /** The page drawn on, null for the first white one when there is no base. */
   page(): Page | null {
     for (let i = this.done.length - 1; i >= 0; i--) {
       const op = this.done[i];
       if (op.kind === 'page') return op;
     }
-    return null;
+    return this.base;
   }
 
   /** The ink that shows: the strokes and shapes since the last page or "clear all". */
@@ -64,6 +68,51 @@ export class History {
   get hasContent(): boolean {
     return !!this.page()?.image || this.visible().some((o) => o.kind !== 'stroke' || o.tool !== 'eraser');
   }
+}
+
+/** The height of a line of text, for letters of `size`. */
+export const lineHeight = (size: number) => size * 1.25;
+
+/**
+ * Where words clicked at `p` start and the width they may take: on the page whatever the place clicked, with room for a
+ * line of a few letters (all the page is allowed, on one too small for that).
+ */
+export function textPlace(p: Point, size: number, page: { w: number; h: number }): { at: Point; room: number } {
+  const x = Math.max(0, Math.min(p.x, page.w - size * 5));
+  const y = Math.max(0, Math.min(p.y, page.h - lineHeight(size)));
+  return { at: { x, y }, room: page.w - x };
+}
+
+/** Words cut into lines no wider than `room`: between words, inside one only when it is too long on its own. */
+export function wrapText(text: string, room: number, measure: (s: string) => number): string[] {
+  const lines: string[] = [];
+  for (const typed of text.replace(/\r\n?/g, '\n').trimEnd().split('\n')) {
+    let line = '';
+    for (const part of typed.match(/\s+|\S+/g) ?? []) {
+      if (measure(line + part) <= room) {
+        line += part;
+        continue;
+      }
+      if (line.trim()) lines.push(line.trimEnd());
+      line = '';
+      if (!part.trim()) continue; // The space the line was cut at.
+      for (const letter of part) {
+        if (line && measure(line + letter) > room) {
+          lines.push(line);
+          line = '';
+        }
+        line += letter;
+      }
+    }
+    lines.push(line.trimEnd());
+  }
+  return lines;
+}
+
+/** The edge drawn around letters of this colour ("#rrggbb"), dark or light, so that they read on any screenshot. */
+export function haloOf(color: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#1d1d1f' : '#ffffff';
 }
 
 /** A point far enough from the last one to add to a stroke (closer ones only add noise to the curve). */
