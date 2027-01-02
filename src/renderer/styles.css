@@ -2887,6 +2887,9 @@ button.scm-file-label:focus-visible {
   color: var(--text);
   font-weight: 600;
 }
+.peer-info::before {
+  content: ' · ';
+}
 
 /* A long report on its first lines. */
 .msg-peer.folded .md {

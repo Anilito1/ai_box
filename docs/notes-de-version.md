@@ -20,6 +20,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 - Capture d'écran annotée : Ctrl+Maj+Impr. écran depuis n'importe quelle application, ou le nouveau bouton sous ta zone de message. Délimite une zone, dessine ou écris dessus, et envoie-la dans la session de ton choix. Raccourci à changer ou à désactiver dans Réglages › Général.
 - Croquis : un outil Texte (touche T) pour écrire sur le dessin, et un bouton pour capturer l'écran sans quitter la fenêtre.
 - Réglages › Usage : vois ce que tu utilises dans l'app et ce que tu n'ouvres jamais. Le comptage des sections et des boutons est activé d'office, mais tout reste sur ton ordinateur, sans aucun de tes textes ; tu peux le couper, l'exporter ou tout effacer.
+- Quand le maître a une simple information pour un worker, il ne le dérange plus : elle est gardée et partira avec son prochain message. Dans la conversation du worker, elle est marquée « pour information, gardée », puis « remise ».
 
 ## 2026-12-31
 

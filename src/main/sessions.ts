@@ -183,6 +183,7 @@ import { pageOf, trimAt, unanswered } from './providers/page';
 import { builtinRate, priceTurn, type Rate } from './providers/pricing';
 import { exitOf, filesOf, gapLine, newFacts, seenOf, seeStep, type MissionFacts } from './missionFacts';
 import { ClearedWorkers } from './clearedWorkers';
+import { addInfo, INFO_LIMITS, infoBlock, lostInfo, savedInfo, type KeptInfo } from './keptInfo';
 import { cgroupOf, detachedBusy, detachedProcs, endJobs, EXIT_WAIT_MS, JOB_ENV, leftBehind, listProcs, markedProcs, reapTrees, uptimeMs, type CliProc, type Sample } from './procTree';
 import { contain, noCoreFiles, scopeName, yieldMemory } from './scopes';
 import { winJobs } from './winJobs';
@@ -259,6 +260,8 @@ export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post'
   fallbackPending: { step: FallbackStep; signal: LimitSignal } | null;
   /** What it is told with its next message: what happened while it was away, or the summary of a conversation left behind. */
   backNote: string;
+  /** What message_worker's `info` left for it, handed over with the next message of its master or lead, never by the hub alone. */
+  keptInfo: KeptInfo[];
   /** The reminders it set itself that live in its process: they ring only while it runs. */
   reminders: Reminder[];
   /** The account and the program that hold its conversation (`sessionId`), as they were: the account may be gone since. */
@@ -554,6 +557,7 @@ type Persisted = {
   | 'convs'
   | 'convOn'
   | 'backNote'
+  | 'keptInfo'
   | 'noteDue'
   | 'orders'
   | 'reminders'
@@ -716,6 +720,15 @@ const IMAGE_EXT: Record<ImageInput['mediaType'], string> = { 'image/png': 'png',
 const PARENT_SESSION_VARS =
   /^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_(CHILD_SESSION|SESSION_ID|MESSAGING_SOCKET|MESSAGING_TOKEN|SESSION_ATTENDED|ENTRYPOINT|EXECPATH))$/;
 
+/** What a conversation was told of a topic's memory. `partial`: decisions and constraints only, in the middle of a turn. */
+interface MemorySent {
+  conversation: string;
+  state: TopicState;
+  note: number;
+  stale?: string;
+  partial?: true;
+}
+
 interface Prompt {
   text: string;
   images: ImageInput[];
@@ -744,6 +757,10 @@ const SHOWN_INPUT = /^(Bash|PowerShell|Edit|MultiEdit|Write|NotebookEdit)$/;
 const displayName = (s: { name: string }) => s.name.replace(/^hub-/, '');
 /** A session as the plugin rules name it: the master, a post (its own worker or an instance), or itself. */
 const ruleSubject = (s: Session) => ({ id: s.id, master: s.role === 'master', post: s.roleId ?? s.instanceOf });
+/** What keeps a turn going, or opens one, among what makes a session work. */
+const MID_TURN = new Set<BusyReason['kind']>(['turn', 'approval', 'queued', 'compacting', 'retrying']);
+/** A kept note's line in the worker's conversation. */
+const infoItem = ({ id, from, text, at }: KeptInfo, info: 'kept' | 'given' | 'dropped'): ChatItem => ({ kind: 'peer', id, from, text, at, info });
 const pulseOf = (s: Session): SessionPulse => ({ signalAt: s.signalAt, tokens: s.tokens.count, estimated: s.tokens.estimated });
 
 /** A model as the interface names it: Claude Code's name, its "default" choice said in the user's language. */
@@ -966,7 +983,9 @@ export class SessionManager extends EventEmitter {
   /** Per session and topic, the memory version and event it last saw: what an omitted version or covered_event means. */
   private readonly memorySeen = new Map<string, { version: number; event: number }>();
   /** Per session and topic, what its conversation has of the memory (state, last note, handoff signalled stale): the next prompts carry only what changed. */
-  private readonly memorySent = new Map<string, { conversation: string; state: TopicState; note: number; stale?: string }>();
+  private readonly memorySent = new Map<string, MemorySent>();
+  /** Notes dropped before whoever wrote them was back: said once the master is there. */
+  private readonly untold: { id: string; line: string }[] = [];
   /** Per worker, its current mission (missions log) and the tool calls and failures of its turn in progress. */
   private readonly missions = new Map<string, { id: string; tools: number; errors: number; since: number }>();
   private memoryTopic: string | null = null;
@@ -1103,6 +1122,7 @@ export class SessionManager extends EventEmitter {
     if (this.masterCut) master.backNote = [master.backNote, `<hub-note>\n${t('hub.restartedMaster')}\n</hub-note>`].filter(Boolean).join('\n\n');
     if (this.masterCut) this.offerGoOn(master);
     this.masterCut = false;
+    for (const { id, line } of this.untold.splice(0)) this.tellLater(id, line);
     this.redeliver(master);
     if (master.backNote && this.prefixQueued(master, master.backNote)) master.backNote = '';
     if (master.quota) this.quotaStands(master, 'idle');
@@ -1413,6 +1433,8 @@ export class SessionManager extends EventEmitter {
     q?.close();
     this.reap(s, s.procs.splice(0));
     s.installing?.kill();
+    // Closed on someone's word, a one-off is done. Asleep for lack of work, it goes on with its next message, notes included.
+    if (!idle && !this.quitting && s.role === 'worker' && !s.roleId && !s.userOpened) this.loseInfo(s);
     this.changed();
     if (s.tree && !s.userOpened && !s.awaitsJobs && !s.quota && !this.quitting) void this.retire(s);
     this.tellSilent(s, silent);
@@ -1527,6 +1549,7 @@ export class SessionManager extends EventEmitter {
 
   /** A worker that wrote its handoff note: its next launch is a new conversation, seeded with the note. */
   private freshStart(s: Session): void {
+    this.loseInfo(s);
     // It did not ask for a new conversation: it hears of the reminders it loses.
     const backNote = s.reminders.length > 0 ? this.remindersNote('hub.remindersLost', s.reminders) : '';
     Object.assign(s, { ...this.blank(), convs: s.convs, fallbackMark: s.fallbackMark, backNote, noteFresh: false });
@@ -1564,6 +1587,7 @@ export class SessionManager extends EventEmitter {
     if (gone.length === 0) return;
     this.cleared.add(gone);
     for (const s of gone) {
+      this.loseInfo(s);
       this.leaveTrees(s);
       this.olderFrom.delete(s.id);
       this.written.delete(s.id);
@@ -2960,6 +2984,7 @@ export class SessionManager extends EventEmitter {
       q?.close();
       if (stopped.length > 0) this.reap(s, s.procs.splice(0));
     }
+    this.loseInfo(s);
     const carried = s.orders.filter((o) => s.deliveries.some((e) => e.state === 'queued' && o.ids.includes(e.id)));
     Object.assign(s, { ...this.blank(), orders: carried, lastMessage: '', noteFresh: false, handoffDone: false, error: '' });
     if (s.metrics) s.metrics = { ...s.metrics, contextTokens: 0, contextPct: 0 };
@@ -4449,6 +4474,11 @@ export class SessionManager extends EventEmitter {
     return busyReasons(s).length > 0;
   }
 
+  /** A message sent now is read inside a turn under way, or about to begin: a background task alone is none. */
+  private midTurn(s: Session): boolean {
+    return !!s.inbox && busyReasons(s).some((why) => MID_TURN.has(why.kind));
+  }
+
   /** What keeps a session with a process working. */
   private busyOf(s: Session): BusyReason[] {
     return s.query ? busyReasons(s) : [];
@@ -5030,9 +5060,12 @@ export class SessionManager extends EventEmitter {
       if (!state || this.contextMemory.blank(topic)) return prompt;
       // The full packet goes when the conversation opens, resumes or was compacted; the messages after it carry only
       // the fields and the notes it does not have. Everything sent is read again by every later request.
-      const sent = this.memorySent.get(`${s.id}:${topic}`);
+      const last = this.memorySent.get(`${s.id}:${topic}`);
+      const sent = s.inbox && last?.conversation === s.sessionId ? last : undefined;
       let payload: unknown;
-      if (!sent || !s.inbox || sent.conversation !== s.sessionId) {
+      if (s.role === 'worker' && this.midTurn(s)) {
+        payload = this.memoryMidTurn(s, topic, state, sent);
+      } else if (!sent || sent.partial) {
         // The packet itself says whether the handoff is stale; what it left out is not told again by a delta.
         payload = this.contextMemory.packet(topic);
         this.sawMemory(s, topic);
@@ -5051,12 +5084,27 @@ export class SessionManager extends EventEmitter {
     }
   }
 
+  /**
+   * For a worker in the middle of a turn: the decisions and the constraints it does not have, which may change what it is
+   * doing. The rest only weighs on that work: it is not counted as told (nor is the version, so that a write of the
+   * worker does not pass over it), goes with the first message it gets at rest, and the tool reads it meanwhile.
+   */
+  private memoryMidTurn(s: Session, topic: string, state: TopicState, sent: MemorySent | undefined): Record<string, unknown> | null {
+    const had = sent?.state ?? { ...state, decisions: [], constraints: [] };
+    const { decisions, constraints } = stateDelta(had, state);
+    const limits = state.constraints.some((c) => !had.constraints.includes(c));
+    if (!decisions && !limits) return null;
+    const known = { ...had, decisions: state.decisions, ...(limits ? { constraints: state.constraints } : {}) };
+    this.memorySent.set(`${s.id}:${topic}`, { ...(sent ?? { conversation: s.sessionId, note: 0, partial: true as const }), state: known });
+    return { delta: true, topic, ...(limits ? { constraints } : {}), ...(decisions ? { decisions } : {}) };
+  }
+
   /** What a conversation does not have yet of a topic's memory (null payload when it has it all), and the handoff it holds after. */
   private memoryDelta(
     s: Session,
     topic: string,
     state: TopicState,
-    sent: { state: TopicState; note: number; stale?: string },
+    sent: MemorySent,
   ): { payload: Record<string, unknown> | null; told?: { summary: string; stale?: string } } {
     const changed = stateDelta(sent.state, state);
     let told: { summary: string; stale?: string } | undefined;
@@ -5276,15 +5324,17 @@ export class SessionManager extends EventEmitter {
     return (s.historyLoad ??= this.readHistory(s));
   }
 
-  /** The user's messages that waited when the hub stopped: no record holds them yet. */
+  /** The user's messages that waited when the hub stopped, and the notes kept for it: no record holds them yet. */
   private unreadItems(s: Session): ChatItem[] {
-    return s.deliveries.flatMap(({ id, state, value }) => {
+    const notes = s.keptInfo.filter((n) => !s.items.has(n.id)).map((n) => infoItem(n, 'kept'));
+    const waiting = s.deliveries.flatMap(({ id, state, value }) => {
       const item = state === 'queued' && id.startsWith('user-') && !s.items.has(id) ? userTextItem(blocksOf(value), id) : null;
       if (!item) return [];
       const text = this.inputText(value);
       const topic = s.id === MASTER_ID ? this.topics.shown(id, userInput(text, null), true, text) : null;
       return [{ ...item, ...(topic ? { topic } : {}) }];
     });
+    return [...notes, ...waiting];
   }
 
   private async readHistory(s: Session): Promise<void> {
@@ -5867,6 +5917,7 @@ export class SessionManager extends EventEmitter {
           outcomes.push(t('tree.scratchMoved', { path: r.scratch.join(', ') }));
         }
       }
+      if (this.ended(s)) this.loseInfo(s); // No message reaches it any more.
       this.changed();
       return outcomes.join('\n');
     })().finally(() => {
@@ -5966,7 +6017,7 @@ export class SessionManager extends EventEmitter {
     const byName = z.string().describe(t('tool.byName'));
     const wholeMission = z.boolean().nullish().describe(t('tool.report.mission'));
     const listShape = { detail: z.boolean().nullish().describe(t('tool.listWorkers.detail')), name: z.string().nullish().describe(t('tool.listWorkers.name')), all: z.boolean().nullish().describe(t('tool.listWorkers.all')) };
-    const listWorkers = tool('list_workers', t('tool.listWorkers'), listShape, (a) => run(() => this.listWorkers(undefined, a as ListOptions)));
+    const listWorkers = tool('list_workers', t('tool.listWorkers'), listShape, (a) => run(() => this.listWorkers(undefined, a as ListOptions) + this.takeInfo(s).text));
     const teamStatus = tool('team_status', t('tool.teamStatus'), {}, () => run(() => this.teamStatus()));
     const listRepos = tool('list_repos', t('tool.listRepos', { roots: cfg.workspaces.join(', ') }), {}, () => run(() => this.listRepos()));
     // Services and jobs: started by any session, held by the hub, stopped by any (the master, from the phone too).
@@ -6024,13 +6075,14 @@ export class SessionManager extends EventEmitter {
       const lead = this.groupsLed(s).length > 0;
       const leadTools = lead
         ? [
-            tool('list_workers', t('tool.lead.listWorkers'), listShape, (a) => run(() => this.listWorkers(s, a as ListOptions))),
+            tool('list_workers', t('tool.lead.listWorkers'), listShape, (a) => run(() => this.listWorkers(s, a as ListOptions) + this.takeInfo(s).text)),
             tool(
               'message_worker',
               t('tool.lead.message'),
               {
                 name: byName,
-                message: z.string().describe(t('tool.message.message')),
+                message: z.string().nullish().describe(t('tool.message.message')),
+                info: z.string().nullish().describe(t('tool.message.info')),
                 interrupt: z.boolean().nullish().describe(t('tool.message.interrupt')),
               },
               (args) => run(() => this.messageWorker(args, s)),
@@ -6114,7 +6166,8 @@ export class SessionManager extends EventEmitter {
           t('tool.message'),
           {
             name: byName,
-            message: z.string().describe(t('tool.message.message')),
+            message: z.string().nullish().describe(t('tool.message.message')),
+            info: z.string().nullish().describe(t('tool.message.info')),
             interrupt: z.boolean().nullish().describe(t('tool.message.interrupt')),
             retry: z.boolean().nullish().describe(t('tool.message.retry')),
             model,
@@ -6144,12 +6197,17 @@ export class SessionManager extends EventEmitter {
               if (s.userOpened) throw new Error(t('close.userOpened', { name: s.name }));
               if (s.remote) throw new Error(t('close.remote', { name: s.name }));
               // Nothing to close now: it is closed already, or closes at the end of its turn. '' when it can be closed.
+              // A one-off's job is over on the master's word: the notes kept for it too.
+              const lost = () => {
+                const notes = s.roleId ? [] : this.dropInfo(s);
+                return notes.length > 0 ? `\n${lostInfo(s.name, notes)}` : '';
+              };
               const notNow = async () => {
                 if (!s.query) {
                   s.awaitsJobs = false; // Closed on the master's word: the end of its job no longer wakes it.
                   this.endQuota(s, 'notice.quotaStopped');
                   const tree = s.retiring ? await s.retiring : '';
-                  return tree || t(s.roleId ? 'close.alreadyAsleep' : this.ended(s) ? 'close.alreadyEnded' : 'close.already', { name: s.name });
+                  return (tree || t(s.roleId ? 'close.alreadyAsleep' : this.ended(s) ? 'close.alreadyEnded' : 'close.already', { name: s.name })) + lost();
                 }
                 if (!this.isWorking(s) || force) return '';
                 s.closeWhenDone = true;
@@ -6171,11 +6229,12 @@ export class SessionManager extends EventEmitter {
               // Said in this answer, not in a message of its own.
               const silent = this.silentReminders(s).map((r) => `\n${this.reminderLine(r, 'restart.asleep')}`).join('');
               if (s.roleId && !force) return t(this.sleep(s) ? 'close.asleep' : 'close.note', { name: s.name }) + silent;
+              const dropped = lost();
               this.stop(s.id);
               if (s.roleId) return t('close.asleep', { name: s.name }) + left + silent;
               // Its worktree's outcome replaces "restarts with its conversation": a removed one ends the job.
               const tree = s.retiring ? await s.retiring : '';
-              return (tree || t('close.done', { name: s.name })) + left + silent;
+              return (tree || t('close.done', { name: s.name })) + left + silent + dropped;
             }),
         ),
         tool('list_roles', t('tool.listRoles'), {}, () => run(() => this.listRoles())),
@@ -6553,7 +6612,8 @@ export class SessionManager extends EventEmitter {
 
   private async messageWorker(args: {
     name: string;
-    message: string;
+    message?: string | null;
+    info?: string | null;
     interrupt?: boolean | null;
     retry?: boolean | null;
     model?: string | null;
@@ -6563,7 +6623,13 @@ export class SessionManager extends EventEmitter {
     provider?: string | null;
   }, by?: Session): Promise<string> {
     // From a group's lead: one of its members only, with what the lead may give (no model, account or Ultracode).
-    const message = args.message.trim();
+    const message = args.message?.trim() ?? '';
+    const info = args.info?.trim() ?? '';
+    if (!message && info) {
+      const { interrupt, retry, model, effort, ultracode, account, provider } = args;
+      const kept = await this.keepInfo(by ? this.memberNamed(by, args.name) : this.findWorker(args.name), info, by);
+      return [interrupt, retry, model, effort, ultracode, account, provider].some(Boolean) ? `${kept}\n${t('info.settings')}` : kept;
+    }
     if (!message) throw new Error(t('message.empty'));
     const back = by ? null : await this.bringBack(args.name);
     const s = back ?? (by ? this.memberNamed(by, args.name) : this.findWorker(args.name));
@@ -6623,7 +6689,8 @@ export class SessionManager extends EventEmitter {
     s.reportTo = by?.id ?? null;
     s.closeWhenDone = false;
     const head = by ? (newMission ? tags().leadMission(by.name, s.name) : tags().lead(by.name)) : newMission ? tags().mission(s.name) : tags().master;
-    this.deliver(s, { text: `${head}\n${message}`, images: [], from: by?.name ?? masterName() });
+    const notes = this.takeInfo(s, newMission, info);
+    this.deliver(s, { text: `${head}\n${message}${notes.text}`, images: [], from: by?.name ?? masterName() });
     const state = wasClosed
       ? t(s.roleId ? 'message.woken' : 'message.wasClosed', { name: s.name })
       : interrupt && wasWorking
@@ -6632,7 +6699,64 @@ export class SessionManager extends EventEmitter {
     const runs = choice.model || choice.effort ? [t('message.runs', { model: s.modelLabel || s.model || t('spawn.usualModel'), effort: s.effort ?? t('spawn.usualEffort') })] : [];
     const top = args.retry && !args.model && !args.effort && !step ? [t('retry.top', { name: s.name })] : [];
     const mine = s.userOpened ? [t('message.userOpened', { name: s.name })] : back ? [t('message.broughtBack', { name: s.name })] : [];
-    return [state, ...mine, ...runs, ...top, ...(ultracodeNote ? [ultracodeNote] : []), ...(accountNote ? [accountNote] : []), ...this.choiceNotes(choice.notes)].join('\n');
+    return [state, ...notes.lines, ...mine, ...runs, ...top, ...(ultracodeNote ? [ultracodeNote] : []), ...(accountNote ? [accountNote] : []), ...this.choiceNotes(choice.notes)].join('\n');
+  }
+
+  /** `info` alone: kept for the worker, which is neither woken, nor interrupted, nor asked for a report. */
+  private async keepInfo(s: Session, text: string, by?: Session): Promise<string> {
+    if (text.length > INFO_LIMITS.chars) throw new Error(t('info.tooLong', { n: text.length, max: INFO_LIMITS.chars }));
+    if (s.retiring) await s.retiring;
+    if (this.ended(s)) throw new Error(t('instance.ended', { name: s.name }));
+    if (!s.inbox && this.orphan(s)) throw new Error(t('instance.orphan', { name: s.name }));
+    const during = !!s.roleId && ((!!s.inbox && this.isWorking(s)) || s.owesReport);
+    const note: KeptInfo = { id: `info-${randomUUID()}`, at: Date.now(), from: by?.name ?? masterName(), text, ...(by ? { by: by.id } : {}), ...(during ? { during } : {}) };
+    const { kept, dropped } = addInfo(s.keptInfo, note);
+    s.keptInfo = kept;
+    this.upsert(s, infoItem(note, 'kept'));
+    for (const n of dropped) this.upsert(s, infoItem(n, 'dropped'));
+    this.changed();
+    this.save(); // The master is told it is kept: a crash must not lose it.
+    return [tn('info.kept', kept.length, { name: s.name }), t(during ? 'info.untilPost' : s.roleId ? 'info.untilNew' : 'info.until'), ...(dropped.length > 0 ? [lostInfo(s.name, dropped)] : [])].join('\n');
+  }
+
+  /**
+   * The notes kept for a worker, to put at the end of what it is about to read, with the `info` of that very message;
+   * `lines`: what the one who writes is told. Those of a permanent worker's last mission do not go with a new one.
+   */
+  private takeInfo(s: Session, newMission = false, info = ''): { text: string; lines: string[] } {
+    const stale = s.keptInfo.filter((n) => newMission && n.during);
+    const given = s.keptInfo.filter((n) => !stale.includes(n));
+    for (const n of stale) this.upsert(s, infoItem(n, 'dropped'));
+    for (const n of given) this.upsert(s, infoItem(n, 'given'));
+    if (s.keptInfo.length > 0) {
+      s.keptInfo = [];
+      this.changed();
+    }
+    const now = Date.now();
+    return {
+      text: infoBlock(info ? [...given, { at: now, text: info }] : given, now),
+      lines: [...(info ? [t('info.with')] : []), ...(given.length > 0 ? [tn('info.given', given.length)] : []), ...(stale.length > 0 ? [lostInfo(s.name, stale)] : [])],
+    };
+  }
+
+  /** The notes kept for it and never delivered go with the conversation they were written for. */
+  private dropInfo(s: Session): KeptInfo[] {
+    const notes = s.keptInfo;
+    s.keptInfo = [];
+    for (const n of notes) this.upsert(s, infoItem(n, 'dropped'));
+    return notes;
+  }
+
+  /** The same, where no answer of a tool says it: whoever wrote them hears it with their next message, not in a turn of its own. */
+  private loseInfo(s: Session): void {
+    const notes = this.dropInfo(s);
+    for (const id of new Set(notes.map((n) => n.by ?? MASTER_ID))) this.tellLater(id, lostInfo(s.name, notes.filter((n) => (n.by ?? MASTER_ID) === id)));
+  }
+
+  private tellLater(id: string, line: string): void {
+    const to = this.sessions.get(id) ?? this.sessions.get(MASTER_ID);
+    if (to) to.backNote = [to.backNote, `<hub-note>\n${inside(line)}\n</hub-note>`].filter(Boolean).join('\n\n');
+    else this.untold.push({ id, line });
   }
 
   /** The level a failed delivery gave it ends with that mission: what it had before, but for a pick of the user's. */
@@ -6728,6 +6852,7 @@ export class SessionManager extends EventEmitter {
         if (s.inbox) this.stop(s.id);
         this.shownPosts.delete(s.id);
         if (!role) {
+          this.loseInfo(s);
           this.leaveTrees(s);
           this.sessions.delete(s.id);
           this.olderFrom.delete(s.id);
@@ -6743,7 +6868,10 @@ export class SessionManager extends EventEmitter {
       if (!s.inbox) {
         s.name = sessionNameOf(role);
         // A conversation belongs to its folder: a new main folder starts a new one (the handoff note goes along).
-        if (!samePath(s.cwd, role.folders[0])) Object.assign(s, { cwd: role.folders[0], ...this.blank() });
+        if (!samePath(s.cwd, role.folders[0])) {
+          this.loseInfo(s);
+          Object.assign(s, { cwd: role.folders[0], ...this.blank() });
+        }
       }
     }
     for (const role of cfg.team) {
@@ -7340,7 +7468,7 @@ export class SessionManager extends EventEmitter {
     const sent = this.memorySent.get(key);
     if (!state || (wrote && !sent)) return;
     const shown = told ? { ...state, summary: told.summary } : state;
-    this.memorySent.set(key, { conversation: s.sessionId, state: shown, note: wrote && sent ? sent.note : this.contextMemory.lastNoteSeq(topic), ...(told?.stale ? { stale: told.stale } : {}) });
+    this.memorySent.set(key, { conversation: s.sessionId, state: shown, note: wrote && sent ? sent.note : this.contextMemory.lastNoteSeq(topic), ...(told?.stale ? { stale: told.stale } : {}), ...(wrote && sent?.partial ? { partial: true as const } : {}) });
   }
 
   /** A compacted conversation lost what the hub told it: the memory goes in full again, and the team is compared with its prompt's. */
@@ -8311,6 +8439,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       convs: {},
       fallbackPending: null,
       backNote: '',
+      keptInfo: [],
       convOn: null,
       orders: [],
       reminders: [],
@@ -8415,6 +8544,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     s.userMode = ROLE_MODES.includes(s.userMode as Mode) ? s.userMode : null;
     if (s.userMode) s.mode = s.userMode;
     s.extraTrees = s.extraTrees.filter(validTree);
+    s.keptInfo = savedInfo(s.keptInfo);
     // Saved before the master's choice was kept: a value that is not the settings' counts as that choice, but not on a
     // post it never gave a mission.
     if (p.askedModel === undefined && s.role === 'worker' && !s.userOpened && s.mission) {
@@ -8587,6 +8717,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       convs: s.convs,
       convOn: s.convOn,
       backNote: s.backNote,
+      keptInfo: s.keptInfo,
       orders: s.orders,
       reminders: s.reminders,
       procs: s.procs,

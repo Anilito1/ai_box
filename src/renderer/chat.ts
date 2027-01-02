@@ -1558,6 +1558,11 @@ export class ChatView {
         const wrap = h('div', 'msg msg-peer');
         const label = h('div', 'peer-head');
         label.append(h('span', '', t('chat.from')), h('b', '', item.from));
+        if (item.info) {
+          const state = h('span', 'peer-info', t(`chat.info.${item.info}`));
+          state.title = t(`chat.info.${item.info}.title`);
+          label.append(state);
+        }
         const body = h('div', 'md');
         body.innerHTML = cachedMarkdown(this.cacheKey(item.id), item.text);
         // A worker's paths are linked for its images and videos only: the master's conversation opens its own folder.

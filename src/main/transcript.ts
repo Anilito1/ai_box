@@ -3,6 +3,7 @@ import { roundOf } from '../shared/autonomy';
 import type { Order } from '../shared/passation';
 import { IMAGE_TYPES, type ChatItem } from '../shared/types';
 import { lang, t } from './i18n';
+import { withoutInfo } from './keptInfo';
 import { blocksOf, type Block } from './providers/blocks';
 import { masterName } from './prompts';
 
@@ -227,7 +228,7 @@ export function orderOf(prompt: string, from: string | undefined): Omit<Order, '
   const text = prompt.replace(HUB_BLOCK, '').trim();
   if (!from) return text ? { mission: false, from: '', text } : null;
   const tag = ORDER.exec(text);
-  const body = tag ? text.slice(tag[0].length).trim() : '';
+  const body = tag ? withoutInfo(text.slice(tag[0].length)).trim() : '';
   return tag && body ? { mission: tag[1] === 'Mission', from, text: body } : null;
 }
 

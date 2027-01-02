@@ -22,6 +22,7 @@ interface Fake {
   status: string;
   tree: { state: string; kept: string[]; branch: string } | null;
   extraTrees: never[];
+  keptInfo: never[];
   subagentTails: { stop(): void };
   procs: never[];
 }
@@ -48,7 +49,7 @@ function hub(space?: { removed(gone: { name: string; dirs: string[] }[]): Promis
   });
   const inner = m as unknown as Inner;
   const add = (id: string, more: Partial<Fake> = {}) => {
-    const s: Fake = { id, name: id, cwd: join(dir, 'repo'), role: 'worker', roleId: null, instanceOf: null, inbox: null, status: 'exited', tree: null, extraTrees: [], subagentTails: { stop: () => undefined }, procs: [], ...more };
+    const s: Fake = { id, name: id, cwd: join(dir, 'repo'), role: 'worker', roleId: null, instanceOf: null, inbox: null, status: 'exited', tree: null, extraTrees: [], keptInfo: [], subagentTails: { stop: () => undefined }, procs: [], ...more };
     inner.sessions.set(id, s);
     return s;
   };

@@ -56,7 +56,8 @@ export function digest(items: ChatItem[], budget = BUDGET, orderMax = 1500): str
   for (const item of items.slice(-KEEP).reverse()) {
     let line = '';
     if (item.kind === 'user') line = `User: ${clip(flat(item.text), orderMax)}${item.files?.length ? ` [attached: ${item.files.map((f) => f.path ?? f.name).join(', ')}]` : ''}`;
-    else if (item.kind === 'peer') line = `${item.from}: ${clip(flat(item.text), orderMax)}`;
+    // A note the hub still keeps, or dropped, was never told.
+    else if (item.kind === 'peer') line = item.info === 'kept' || item.info === 'dropped' ? '' : `${item.from}: ${clip(flat(item.text), orderMax)}`;
     else if (item.kind === 'assistant') line = item.text.trim() ? `You: ${clip(flat(item.text), 1200)}` : '';
     else if (item.kind === 'tool') line = `[${item.name}] ${clip(flat(item.summary), 160)}${item.isError ? ' (failed)' : ''}`;
     if (!line) continue;

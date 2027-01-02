@@ -218,6 +218,79 @@ test('the memory packet goes once per conversation; later messages carry only th
   } finally { memory.close(); }
 });
 
+test('in the middle of a turn a worker gets the new decisions and constraints only; the rest waits for a message at rest', () => {
+  const { memory, manager, session } = fixture();
+  try {
+    session.role = 'worker';
+    const say = () => manager.withTopicMemory(session, { text: 'Go', images: [], topic: 'a' }).text as string;
+    const seen = () => manager.memorySeen.get('master:a');
+    const write = (patch: object) => memory.update('a', patch, provenance, memory.get('a')!.version);
+    say();
+    const before = seen();
+    session.status = 'busy';
+    assert.equal(say(), 'Go');
+    write({ nextStep: 'LATER_STEP', objective: 'LATER_GOAL', tasks: ['LATER_TASK'] });
+    memory.remember('a', 'LATER_NOTE', provenance);
+    assert.equal(say(), 'Go', 'nothing it must know now');
+    memory.decision('a', 'NEW_DECISION', provenance, memory.get('a')!.version);
+    const decided = say();
+    assert.match(decided, /"delta":true/);
+    assert.match(decided, /NEW_DECISION/);
+    assert.doesNotMatch(decided, /LATER_|"version"|"notes"|"constraints"/);
+    assert.equal(visibleText(decided), 'Go');
+    assert.equal(say(), 'Go', 'told once');
+    write({ constraints: ['NEW_LIMIT'] });
+    const limited = say();
+    assert.match(limited, /NEW_LIMIT/);
+    assert.doesNotMatch(limited, /LATER_|NEW_DECISION/);
+    assert.deepEqual(seen(), before, 'nothing is counted as seen');
+    session.status = 'idle';
+    const rest = say();
+    assert.match(rest, /LATER_STEP/);
+    assert.match(rest, /LATER_GOAL/);
+    assert.match(rest, /LATER_TASK/);
+    assert.match(rest, /LATER_NOTE/);
+    assert.doesNotMatch(rest, /NEW_DECISION|NEW_LIMIT/, 'told already');
+    assert.notDeepEqual(seen(), before);
+    assert.equal(say(), 'Go');
+  } finally { memory.close(); }
+});
+
+test('a worker first told in the middle of a turn still gets the full packet at rest, even after a write of its own', () => {
+  const { memory, manager, session } = fixture();
+  try {
+    session.role = 'worker';
+    const say = () => manager.withTopicMemory(session, { text: 'Go', images: [], topic: 'a' }).text as string;
+    memory.update('a', { constraints: ['LIMIT_1'], nextStep: 'STEP_1' }, provenance, 1);
+    memory.decision('a', 'DECISION_1', provenance, 2);
+    session.queued = 1;
+    const during = say();
+    assert.match(during, /DECISION_1/);
+    assert.match(during, /LIMIT_1/);
+    assert.doesNotMatch(during, /STEP_1|"estimatedTokens"/);
+    memory.decision('a', 'OWN_DECISION', provenance, 3);
+    manager.sawMemory(session, 'a', true);
+    assert.equal(say(), 'Go', 'what it wrote itself is not told');
+    session.queued = 0;
+    assert.match(say(), /"estimatedTokens"/, 'the full packet');
+    assert.equal(say(), 'Go');
+  } finally { memory.close(); }
+});
+
+test('a background task alone is no turn, and the master always gets the whole change', () => {
+  const { memory, manager, session } = fixture();
+  try {
+    const say = () => manager.withTopicMemory(session, { text: 'Go', images: [], topic: 'a' }).text as string;
+    say();
+    memory.update('a', { nextStep: 'FOR_MASTER' }, provenance, 1);
+    session.status = 'busy';
+    assert.match(say(), /FOR_MASTER/);
+    Object.assign(session, { role: 'worker', status: 'idle', background: ['npm run dev'] });
+    memory.update('a', { nextStep: 'FOR_WORKER' }, provenance, 2);
+    assert.match(say(), /FOR_WORKER/);
+  } finally { memory.close(); }
+});
+
 test('an unrelated incoming topic cannot select a worker’s memory or advance the other topic', () => {
   const { manager, memory } = fixture();
   try {
