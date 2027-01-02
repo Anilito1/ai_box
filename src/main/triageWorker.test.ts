@@ -78,7 +78,7 @@ test('it is launched to look only: no tool that writes or runs, no message to th
   const { inner, repo, dir, launched, start } = hub(t);
   const s = start();
   const spec = await launched(1);
-  assert.deepEqual([spec.readOnly, spec.observer, spec.lookOnly, spec.chrome], [true, true, true, false]);
+  assert.deepEqual([spec.readOnly, spec.observer, spec.lookOnly, spec.chrome], [true, true, [repo, join(dir, 'copy')], false], 'it reads in the folders to sort, and nowhere else');
   assert.deepEqual([spec.model, spec.effort], ['opus', 'high']);
   assert.deepEqual([spec.cwd, spec.extraDirs.includes(join(dir, 'copy'))], [repo, true]);
   assert.match(spec.instructions, /# Sorting mode/);

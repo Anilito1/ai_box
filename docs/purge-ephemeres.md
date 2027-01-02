@@ -184,13 +184,18 @@ Le code vérifie, l'agent juge (`src/main/purgeTriage.ts`, règles dans `src/sha
 
 Règles, dans l'ordre :
 
-1. **L'agent ne supprime rien.** Il n'a que la lecture (Read, Grep, Glob sous Claude Code, refus vérifié à chaque appel) et trois outils du
-   hub : la liste des workers, les éléments à trier, ses verdicts. Un fichier de secrets lui est refusé.
+1. **L'agent ne supprime rien.** Il n'a que Read, Grep et Glob, et trois outils du hub : la liste des workers, les éléments à trier,
+   ses verdicts. Chaque appel est contrôlé avant toute règle de permission (`src/main/providers/claude/look.ts`) :
+   - seuls les dossiers du tri lui sont ouverts (le projet, ou les repos et leurs copies). Un chemin d'une autre machine
+     (`\\hôte\partage`) est refusé sans être contacté, un lien est jugé là où il mène ;
+   - Read refuse un fichier dont le nom ou le dossier annonce des secrets (`SECRET_NAME`, `SECRET_EXT` et `SECRET_DIR` dans
+     `src/shared/purge.ts`) : `.env`, `.npmrc`, `auth.json`, clés, `.git/`… Un secret rangé sous un nom ordinaire n'est pas reconnu ;
+   - Grep ne rend que des noms de fichiers, jamais de lignes : il peut dire qu'un fichier contient un mot, pas le montrer.
 2. **Un fait l'emporte sur l'avis.** Non commité, non poussé, git illisible, lien avec un worker encore dans la liste, ou n'importe
    quelle raison de garder une copie : « supprimable » devient « à vérifier », et la raison s'affiche. Un worker compte même endormi
    (un message le réveille, avec son brouillon), et la preuve la plus faible suffit : le fichier est dans son brouillon, vient de lui,
-   ou est né ou a changé pendant qu'il travaillait dans ce projet, tour en cours compris. Le retirer de la liste libère ses fichiers. « Non poussé » est plus strict ici que pour le
-   nettoyage quotidien : un commit gardé par une autre branche locale reste non poussé.
+   ou est né ou a changé pendant qu'il travaillait dans ce projet, tour en cours compris. Le retirer de la liste libère ses fichiers.
+   « Non poussé » est plus strict ici que pour le nettoyage quotidien : un commit gardé par une autre branche locale reste non poussé.
 3. **Un avis se périme.** Il est gardé avec une empreinte de l'élément : taille, date et état git d'un fichier ; `HEAD`, branche,
    `git status` et dates des fichiers modifiés d'une copie. Si elle change, l'élément redevient « à vérifier ».
 4. **« Tout supprimer » revérifie.** git est relu, l'empreinte et les règles repassent sur chaque élément ; ce qui tient encore

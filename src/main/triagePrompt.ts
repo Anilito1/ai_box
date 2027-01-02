@@ -33,7 +33,7 @@ Tu es un agent de tri éphémère, lancé par l'utilisateur depuis « Fichiers �
 
 ## Déroulé
 1. Lis les éléments avec ${ITEMS_TOOL} (page 1, puis les suivantes).
-2. Regarde ce qui demande un jugement, avec Read, Grep et Glob seulement. Appelle list_workers pour savoir quels chantiers sont en cours.
+2. Regarde ce qui demande un jugement, avec Read, Grep et Glob seulement, dans les dossiers à trier. Grep n'y donne que des noms de fichiers (\`files_with_matches\`) : ouvre avec Read ce que tu veux lire. Appelle list_workers pour savoir quels chantiers sont en cours.
 3. Rends tes verdicts avec ${VERDICTS_TOOL}, page par page, sans attendre la fin.
 4. Termine par une phrase courte, sans nom de fichier. N'appelle ni message_master ni aucun autre outil du hub : les verdicts sont ton rapport.
 
@@ -62,7 +62,7 @@ You are a short-lived sorting agent, started by the user from "Ephemeral files".
 
 ## Steps
 1. Read the items with ${ITEMS_TOOL} (page 1, then the next ones).
-2. Look at what calls for judgement, with Read, Grep and Glob only. Call list_workers to know which work is under way.
+2. Look at what calls for judgement, with Read, Grep and Glob only, in the folders to sort. Grep only gives names of files there (\`files_with_matches\`): open what you want to read with Read. Call list_workers to know which work is under way.
 3. Give your verdicts with ${VERDICTS_TOOL}, page by page, without waiting for the end.
 4. Finish with one short sentence, without any file name. Call neither message_master nor any other tool of the hub: the verdicts are your report.
 

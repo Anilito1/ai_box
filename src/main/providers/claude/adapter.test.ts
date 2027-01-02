@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Query } from '@anthropic-ai/claude-agent-sdk';
 import type { LaunchSpec } from '../types';
-import { allowedHubTools, askedByRule, chromeArgs, hookAsks, ClaudeProcess, disallowedTools, fullWindow, keepAliveOptions, launchSettings, lookRefusal, LOOK_TOOLS, recallHook, refusalHook } from './adapter';
+import { allowedHubTools, askedByRule, chromeArgs, hookAsks, ClaudeProcess, disallowedTools, fullWindow, keepAliveOptions, launchSettings, recallHook, refusalHook } from './adapter';
 
 test('a worker has no Workflow tool, unless it runs in Ultracode', () => {
   assert.ok(disallowedTools({ role: 'worker', readOnly: false, ultracode: false }).includes('Workflow'));
@@ -210,27 +210,15 @@ test('a hook that asks for a person is read from its output, and holds until the
   assert.equal(proc.hookAsked, false, 'the end of the turn clears it');
 });
 
-test('a session that only looks has Read, Grep, Glob and its hub tools, and opens no file of secrets', () => {
-  const tools = [{ name: 'triage_items', description: '', shape: {}, handler: async () => ({ content: [] }) }] as unknown as LaunchSpec['tools'];
+test('a session that only looks is offered Read, Grep and Glob, and no server of the user\'s', () => {
   const spec = {
-    role: 'worker', name: 'hub-tri', cwd: '/repo', extraDirs: [], readDirs: [], readOnly: true, lookOnly: true, observer: true, model: 'opus', effort: 'high', ultracode: false,
-    mode: 'bypassPermissions', instructions: '', mcp: null, executable: '', env: {}, conversation: { id: 'c-1', resume: true }, tools, input: (async function* () {})(), onSignal: () => undefined,
+    role: 'worker', name: 'hub-tri', cwd: '/repo', extraDirs: [], readDirs: [], readOnly: true, lookOnly: ['/repo'], observer: true, model: 'opus', effort: 'high', ultracode: false,
+    mode: 'bypassPermissions', instructions: '', mcp: null, executable: '', env: {}, conversation: { id: 'c-1', resume: true }, tools: [], input: (async function* () {})(), onSignal: () => undefined,
   } as unknown as LaunchSpec;
   const o = keepAliveOptions(spec, new AbortController());
-  assert.deepEqual([o.tools, o.strictMcpConfig], [LOOK_TOOLS, true]);
-  const plain = keepAliveOptions({ ...spec, lookOnly: false }, new AbortController());
+  assert.deepEqual([o.tools, o.strictMcpConfig], [['Read', 'Grep', 'Glob'], true]);
+  const plain = keepAliveOptions({ ...spec, lookOnly: undefined }, new AbortController());
   assert.deepEqual([plain.tools, plain.strictMcpConfig], [undefined, undefined], 'nothing changes for the others');
-
-  const ok = (tool: string, input = {}) => assert.equal(lookRefusal(tools, tool, input), null, tool);
-  const no = (tool: string, input = {}) => assert.ok(lookRefusal(tools, tool, input), `${tool} ${JSON.stringify(input)}`);
-  ok('mcp__hub__triage_items');
-  ok('Read', { file_path: 'C:\\work\\shop\\qc\\notes.md' });
-  ok('Glob', { pattern: '**/.env*' });
-  ok('Grep', { pattern: 'hero', path: '/work/shop', glob: '*.{md,ts}' });
-  for (const tool of ['Bash', 'PowerShell', 'Write', 'Edit', 'Agent', 'WebFetch', 'mcp__hub__message_master', 'mcp__files__delete']) no(tool, { command: 'rm -rf out' });
-  for (const file_path of ['/work/shop/.env', 'C:\\work\\shop\\.env.local', '/work/shop/server.pem']) no('Read', { file_path });
-  no('Grep', { pattern: '.', path: '/work/shop/.env' });
-  no('Grep', { pattern: '.', path: '/work/shop', glob: '**/.env*' });
 });
 
 test('a keep-alive reads the session as it was launched, on a fork that leaves no file and runs no tool', async () => {

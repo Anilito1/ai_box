@@ -149,8 +149,11 @@ const DOCUMENT = new Set([
 const DELIVERABLE_DIR =
   /^(?:finals?|finales?|d[ée]finitifs?|livrables?|deliverables?|livraisons?|delivery|delivered|exports?|releases?|dist|publish|public|prod|production|rendus?[-_ ]?finals?)$/i;
 const DELIVERABLE_NAME = /final|livrable|deliverable|livraison|d[ée]finitif|valid[ée]|approved/i;
-const SECRET_NAME = /^\.env|^id_(?:rsa|ed25519|ecdsa|dsa)|credential|secret|password|passwd|token/i;
-const SECRET_EXT = new Set(['pem', 'key', 'p12', 'pfx', 'kdbx', 'keystore', 'jks', 'asc', 'gpg', 'ovpn']);
+const SECRET_NAME =
+  /^\.env|^id_(?:rsa|ed25519|ecdsa|dsa)|credential|secret|password|passwd|token|^[._](?:npmrc|yarnrc|netrc|pypirc|pgpass|dockercfg|my\.cnf)|^auth\.json$|api[-_]?key|private[-_]?key|service[-_]?account|^cookies?\./i;
+const SECRET_EXT = new Set(['pem', 'key', 'p8', 'p12', 'pfx', 'pkcs12', 'ppk', 'jwk', 'kdbx', 'keystore', 'jks', 'asc', 'gpg', 'age', 'ovpn', 'env', 'tfvars', 'tfstate']);
+/** Folders whose files hold keys and sign-ins under any name (a remote's address in `.git/config` may carry one). */
+const SECRET_DIR = /^\.(?:git|ssh|aws|azure|gnupg|kube|docker)$/i;
 
 export interface NameSignals {
   tmpDir: boolean;
@@ -180,7 +183,7 @@ export function nameSignals(rel: string): NameSignals {
     log: LOG.has(ext),
     deliverable: parts.some((p) => DELIVERABLE_DIR.test(p) || DELIVERABLE_NAME.test(p)) || DELIVERABLE_NAME.test(stem),
     document: DOCUMENT.has(ext) || (inner === 'tar' && ext !== ''),
-    secret: SECRET_NAME.test(name) || SECRET_EXT.has(ext),
+    secret: SECRET_NAME.test(name) || SECRET_EXT.has(ext) || parts.some((p) => SECRET_DIR.test(p)),
   };
 }
 

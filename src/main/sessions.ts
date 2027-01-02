@@ -3264,7 +3264,7 @@ export class SessionManager extends EventEmitter {
       readDirs: [this.attachDir],
       readOnly: s.readOnly,
       ...(s.diagOf || s.triageOf ? { observer: true } : {}),
-      ...(s.triageOf ? { lookOnly: true } : {}),
+      ...(s.triageOf ? { lookOnly: [s.cwd, ...s.triageOf.dirs] } : {}),
       ...(harness === 'codex' && this.remoteApp(s) === 'chatgpt' ? { phone: true } : {}),
       // No model/effort = the program resolves them from its settings, exactly like a normal session. On a bridged
       // account the model is the account's (ANTHROPIC_MODEL): a Claude name, or its 1M variant, would mean nothing there.

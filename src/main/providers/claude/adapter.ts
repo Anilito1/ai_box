@@ -17,8 +17,6 @@ import {
 import type { CronCreateInput, CronCreateOutput } from '@anthropic-ai/claude-agent-sdk/sdk-tools';
 import { workerDeniedMcp } from '../../../shared/capabilities';
 import { totalsOf } from '../../../shared/costs';
-import { nameSignals } from '../../../shared/purge';
-import { t } from '../../i18n';
 import type { Effort, Mode, RateLimits } from '../../../shared/types';
 import { remoteLink } from '../../../shared/remote';
 import { limitsOfUsage } from '../../../shared/usage';
@@ -28,6 +26,7 @@ import type { AgentEvent, AgentModel, AgentProcess, HistoryMessage, KeepAliveRes
 import { toCommands, translate } from './events';
 import { pageBefore } from './historyPages';
 import { lastMessages } from './historyTail';
+import { LOOK_TOOLS, lookRefusal } from './look';
 
 /** The largest autoCompactWindow the CLI accepts: the master and the user's own conversations compact only at the model's own limit. */
 const FULL_WINDOW = 1_000_000;
@@ -74,21 +73,6 @@ export const refusalHook = (refuse: NonNullable<LaunchSpec['refuseCommand']>): H
   const reason = refuse(e.tool_name, (e.tool_input ?? {}) as Record<string, unknown>, e.cwd);
   return reason ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } } : {};
 };
-
-/** All a session that only looks is offered, besides the hub's tools. */
-export const LOOK_TOOLS = ['Read', 'Grep', 'Glob'];
-/**
- * Why a session that only looks may not make this call, or null. Checked at every call, before any permission rule: a
- * tool of a plugin or of a user's server would otherwise run without asking in "Allow everything".
- */
-export function lookRefusal(tools: LaunchSpec['tools'], tool: string, input: Record<string, unknown>): string | null {
-  if (allowedHubTools(tools).includes(tool)) return null;
-  if (!LOOK_TOOLS.includes(tool)) return t('triage.toolRefused');
-  // Grep shows the lines of the file it is pointed at, by its path or by a pattern of names.
-  const named = tool === 'Read' ? [input.file_path] : tool === 'Grep' ? [input.path, input.glob] : [];
-  const secret = named.some((p) => typeof p === 'string' && nameSignals(p.replace(/\\/g, '/').replace(/[*?[\]{}]/g, '')).secret);
-  return secret ? t('triage.secretRefused') : null;
-}
 
 /**
  * The reminders of the session: every turn's end lists them, and the ones set since come from the tool itself (the app
@@ -429,7 +413,7 @@ export const claudeAdapter: ProviderAdapter = {
       // Before any permission rule, in the subagents too: "Allow everything" never reaches canUseTool for a plain command.
       hooks: {
         ...(spec.lookOnly
-          ? { PreToolUse: [{ hooks: [refusalHook((tool, input) => lookRefusal(spec.tools, tool, input))] }] }
+          ? { PreToolUse: [{ hooks: [refusalHook(lookRefusal({ hub: allowedHubTools(spec.tools), dirs: spec.lookOnly }))] }] }
           : spec.refuseCommand
             ? { PreToolUse: [{ matcher: 'Bash|PowerShell|Monitor', hooks: [refusalHook(spec.refuseCommand)] }] }
             : {}),
