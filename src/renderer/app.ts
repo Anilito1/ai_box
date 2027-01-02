@@ -867,10 +867,14 @@ initCapture({
   // The pane the focus is in (kept while another application is in front), else the open worker's, else the master's.
   shown: () => [$('pane-master').contains(document.activeElement) ? masterView.sessionId : opened, masterView.sessionId],
   topic: () => snapshot.topics.find((x) => x.id === topicsView.shown) ?? null,
+  hasTopic: (id) => snapshot.topics.some((x) => x.id === id),
   provider: (s) => providerName(s, snapshot.accounts, snapshot.providers),
-  open: (id, toWrite) => {
+  open: (id, toWrite, topic) => {
     if (!viewFor(id)) openWorker(id);
-    if (toWrite && id === masterView.sessionId) speedrun.uncover();
+    if (id === masterView.sessionId) {
+      if (topicsView.shown !== topic) topicsView.show(topic);
+      if (toWrite) speedrun.uncover();
+    }
     return viewFor(id);
   },
 });

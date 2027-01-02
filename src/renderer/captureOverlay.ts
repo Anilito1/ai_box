@@ -20,6 +20,8 @@ const view = () => ({ width: window.innerWidth, height: window.innerHeight });
 const at = (e: PointerEvent): At => ({ x: e.clientX, y: e.clientY });
 
 let from: At | null = null;
+/** Another button than the left one went down: given up, once every button is up. */
+let leaving = false;
 let drawn = false;
 
 api.onPicture(({ pixels, width, height, hint }) => {
@@ -60,16 +62,27 @@ function drawZone(to: At): void {
   size.style.top = `${below ? box.y + box.height + 6 : Math.max(0, box.y + box.height - 30)}px`;
 }
 
+function dropZone(): void {
+  from = null;
+  document.body.classList.remove('dragging');
+  zone.removeAttribute('style');
+}
+
 document.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return api.cancel();
-  from = at(e);
+  // Not at once: this window gone, the release would reach the application behind, and open its menu.
+  if (e.button !== 0) leaving = true;
+  else from = at(e);
   // The drag goes on over another screen; the zone stays in this one.
   document.documentElement.setPointerCapture(e.pointerId);
 });
 document.addEventListener('pointermove', (e) => {
+  // A button pressed while another is held comes as a move.
+  if (e.buttons & ~1) leaving = true;
+  if (leaving || !(e.buttons & 1)) return dropZone();
   if (from && (document.body.classList.contains('dragging') || !isClick(from, at(e)))) drawZone(at(e));
 });
 document.addEventListener('pointerup', (e) => {
+  if (leaving) return api.cancel();
   if (e.button !== 0 || !from) return;
   const start = from;
   from = null;
@@ -78,9 +91,8 @@ document.addEventListener('pointerup', (e) => {
 });
 // The system took the pointer away: the zone is not the one the user wanted.
 document.addEventListener('pointercancel', () => {
-  from = null;
-  document.body.classList.remove('dragging');
-  zone.removeAttribute('style');
+  if (leaving) return api.cancel();
+  dropZone();
 });
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('keydown', (e) => {

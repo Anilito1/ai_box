@@ -75,7 +75,7 @@ export interface CaptureEdit {
    * stays. `closed`: the user closed it meanwhile, nothing may leave.
    */
   send(file: File, closed: () => boolean): Promise<string | null>;
-  attach(file: File): string | null;
+  attach(file: File): Promise<string | null>;
 }
 
 /** Gives a capture to the window already open; false when there is none. */
@@ -164,10 +164,10 @@ function group(label: string, ...items: HTMLElement[]): HTMLDivElement {
 }
 
 /**
- * Opens the window, on a white page or on a capture. `to`: who gets the PNG when the user attaches it, after the window
- * closed, or the capture and where it goes. False when the window is open already.
+ * Opens the window, on a white page or on a capture. `to`: who gets the PNG when the user attaches it (a sentence when
+ * it is refused, and the window stays), or the capture and where it goes. False when the window is open already.
  */
-export function openSketch(to: ((file: File) => void) | CaptureEdit): boolean {
+export function openSketch(to: ((file: File) => Promise<string | null>) | CaptureEdit): boolean {
   if (open) return false;
   open = true;
   const capture = typeof to === 'function' ? null : to;
@@ -687,11 +687,7 @@ export function openSketch(to: ((file: File) => void) | CaptureEdit): boolean {
       .then(async (file) => {
         if (closed) return;
         if (!file) throw new Error('empty');
-        if (typeof to === 'function') {
-          close();
-          return to(file);
-        }
-        const refused = send ? await to.send(file, () => closed) : to.attach(file);
+        const refused = await (typeof to === 'function' ? to(file) : send ? to.send(file, () => closed) : to.attach(file));
         if (refused === null) return close();
         if (closed) return;
         sending = false;

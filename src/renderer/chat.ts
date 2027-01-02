@@ -372,9 +372,10 @@ export class ChatView {
     this.sketchBtn.append(icon(ICONS.sketch));
     // The draft shown when the sketch is attached: the window is modal, so it is the one it was drawn for.
     this.sketchBtn.addEventListener('click', () =>
-      openSketch((file) => {
-        void this.addFiles([file]);
-        this.input.focus();
+      openSketch(async (file) => {
+        const refused = await this.addFiles([file]);
+        if (!refused) this.input.focus();
+        return refused;
       }),
     );
     this.attachStrip.hidden = true;
@@ -1054,11 +1055,16 @@ export class ChatView {
       .finally(() => (this.submitting = false));
   }
 
-  /** Adds files to the draft they were picked for, even if another session is shown by the time they are ready. */
-  private async addFiles(files: File[]): Promise<void> {
+  /**
+   * Adds files to the draft they were picked for, even if another session is shown by the time they are ready. Returns
+   * why one was refused (the last one), which the draft says too, for a moment; null when all are in.
+   */
+  private async addFiles(files: File[]): Promise<string | null> {
     const target = this.attachments;
     const batch = files.slice(0, ATTACH_LIMITS.count);
-    if (files.length > batch.length) this.attachError(t('chat.maxAttachments', { n: ATTACH_LIMITS.count }));
+    let refused: string | null = null;
+    const refuse = (text: string, ms?: number) => this.attachError((refused = text), ms);
+    if (files.length > batch.length) refuse(t('chat.maxAttachments', { n: ATTACH_LIMITS.count }));
     this.preparing += batch.length;
     this.syncSend();
     for (const file of batch) {
@@ -1072,20 +1078,21 @@ export class ChatView {
         const all = [...target, attachment];
         const images = imageBytes(all);
         const pasted = all.reduce((sum, a) => sum + (a.kind === 'file' && !a.path ? a.size : 0), 0);
-        if (target.length >= ATTACH_LIMITS.count) this.attachError(t('chat.maxAttachments', { n: ATTACH_LIMITS.count }));
-        else if (images > ATTACH_LIMITS.totalBytes) this.attachError(t('chat.tooHeavy'));
-        else if (pasted > FILE_LIMITS.dataTotalBytes) this.attachError(t('chat.pastedTooHeavy'));
+        if (target.length >= ATTACH_LIMITS.count) refuse(t('chat.maxAttachments', { n: ATTACH_LIMITS.count }));
+        else if (images > ATTACH_LIMITS.totalBytes) refuse(t('chat.tooHeavy'));
+        else if (pasted > FILE_LIMITS.dataTotalBytes) refuse(t('chat.pastedTooHeavy'));
         // Said now rather than once the message has gone without it.
         else if (attachment.kind === 'file' && attachment.path && !fitsMessage(target.reduce((sum, a) => sum + (a.kind === 'file' && a.path ? a.size : 0), 0), attachment.size))
-          this.attachError(t('chat.fileOverLimit', { name: attachment.name, max: formatSize(FILE_LIMITS.copyBytes, LANG) }), 8000);
+          refuse(t('chat.fileOverLimit', { name: attachment.name, max: formatSize(FILE_LIMITS.copyBytes, LANG) }), 8000);
         else target.push(attachment);
       } catch (err) {
-        this.attachError(err instanceof Error ? err.message : String(err));
+        refuse(err instanceof Error ? err.message : String(err));
       }
       this.preparing--;
       this.renderAttachments();
       this.syncSend();
     }
+    return refused;
   }
 
   private renderAttachments(): void {
@@ -1192,10 +1199,11 @@ export class ChatView {
     return true;
   }
 
-  /** A capture and its words join the draft, after what it holds; a sentence when it cannot take them now. */
-  addCapture(file: File, text: string): string | null {
+  /** A capture and its words join the draft, after what it holds; a sentence when it cannot take them now, and nothing changes. */
+  async addCapture(file: File, text: string): Promise<string | null> {
     if (isDictating(this.input)) return t('capture.dictating');
-    void this.addFiles([file]);
+    const refused = await this.addFiles([file]);
+    if (refused) return refused;
     if (text) {
       this.input.value = this.input.value.trim() ? `${this.input.value}\n${text}` : text;
       this.input.setSelectionRange(this.input.value.length, this.input.value.length);

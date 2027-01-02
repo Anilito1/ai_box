@@ -18,12 +18,13 @@ export interface CaptureDeps {
   targets(): SessionView[];
   /** The conversations in view, the one in use first. */
   shown(): (string | null)[];
-  /** The topic a message to the master goes in. */
+  /** The topic in view: a capture for the master goes in it. */
   topic(): { id: string; title: string } | null;
+  hasTopic(id: string): boolean;
   /** Who runs the session's model, as the app names them; '' when it is not known. */
   provider(s: SessionView): string;
-  /** Opens the session's conversation, its message field in view when it is `toWrite` in it; null when it cannot. */
-  open(id: string, toWrite: boolean): ChatView | null;
+  /** Opens the session's conversation, the master's on `topic`, its message field in view when it is `toWrite` in it; null when it cannot. */
+  open(id: string, toWrite: boolean, topic: string | null): ChatView | null;
 }
 
 let deps: CaptureDeps | null = null;
@@ -109,7 +110,7 @@ function say(text: string, from: string | null): void {
 }
 
 /** The window: the picture to draw on, the message and the session it goes to. False when it is open already. */
-function edit({ hub, targets, shown, topic, provider, open }: CaptureDeps, image: ImageBitmap, from: string | null): boolean {
+function edit({ hub, targets, shown, topic, hasTopic, provider, open }: CaptureDeps, image: ImageBitmap, from: string | null): boolean {
   const message = h('textarea', 'setup-textarea capture-message');
   message.rows = 1;
   message.placeholder = t('capture.message');
@@ -121,8 +122,10 @@ function edit({ hub, targets, shown, topic, provider, open }: CaptureDeps, image
   label.append(h('span', '', t('capture.to')), select);
   const privacy = h('span', 'capture-privacy');
   const target = () => targets().find((s) => s.id === select.value);
+  /** The topic the list names beside the master: the one it goes to, whatever is shown behind by then. */
+  let filed: { id: string; title: string } | null = null;
   const fill = (id: string | null) => {
-    const filed = topic();
+    filed = topic();
     select.replaceChildren(
       ...targets().map((s) => {
         const option = h('option', '', s.role === 'master' && filed ? `${displayName(s)} · ${filed.title}` : displayName(s));
@@ -141,9 +144,16 @@ function edit({ hub, targets, shown, topic, provider, open }: CaptureDeps, image
   select.addEventListener('change', tell);
   fill(defaultTarget(targets(), [from, ...shown()]));
 
-  /** The session picked went while the window was open: another one is offered, the user's to confirm. */
+  /** Where it goes, as the window says it; null when that session or that topic went meanwhile. */
+  const place = () => {
+    const s = target();
+    if (!s) return null;
+    if (s.role !== 'master' || !filed) return { s, topic: null };
+    return hasTopic(filed.id) ? { s, topic: filed.id } : null;
+  };
+  /** Another place is offered, the user's to confirm. */
   const gone = () => {
-    fill(defaultTarget(targets(), shown()));
+    fill(defaultTarget(targets(), [select.value, ...shown()]));
     return t('capture.gone');
   };
   const to = h('div', 'capture-line');
@@ -167,17 +177,17 @@ function edit({ hub, targets, shown, topic, provider, open }: CaptureDeps, image
         return err instanceof Error ? err.message : String(err);
       }
       if (closed()) return null;
-      const s = target();
-      if (!s) return gone();
-      hub.send(s.id, text, attachment.kind === 'image' ? [attachment.image] : [], s.role === 'master' ? (topic()?.id ?? null) : null, files);
-      const view = open(s.id, false);
+      const to = place();
+      if (!to) return gone();
+      hub.send(to.s.id, text, attachment.kind === 'image' ? [attachment.image] : [], to.topic, files);
+      const view = open(to.s.id, false, to.topic);
       view?.showEnd();
       view?.focus();
       return null;
     },
-    attach: (file) => {
-      const s = target();
-      const view = s && open(s.id, true);
+    attach: async (file) => {
+      const to = place();
+      const view = to && open(to.s.id, true, to.topic);
       return view ? view.addCapture(file, message.value.trim()) : gone();
     },
   });
