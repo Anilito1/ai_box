@@ -606,6 +606,8 @@ export interface ManagerOptions {
   prices?: { rate(provider: string, model: string, at?: number): Rate | undefined };
   /** The MCP servers and skills installed, as list_capabilities gives them. */
   capabilities(): Promise<string>;
+  /** How the app was used over the last days, as the master's ui_usage gives it: no such tool without it. */
+  uiUsage?(days: number): Promise<string>;
   /** A test's own search, else the real one (providers/claude/webSearch.ts). */
   searchWeb?: typeof searchWeb;
   /** The providers' video models and the videos made with them: list_video_models and generate_video. */
@@ -6061,6 +6063,7 @@ export class SessionManager extends EventEmitter {
     const account = z.string().nullish().describe(t('tool.account', { list: this.accountBadges().map((a) => a.name).join(', ') }));
     const provider = z.string().nullish().describe(t('tool.provider', { list: this.providerNames() }));
     const byPost = z.string().describe(t('tool.role.byName'));
+    const usage = this.opts.uiUsage;
     const topicSpec = topicToolSpec();
     const postFields = {
       description: z.string().nullish().describe(t('tool.role.description')),
@@ -6128,6 +6131,7 @@ export class SessionManager extends EventEmitter {
         listCapabilities,
         ...services,
         ...masterSearch,
+        ...(usage ? [tool('ui_usage', t('tool.uiUsage'), { days: z.number().int().min(1).max(30).nullish().describe(t('tool.uiUsage.days')) }, ({ days }) => run(() => usage(days ?? 30)))] : []),
         tool('worker_report', t('tool.report'), { name: byName, mission: wholeMission }, ({ name, mission }) => run(() => this.workerReport(name, undefined, !!mission))),
         tool(
           'close_worker',

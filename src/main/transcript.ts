@@ -45,6 +45,7 @@ const LABELS: Record<string, Parameters<typeof t>[0]> = {
   mcp__hub__list_workers: 'label.listWorkers',
   mcp__hub__team_status: 'label.teamStatus',
   mcp__hub__list_repos: 'label.listRepos',
+  mcp__hub__ui_usage: 'label.uiUsage',
   mcp__hub__spawn_worker: 'label.spawnWorker',
   mcp__hub__message_worker: 'label.messageWorker',
   mcp__hub__message_master: 'label.messageMaster',

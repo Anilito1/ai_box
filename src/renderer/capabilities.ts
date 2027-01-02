@@ -29,8 +29,9 @@ import {
 } from '../shared/pluginGovernance';
 import { parseAgentFile } from '../shared/team';
 import type { HarnessId, HubApi } from '../shared/types';
-import { ago, errorNote, fmtTokens, folderName, h, icon, ICONS, openMenu, techDetails } from './dom';
+import { ago, errorNote, fmtTokens, folderName, h, icon, ICONS, mark, openMenu, techDetails } from './dom';
 import { t, tn, type Key } from './i18n';
+import { notePress } from './track';
 
 type Kind = 'mcp' | 'skills';
 type McpFilter = 'all' | McpStatus;
@@ -321,6 +322,7 @@ export class CapsView {
   // ---------- frame ----------
 
   private render(): void {
+    this.root.dataset.view = this.kind;
     const nav = h('nav', 'setup-nav');
     nav.append(h('div', 'setup-nav-title', t('caps.title')));
     for (const [kind, label, path] of [
@@ -401,7 +403,7 @@ export class CapsView {
   }
 
   private addButton(): HTMLButtonElement {
-    const add = h('button', 'btn caps-add');
+    const add = mark(h('button', 'btn caps-add'), this.kind === 'mcp' ? 'mcp.add' : 'skills.add');
     add.append(icon(ICONS.plus), h('span', '', t('caps.add')));
     add.dataset.focus = 'add';
     add.addEventListener('click', () => this.startAdd());
@@ -543,6 +545,7 @@ export class CapsView {
     row.addEventListener('keydown', (e) => {
       if (e.target !== row || (e.key !== 'Enter' && e.key !== ' ')) return;
       e.preventDefault();
+      notePress(e, row);
       toggle();
     });
     return row;
@@ -600,7 +603,7 @@ export class CapsView {
     const checked = c.checkedAt > 0;
     const count = (s: McpStatus) => (checked ? servers.filter((m) => mcpStatus(m.state) === s).length : null);
 
-    const refresh = h('button', `icon-btn caps-refresh${this.checking ? ' spinning' : ''}`);
+    const refresh = mark(h('button', `icon-btn caps-refresh${this.checking ? ' spinning' : ''}`), 'mcp.refresh');
     const label = this.checking ? t('caps.checking') : checked ? t('caps.refreshChecked', { when: ago(c.checkedAt) }) : t('caps.refresh');
     refresh.title = label;
     refresh.setAttribute('aria-label', label);
@@ -714,7 +717,7 @@ export class CapsView {
   private connectButton(m: McpEntry): HTMLButtonElement | null {
     const doing = this.signing.get(m.name);
     if (!this.caps?.checkedAt || (m.state !== 'needs-auth' && m.state !== 'failed' && !doing)) return null;
-    const b = h('button', 'btn small caps-act');
+    const b = mark(h('button', 'btn small caps-act'), 'mcp.connect');
     b.dataset.focus = `act:${mcpKey(m)}`;
     b.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1054,7 +1057,7 @@ export class CapsView {
   }
 
   private toggle(on: boolean, label: string, run: () => void): HTMLButtonElement {
-    const sw = h('button', 'caps-switch');
+    const sw = mark(h('button', 'caps-switch'), 'skills.switch');
     sw.setAttribute('role', 'switch');
     sw.setAttribute('aria-checked', String(on));
     sw.setAttribute('aria-label', label);
@@ -1131,6 +1134,7 @@ export class CapsView {
     head.addEventListener('keydown', (e) => {
       if (e.target !== head || (e.key !== 'Enter' && e.key !== ' ')) return;
       e.preventDefault();
+      notePress(e, head);
       flip();
     });
     if (!open) return [head];

@@ -39,14 +39,15 @@ import type { AlertSettings } from '../shared/alerts';
 import { DICTATION_KEYS, DICTATION_LANGUAGES, engineOf, STT_ENGINES, STT_PRESET_IDS, STT_PRESETS, type SttPresetId } from '../shared/dictation';
 import { pickedByHand, pickedText } from './decided';
 import { keyLabel } from './dictation';
-import { copyButton, errorNote, folderName, h, icon, ICONS } from './dom';
+import { copyButton, errorNote, folderName, h, icon, ICONS, mark } from './dom';
 import { effortLabel, LANG, t, type Key } from './i18n';
 import { mascotMark } from './mascot';
 import { busyNote } from './busyNote';
 import { forumModeration } from './forum';
 import { updateSection } from './update';
+import { usageSection } from './usageView';
 
-type Section = 'general' | 'accounts' | 'github' | 'workspace' | 'repos' | 'sessions' | 'team' | 'about';
+type Section = 'general' | 'accounts' | 'github' | 'workspace' | 'repos' | 'sessions' | 'team' | 'usage' | 'about';
 type Kind = 'onboarding' | 'settings';
 type Resume = { mode: Kind; section: Section };
 /** One repo of the picker: local (path), on GitHub only (slug, no path), or both. */
@@ -69,7 +70,7 @@ const FIELD_NAMES: Record<string, Key | undefined> = {
 // The first run connects the providers only: the team and the fallback start empty, nothing imposed.
 /** The first run: what a session needs to start, in that order; the rest waits in the settings. */
 const STEPS: Section[] = ['general', 'accounts', 'workspace'];
-const SECTIONS: Section[] = ['general', 'accounts', 'github', 'workspace', 'repos', 'sessions', 'team', 'about'];
+const SECTIONS: Section[] = ['general', 'accounts', 'github', 'workspace', 'repos', 'sessions', 'team', 'usage', 'about'];
 const HUB_MODES: (Mode | '')[] = ['', 'default', 'acceptEdits', 'auto', 'bypassPermissions'];
 const MODEL_ALIASES = ['opus', 'sonnet', 'haiku'];
 const MAIN_REPOS_MAX = 12;
@@ -309,11 +310,12 @@ export class SetupView {
   private render(): void {
     const v = this.view;
     if (!v) return;
+    this.root.dataset.view = this.mode === 'onboarding' ? 'onboarding' : `settings.${this.section}`;
     const sections = this.mode === 'onboarding' ? STEPS : SECTIONS;
     const nav = h('nav', 'setup-nav');
     nav.append(h('div', 'setup-nav-title', this.mode === 'onboarding' ? t('setup.firstRun') : t('side.settings')));
     sections.forEach((id, i) => {
-      const item = h('button', `setup-nav-item${id === this.section ? ' active' : ''}`);
+      const item = mark(h('button', `setup-nav-item${id === this.section ? ' active' : ''}`), 'settings.section');
       if (this.mode === 'onboarding') item.append(h('span', 'setup-step-num', String(i + 1)));
       item.append(h('span', '', t(`setup.nav.${id}` as Key)));
       item.addEventListener('click', () => this.go(id));
@@ -336,7 +338,7 @@ export class SetupView {
       else foot.append(this.button(this.startAnyway && !this.masterReady() ? t('setup.finish.anyway') : t('setup.finish'), 'btn primary', () => void this.finish()));
     } else {
       foot.append(h('span', 'spacer'));
-      foot.append(busyNote(this.hub, 'setup-hint'), this.button(t('setup.restart'), 'btn ghost', () => this.hub.relaunch()));
+      foot.append(busyNote(this.hub, 'setup-hint'), mark(this.button(t('setup.restart'), 'btn ghost', () => this.hub.relaunch()), 'settings.restart'));
       foot.append(this.button(t('setup.close'), 'btn primary', () => void this.close()));
     }
     body.append(foot);
@@ -451,6 +453,8 @@ export class SetupView {
         return this.sessions(el, v.settings);
       case 'team':
         return this.team(el, v);
+      case 'usage':
+        return this.usage(el, v.settings.usageStats);
       case 'about':
         return this.about(el, v);
     }
@@ -603,7 +607,7 @@ export class SetupView {
     const r = await this.run(() => this.hub.saveSettings(patch));
     this.view = r;
     // The composers show or hide their microphone button, or say the capture's new keys; the window its December decoration.
-    if (patch.dictation || patch.seasonDecor !== undefined || patch.autonomy !== undefined || patch.captureShortcut !== undefined) window.dispatchEvent(new Event('hub-settings'));
+    if (patch.dictation || patch.seasonDecor !== undefined || patch.autonomy !== undefined || patch.captureShortcut !== undefined || patch.usageStats !== undefined) window.dispatchEvent(new Event('hub-settings'));
     const lost = this.refused ? ({ text: this.refused, tone: 'error' } as const) : null;
     this.refused = '';
     this.note = r.ok ? lost : { text: this.invalidText(r.error), tone: 'error', invalid: true };
@@ -2561,6 +2565,12 @@ export class SetupView {
     row.append(enable, cancel);
     box.append(label, row);
     return box;
+  }
+
+  /** What is used in the app, counted on this computer: on by default, applied at once. */
+  private usage(el: HTMLElement, on: boolean): void {
+    this.head(el, t('setup.nav.usage'), t('usage.lead'));
+    el.append(usageSection(this.hub, this.switchField(on, t('usage.switch'), t('usage.switch.hint'), (usageStats) => this.save({ usageStats }))));
   }
 
   private about(el: HTMLElement, v: SettingsView): void {

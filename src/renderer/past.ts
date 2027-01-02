@@ -1,7 +1,7 @@
 import type { PastDecision } from '../shared/decisions';
 import { foldText } from '../shared/find';
 import type { HubApi } from '../shared/types';
-import { h } from './dom';
+import { h, mark } from './dom';
 import { LANG, t } from './i18n';
 
 /** "24 déc., 14:02"; the year when it is another one. */
@@ -108,7 +108,7 @@ export class PastView {
     const row = h('div', 'past-row');
     const meta = h('div', 'past-meta');
     if (d.topicTitle && this.host.hasTopic(d.topic)) {
-      const open = h('button', 'past-topic', d.topicTitle);
+      const open = mark(h('button', 'past-topic', d.topicTitle), 'past.open-topic');
       open.type = 'button';
       open.title = t('past.openTopic');
       open.addEventListener('click', () => {

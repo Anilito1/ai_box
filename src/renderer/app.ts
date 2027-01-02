@@ -9,7 +9,7 @@ import { SeasonDecor } from './season';
 import { SpeedrunView } from './speedrun';
 import { toggleCostPanel } from './cost';
 import { atBeat, BEATS, CALM_BEATS, nextBeat, offBeat } from './beat';
-import { asleep, displayName, failed, fmtCost, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, setClass, setHidden, setText, setTitle, statusDot, statusLabel } from './dom';
+import { asleep, displayName, failed, fmtCost, fmtPct, fmtTokens, h, icon, ICONS, level, mark, oneLine, setClass, setHidden, setText, setTitle, statusDot, statusLabel } from './dom';
 import { taskView } from '../shared/backgroundTask';
 import { dayOf, tokenCount } from '../shared/costs';
 import { arrangeTeam, type Arranged } from '../shared/teamFolders';
@@ -40,6 +40,7 @@ import { fileActionsOpen } from './fileActions';
 import { newConversationOpen, openNewConversation } from './newConversation';
 import { openSubagent, refreshSubagent, renderSubagentRows, setSubagentSource } from './subagents';
 import { onPresence, presence, sinceActed } from './presence';
+import { initUsage, noteKey, noteUse } from './track';
 import { Unshown } from './unshown';
 import { SnapshotReceiver } from '../shared/snapshotWire';
 import { splitBackground } from '../shared/subagentList';
@@ -74,6 +75,7 @@ const settingsButton = h('button', 'ph-settings');
 settingsButton.id = 'open-settings';
 settingsButton.title = `${t('side.settings')} · ${shortcut(',')}`;
 settingsButton.setAttribute('aria-haspopup', 'dialog');
+mark(settingsButton, 'nav.settings');
 settingsButton.append(icon(ICONS.gear), h('span', '', t('side.settings')));
 const capButton = (label: string, path: string): HTMLButtonElement => {
   const b = h('button', 'ph-settings ph-cap');
@@ -93,6 +95,11 @@ const servicesButton = capButton(t('svc.button'), ICONS.pulse);
 servicesButton.title = t('svc.title');
 const updateSlot = h('div', 'ph-update');
 const headActions = h('div', 'ph-actions');
+mark(forumButton, 'nav.ideas');
+mark(mcpButton, 'nav.mcp');
+mark(skillsButton, 'nav.skills');
+mark(purgeButton, 'nav.purge');
+mark(servicesButton, 'nav.services');
 headActions.append(updateSlot, forumButton, mcpButton, skillsButton, purgeButton, servicesButton, settingsButton);
 const masterView = new ChatView($('pane-master'), hub, `${t('master.empty')}\n${t('palette.hint', { key: shortcut('K') })}`, undefined, false, headActions, (['master.example.explain', 'master.example.fix', 'master.example.page'] as const).map((key) => t(key)));
 const workerView = new ChatView($('pane-worker'), hub, t('worker.empty'), () => openWorker(null), true);
@@ -183,6 +190,7 @@ let pendingOpen: string | null = null;
 const newButton = h('button', 'side-new');
 newButton.type = 'button';
 newButton.id = 'new-conversation';
+mark(newButton, 'side.new-conversation');
 newButton.title = `${t('side.newConversation')} · ${shortcut('N')}`;
 newButton.append(icon(ICONS.plus), h('span', '', t('side.newConversation')));
 masterSlot.after(newButton);
@@ -251,19 +259,19 @@ function renderActions(c: Card, s: SessionView): void {
   c.actions.replaceChildren();
   // A permanent worker sleeps and wakes; it goes away with its post, in the settings.
   if (s.post) {
-    c.actions.append(isClosed(s) ? actionButton(t('card.wake'), ICONS.resume, () => hub.resume(s.id)) : actionButton(t('card.sleep'), ICONS.moon, () => hub.stop(s.id)));
+    c.actions.append(isClosed(s) ? mark(actionButton(t('card.wake'), ICONS.resume, () => hub.resume(s.id)), 'side.worker-wake') : mark(actionButton(t('card.sleep'), ICONS.moon, () => hub.stop(s.id)), 'side.worker-sleep'));
     return;
   }
   // The user's own conversation sleeps and wakes too (its worktree stays); removing it is what ends it.
   if (s.userOpened) {
-    if (!isClosed(s)) c.actions.append(actionButton(t('card.sleepConversation'), ICONS.moon, () => hub.stop(s.id)));
-    else if (!ended(s)) c.actions.append(actionButton(t('card.wake'), ICONS.resume, () => hub.resume(s.id)));
-    if (isClosed(s)) c.actions.append(actionButton(t('card.remove'), ICONS.remove, () => hub.remove([s.id])));
+    if (!isClosed(s)) c.actions.append(mark(actionButton(t('card.sleepConversation'), ICONS.moon, () => hub.stop(s.id)), 'side.worker-sleep'));
+    else if (!ended(s)) c.actions.append(mark(actionButton(t('card.wake'), ICONS.resume, () => hub.resume(s.id)), 'side.worker-wake'));
+    if (isClosed(s)) c.actions.append(mark(actionButton(t('card.remove'), ICONS.remove, () => hub.remove([s.id])), 'side.worker-remove'));
     return;
   }
-  if (!isClosed(s) && s.role === 'worker') c.actions.append(actionButton(t('card.close'), ICONS.stop, () => hub.stop(s.id)));
-  if (isClosed(s) && !ended(s)) c.actions.append(actionButton(t('card.resume'), ICONS.resume, () => hub.resume(s.id)));
-  if (isClosed(s) && s.role === 'worker') c.actions.append(actionButton(t('card.remove'), ICONS.remove, () => hub.remove([s.id])));
+  if (!isClosed(s) && s.role === 'worker') c.actions.append(mark(actionButton(t('card.close'), ICONS.stop, () => hub.stop(s.id)), 'side.worker-stop'));
+  if (isClosed(s) && !ended(s)) c.actions.append(mark(actionButton(t('card.resume'), ICONS.resume, () => hub.resume(s.id)), 'side.worker-wake'));
+  if (isClosed(s) && s.role === 'worker') c.actions.append(mark(actionButton(t('card.remove'), ICONS.remove, () => hub.remove([s.id])), 'side.worker-remove'));
 }
 
 interface Layout {
@@ -323,7 +331,7 @@ function openWorker(id: string | null): void {
 function ensureCard(s: SessionView): Card {
   const existing = cards.get(s.id);
   if (existing) return existing;
-  const root = h('div', s.role === 'master' ? 'card master' : 'card');
+  const root = mark(h('div', s.role === 'master' ? 'card master' : 'card'), s.role === 'master' ? 'side.master' : 'side.worker');
   const row = h('div', 'card-row');
   const avatar = new Avatar('card');
   const tree = h('span', 'card-tree');
@@ -462,6 +470,7 @@ const closedClear = actionButton(t('side.clearClosed'), ICONS.remove, () => {
   (closedConfirm.querySelector('button') as HTMLButtonElement).focus();
 });
 closedClear.classList.add('closed-clear');
+mark(closedClear, 'side.closed-clear');
 closedSummary.append(closedClear, closedConfirm);
 /** The closed sessions the group shows; those the question named, while it is asked. */
 let closedIds: string[] = [];
@@ -584,7 +593,7 @@ function usageItem(usage: UsageState, gauge: UsageGauge): HTMLDivElement {
  * the tokens; a click opens the console page for the exact figure, or the settings to paste one.
  */
 function spendItem(spend: AccountSpend): HTMLButtonElement {
-  const item = h('button', 'sb-item sb-cost sb-spend');
+  const item = mark(h('button', 'sb-item sb-cost sb-spend'), 'status.cost');
   const date = (ms: number) => new Date(ms).toLocaleDateString(LANG, { day: 'numeric', month: 'short' });
   const when = (ms: number) => new Date(ms).toLocaleString(LANG, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const parts = [
@@ -659,7 +668,7 @@ function renderStatusbar(usage: UsageState | null): void {
   left.push(h('span', 'sb-sep'), sbItem(t('sb.active'), String(workers.length)));
   if (running) left.push(sbItem(t('sb.running'), String(running)));
   if (attention) {
-    const item = h('button', 'sb-item sb-button');
+    const item = mark(h('button', 'sb-item sb-button'), 'status.to-approve');
     item.title = t('sb.toApproveHint');
     item.append(...sbItem(t('sb.toApprove'), String(attention), 'warn').childNodes);
     item.addEventListener('click', openWaiting);
@@ -669,7 +678,7 @@ function renderStatusbar(usage: UsageState | null): void {
   $('sb-left').replaceChildren(...left);
 
   // Today's cost; a click opens the cost by provider and by repo. Turns without a known price are not in it: "+?" says so.
-  const cost = h('button', 'sb-item sb-button sb-cost');
+  const cost = mark(h('button', 'sb-item sb-button sb-cost'), 'status.cost');
   cost.title = [t('sb.costHint'), ...(unpriced > 0 ? [tn('sb.costUnpriced', unpriced, { n: unpriced })] : []), t('cost.open')].join('\n');
   cost.setAttribute('aria-haspopup', 'dialog');
   cost.append(h('span', '', t('sb.cost')), h('span', 'sb-num', fmtCost(today)));
@@ -810,6 +819,12 @@ function openTopic(id: string | null): void {
   masterView.focus();
 }
 
+/** Counted as the button is: the same capture, by another way. */
+function captureFromPalette(): void {
+  noteUse('capture.start');
+  void startCapture(null, 200);
+}
+
 /** Everything the hub can do from the keyboard, with its shortcut when it has one. */
 function commands(): Command[] {
   const list: Command[] = [{ title: t('palette.master'), keys: shortcut('1'), run: () => openWorker(null) }];
@@ -833,7 +848,7 @@ function commands(): Command[] {
     { title: t('palette.speedrun'), run: () => speedrun.toggle() },
     { title: t('past.title'), run: () => void pastView.open() },
     { title: t('palette.sketch'), run: () => inConversation((view) => view.use('sketch')) },
-    ...(canCapture() ? [{ title: t('palette.capture'), keys: captureKeys() || undefined, run: () => void startCapture(null, 200) }] : []),
+    ...(canCapture() ? [{ title: t('palette.capture'), keys: captureKeys() || undefined, run: captureFromPalette }] : []),
     { title: t('palette.dictation'), run: () => inConversation((view) => view.use('dictation')) },
     { title: t('palette.git'), keys: shortcut('G', true), run: () => repoPanel.toggle() },
     { title: t('palette.favorites'), keys: shortcut('M', true), run: openFavorites },
@@ -883,29 +898,38 @@ document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.isComposing || setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || servicesView.isOpen || pastView.isOpen) return;
   if (isMod(e) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
+    noteKey(e, 'key.palette');
     showPalette(commands());
-  } else if (paletteOpen() || speedrun.key(e)) {
+  } else if (paletteOpen()) {
     return;
+  } else if (speedrun.key(e)) {
+    noteKey(e, 'key.decisions');
   } else if (isMod(e) && e.key === ',') {
     e.preventDefault();
+    noteKey(e, 'key.settings');
     void setup.open('settings');
   } else if (isMod(e) && e.key.toLowerCase() === 'f') {
     e.preventDefault();
+    noteKey(e, 'key.find');
     openFind();
   } else if (isMod(e, true) && e.code === 'KeyG') {
     e.preventDefault();
+    noteKey(e, 'key.git');
     repoPanel.toggle();
   } else if (isMod(e, true) && e.key.toLowerCase() === 'm') {
     // The letter, wherever it is: on an AZERTY keyboard M is not on the key QWERTY calls M.
     e.preventDefault();
+    noteKey(e, 'key.favorites');
     openFavorites();
   } else if (isMod(e) && e.code === 'KeyN') {
     e.preventDefault();
+    noteKey(e, 'key.new-conversation');
     newConversation();
   } else if (isMod(e) && /^(Digit|Numpad)[1-9]$/.test(e.code)) {
     // 1: the master; 2 to 9: the team and the active workers, in the sidebar's order. Physical keys: on an AZERTY
     // keyboard the digits are shifted.
     e.preventDefault();
+    noteKey(e, 'key.switch');
     const n = Number(e.code.slice(-1));
     const target = n === 1 ? null : sidebarOrder().shown[n - 2];
     if (n === 1 || target) openWorker(target ? target.id : null);
@@ -1050,6 +1074,7 @@ initNews(hub);
 initSpace(hub, () => void purgeView.open());
 initSounds(hub);
 initCliUpdates(hub);
+initUsage(hub);
 hub.ready();
 // An unattended restart waits while a message is being written or the settings are open.
 const windowOpen = () => setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || servicesView.isOpen || pastView.isOpen || paletteOpen() || newConversationOpen() || fileActionsOpen() || sketchOpen();

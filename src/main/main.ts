@@ -8,6 +8,7 @@ import { isModelName, toggleFavorite } from '../shared/favorites';
 import { onShellPathChanged } from './shellPath';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { homedir, networkInterfaces, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -88,6 +89,8 @@ import { checkCodex, CODEX_MIN_VERSION, codexExecutable, codexLogout, codexVersi
 import { checkApiKey, claudeEnv, claudeExecutable, claudeStatus, claudeVersion, standIn } from './providers/claude/cli';
 import { applyPatch, isDir, knownAccounts, loadConfig, mainRepoPath, saveConfig, type HubConfig } from './config';
 import { CostLog } from './costLog';
+import { UiUsage } from './uiUsage';
+import { dayKey, EXPORT_FORMATS, type ExportFormat } from '../shared/uiUsage';
 import { QuotaFile } from './quotaFile';
 import { TokenPlanCli } from './tokenPlanCli';
 import { PriceBook } from './providers/pricing';
@@ -158,6 +161,7 @@ let reopening = false;
 let repoWatchers: RepoWatcher[] = [];
 const gitReader = new GitReader(join(here, 'git-worker.cjs'));
 let tokenReader: TokenReader | null = null;
+let uiUsage: UiUsage | null = null;
 let rendererReady = false;
 
 const send = (channel: string, ...args: unknown[]) => {
@@ -412,6 +416,8 @@ class Hub {
   readonly cfg: HubConfig;
   readonly secrets = new Secrets(this.dataDir);
   readonly costLog = new CostLog(this.dataDir);
+  /** How the app itself is used: counted here, kept here. */
+  readonly uiUsage: UiUsage;
   /** The prices the providers' model lists give (Venice, OpenRouter): the turns of their sessions are priced with them. */
   readonly prices = new PriceBook(join(this.dataDir, 'usage', 'prices.json'));
   /** The video models of the providers the user added, and the videos made with them. */
@@ -463,6 +469,7 @@ class Hub {
     setLang(this.cfg.language);
     stayAwake.set({ setting: this.cfg.keepAwake });
     screenCapture.setShortcut(this.cfg.captureShortcut);
+    this.uiUsage = uiUsage = new UiUsage(this.dataDir, this.cfg.usageStats);
     this.releaseNotes = new ReleaseNotes(this.dataDir, !this.cfg.onboarded);
     this.news = new ProviderNewsWatch({
       dataDir: this.dataDir,
@@ -532,6 +539,7 @@ class Hub {
       tokenPlan: this.tokenPlan,
       prices: this.prices,
       capabilities: async () => capabilitiesText(await this.caps.fresh(CAPS_MAX_AGE)),
+      uiUsage: (days) => this.uiUsage.facts(days),
       video: this.video,
       scratchRoot: join(this.dataDir, 'scratch'),
       wideFolders: () => this.wideFolders(),
@@ -1483,6 +1491,25 @@ class Hub {
         return r.canceled ? undefined : r.filePath;
       }),
     );
+    on('ui-usage:add', (batch) => this.uiUsage.add(batch));
+    handle('ui-usage:report', () => this.uiUsage.report());
+    handle('ui-usage:clear', () => this.uiUsage.clear().then(() => ({ ok: true, error: '' }), (err: unknown) => ({ ok: false, error: errorText(err) })));
+    handle('ui-usage:export', async (format) => {
+      if (!EXPORT_FORMATS.includes(format as ExportFormat)) return { ok: false, error: 'invalid', path: '' };
+      const options = { title: t('usage.saveTitle'), defaultPath: join(app.getPath('downloads'), `ai-box-usage-${dayKey(Date.now())}.${format}`) };
+      const r = win && !win.isDestroyed() ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
+      if (r.canceled || !r.filePath) return { ok: true, error: '', path: '' };
+      try {
+        await writeFile(r.filePath, await this.uiUsage.export(format as ExportFormat));
+        return { ok: true, error: '', path: r.filePath };
+      } catch (err) {
+        return { ok: false, error: errorText(err), path: '' };
+      }
+    });
+    on('ui-usage:open-folder', () => {
+      this.uiUsage.flush();
+      void shell.openPath(this.uiUsage.dir);
+    });
     handle('media:reveal', (url) => this.media.reveal(url, (path) => shell.showItemInFolder(path)));
     on('open-external', (url) => {
       if (isStr(url) && /^https?:\/\//i.test(url)) void shell.openExternal(url);
@@ -1505,6 +1532,7 @@ class Hub {
       setLang(this.cfg.language);
       stayAwake.set({ setting: this.cfg.keepAwake });
       screenCapture.setShortcut(this.cfg.captureShortcut);
+      this.uiUsage.set(this.cfg.usageStats);
       mgr.forgetRepos();
       if (before.repos !== this.cfg.mainRepos.join('\n')) this.setWatchers();
       if (this.masterStarted && before.master !== JSON.stringify([this.cfg.master, this.cfg.workspaces[0]])) mgr.updateMaster(before.masterRun);
@@ -2014,6 +2042,7 @@ if (!app.requestSingleInstanceLock()) {
     for (const repo of repoWatchers) repo.stop();
     gitReader.stop();
     tokenReader?.stop();
+    uiUsage?.stop();
     manager?.killAll(reopening);
     stayAwake.release();
     machineHistory?.stop();

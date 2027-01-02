@@ -20,8 +20,9 @@ import {
   pacer,
 } from '../shared/tokens';
 import type { HubApi } from '../shared/types';
-import { errorNote, h, icon, ICONS, setHidden, setText } from './dom';
+import { errorNote, h, icon, ICONS, mark, setHidden, setText } from './dom';
 import { LANG, t, tn } from './i18n';
+import { notePress } from './track';
 
 type Key = Parameters<typeof t>[0];
 
@@ -101,6 +102,7 @@ class TokensView {
   private returnFocus: HTMLElement | null = null;
 
   constructor(private readonly hub: HubApi) {
+    this.root.dataset.view = 'tokens';
     this.card.setAttribute('role', 'dialog');
     this.card.setAttribute('aria-modal', 'true');
     this.card.setAttribute('aria-labelledby', 'tok-title');
@@ -111,7 +113,7 @@ class TokensView {
     this.periodSeg.setAttribute('role', 'radiogroup');
     this.periodSeg.setAttribute('aria-label', t('cost.period'));
     for (const p of TOKEN_PERIODS) {
-      const b = h('button', 'seg', t(`tok.period.${p}`));
+      const b = mark(h('button', 'seg', t(`tok.period.${p}`)), 'tokens.period');
       b.dataset.period = p;
       b.setAttribute('role', 'radio');
       b.addEventListener('click', () => this.change({ period: p }));
@@ -122,6 +124,7 @@ class TokensView {
       if (!step) return;
       e.preventDefault();
       const next = TOKEN_PERIODS[(TOKEN_PERIODS.indexOf(this.filters.period) + step + TOKEN_PERIODS.length) % TOKEN_PERIODS.length];
+      if (e.target instanceof Element) notePress(e, e.target);
       this.change({ period: next });
       this.periodSeg.querySelector<HTMLElement>('.seg.active')?.focus();
     });
@@ -398,7 +401,7 @@ class TokensView {
 
   private rankingRow(line: CategoryLine, total: Amount, max: number): HTMLElement {
     const item = h('li');
-    const row = h('button', line.category === 'unknown' ? 'tok-row tok-pick unknown' : 'tok-row tok-pick');
+    const row = mark(h('button', line.category === 'unknown' ? 'tok-row tok-pick unknown' : 'tok-row tok-pick'), 'tokens.category');
     row.dataset.key = `cat:${line.category}`;
     row.append(...this.cells(categoryName(line.category), line, total, max));
     row.addEventListener('click', () => this.show(line.category));

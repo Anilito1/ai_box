@@ -1,5 +1,6 @@
-import { h } from './dom';
+import { h, mark } from './dom';
 import { PLATFORM, t } from './i18n';
+import { noteUse } from './track';
 
 export interface Command {
   title: string;
@@ -28,6 +29,7 @@ export function showPalette(commands: Command[]): void {
   if (openPalette) return openPalette.close();
   const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const overlay = h('div', 'palette-overlay');
+  overlay.dataset.view = 'palette';
   const panel = h('div', 'palette');
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-modal', 'true');
@@ -63,7 +65,7 @@ export function showPalette(commands: Command[]): void {
     shown = commands.filter((c) => words.every((w) => fold(`${c.title} ${c.hint ?? ''}`).includes(w)));
     list.replaceChildren(
       ...shown.map((c, i) => {
-        const row = h('div', 'palette-row');
+        const row = mark(h('div', 'palette-row'), 'palette.run');
         row.id = `palette-${i}`;
         row.setAttribute('role', 'option');
         const text = h('span', 'palette-text');
@@ -102,6 +104,7 @@ export function showPalette(commands: Command[]): void {
       select(index + (e.key === 'ArrowDown' ? 1 : -1));
     } else if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
+      if (shown[index]) noteUse('palette.run');
       run(index);
     } else if (e.key === 'Tab') {
       e.preventDefault(); // The field is the dialog's only stop.

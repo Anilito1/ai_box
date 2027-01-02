@@ -27,14 +27,14 @@
               <div class="card-list" id="active-list"></div>
               <p class="side-empty" id="worker-empty" data-i18n="side.noWorker"></p>
               <details class="side-closed" id="closed-group" hidden>
-                <summary><span data-i18n="side.closed"></span><span id="closed-count"></span></summary>
+                <summary data-track="side.closed-toggle"><span data-i18n="side.closed"></span><span id="closed-count"></span></summary>
                 <div class="card-list" id="closed-list"></div>
               </details>
             </section>
           </div>
         </div>
         <section class="side-group side-servers" id="services-group" hidden>
-          <div class="side-label"><button type="button" class="side-label-btn" id="services-open" data-i18n-title="side.servicesOpen"><span data-i18n="side.services"></span> <span id="services-count"></span></button></div>
+          <div class="side-label"><button type="button" class="side-label-btn" id="services-open" data-track="side.services" data-i18n-title="side.servicesOpen"><span data-i18n="side.services"></span> <span id="services-count"></span></button></div>
           <div class="card-list" id="services-list"></div>
         </section>
         <div class="side-repos" id="repos"></div>
@@ -55,12 +55,12 @@
       </footer>
     </div>
     <div class="menu" id="menu" hidden></div>
-    <div class="setup" id="setup" hidden></div>
-    <div class="setup" id="caps" hidden></div>
-    <div class="setup" id="forum" hidden></div>
-    <div class="setup" id="purge" hidden></div>
-    <div class="setup" id="services" hidden></div>
-    <div class="setup" id="past" hidden></div>
+    <div class="setup" id="setup" data-view="settings.general" hidden></div>
+    <div class="setup" id="caps" data-view="mcp" hidden></div>
+    <div class="setup" id="forum" data-view="ideas.list" hidden></div>
+    <div class="setup" id="purge" data-view="purge" hidden></div>
+    <div class="setup" id="services" data-view="services" hidden></div>
+    <div class="setup" id="past" data-view="past" hidden></div>
     <script src="app.js"></script>
   </body>
 </html>

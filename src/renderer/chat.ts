@@ -31,7 +31,7 @@ import { isProviderId } from '../shared/providers';
 import { asFile, fileChip, fileInput, toAttachment, type Attachment } from './attachments';
 import { Avatar } from './avatar';
 import { cliUpdateBox } from './cliUpdate';
-import { clockText, copyButton, displayName, failed, fmtPct, fmtTokens, h, icon, ICONS, level, oneLine, openLightbox, openMenu, setClass, setHidden, setText, setTitle, statusDot, statusLabel, techDetails } from './dom';
+import { clockText, copyButton, displayName, failed, fmtPct, fmtTokens, h, icon, ICONS, level, mark, oneLine, openLightbox, openMenu, setClass, setHidden, setText, setTitle, statusDot, statusLabel, techDetails } from './dom';
 import { backHint, decidedText, pickedByHand } from './decided';
 import { cancelDictation, createDictationUi, isAwaited, isDictating, isSending, leaveDictation, returnDictation, sendDictation, stopDictation } from './dictation';
 import { openFileActions, type FileOpener } from './fileActions';
@@ -47,6 +47,7 @@ import { RemoteControl } from './remote';
 import { SlashMenu } from './slash';
 import { StepLine } from './stepLine';
 import { Stream, type Place } from './stream';
+import { noteKey, notePress } from './track';
 import { draftKeyOf, draftSession } from './viewState';
 import { activityOf, lastOf, stepOf, WorkingLine } from './working';
 
@@ -68,10 +69,12 @@ linkRenderer.image = function (token) {
   return `<a href="${localHref(token.href)}">${label}</a>`;
 };
 
-// Model output is untrusted: no inline styles, app classes or form controls, so it cannot overlay or mimic the app's own UI.
+// Model output is untrusted: no inline styles, app classes, data attributes or form controls, so it cannot overlay or mimic
+// the app's own UI.
 const markdown = (text: string): string =>
   DOMPurify.sanitize(marked.parse(text, { async: false, gfm: true, renderer: linkRenderer }), {
     FORBID_ATTR: ['style', 'class'],
+    ALLOW_DATA_ATTR: false,
     FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select'],
   });
 
@@ -257,7 +260,7 @@ export class ChatView {
       head.append(this.head.dot, this.head.name, this.head.status, this.head.mission, action ?? this.head.cwd);
     }
     if (onClose) {
-      const close = h('button', 'icon-btn ph-close');
+      const close = mark(h('button', 'icon-btn ph-close'), 'chat.hide-worker');
       close.title = t('chat.hide');
       close.setAttribute('aria-label', close.title);
       close.append(icon(ICONS.remove));
@@ -330,7 +333,9 @@ export class ChatView {
       if (isDictating(this.input)) {
         if (enter) {
           e.preventDefault();
-          if (!e.repeat) this.sendSpoken();
+          if (e.repeat) return;
+          noteKey(e, 'key.send');
+          this.sendSpoken();
         }
         return;
       }
@@ -339,9 +344,12 @@ export class ChatView {
       if (enter) {
         e.preventDefault();
         // A held key repeats: it must not send what a dictation has just settled.
-        if (!e.repeat) this.submit();
+        if (e.repeat) return;
+        if (this.sendable()) noteKey(e, 'key.send');
+        void this.submit();
       } else if (e.key === 'Escape' && this.isBusy()) {
         e.preventDefault();
+        noteKey(e, 'key.stop');
         this.interrupt();
       }
     });
@@ -361,11 +369,12 @@ export class ChatView {
       void this.addFiles([...(this.fileInput.files ?? [])]);
       this.fileInput.value = '';
     });
-    const attachBtn = h('button', 'cbtn cbtn-icon');
+    const attachBtn = mark(h('button', 'cbtn cbtn-icon'), 'composer.attach');
     attachBtn.title = t('chat.attach', { mod: PLATFORM === 'darwin' ? '⌘' : 'Ctrl' });
     attachBtn.setAttribute('aria-label', t('chat.attachShort'));
     attachBtn.append(icon(ICONS.attach));
     attachBtn.addEventListener('click', () => this.fileInput.click());
+    mark(this.sketchBtn, 'composer.sketch');
     this.sketchBtn.title = t('sketch.button');
     this.sketchBtn.setAttribute('aria-label', t('sketch.title'));
     this.sketchBtn.setAttribute('aria-haspopup', 'dialog');
@@ -403,12 +412,12 @@ export class ChatView {
       this.input.focus();
     });
 
-    this.modeBtn = h('button', 'cbtn');
+    this.modeBtn = mark(h('button', 'cbtn'), 'composer.mode');
     this.modeBtn.addEventListener('click', () => this.openModeMenu());
-    this.modelBtn = h('button', 'cbtn cbtn-model');
+    this.modelBtn = mark(h('button', 'cbtn cbtn-model'), 'composer.model');
     this.modelBtn.addEventListener('click', () => this.openModelMenu());
     // The same "/" menu as typing it, for those who look for the commands rather than know them.
-    const slashBtn = h('button', 'cbtn cbtn-icon cbtn-slash', '/');
+    const slashBtn = mark(h('button', 'cbtn cbtn-icon cbtn-slash', '/'), 'composer.slash');
     slashBtn.title = t('slash.button');
     slashBtn.setAttribute('aria-label', t('slash.title'));
     slashBtn.setAttribute('aria-haspopup', 'listbox');
@@ -450,6 +459,7 @@ export class ChatView {
       changed: () => this.syncSend(),
     });
     // Autonomy check rounds, right of the "/" button and on the master's pane only: it turns them on and off.
+    mark(this.autonomyBtn, 'composer.autonomy');
     this.autonomyBtn.hidden = true;
     this.autonomyBtn.type = 'button';
     this.autonomyBtn.append(icon(ICONS.autonomy));
@@ -481,6 +491,7 @@ export class ChatView {
       if (e.target === box) this.input.focus();
     });
     const composer = h('div', 'composer');
+    mark(this.jump, 'chat.to-end');
     this.jump.type = 'button';
     this.jump.hidden = true;
     this.jump.append(icon(ICONS.chevron, 'ico small'), h('span'));
@@ -600,7 +611,7 @@ export class ChatView {
   }
 
   private answerButton(card: DecisionCard): HTMLButtonElement {
-    const btn = h('button', 'btn small', t('chat.answer'));
+    const btn = mark(h('button', 'btn small', t('chat.answer')), 'chat.answer');
     btn.type = 'button';
     btn.setAttribute('aria-label', `${t('chat.answer')} : ${card.title}`);
     btn.addEventListener('click', () => this.onAnswer(card.id));
@@ -946,6 +957,7 @@ export class ChatView {
     const stop = !dictating && this.isBusy() && !this.hasContent() && this.preparing === 0;
     setButton(this.sendBtn, stop ? 'stop' : 'send', () => [icon(stop ? ICONS.stop : ICONS.send)]);
     this.sendBtn.classList.toggle('stop', stop);
+    mark(this.sendBtn, stop ? 'composer.stop' : 'composer.send');
     // During a dictation it sends what is being said: on over an empty field too, off once asked.
     const disabled = !stop && (dictating ? waiting || this.preparing > 0 : !this.sendable());
     if (this.sendBtn.disabled !== disabled) this.sendBtn.disabled = disabled;
@@ -1280,7 +1292,7 @@ export class ChatView {
         // The provider first: the models below are its models. One that is not connected is greyed, and leads to Settings.
         const tabs = h('div', 'segmented provider-tabs');
         // The user's favourites first: the models starred at every connected provider, in one list.
-        const star = h('button', tab === FAVORITES_TAB ? 'seg seg-fav active' : 'seg seg-fav');
+        const star = mark(h('button', tab === FAVORITES_TAB ? 'seg seg-fav active' : 'seg seg-fav'), 'composer.favorites');
         star.append(icon(ICONS.star));
         star.title = t('fav.tab', { key: shortcut('M', true) });
         star.setAttribute('aria-label', t('fav.title'));
@@ -1373,7 +1385,7 @@ export class ChatView {
           const seg = h('div', 'segmented efforts');
           const active = fresh ? nextEffort : (applied ?? s.effort);
           for (const effort of efforts) {
-            const b = h('button', effort === active ? 'seg active' : 'seg', effortLabel(effort));
+            const b = mark(h('button', effort === active ? 'seg active' : 'seg', effortLabel(effort)), 'composer.effort');
             b.addEventListener('click', () => {
               if (fresh) {
                 nextEffort = effort;
@@ -1725,7 +1737,7 @@ export class ChatView {
 
   /** A long report shows its first lines, the rest on demand (or when the keyboard goes into it). */
   private moreButton(id: string, wrap: HTMLElement, body: HTMLElement): HTMLButtonElement {
-    const btn = h('button', 'btn small ghost peer-more');
+    const btn = mark(h('button', 'btn small ghost peer-more'), 'chat.report-more');
     btn.type = 'button';
     const show = (open: boolean) => {
       if (open) this.opened.add(id);
@@ -1742,7 +1754,7 @@ export class ChatView {
 
   private actions(text: string): HTMLDivElement {
     const row = h('div', 'msg-actions');
-    row.append(copyButton(() => text, t('chat.copyMessage')));
+    row.append(mark(copyButton(() => text, t('chat.copyMessage')), 'chat.copy-message'));
     return row;
   }
 
@@ -1750,7 +1762,7 @@ export class ChatView {
     for (const pre of body.querySelectorAll('pre')) {
       const wrap = h('div', 'code-wrap');
       pre.replaceWith(wrap);
-      const btn = copyButton(() => pre.textContent ?? '', t('chat.copyCode'));
+      const btn = mark(copyButton(() => pre.textContent ?? '', t('chat.copyCode')), 'chat.copy-code');
       btn.classList.add('code-copy');
       wrap.append(pre, btn);
     }
@@ -1789,23 +1801,25 @@ export class ChatView {
 
     const decide = (behavior: 'allow' | 'always' | 'deny', message?: string) => this.hub.decide(sessionId, item.id, { behavior, message });
     const actions = h('div', 'perm-actions');
-    const allow = h('button', 'btn primary', item.allowLabel ?? t('perm.allow'));
+    const allow = mark(h('button', 'btn primary', item.allowLabel ?? t('perm.allow')), 'chat.allow');
     allow.addEventListener('click', () => decide('allow'));
     actions.append(allow);
     if (item.canAlways) {
-      const always = h('button', 'btn', t('perm.always'));
+      const always = mark(h('button', 'btn', t('perm.always')), 'chat.always');
       always.title = t('perm.alwaysHint');
       always.addEventListener('click', () => decide('always'));
       actions.append(always);
     }
-    const deny = h('button', 'btn ghost', item.denyLabel ?? t('perm.deny'));
+    const deny = mark(h('button', 'btn ghost', item.denyLabel ?? t('perm.deny')), 'chat.deny');
     deny.addEventListener('click', () => decide('deny'));
     actions.append(deny);
 
     const other = h('input', 'perm-input');
     other.placeholder = t('perm.other');
     other.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && other.value.trim()) decide('deny', other.value.trim());
+      if (e.key !== 'Enter' || !other.value.trim()) return;
+      notePress(e, deny);
+      decide('deny', other.value.trim());
     });
     card.append(actions, other);
     return card;

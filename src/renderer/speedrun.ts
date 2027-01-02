@@ -29,7 +29,7 @@ import {
   type GoneAnswer,
 } from '../shared/decisions';
 import { createDictationUi, dictationReady, isDictating, startDictation, stopDictation, type DictationUi } from './dictation';
-import { folderName, h, icon, ICONS, setHidden, setText, setTitle } from './dom';
+import { folderName, h, icon, ICONS, mark, setHidden, setText, setTitle } from './dom';
 import { t, tn, type Key } from './i18n';
 
 /** What the questions ask of the window around them. */
@@ -161,6 +161,7 @@ export class SpeedrunView {
     private readonly hub: HubApi,
     private readonly host: SpeedrunHost,
   ) {
+    mark(this.button, 'nav.decisions');
     this.button.type = 'button';
     this.button.title = t('speedrun.button.title');
     this.button.setAttribute('aria-label', t('speedrun.button.title'));
@@ -819,10 +820,10 @@ export class SpeedrunView {
     const n = this.questions.length;
     return this.piece('top', [n, this.sending], () => {
       const top = h('header', 'sr-top');
-      const look = this.control('sr-link', 'peek', t('speedrun.peek'), () => this.peek(true), 'M');
+      const look = mark(this.control('sr-link', 'peek', t('speedrun.peek'), () => this.peek(true), 'M'), 'decisions.peek');
       look.title = t('speedrun.peek.title');
       const links = h('div', 'sr-top-links');
-      links.append(this.control('sr-link', 'past', t('past.title'), () => this.host.past()), look);
+      links.append(mark(this.control('sr-link', 'past', t('past.title'), () => this.host.past()), 'decisions.past'), look);
       top.append(h('h2', 'sr-title', n > 0 ? tn('speedrun.count', n) : ''), links);
       return top;
     });
@@ -877,7 +878,7 @@ export class SpeedrunView {
         meta.append(advice);
       }
       if (given && commits(card, given)) meta.append(h('span', 'sr-tag final', t('speedrun.final')));
-      const detail = this.control('sr-link', `detail-${card.id}`, t('speedrun.detail'), () => this.guarded(() => this.toggleDetail(card)), 'D');
+      const detail = mark(this.control('sr-link', `detail-${card.id}`, t('speedrun.detail'), () => this.guarded(() => this.toggleDetail(card)), 'D'), 'decisions.detail');
       detail.setAttribute('aria-expanded', String(this.unfolded.has(card.id)));
       meta.append(detail);
       ask.append(meta);
@@ -895,7 +896,7 @@ export class SpeedrunView {
     box.setAttribute('role', 'group');
     box.setAttribute('aria-label', card.title);
     const button = (as: string, label: string, key: string, on: boolean, sub: string, run: () => void) => {
-      const b = this.control(`sr-answer ${as}`, `answer-${card.id}-${key}`, label, () => this.guarded(run), key);
+      const b = mark(this.control(`sr-answer ${as}`, `answer-${card.id}-${key}`, label, () => this.guarded(run), key), 'decisions.answer');
       b.setAttribute('aria-pressed', String(on));
       if (sub) {
         const line = h('span', 'sr-sub', sub);
@@ -1006,6 +1007,7 @@ export class SpeedrunView {
       else {
         if (asking) foot.append(this.control('sr-link', 'back', t('speedrun.confirm.back'), () => this.closeOne(), t('speedrun.key.esc')));
         const go = this.control('sr-primary', 'send', t(this.sending ? 'speedrun.sending' : asking ? 'speedrun.confirm.send' : 'speedrun.send'), () => this.guarded(() => void this.send()), '↵');
+        mark(go, 'decisions.send');
         go.classList.toggle('on', this.at === 'send');
         go.disabled = this.sending || !(ready || this.open !== null);
         foot.append(go);

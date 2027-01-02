@@ -7,6 +7,7 @@ import type { ChatView } from './chat';
 import { displayName, h, icon, ICONS } from './dom';
 import { LANG, PLATFORM, t } from './i18n';
 import { captureErrorText, captureInSketch, offScreen, openSketch } from './sketch';
+import { noteUse } from './track';
 
 // A capture of the screen, from the gesture to the session: the button of a message field, the palette or the global
 // shortcut (main/capture.ts) gives a picture, the sketch window opens on it with a message and a session under it, and
@@ -35,7 +36,11 @@ let notice: HTMLElement | null = null;
 
 export function initCapture(d: CaptureDeps): void {
   deps = d;
-  d.hub.onCapture((result) => void take(result, null));
+  // The shortcut's captures only: those asked from the window are answered to who asked.
+  d.hub.onCapture((result) => {
+    noteUse('capture.start');
+    void take(result, null);
+  });
   window.addEventListener('hub-settings', () => void refresh());
   void refresh();
 }

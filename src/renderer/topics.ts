@@ -3,8 +3,9 @@ import { GENERAL, groupName, groupTopics, reorderGroups, toggled, type TopicGrou
 import { implicitWorker, type Topic } from '../shared/topics';
 import type { HubApi } from '../shared/types';
 import type { ChatView } from './chat';
-import { h, icon, ICONS, openMenu } from './dom';
+import { h, icon, ICONS, mark, openMenu } from './dom';
 import { t, tn } from './i18n';
+import { notePress } from './track';
 
 /** A red count, read out by its row's label. */
 function badge(n: number): HTMLSpanElement {
@@ -133,7 +134,7 @@ export class TopicsView {
     const folded = this.prefs.collapsed.includes(group.key);
     const name = group.key === GENERAL ? t('topics.general') : groupName(group.key) || group.key;
     const waiting = group.topics.reduce((n, x) => n + (by.get(x.id) ?? 0), 0);
-    const head = h('button', 'topic-group-head');
+    const head = mark(h('button', 'topic-group-head'), 'topics.group');
     head.type = 'button';
     head.dataset.nav = `g:${group.key}`;
     head.draggable = true;
@@ -213,7 +214,7 @@ export class TopicsView {
   /** A topic's row and its delete button, shown on hover or keyboard focus ("All" has none). */
   private slot(x: Topic, waiting: number): HTMLDivElement {
     const row = this.row(x.id, x.title, waiting, this.tip(x));
-    const remove = h('button', 'topic-remove');
+    const remove = mark(h('button', 'topic-remove'), 'topics.delete');
     remove.type = 'button';
     // Reached with Tab from the topic shown; on any row, Delete asks the same.
     remove.tabIndex = row.tabIndex;
@@ -274,7 +275,7 @@ export class TopicsView {
 
   private row(id: string | null, title: string, waiting: number, tip: string): HTMLButtonElement {
     const current = id === this.selected;
-    const row = h('button', id === null ? 'topic topic-all' : 'topic');
+    const row = mark(h('button', id === null ? 'topic topic-all' : 'topic'), id === null ? 'topics.all' : 'topics.open');
     row.type = 'button';
     // One stop in the tab order, on the topic shown; the arrows move between the others.
     row.tabIndex = current ? 0 : -1;
@@ -313,6 +314,7 @@ export class TopicsView {
     const remove = row.nextElementSibling;
     if ((e.key === 'Delete' || e.key === 'Backspace') && remove instanceof HTMLButtonElement) {
       e.preventDefault();
+      notePress(e, remove);
       remove.click();
       return;
     }
@@ -337,6 +339,7 @@ export class TopicsView {
       const folded = row.getAttribute('aria-expanded') === 'false';
       if (folded === (e.key === 'ArrowRight')) {
         e.preventDefault();
+        notePress(e, row);
         row.click();
       }
       return;

@@ -83,6 +83,7 @@ function defaults(lang: Lang, desktop: string): HubConfig {
     showSteps: true,
     keepAwake: false,
     captureShortcut: captureShortcutDefault(process.platform),
+    usageStats: true,
     claudeInChrome: true,
     github: { clientId: '', source: 'none', login: '', shareWithSessions: false },
     updates: 'auto',
@@ -161,6 +162,7 @@ function merge(cfg: HubConfig, raw: Raw): string | null {
   take('showSteps', raw.showSteps, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.showSteps = v));
   take('keepAwake', raw.keepAwake, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.keepAwake = v));
   take('captureShortcut', raw.captureShortcut, isShortcut, (v) => (cfg.captureShortcut = v));
+  take('usageStats', raw.usageStats, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.usageStats = v));
   take('claudeInChrome', raw.claudeInChrome, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.claudeInChrome = v));
   take('updates', raw.updates, (v): v is UpdateMode => UPDATE_MODES.includes(v as UpdateMode), (v) => (cfg.updates = v));
   take('background', raw.background, (v): v is string => v === '' || isStr(v, 7, /^#[0-9a-f]{6}$/), (v) => (cfg.background = v));

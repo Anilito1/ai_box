@@ -1001,6 +1001,11 @@ const en = {
   'video.list.more': '… and {count} more: narrow with search.',
   'video.list.manual': 'named by hand',
   'video.list.jobs': 'Still being made (generate_video job_id):',
+  'tool.uiUsage':
+    'How the user uses this app itself, counted on this computer: clicks per control, sections opened and time spent there, and what was never used (ids documented in docs/usage-locale.md of the app). Only when the user asks about it.',
+  'tool.uiUsage.days': 'Last days to count, 1 to 30 (default 30).',
+  'label.uiUsage': 'Use of the app',
+  'usage.saveTitle': 'Export the usage counts',
 };
 
 type Key = keyof typeof en;
@@ -2014,6 +2019,11 @@ const fr: Record<Key, string> = {
   'video.list.more': '… et {count} de plus : réduis avec search.',
   'video.list.manual': 'nommé à la main',
   'video.list.jobs': 'Encore en cours (generate_video job_id) :',
+  'tool.uiUsage':
+    "Comment l'utilisateur se sert de cette app elle-même, compté sur cet ordinateur : clics par élément, sections ouvertes et temps passé, et ce qui n'a jamais servi (identifiants décrits dans docs/usage-locale.md de l'app). Seulement quand l'utilisateur pose la question.",
+  'tool.uiUsage.days': 'Derniers jours à compter, de 1 à 30 (30 par défaut).',
+  'label.uiUsage': "Usage de l'app",
+  'usage.saveTitle': "Exporter la mesure d'usage",
 };
 
 let current: Lang = 'en';

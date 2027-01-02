@@ -237,6 +237,11 @@ const api: HubApi = {
   onDictation: (cb) => {
     ipcRenderer.on('dictation:event', (_e, event: DictationEvent) => cb(event));
   },
+  usageAdd: (batch) => ipcRenderer.send('ui-usage:add', batch),
+  usageReport: () => ipcRenderer.invoke('ui-usage:report'),
+  usageExport: (format) => ipcRenderer.invoke('ui-usage:export', format),
+  usageClear: () => ipcRenderer.invoke('ui-usage:clear'),
+  usageOpenFolder: () => ipcRenderer.send('ui-usage:open-folder'),
 };
 
 contextBridge.exposeInMainWorld('hub', api);

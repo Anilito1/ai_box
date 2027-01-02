@@ -1,6 +1,6 @@
 import { checkIdea, IDEA_LIMITS, type Idea, type IdeaError, type IdeasAction } from '../shared/ideas';
 import type { HubApi } from '../shared/types';
-import { ago, errorNote, h, icon, ICONS } from './dom';
+import { ago, errorNote, h, icon, ICONS, mark } from './dom';
 import { t, tn } from './i18n';
 
 // "My ideas", the private tab of the Ideas sheet (the sheet itself, and its public tab, are in forum.ts). One field:
@@ -9,6 +9,8 @@ import { t, tn } from './i18n';
 
 export const IDEAS_TABS = ['forum', 'notebook'] as const;
 export type IdeasTab = (typeof IDEAS_TABS)[number];
+/** What the buttons of an idea do. */
+type RowAction = 'launch' | 'done' | 'reopen' | 'publish' | 'delete' | 'delete-confirm' | 'delete-cancel';
 /** The tab the Ideas button opens: this one word turns it round. */
 export const DEFAULT_TAB: IdeasTab = 'forum';
 
@@ -205,11 +207,10 @@ export class Notebook {
   }
 
   /** `action` names the button for the usage counts (`data-track`) and, with its idea, for the focus. */
-  private button(action: string, x: Idea, text: string, run: () => void, cls = 'btn small'): HTMLButtonElement {
-    const b = h('button', cls, text);
+  private button(action: RowAction, x: Idea, text: string, run: () => void, cls = 'btn small'): HTMLButtonElement {
+    const b = mark(h('button', cls, text), `ideas.${action}`);
     b.type = 'button';
     b.dataset.focus = `idea-${action}:${x.id}`;
-    b.dataset.track = `ideas.${action}`;
     b.addEventListener('click', run);
     return b;
   }

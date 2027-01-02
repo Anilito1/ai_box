@@ -1,7 +1,7 @@
 import { encode } from 'uqr';
 import { remoteChip } from '../shared/remote';
 import type { HubApi, RemoteApp, RemoteView, SessionView } from '../shared/types';
-import { copyButton, h, icon, ICONS, setHidden } from './dom';
+import { copyButton, h, icon, ICONS, mark, setHidden } from './dom';
 import { t } from './i18n';
 import { phonesView, refusedView } from './remotePhone';
 
@@ -45,7 +45,7 @@ const toneOf = (r: RemoteView) => (r.state === 'on' && (r.connected || r.phones)
  * Of a master on Codex, the panel holds the code, the phones and what ChatGPT refused (remotePhone.ts): the switch opens it.
  */
 export class RemoteControl {
-  readonly chip = h('button', 'cbtn cbtn-remote');
+  readonly chip = mark(h('button', 'cbtn cbtn-remote'), 'composer.remote');
   readonly panel = h('div', 'remote-panel');
   private session: SessionView | null = null;
   private key = '';
