@@ -372,9 +372,9 @@ export class ChatView {
     this.sketchBtn.append(icon(ICONS.sketch));
     // The draft shown when the sketch is attached: the window is modal, so it is the one it was drawn for.
     this.sketchBtn.addEventListener('click', () =>
-      openSketch(async (file) => {
-        const refused = await this.addFiles([file]);
-        if (!refused) this.input.focus();
+      openSketch(async (file, closed) => {
+        const refused = await this.addFiles([file], closed);
+        if (!refused && !closed()) this.input.focus();
         return refused;
       }),
     );
@@ -1057,9 +1057,10 @@ export class ChatView {
 
   /**
    * Adds files to the draft they were picked for, even if another session is shown by the time they are ready. Returns
-   * why one was refused (the last one), which the draft says too, for a moment; null when all are in.
+   * why one was refused (the last one), which the draft says too, for a moment; null when all are in. `closed`: the window
+   * they come from was closed meanwhile, and what was not ready stays out.
    */
-  private async addFiles(files: File[]): Promise<string | null> {
+  private async addFiles(files: File[], closed = () => false): Promise<string | null> {
     const target = this.attachments;
     const batch = files.slice(0, ATTACH_LIMITS.count);
     let refused: string | null = null;
@@ -1071,6 +1072,7 @@ export class ChatView {
       try {
         const pathOf = (f: File) => this.hub.pathOf(f);
         let attachment = await toAttachment(file, pathOf);
+        if (closed()) continue;
         // Checked once ready: concurrent pastes or drops all fill the same draft.
         const imageBytes = (list: Attachment[]) => list.reduce((sum, a) => sum + (a.kind === 'image' ? base64Bytes(a.image.data) : 0), 0);
         // One image too many for the message: it goes as a file, which the session opens by its path.
@@ -1086,11 +1088,12 @@ export class ChatView {
           refuse(t('chat.fileOverLimit', { name: attachment.name, max: formatSize(FILE_LIMITS.copyBytes, LANG) }), 8000);
         else target.push(attachment);
       } catch (err) {
-        refuse(err instanceof Error ? err.message : String(err));
+        if (!closed()) refuse(err instanceof Error ? err.message : String(err));
+      } finally {
+        this.preparing--;
+        this.renderAttachments();
+        this.syncSend();
       }
-      this.preparing--;
-      this.renderAttachments();
-      this.syncSend();
     }
     return refused;
   }
@@ -1199,13 +1202,25 @@ export class ChatView {
     return true;
   }
 
-  /** A capture and its words join the draft, after what it holds; a sentence when it cannot take them now, and nothing changes. */
-  async addCapture(file: File, text: string): Promise<string | null> {
+  /**
+   * A capture and its words join the draft shown now, after what it holds, even if another one is shown by the time the
+   * picture is ready; a sentence when it cannot take them, and nothing changes. `closed`: the user gave up meanwhile.
+   */
+  async addCapture(file: File, text: string, closed: () => boolean): Promise<string | null> {
     if (isDictating(this.input)) return t('capture.dictating');
-    const refused = await this.addFiles([file]);
-    if (refused) return refused;
+    const key = this.draftKey();
+    const refused = await this.addFiles([file], closed);
+    if (refused || closed()) return refused;
+    const joined = (was: string) => (was.trim() ? `${was}\n${text}` : text);
+    if (this.draftKey() !== key) {
+      const draft = this.drafts.get(key);
+      // Its topic or its session went with its draft.
+      if (!draft) return t('capture.gone');
+      if (text) draft.text = joined(draft.text);
+      return null;
+    }
     if (text) {
-      this.input.value = this.input.value.trim() ? `${this.input.value}\n${text}` : text;
+      this.input.value = joined(this.input.value);
       this.input.setSelectionRange(this.input.value.length, this.input.value.length);
       this.history.reset();
       this.syncSend();

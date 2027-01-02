@@ -149,6 +149,83 @@ test('a draft that is full keeps the capture in its window, and says why', async
   await closed();
 });
 
+/** The next picture read for a draft waits until `read`: what happens meanwhile can be tried. */
+const hold = () =>
+  ui.page.evaluate(() => {
+    const w = window as unknown as { createImageBitmap: (...a: unknown[]) => Promise<ImageBitmap>; letRead?: () => void };
+    const real = w.createImageBitmap.bind(window);
+    w.createImageBitmap = (...a) => {
+      w.createImageBitmap = real;
+      return new Promise((resolve, reject) => (w.letRead = () => void real(...a).then(resolve, reject)));
+    };
+  });
+const held = () => ui.page.waitForFunction(() => 'letRead' in window);
+const read = async () => {
+  await ui.page.evaluate(() => {
+    const w = window as unknown as { letRead?: () => void };
+    w.letRead?.();
+    delete w.letRead;
+  });
+  // The send button says so as long as an attachment is being read.
+  await ui.page.waitForFunction(() => {
+    const send = document.querySelector('#pane-master .composer .send') as HTMLElement;
+    return !(send.title || send.dataset.tip || '').startsWith('Préparation');
+  });
+};
+
+test('closed while its picture is being read, a capture or a sketch stays out of the draft', async () => {
+  await ui.snapshot({ topics: [] });
+  // An empty draft: what an earlier test left in it goes.
+  await ui.page.evaluate(() => {
+    for (let left; (left = document.querySelector<HTMLElement>('#pane-master .attach-remove')); ) left.click();
+  });
+  await ui.page.fill('#pane-master .composer-input', '');
+  await open();
+  await ui.page.fill('.capture-message', 'Trop tard');
+  await hold();
+  await ui.page.click('[data-track="capture.attach"]');
+  await held();
+  await ui.page.keyboard.press('Escape');
+  await closed();
+  await read();
+  assert.equal(await ui.page.locator('#pane-master .attach-remove').count(), 0);
+  assert.equal(await ui.page.inputValue('#pane-master .composer-input'), '');
+
+  await ui.page.click('#pane-master .composer-bar [aria-haspopup="dialog"]:not(.cbtn-capture)');
+  await ui.page.waitForSelector('.sketch-card');
+  await draw();
+  await hold();
+  await ui.page.keyboard.press('Enter');
+  await held();
+  await ui.page.keyboard.press('Escape');
+  await closed();
+  await read();
+  assert.equal(await ui.page.locator('#pane-master .attach-remove').count(), 0);
+});
+
+test('another topic shown while the picture is being read: the capture and its words join the same draft', async () => {
+  await ui.snapshot({ topics: [quote, logo] });
+  await ui.page.click('.topic[data-topic="devis"]');
+  await open();
+  await ui.page.fill('.capture-message', 'Pour le devis');
+  await hold();
+  await ui.page.click('[data-track="capture.attach"]');
+  await held();
+  await ui.send('hub:open-session', 'master', 'logo');
+  await ui.page.waitForSelector('.topic[data-topic="logo"][aria-current="true"]');
+  await read();
+  await closed();
+  assert.equal(await ui.page.inputValue('#pane-master .composer-input'), '', 'nothing in the topic shown');
+  assert.equal(await ui.page.locator('#pane-master .attach-remove').count(), 0);
+  await ui.page.click('.topic[data-topic="devis"]');
+  await ui.page.waitForSelector('.topic[data-topic="devis"][aria-current="true"]');
+  assert.equal(await ui.page.inputValue('#pane-master .composer-input'), 'Pour le devis');
+  assert.equal(await ui.page.locator('#pane-master .attach-remove').count(), 1);
+  await ui.page.click('#pane-master .attach-remove');
+  await ui.page.fill('#pane-master .composer-input', '');
+  await ui.snapshot({ topics: [] });
+});
+
 test('over a screen: the right button gives up once released, in the middle of a zone too', async () => {
   // The selection page alone, on a made-up picture, in a window out of sight.
   const shown = ui.app.waitForEvent('window');

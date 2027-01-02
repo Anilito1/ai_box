@@ -185,10 +185,12 @@ function edit({ hub, targets, shown, topic, hasTopic, provider, open }: CaptureD
       view?.focus();
       return null;
     },
-    attach: async (file) => {
+    attach: async (file, closed) => {
       const to = place();
       const view = to && open(to.s.id, true, to.topic);
-      return view ? view.addCapture(file, message.value.trim()) : gone();
+      if (!view) return gone();
+      const refused = await view.addCapture(file, message.value.trim(), closed);
+      return refused && !place() ? gone() : refused;
     },
   });
 }
