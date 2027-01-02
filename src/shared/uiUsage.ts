@@ -217,7 +217,7 @@ export interface UseLine {
 export interface ViewLine extends ViewCount {
   id: string;
 }
-/** A period: every known id, zero included, most used first; and the actions of each of its days. */
+/** A period: every known id, zero included, most used first; and for each of its days, the actions and the time at the app. */
 export interface UsageSummary {
   days: { day: string; uses: number; ms: number }[];
   uses: UseLine[];
@@ -242,7 +242,8 @@ export function summarize(report: Pick<UsageReport, 'days'>, period: number, now
     for (const [id, v] of Object.entries(d.views)) {
       const sum = views.get(id) ?? { opens: 0, ms: 0 };
       views.set(id, { opens: sum.opens + v.opens, ms: sum.ms + v.ms });
-      line.ms += v.ms;
+      // A worker shows beside the master or the decisions, never alone: its time is theirs already.
+      if (id !== 'worker') line.ms += v.ms;
     }
     return line;
   });

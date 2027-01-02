@@ -55,9 +55,10 @@ test('days are local ones, without a hole at a clock change', () => {
 });
 
 test('a period lists every known id, those at zero included, and its own days only', () => {
-  const days = [day('2027-01-10', { 'nav.ideas': 5 }), day('2027-01-30', { 'nav.purge': 3 }, { purge: { opens: 3, ms: 60_000 } }), day('2027-01-31', { 'nav.purge': 1, 'nav.mcp': 1 })];
+  const days = [day('2027-01-10', { 'nav.ideas': 5 }), day('2027-01-30', { 'nav.purge': 3 }, { purge: { opens: 3, ms: 50_000 }, master: { opens: 1, ms: 10_000 }, worker: { opens: 1, ms: 9_000 } }), day('2027-01-31', { 'nav.purge': 1, 'nav.mcp': 1 })];
   const week = summarize({ days }, 7, NOW);
   assert.equal(week.days.length, 7);
+  // The worker beside the master: that time passed once.
   assert.deepEqual(week.days.slice(-2), [{ day: '2027-01-30', uses: 3, ms: 60_000 }, { day: '2027-01-31', uses: 2, ms: 0 }]);
   assert.deepEqual(week.uses[0], { id: 'nav.purge', n: 4 });
   assert.equal(week.uses.length, USES.length);
