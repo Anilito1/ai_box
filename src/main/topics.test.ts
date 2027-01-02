@@ -81,3 +81,11 @@ test('a frame of the master: text first, then its calls in order, workers named 
     { kind: 'item', id: 't5', tool: true },
   ]);
 });
+
+test('info alone gives a worker no work, so no topic either: only a message does', () => {
+  const call = (input: object) => frameSteps([{ type: 'tool_use', id: 't1', name: 'mcp__hub__message_worker', input: { name: 'crm', ...input } }], []);
+  const item = { kind: 'item', id: 't1', tool: true, worker: 'hub-crm' };
+  assert.deepEqual(call({ info: 'hub-api merges first' }), [item]);
+  assert.deepEqual(call({ message: ' ', info: 'hub-api merges first' }), [item]);
+  assert.deepEqual(call({ message: 'go', info: 'hub-api merges first' }), [{ kind: 'wrote', worker: 'hub-crm' }, item]);
+});

@@ -107,7 +107,8 @@ export function frameSteps(blocks: Record<string, unknown>[], items: { id: strin
     }
     const spawn = b.name === 'mcp__hub__spawn_worker';
     const worker = spawn ? spawnedName(input) : b.name === 'mcp__hub__message_worker' ? workerName(str(input.name)) : '';
-    if (worker) steps.push({ kind: 'wrote', worker, ...(spawn ? { spawn } : {}) });
+    // `info` alone gives it no work: it may be about a job next to its own, whose topic is not the worker's.
+    if (worker && (spawn || str(input.message).trim())) steps.push({ kind: 'wrote', worker, ...(spawn ? { spawn } : {}) });
     steps.push({ kind: 'item', id: str(b.id), tool: true, ...(worker ? { worker } : {}) });
   }
   return steps;
