@@ -986,7 +986,7 @@ export class SessionManager extends EventEmitter {
   private readonly memorySeen = new Map<string, { version: number; event: number }>();
   /** Per session and topic, what its conversation has of the memory (state, last note, handoff signalled stale): the next prompts carry only what changed. */
   private readonly memorySent = new Map<string, MemorySent>();
-  /** Notes dropped before whoever wrote them was back: said once the master is there. */
+  /** Notes dropped before whoever wrote them was back: said once every session is, or at the master's start when it is new. */
   private readonly untold: { id: string; line: string }[] = [];
   /** Every saved session is back: before that, one that is not there may only come later. */
   private restored = false;
@@ -1092,6 +1092,7 @@ export class SessionManager extends EventEmitter {
     this.contextMemory = new TopicMemory(join(opts.dataDir, 'context-memory.sqlite'));
     this.restore();
     this.restored = true;
+    this.tellUntold(); // Saved with them from now on: a hub that quits before its master starts loses none.
     this.decisionStore = new DecisionStore(this.contextMemory.status.mode === 'sqlite' ? join(opts.dataDir, 'context-memory.sqlite') : null);
     this.decisions = new DecisionDesk(new DecisionQueue(this.decisionStore, () => this.changed()), this.deskHost());
     this.autonomy = new AutonomyRounds(
@@ -1127,7 +1128,7 @@ export class SessionManager extends EventEmitter {
     if (this.masterCut) master.backNote = [master.backNote, `<hub-note>\n${t('hub.restartedMaster')}\n</hub-note>`].filter(Boolean).join('\n\n');
     if (this.masterCut) this.offerGoOn(master);
     this.masterCut = false;
-    for (const { id, line } of this.untold.splice(0)) this.tellLater(id, line);
+    this.tellUntold();
     this.redeliver(master);
     if (master.backNote && this.prefixQueued(master, master.backNote)) master.backNote = '';
     if (master.quota) this.quotaStands(master, 'idle');
@@ -6793,6 +6794,10 @@ export class SessionManager extends EventEmitter {
     }
     if (notes.length > 0) this.changed();
     return lines;
+  }
+
+  private tellUntold(): void {
+    for (const { id, line } of this.untold.splice(0)) this.tellLater(id, line);
   }
 
   private tellLater(id: string, line: string): void {

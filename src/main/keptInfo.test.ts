@@ -397,6 +397,55 @@ test('a note dropped while the hub comes back is told to its lead, even one rest
   assert.match(inner.sessions.get(lead.id).backNote, /^<hub-note>\n1 note for hub-login, [^\n]*« from the lead »\n<\/hub-note>$/);
 });
 
+test('such a line is saved with its lead: a hub that quits before its master starts does not lose it', async (t) => {
+  const dir = folder(t);
+  const first = hub(dir);
+  const s = worker(first.inner, dir, 'hub-login', { status: 'exited', noteFresh: true });
+  const lead = worker(first.inner, dir, 'hub-lead', { status: 'exited' });
+  first.inner.memberNamed = () => s;
+  await first.inner.messageWorker({ name: 'hub-login', info: 'from the lead' }, lead);
+  first.m.killAll();
+  hub(dir).m.killAll();
+  const { inner } = hub(dir);
+  assert.deepEqual(inner.sessions.get(s.id).keptInfo, []);
+  assert.match(inner.sessions.get(lead.id).backNote, /^<hub-note>\n1 note for hub-login, [^\n]*« from the lead »\n<\/hub-note>$/);
+});
+
+test('with neither the lead nor a master back, the line waits for the master to start', async (t) => {
+  const dir = folder(t);
+  const first = hub(dir);
+  const s = worker(first.inner, dir, 'hub-login', { status: 'exited', noteFresh: true });
+  const lead = worker(first.inner, dir, 'hub-lead', { status: 'exited' });
+  first.inner.memberNamed = () => s;
+  await first.inner.messageWorker({ name: 'hub-login', info: 'from the lead' }, lead);
+  first.inner.sessions.delete(lead.id);
+  first.m.killAll();
+  const { inner } = hub(dir);
+  assert.equal(inner.sessions.has('master'), false);
+  inner.startMaster();
+  assert.match(inner.sessions.get('master').backNote, /« from the lead »/);
+});
+
+test('the agent that sorts ephemeral files: its notes go with it, done or stopped, and their author is told', async (t) => {
+  const dir = folder(t);
+  for (const end of ['done', 'stopped'] as const) {
+    const { m, inner } = hub(dir);
+    const boss = master(inner, dir);
+    const s = worker(inner, dir, 'hub-tri-demo', { ...atWork(), owesReport: false, closeWhenDone: true, triageOf: { run: 'r1', target: dir, dirs: [] } });
+    await inner.messageWorker({ name: 'hub-tri-demo', info: 'hub-api merges first' });
+    assert.equal(s.keptInfo.length, 1);
+    if (end === 'stopped') m.stop(s.id);
+    else {
+      Object.assign(s, { ...atRest(), activeAt: 0 });
+      inner.closeWhenClean = (_: Internal, close: () => void) => close();
+      inner.closeIfDone(s, s.query);
+    }
+    assert.equal(s.inbox, null, end);
+    assert.deepEqual(shown(s), ['dropped: hub-api merges first']);
+    assert.match(boss.backNote, /1 note for hub-tri-demo, never delivered, is dropped: .*« hub-api merges first »/);
+  }
+});
+
 test('a message that cuts the turn says so to what the hub adds to it; no other does', async (t) => {
   const dir = folder(t);
   const { inner, sent } = hub(dir);
