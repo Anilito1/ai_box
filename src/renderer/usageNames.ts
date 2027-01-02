@@ -230,7 +230,7 @@ const ZONE_NAMES: Record<string, Name> = {
 
 export function zoneName(id: string): string {
   const zone = id.split(/[.:]/)[0];
-  return ZONE_NAMES[zone] ? pick(ZONE_NAMES[zone]) : zone;
+  return Object.hasOwn(ZONE_NAMES, zone) ? pick(ZONE_NAMES[zone]) : zone;
 }
 /** A control: its name, or for one the code gives none, what it is there ("button caps-chip"). */
 export const useName = (id: string): string => (isUse(id) ? pick(USE_NAMES[id]) : id.split(/[.:]/).slice(1).join(' '));

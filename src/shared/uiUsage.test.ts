@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { addBatch, DAYS_KEPT, dayKey, dayText, emptyDay, exportText, hardlyUsed, IDS_MAX, isUse, isView, lastDays, parseDay, reportOf, summarize, usageFacts, usageHistory, USES, VIEWS, type UsageDay } from './uiUsage';
+import { addBatch, AWAITED, DAYS_KEPT, dayKey, dayText, emptyDay, exportText, hardlyUsed, IDS_MAX, isUse, isView, lastDays, parseDay, PLACED, reportOf, summarize, usageFacts, usageHistory, USES, VIEWS, ZONES, type UsageDay } from './uiUsage';
 
 const NOW = new Date(2027, 0, 31, 15).getTime();
 const day = (key: string, uses: Record<string, number>, views: UsageDay['views'] = {}): UsageDay => ({ ...emptyDay(key), launches: 1, uses, views });
@@ -54,14 +54,14 @@ test('days are local ones, without a hole at a clock change', () => {
   assert.equal(lastDays(DAYS_KEPT, NOW).length, DAYS_KEPT);
 });
 
-test('a period lists every known id, those at zero included, and its own days only', () => {
+test('a period lists every id of the page, those at zero included, and its own days only', () => {
   const days = [day('2027-01-10', { 'nav.ideas': 5 }), day('2027-01-30', { 'nav.purge': 3 }, { purge: { opens: 3, ms: 50_000 }, master: { opens: 1, ms: 10_000 }, worker: { opens: 1, ms: 9_000 } }), day('2027-01-31', { 'nav.purge': 1, 'nav.mcp': 1 })];
   const week = summarize({ days }, 7, NOW);
   assert.equal(week.days.length, 7);
   // The worker beside the master: that time passed once.
   assert.deepEqual(week.days.slice(-2), [{ day: '2027-01-30', uses: 3, ms: 60_000 }, { day: '2027-01-31', uses: 2, ms: 0 }]);
   assert.deepEqual(week.uses[0], { id: 'nav.purge', n: 4 });
-  assert.equal(week.uses.length, USES.length);
+  assert.equal(week.uses.length, PLACED.length);
   assert.equal(week.views.length, VIEWS.length);
   assert.equal(week.uses.find((u) => u.id === 'nav.ideas')?.n, 0);
   assert.equal(summarize({ days }, 30, NOW).uses[0].id, 'nav.ideas');
@@ -81,12 +81,37 @@ test('the history gives each id its use per day and its last day', () => {
   assert.equal(Object.keys(views).length, VIEWS.length);
 });
 
-test('an export holds every day kept, and the ids known that day', () => {
+test('a control the page does not have yet is never said unused', () => {
+  const report = reportOf('/data/ui-usage', true, [day('2027-01-31', { 'nav.mcp': 1 })], NOW);
+  const facts = JSON.parse(usageFacts(report, 30, NOW));
+  const lists = {
+    hardlyUsed: hardlyUsed(summarize(report, 30, NOW)).map((r) => r.id),
+    export: JSON.parse(exportText(report.days, 'json', NOW)).known.uses,
+    ui_usage: Object.keys(facts.unusedControls),
+    history: Object.keys(usageHistory(report.days).uses),
+  };
+  for (const [name, ids] of Object.entries(lists)) {
+    assert.deepEqual(ids.filter((id: string) => AWAITED.has(id)), [], name);
+    assert.ok(ids.includes('nav.purge'), name);
+  }
+});
+
+test('a day whose file holds a word every object has is read like the others', () => {
+  const word = 'constructor' as string;
+  const back = parseDay('2027-01-31', JSON.stringify({ launches: 1, uses: { [word]: 2 }, views: { [word]: { opens: 1, ms: 5 } } }));
+  assert.equal(back.uses[word], 2);
+  const report = reportOf('/data/ui-usage', true, [back], NOW);
+  assert.equal(report.last.uses[word], '2027-01-31');
+  assert.equal(usageHistory([back]).views[word].last, '2027-01-31');
+  assert.equal(JSON.parse(usageFacts(report, 30, NOW)).clicks[word], 2);
+});
+
+test('an export holds every day kept, and the ids of the page', () => {
   const all = [day('2026-06-01', { 'nav.ideas': 2 }, { purge: { opens: 1, ms: 61_000 } }), day('2027-01-31', { 'nav.mcp': 1 })];
   const json = JSON.parse(exportText(all, 'json', NOW));
   assert.equal(json.format, 'ai-box-usage');
   assert.deepEqual(json.days.map((d: UsageDay) => d.day), ['2026-06-01', '2027-01-31']);
-  assert.deepEqual(json.known.uses, [...USES]);
+  assert.deepEqual(json.known.uses, [...PLACED]);
   assert.equal(
     exportText(all, 'csv', NOW),
     'day,kind,id,count,seconds\n2026-06-01,launch,,1,\n2026-06-01,view,purge,1,61\n2026-06-01,use,nav.ideas,2,\n2027-01-31,launch,,1,\n2027-01-31,use,nav.mcp,1,\n',
@@ -124,21 +149,20 @@ const COMPOSED: [code: string, ids: string[]][] = [
   ['`settings.${this.section}`', VIEWS.filter((v) => v.startsWith('settings.'))],
   ['this.root.dataset.view = this.kind', ['mcp', 'skills']],
 ];
-/** Named ahead for branches not merged yet; each leaves this list with the merge that places it. */
-const AWAITED = new Set<string>([
-  'ideas.tab-notebook', 'ideas.tab-forum', 'ideas.quick-add', 'ideas.add', 'ideas.see-notebook', 'ideas.launch', 'ideas.done', 'ideas.publish', 'ideas.delete',
-  'ideas.delete-confirm', 'ideas.delete-cancel', 'ideas.reopen', 'ideas.show-done', 'services.graph-range', 'services.graph-help',
-  'purge.agent-start', 'purge.agent-start-group', 'purge.agent-start-folder', 'purge.agent-stop', 'purge.agent-delete-group', 'purge.agent-delete-folder',
-  'capture.start', 'capture.sketch', 'capture.retake', 'capture.tool-text', 'capture.target', 'capture.cancel', 'capture.attach', 'capture.send',
-  'capture.retry', 'capture.dismiss', 'capture.shortcut-change', 'capture.shortcut-off', 'capture.shortcut-on', 'capture.shortcut-cancel',
-]);
 const placed = (id: string) => sources.includes(`'${id}'`) || sources.includes(`"${id}"`) || COMPOSED.some(([code, ids]) => ids.includes(id) && sources.includes(code));
 
 test('every known id is placed somewhere in the page', () => {
   assert.deepEqual(USES.filter((id) => !placed(id) && !AWAITED.has(id)), []);
   assert.deepEqual(VIEWS.filter((id) => !placed(id)), []);
-  assert.deepEqual([...AWAITED].filter((id) => !isUse(id) || placed(id)), [], 'placed by now: out of AWAITED');
+  assert.deepEqual([...AWAITED].filter((id) => !isUse(id) || placed(id)), [], 'in the page by now: out of AWAITED (uiUsage.ts)');
   for (const [code] of COMPOSED) assert.ok(sources.includes(code), `no longer in the code: ${code}`);
+});
+
+test('every id the code puts together says above which ones it makes', () => {
+  // `zone.…${…}`, the texts asked from i18n.ts and the types aside: without this, an id placed that way would go unseen.
+  const made = [...sources.matchAll(/(\btn?\()?`([a-z-]+)\.[a-z-]*\$\{[^`]*`/g)].filter((m) => !m[1] && ZONES.has(m[2]) && !m[0].includes('${string}')).map((m) => m[0]);
+  assert.ok(made.length >= 4, 'the search still finds them');
+  assert.deepEqual(made.filter((code) => !COMPOSED.some(([known]) => known.includes(code))), [], 'to add to COMPOSED, with the ids it makes');
 });
 
 test('every id placed in the page is known', () => {
