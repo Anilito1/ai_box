@@ -159,7 +159,8 @@ export class ClaudeReader {
     const content = (e.message as { content?: unknown } | undefined)?.content;
     const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? (content as Record<string, unknown>[]) : [];
     for (const b of blocks) {
-      if (b.type === 'text') this.c.say(b.text, e.type === 'assistant');
+      // The summary of a conversation compacted comes as the user's: the program wrote it, from what was said before.
+      if (b.type === 'text') this.c.say(b.text, e.type === 'assistant' || e.isCompactSummary === true);
       else if (b.type === 'tool_use' && typeof b.id === 'string') {
         const input = (b.input ?? {}) as Record<string, unknown>;
         const name = str(b.name);
@@ -236,7 +237,7 @@ export class CodexReader {
     const callId = str(p.call_id) || str(p.id);
     switch (p.type) {
       case 'message':
-        for (const part of Array.isArray(p.content) ? (p.content as Record<string, unknown>[]) : []) this.c.say(part.text, p.role !== 'user');
+        for (const part of Array.isArray(p.content) ? (p.content as Record<string, unknown>[]) : []) this.c.say(part.text, p.role === 'assistant');
         break;
       case 'function_call': {
         let args: Record<string, unknown> = {};

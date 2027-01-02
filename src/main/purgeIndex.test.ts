@@ -84,11 +84,14 @@ test('the conversation of a sorting agent cites nothing and made nothing; what t
     { type: 'user', timestamp: at(0), cwd: 'C:\\Proj', message: { content: `[Mission] hub-tri\n${mission}` } },
     { type: 'assistant', timestamp: at(1), cwd: 'C:\\Proj', message: { content: [{ type: 'text', text: 'I look at `qc/old.png`.' }, { type: 'tool_use', id: 't1', name: 'mcp__hub__triage_verdicts', input: { verdicts: [{ id: 'f1', verdict: 'deletable', reason: 'qc/old.png is a trial' }] } }] } },
     { type: 'user', timestamp: at(2), cwd: 'C:\\Proj', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } },
+    { type: 'user', timestamp: at(3), cwd: 'C:\\Proj', isCompactSummary: true, message: { content: 'Summary: `qc/old.png` was judged a trial.' } },
     { type: 'user', timestamp: at(9), cwd: 'C:\\Proj', message: { content: 'Keep `qc/mine.png`.' } },
   ]) claude.line(JSON.stringify(l));
   const codex = new CodexReader();
   for (const l of [
     { timestamp: at(0), type: 'session_meta', payload: { id: 'abcdef123456', cwd: '/home/u/p' } },
+    // The program's own instructions come before the mission: they are no word of the agent's.
+    { timestamp: at(0), type: 'response_item', payload: { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'permissions' }] } },
     { timestamp: at(0), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'environment context' }] } },
     { timestamp: at(1), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: mission }] } },
     { timestamp: at(2), type: 'response_item', payload: { type: 'function_call', name: 'shell', call_id: 'c1', arguments: JSON.stringify({ command: ['ls', 'qc/old.png'], workdir: '/home/u/p' }) } },
