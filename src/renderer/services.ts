@@ -2,8 +2,9 @@ import { GB, gaugeTone, isLocalUrl, type MachineView, type ServiceView } from '.
 import type { HubApi, ServiceDetail } from '../shared/types';
 import { ago, h } from './dom';
 import { LANG, t, type Key } from './i18n';
+import { MachineGraph } from './machineGraph';
 
-// The Services panel: the machine's gauges (CPU, RAM, and per NVIDIA card its VRAM and load), then the background
+// The Services panel: the machine's gauges (CPU, RAM, and per NVIDIA card its VRAM and load) and its curves, then the background
 // processes the hub holds for the sessions (servers, long and heavy jobs), each with its link, its stop and its log.
 // The figures come from the main process only while the panel is open; the list comes with the hub's snapshot.
 
@@ -90,6 +91,8 @@ export class ServicesView {
   private readonly root = document.getElementById('services') as HTMLDivElement;
   private readonly card = h('div', 'setup-card caps-card services-card');
   private readonly gauges = h('div', 'svc-gauges');
+  private readonly graph = new MachineGraph();
+  private readonly content = h('div', 'setup-content caps-content svc-content');
   private readonly list = h('div', 'caps-list svc-list');
   private services: ServiceView[] = [];
   private machine: MachineView | null = null;
@@ -129,6 +132,7 @@ export class ServicesView {
         this.renderList();
       }
     });
+    hub.onMachineHistory((m) => this.graph.add(m, this.isOpen));
     this.build();
   }
 
@@ -165,18 +169,17 @@ export class ServicesView {
 
   private build(): void {
     const body = h('div', 'setup-body');
-    const content = h('div', 'setup-content caps-content svc-content');
     const head = h('div', 'caps-head');
     const title = h('h2', 'caps-title', t('svc.title'));
     title.id = 'services-title';
     head.append(title);
-    content.append(head, this.gauges, h('p', 'setup-hint svc-hint', t('svc.hint')), this.list);
+    this.content.append(head, this.gauges, this.graph.el, h('p', 'setup-hint svc-hint', t('svc.hint')), this.list);
     const foot = h('div', 'setup-foot');
     const done = h('button', 'btn ghost svc-close', t('svc.close'));
     done.type = 'button';
     done.addEventListener('click', () => this.close());
     foot.append(h('span', 'spacer'), done);
-    body.append(content, foot);
+    body.append(this.content, foot);
     this.card.append(body);
     this.root.replaceChildren(this.card);
   }
@@ -225,7 +228,7 @@ export class ServicesView {
     this.listKey = key;
     this.listMinute = minute;
     const focused = (document.activeElement as HTMLElement | null)?.dataset?.key;
-    const scroll = this.list.scrollTop;
+    const scroll = this.content.scrollTop;
     const [logScroll, logEnd] = [this.log.scrollTop, this.logAtEnd()];
     const active = this.services.filter((v) => v.state !== 'ended');
     const ended = this.services.filter((v) => v.state === 'ended').sort((a, b) => (b.end?.at ?? 0) - (a.end?.at ?? 0));
@@ -243,7 +246,7 @@ export class ServicesView {
     if (active.length) rows.push(group(t('svc.active'), active.length), ...active.map((v) => this.row(v, now)));
     if (ended.length) rows.push(group(t('svc.ended'), ended.length), ...ended.map((v) => this.row(v, now)));
     this.list.replaceChildren(...rows);
-    this.list.scrollTop = scroll;
+    this.content.scrollTop = scroll;
     // Taken out of the page and put back, it is at its top.
     if (this.logOf) this.log.scrollTop = logEnd ? this.log.scrollHeight : logScroll;
     if (focused) this.list.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();

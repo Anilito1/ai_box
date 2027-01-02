@@ -9,7 +9,7 @@ import { GB, type MachineView, type ServiceView } from '../shared/services';
 import type { TeamRole } from '../shared/types';
 import { loadConfig } from './config';
 import type { CostLog } from './costLog';
-import { busyShare, MachineWatch, parseNvidiaSmi } from './machine';
+import { busyShare, parseNvidiaSmi } from './machine';
 import type { McpHub } from './mcpHub';
 import { logLines, portAnswers, SERVICE_LIFE_MS, ServiceError, Services } from './services';
 import { SessionManager } from './sessions';
@@ -461,33 +461,6 @@ test('a queue that waits for memory neither tells the windows nor writes at each
     for (const v of s.active()) await s.stop(v.id);
     rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
-});
-
-test('the gauges are measured only while the panel is open, and sent only when one moved', async () => {
-  let readings = 0;
-  let cpu = 0.101;
-  const sent: MachineView[] = [];
-  const watch = new MachineWatch({ sample: async () => ({ ...roomy, at: ++readings, cpu }) }, (m) => sent.push(m), 10);
-  await new Promise((ok) => setTimeout(ok, 50));
-  assert.equal(readings, 0, 'the panel is closed');
-  watch.set(true);
-  await until(() => readings > 5);
-  assert.equal(sent.length, 1, 'the same figures travel once');
-  cpu = 0.104;
-  let seen = readings;
-  await until(() => readings > seen + 3);
-  assert.equal(sent.length, 1, 'shown the same: 10 %');
-  cpu = 0.42;
-  await until(() => sent.length === 2);
-  watch.set(false);
-  await new Promise((ok) => setTimeout(ok, 30));
-  seen = readings;
-  cpu = 0.9;
-  await new Promise((ok) => setTimeout(ok, 80));
-  assert.deepEqual([readings, sent.length], [seen, 2]);
-  watch.set(true);
-  await until(() => sent.length === 3);
-  watch.set(false);
 });
 
 test('a heavy job starts at once when asked, whatever the lock and the memory; a queued one too', async () => {

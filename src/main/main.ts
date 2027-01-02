@@ -120,7 +120,7 @@ import { installTool, setToolsDir, type Tool } from './providers/tools';
 import { ProviderNewsWatch, resolved } from './news';
 import { CliUpdater, realRunner, simulatedRunner } from './cliUpdate';
 import { ModelLists } from './modelLists';
-import { MachineWatch } from './machine';
+import { MachineHistory } from './machineHistory';
 import { ReleaseNotes } from './releaseNotes';
 import { buildIfStale } from './selfBuild';
 import { installRunning, Updater } from './updater';
@@ -146,6 +146,7 @@ let updater: Updater | undefined;
 let bridge: Bridge | undefined;
 let mcpHubRef: McpHub | undefined;
 let dictation: Dictation | undefined;
+let machineHistory: MachineHistory | undefined;
 /** A restart from the settings: an update left for the close waits, the new hub starts right away. */
 let relaunching = false;
 /** The app opens again right after this quit (an update, a restart button): the demo servers stay up. */
@@ -1422,8 +1423,9 @@ class Hub {
       if (isStr(id)) await mgr.startServiceNow(id);
     });
     handle('services:detail', (id) => (isStr(id) ? mgr.serviceDetail(id) : null));
-    const gauges = new MachineWatch(mgr.machine, (m) => send('hub:machine', m));
-    on('machine:watch', (watch) => gauges.set(watch === true));
+    machineHistory = MachineHistory.of(mgr.machine, (m) => send('hub:machine', m), (h) => send('hub:machine-history', h));
+    machineHistory.start();
+    on('machine:watch', (watch) => machineHistory?.watch(watch === true));
     // Looked up at each call: a test replaces shell's methods once the app is up.
     const fileShell: LocalFileShell = { openPath: (p) => shell.openPath(p), showItemInFolder: (p) => shell.showItemInFolder(p), launch: launchDetached };
     handle('session:open-file', (id, path, action, digest) =>
@@ -1970,6 +1972,7 @@ if (!app.requestSingleInstanceLock()) {
     tokenReader?.stop();
     manager?.killAll(reopening);
     stayAwake.release();
+    machineHistory?.stop();
     dictation?.cancel();
     bridge?.stop();
     mcpHubRef?.stop();

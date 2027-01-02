@@ -5,6 +5,7 @@ import type { DictationEvent } from '../shared/dictation';
 import type { ChatItem, HubApi, HubEventKind, RepoStatus, SessionPulse, SnapshotWire, TeamRole } from '../shared/types';
 import type { NewsToast } from '../shared/news';
 import type { CliRun } from '../shared/cliUpdate';
+import type { MachineHistoryView } from '../shared/machineHistory';
 import type { MachineView } from '../shared/services';
 import type { OldTreesView } from '../shared/oldTrees';
 import type { UpdateState } from '../shared/update';
@@ -49,6 +50,9 @@ const api: HubApi = {
   watchMachine: (on) => ipcRenderer.send('machine:watch', on),
   onMachine: (cb) => {
     ipcRenderer.on('hub:machine', (_e, m: MachineView) => cb(m));
+  },
+  onMachineHistory: (cb) => {
+    ipcRenderer.on('hub:machine-history', (_e, h: MachineHistoryView) => cb(h));
   },
   open: (id) => ipcRenderer.send('session:open', id),
   send: (id, text, images, topic, files) => ipcRenderer.send('session:send', id, text, images, topic, files),

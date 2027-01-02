@@ -8533,6 +8533,10 @@ input[type='radio']:focus-visible {
   width: min(820px, 100%);
   container-type: inline-size;
 }
+/* Taller than the other sheets where the window allows it: the services stay in sight under the curves. */
+.services-card:not(.past-card) {
+  height: min(880px, 100%);
+}
 .svc-gauges {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
@@ -8571,6 +8575,238 @@ input[type='radio']:focus-visible {
 }
 .svc-gauge .meter {
   height: 4px;
+}
+/* The panel scrolls as a whole: the curves above the list leave it too little room for a scroll of its own. */
+.svc-content {
+  overflow-y: auto;
+}
+.svc-content > .svc-list {
+  flex: none;
+  overflow: visible;
+}
+/* The machine's curves (machineGraph.ts): one small chart per part, each with its own scale, all on the same time. */
+.mg {
+  --mg-1: var(--accent);
+  --mg-2: #e76624;
+  --mg-gutter: 62px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+}
+@media (prefers-color-scheme: light) {
+  .mg {
+    --mg-2: #cf5010;
+  }
+}
+.mg-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.mg-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.mg .segmented {
+  flex: none;
+  margin: 0;
+}
+.mg .seg {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.mg-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3) var(--sp-5);
+  border-radius: var(--r-sm);
+}
+.mg-grid:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}
+.mg-chart {
+  min-width: 0;
+}
+.mg-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--sp-3);
+  margin-bottom: 8px;
+  font-size: var(--fs-sm);
+}
+.mg-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mg-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-3);
+  color: var(--text-3);
+}
+.mg-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  white-space: nowrap;
+}
+.mg-value b {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.mg-key {
+  align-self: center;
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--mg-c);
+}
+.mg-frame,
+.mg-axis {
+  display: grid;
+  grid-template-columns: var(--mg-gutter) minmax(0, 1fr);
+}
+.mg-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  margin: -6px 0;
+  padding-right: 6px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 12px;
+  text-align: right;
+  white-space: nowrap;
+}
+.mg-plot {
+  position: relative;
+  height: 48px;
+  border-block: 1px solid var(--line);
+  cursor: crosshair;
+}
+.mg-plot.signed::before {
+  position: absolute;
+  inset: 50% 0 auto;
+  border-top: 1px solid var(--line-strong);
+  content: '';
+}
+.mg-plot svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.mg-line {
+  fill: none;
+  stroke: var(--mg-c);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+.mg-area {
+  fill: var(--mg-c);
+  opacity: 0.14;
+}
+.mg-cursor,
+.mg-dot,
+.mg-at {
+  position: absolute;
+  pointer-events: none;
+}
+.mg-cursor {
+  inset-block: 0;
+  border-left: 1px solid var(--text-3);
+}
+.mg-dot {
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--mg-c);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.mg-at {
+  top: 2px;
+  z-index: 1;
+  padding: 0 5px;
+  border-radius: var(--r-xs);
+  background: var(--elevated);
+  box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--hairline);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  transform: translateX(6px);
+}
+.mg-at.left {
+  transform: translateX(calc(-100% - 6px));
+}
+.mg-axis {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+.mg-axis > div {
+  display: flex;
+  grid-column: 2;
+  justify-content: space-between;
+}
+.mg-axis + .mg-axis {
+  display: none;
+}
+.mg-help {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-base);
+}
+.mg-help summary {
+  width: fit-content;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.mg-help summary:hover {
+  color: var(--text);
+}
+.mg-help p {
+  margin: var(--sp-1) 0 0;
+}
+.mg-help b {
+  color: var(--text);
+  font-weight: 600;
+}
+@container (min-width: 620px) {
+  .mg-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mg-axis {
+    grid-column: 1;
+  }
+  .mg-axis + .mg-axis {
+    display: grid;
+    grid-column: 2;
+  }
 }
 .svc-hint {
   margin: 0;

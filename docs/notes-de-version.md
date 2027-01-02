@@ -10,6 +10,12 @@ réécrire une ligne déjà publiée : modifiée, elle serait montrée à nouvea
 n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis la dernière modification de ce fichier ;
 `npm test` vérifie sa forme.
 
+## 2027-01-02
+
+### Ajouté
+
+- Panneau Services : des courbes en direct montrent le processeur, la RAM, la carte graphique, les disques et le réseau sur 1, 5 ou 15 minutes. Survole-les pour lire un instant précis.
+
 ## 2026-12-31
 
 ### Modifié
