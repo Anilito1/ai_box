@@ -205,7 +205,8 @@ Règles, dans l'ordre :
 
 Sa conversation est reconnue à une marque dans son premier message : l'analyse n'y lit ni citation ni activité, sinon parler
 d'un fichier suffirait à le protéger. Par défaut, il tourne sur le modèle le plus capable que les Réglages autorisent aux workers
-(opus sur Claude), en effort `high` ou à l'effort maximum des workers s'il est plus bas. Il compte dans la limite de workers
+(opus sur Claude), en effort `high` ou à l'effort maximum des workers s'il est plus bas. Il ne tourne que sous Claude Code : un tri
+dont le compte passe à un autre programme en cours de route s'arrête, et ses avis déjà rendus restent. Il compte dans la limite de workers
 et se ferme une fois ses verdicts rendus. Ses avis restent affichés jusqu'à la fermeture de l'app.
 
 ### Place sur le disque
@@ -253,5 +254,5 @@ ils sont à lui et le système les nettoie.
 - Un fichier de la corbeille du système se restaure depuis elle : Electron ne sait pas l'en sortir.
 - Le brouillon d'un worker distant n'existe pas encore.
 - Un tri porte sur 150 dossiers au plus : au-delà, les voisins sont regroupés, puis les plus petits attendent le tri suivant.
-- Le tri par un agent Codex ou Gemini s'appuie sur leur propre mode lecture seule (bac à sable, mode plan) ; les serveurs MCP que
-  l'utilisateur y a branchés lui-même restent à sa portée, alors que Claude Code n'en charge aucun.
+- Le tri par un agent ne marche qu'avec Claude Code : si le compte des workers utilise Codex ou Gemini, l'action est grisée et la vue
+  le dit. Leur mode lecture seule ne permet pas au hub de contrôler chaque appel, et ne refuse pas les fichiers de secrets.

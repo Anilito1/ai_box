@@ -560,6 +560,7 @@ class Hub {
       purge: this.purge,
       trees: this.oldTrees,
       open: () => this.mgr.openSessions(),
+      ready: () => this.mgr.canTriage(),
       launch: (l) => this.mgr.startTriage(l),
       stop: (id) => this.mgr.stop(id),
       changed: () => send('hub:triage', null),

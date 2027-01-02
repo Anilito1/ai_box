@@ -62,6 +62,8 @@ interface Files {
   stopped: string[];
   open: OpenSession[];
   refuse: string;
+  /** The workers' account runs Claude Code. */
+  claude: boolean;
   bot: ReturnType<typeof agent>;
   scan(root?: string): Promise<PurgeReport>;
   view(r: PurgeReport, root?: string): Promise<TriageView>;
@@ -106,11 +108,12 @@ async function withFiles(body: (f: Files) => Promise<void>): Promise<void> {
       now: () => Date.now() + HOUR,
       systemDirs: [join(base, 'system')],
     });
-    const f = { root, outside, bin, purge, facts, launched: [] as TriageLaunch[], stopped: [] as string[], open: [] as OpenSession[], refuse: '' } as Files;
+    const f = { root, outside, bin, purge, facts, launched: [] as TriageLaunch[], stopped: [] as string[], open: [] as OpenSession[], refuse: '', claude: true } as Files;
     f.triage = new PurgeTriage({
       purge,
       trees: new OldTrees({ dataDir: base, fresh: false, repos: () => [], posts: () => [], hold: () => null, owned: () => [], trash: async () => undefined, changed: () => undefined, inUse: async () => new Set() }),
       open: () => f.open,
+      ready: () => f.claude,
       launch: (l) => (f.refuse ? { error: f.refuse } : (f.launched.push(l), { id: `w${f.launched.length}`, name: 'tri-shop' })),
       stop: (id) => void f.stopped.push(id),
       changed: () => undefined,
@@ -286,7 +289,7 @@ test('an answer that is no verdict on a known element changes nothing, and says 
     const answer = await f.bot.raw([{ id: f.root, verdict: 'deletable', reason: 'r' }, { id: 'd1', verdict: 'rm -rf', reason: 'r' }, { id: 'd1', verdict: 'deletable' }]);
     assert.equal(answer.isError, true);
     for (const why of [/unknown id/, /verdict must be/, /missing reason/]) assert.match(answer.text, why);
-    assert.deepEqual((await f.view(r)).of, {});
+    assert.deepEqual(Object.keys((await f.view(r)).of), []);
     assert.equal((await f.bot.page(99)).isError, true);
   }));
 
@@ -328,6 +331,22 @@ test('one sorting at a time on a project; its end, its stop and its refusals are
     assert.equal(await f.triage.startFiles(f.root, r.scanId, {}, 'shop'), 'the limit is reached');
     assert.equal(await f.triage.startFiles(f.root, 'another-scan', {}, 'shop'), 'stale');
     assert.equal(await f.triage.startFiles(f.root, r.scanId, { dir: 'nowhere' }, 'shop'), 'empty');
+  }));
+
+test('without Claude Code on the workers\' account no sorting starts, the view says so, and the opinions of before stand', () =>
+  withFiles(async (f) => {
+    const r = await f.scan();
+    f.claude = false;
+    assert.equal(await f.triage.startFiles(f.root, r.scanId, {}, 'shop'), 'claudeOnly');
+    assert.equal(f.launched.length, 0);
+    assert.deepEqual([(await f.view(r)).off, (await f.view(r)).run], [true, null]);
+    f.claude = true;
+    await f.triage.startFiles(f.root, r.scanId, {}, 'shop');
+    const [card] = await f.bot.cards();
+    await f.bot.say([card.id, 'keep']);
+    assert.equal((await f.view(r)).off, false);
+    f.claude = false;
+    assert.deepEqual([(await f.view(r)).off, (await f.view(r)).marks.length], [true, 1]);
   }));
 
 test('too many folders are put together with those around them, and what is left out is counted', () => {
@@ -377,7 +396,7 @@ async function withCopies(body: (c: Copies) => Promise<void>): Promise<void> {
     const triage = new PurgeTriage({
       purge: { look: async () => null, trash: async () => assert.fail('no file here'), key: (p) => p },
       trees: old,
-      open: () => [],
+      open: () => [], ready: () => true,
       launch: (l) => (launched.push(l), { id: 'w1', name: 'tri-copies' }),
       stop: () => undefined,
       changed: () => undefined,

@@ -48,6 +48,8 @@ export interface TriageView {
   /** The distinct marks; `of` gives the one of an element (a file's id in the scan, a copy's path). */
   marks: TriageMark[];
   of: Record<string, number>;
+  /** No sorting can start: the workers' account does not run Claude Code, the one program held to reading call by call. */
+  off?: boolean;
 }
 
 /** What may be sorted: a folder of the scan (its category and its path), some copies, or nothing for all of it. */
@@ -68,7 +70,7 @@ export function readScope(raw: unknown): TriageScope {
 }
 
 /** Why a sorting did not start or gave nothing, where the window has words of its own; anything else is shown as it is. */
-export const TRIAGE_ERRORS = ['running', 'stale', 'empty', 'noVerdict', 'stopped'] as const;
+export const TRIAGE_ERRORS = ['claudeOnly', 'running', 'stale', 'empty', 'noVerdict', 'stopped'] as const;
 
 /** The target of the copies of projects, where a project is named by its folder. */
 export const TREES_TARGET = 'trees';

@@ -98,6 +98,25 @@ test('its model and effort stay within what the user allows the workers', async 
   assert.deepEqual([spec.model, spec.effort], ['sonnet', 'medium']);
 });
 
+const CODEX = { id: 'a-codex', kind: 'codex', name: 'Codex', baseUrl: '', model: '', smallModel: '', slug: '', models: [], isolated: true };
+
+test('it only starts on Claude Code, the one program whose every call is checked', async (t) => {
+  const { m, inner, launched, start, job } = hub(t, (cfg) => void (cfg.accounts as Internal[]).push(CODEX));
+  assert.equal(m.canTriage(), true);
+  const s = start();
+  await launched(1);
+  // Moved to another program since, by a limit or by hand: it stops there.
+  m.stop(s.id);
+  s.accountId = CODEX.id;
+  await inner.launch(s, false, { text: 'Go on.', images: [], from: 'user' });
+  assert.match(s.error, /Claude Code/);
+  assert.equal(s.inbox, null);
+  await launched(1);
+  inner.opts.cfg.workerAccount = CODEX.id;
+  assert.equal(m.canTriage(), false);
+  assert.deepEqual(m.startTriage(job()), { error: 'claudeOnly' });
+});
+
 test('at the workers limit it does not start, and says so', (t) => {
   const { m, inner, repo, job } = hub(t, (cfg) => void (cfg.parallel = { ...cfg.parallel, maxWorkers: 1 }));
   Object.assign(inner.create('w-1', 'worker', 'hub-w', 'TASK', repo, '', null), { inbox: { close: () => undefined }, status: 'busy' });

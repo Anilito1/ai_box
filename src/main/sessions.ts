@@ -3171,6 +3171,14 @@ export class SessionManager extends EventEmitter {
 
     const account = this.accountOf(s);
     const harness = harnessOf(this.kindOf(account));
+    // Moved to another account since it began (a limit reached, or by hand): no other program is held to reading only.
+    if (s.triageOf && harness !== 'claude') {
+      this.teardown(s);
+      s.error = t('triage.claudeOnly', { account: this.accountName(account) });
+      this.notice(s, s.error, 'error');
+      this.changed();
+      return;
+    }
     // Its folder was deleted or moved: the program would fail to start there and blame itself (Claude Code: "native
     // binary ... failed to launch"). Checked before the resume lookup; the message stays shown. Asynchronous: an
     // offline drive must not freeze the app.
@@ -7634,12 +7642,18 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
 
   // ---------- the sorting of ephemeral files ----------
 
+  /** The workers' account runs Claude Code: the only program whose every call is checked (claude/look.ts). */
+  canTriage(): boolean {
+    return harnessOf(this.kindOf(firstAccount(this.opts.cfg.accounts, this.opts.cfg.workerAccount))) === 'claude';
+  }
+
   /**
    * Starts the agent that sorts ephemeral files (purgeTriage.ts): it reads, answers through its two tools and closes once
    * done. The best model the workers' account may run, within the highest effort allowed.
    */
   startTriage(l: TriageLaunch): { id: string; name: string } | { error: string } {
     const { cfg } = this.opts;
+    if (!this.canTriage()) return { error: 'claudeOnly' };
     if (this.overCap(null)) return { error: t('triage.cap', { max: cfg.parallel.maxWorkers }) };
     // The agent of the last pass over the same files, closed: the new one replaces it in the list.
     this.discard([...this.sessions.values()].filter((old) => old.triageOf?.target === l.target));

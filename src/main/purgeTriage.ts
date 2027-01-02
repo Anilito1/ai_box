@@ -5,7 +5,7 @@ import type { Lang } from '../shared/i18n';
 import type { KeepReason } from '../shared/parallel';
 import { formatBytes, PURGE_CATEGORIES, type PurgeTrashResult } from '../shared/purge';
 import type { OldTreesCleaned } from '../shared/oldTrees';
-import { NO_TRIAGE, readVerdicts, settleVerdict, TREES_TARGET, type TriageCap, type TriageMark, type TriageRun, type TriageScope, type TriageVerdict, type TriageView } from '../shared/triage';
+import { readVerdicts, settleVerdict, TREES_TARGET, type TriageCap, type TriageMark, type TriageRun, type TriageScope, type TriageVerdict, type TriageView } from '../shared/triage';
 import type { OldTrees, TreeLook } from './oldTrees';
 import type { HubTool, HubToolResult } from './providers/types';
 import type { FileLook, OpenSession, PurgeService } from './purge';
@@ -41,6 +41,8 @@ export interface TriageOptions {
   trees: Pick<OldTrees, 'facts' | 'clean' | 'view' | 'repoOf'>;
   /** The sessions of the list, asleep or not, the sorting agents aside. */
   open(): OpenSession[];
+  /** Whether the workers' account runs the one program a sorting agent is held to reading in. */
+  ready(): boolean;
   /** Starts the worker: its session's id and name, or why it cannot. */
   launch(l: TriageLaunch): { id: string; name: string } | { error: string };
   stop(session: string): void;
@@ -199,6 +201,7 @@ export class PurgeTriage {
 
   private async begin(target: string, prepare: (run: Run) => Promise<{ cards: object[]; cwd: string; dirs: string[]; label: string; trees: boolean } | null>): Promise<string> {
     if (this.runs.get(target)?.view.state === 'running') return 'running';
+    if (!this.opts.ready()) return 'claudeOnly';
     const run: Run = {
       id: randomUUID(),
       target,
@@ -399,16 +402,16 @@ export class PurgeTriage {
     const target = this.targetOf(root);
     const run = this.runs.get(target)?.view ?? null;
     const said = this.opinions.get(target);
-    if (!said?.size) return { ...NO_TRIAGE, run };
+    if (!said?.size) return this.marked(run, []);
     const look = await this.opts.purge.look(scanId, this.opts.open());
-    if (!look || this.targetOf(look.project) !== target) return { ...NO_TRIAGE, run };
+    if (!look || this.targetOf(look.project) !== target) return this.marked(run, []);
     return this.marked(run, look.files.map((f) => [String(f.id), said.get(f.rel), fileCaps(f), filePrint(f)]));
   }
 
   async viewTrees(): Promise<TriageView> {
     const run = this.runs.get(TREES_TARGET)?.view ?? null;
     const said = this.opinions.get(TREES_TARGET);
-    if (!said?.size) return { ...NO_TRIAGE, run };
+    if (!said?.size) return this.marked(run, []);
     if (!this.treeLooks || this.now() - this.treeLooks.at > 60_000) this.treeLooks = { at: this.now(), of: this.opts.trees.facts([...said.keys()], false) };
     return this.marked(run, [...(await this.treeLooks.of)].map(([path, look]) => [path, said.get(path), treeCaps(look), treePrint(look)]));
   }
@@ -429,7 +432,7 @@ export class PurgeTriage {
       }
       of[key] = i;
     }
-    return { run, marks, of };
+    return { run, marks, of, off: !this.opts.ready() };
   }
 
   // ---------- the user's "delete all" ----------

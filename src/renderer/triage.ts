@@ -42,7 +42,7 @@ export class Triage {
   show(target: string, scanId = ''): void {
     if (target === this.target && scanId === this.scanId) return;
     // A new scan of the same project keeps the state of the sorting under way; its marks go by the new ids.
-    this.view = target === this.target ? { ...NO_TRIAGE, run: this.view.run } : NO_TRIAGE;
+    this.view = { ...NO_TRIAGE, off: this.view.off, run: target === this.target ? this.view.run : null };
     Object.assign(this, { target, scanId, refused: '' });
     void this.refresh();
   }
@@ -80,10 +80,10 @@ export class Triage {
   /** "Have an agent sort it", for the whole list. */
   button(): HTMLButtonElement {
     const b = h('button', 'btn small purge-sort', t('triage.start'));
-    b.title = t('triage.start.hint');
+    b.title = t(this.view.off ? 'triage.off' : 'triage.start.hint');
     b.prepend(icon(ICONS.sparkle));
     b.dataset.track = 'purge.agent-start';
-    b.disabled = this.running;
+    b.disabled = this.running || !!this.view.off;
     b.addEventListener('click', () => void this.start({}));
     return b;
   }
@@ -92,11 +92,11 @@ export class Triage {
   groupButton(scope: TriageScope, label: string, track: 'purge.agent-start-group' | 'purge.agent-start-folder'): HTMLButtonElement {
     // A folder's appears under the pointer, as its other actions; a group's row has none to hide among.
     const b = h('button', `icon-btn${track === 'purge.agent-start-folder' ? ' caps-more' : ''}`);
-    b.title = label;
+    b.title = this.view.off ? t('triage.off') : label;
     b.setAttribute('aria-label', label);
     b.append(icon(ICONS.sparkle));
     b.dataset.track = track;
-    b.disabled = this.running;
+    b.disabled = this.running || !!this.view.off;
     return apart(b, () => void this.start(scope));
   }
 
@@ -140,6 +140,7 @@ export class Triage {
   /** How far it is, or how it ended. `keys`: the elements on screen that may go. */
   line(keys: (string | number)[]): HTMLElement | null {
     const { run } = this.view;
+    if (this.view.off && !this.running) return h('div', 'setup-hint purge-triage', t('triage.off'));
     if (!run && !this.refused) return null;
     const line = h('div', 'setup-hint purge-triage');
     line.setAttribute('role', 'status');
