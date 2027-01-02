@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { autoTop, changeRate, digitsFor, GAP_MS, ioRates, KEEP_POINTS, Ring, roundUp, unitFor, type IoCounters } from './machineHistory';
+import { autoTop, changeRate, digitsFor, GAP_MS, ioRates, KEEP_POINTS, recent, Ring, roundUp, unitFor, type IoCounters } from './machineHistory';
 import { GB } from './services';
 
 const MB = 1024 ** 2;
@@ -19,6 +19,16 @@ test('the history keeps its last values, oldest first, and never grows past its 
   ring.push(5);
   assert.deepEqual([ring.list(), ring.last(), ring.length], [[3, 4, 5], 5, 3]);
   assert.equal(KEEP_POINTS, 451, 'fifteen minutes, both ends');
+});
+
+test('the clock set back: the readings of before that are still to come are dropped, and time only goes forward', () => {
+  const at = (...times: number[]) => times.map((t) => ({ at: t }));
+  assert.deepEqual(recent(at(0, 2, 4, 6), 4), at(2, 4, 6));
+  assert.deepEqual(recent([], 4), []);
+  assert.deepEqual(recent(at(3600, 3602, 3604, 10), 900), at(10), 'an hour back: one reading left, not joined to the others');
+  assert.deepEqual(recent(at(3600, 3602, 10, 12, 14), 900), at(10, 12, 14));
+  assert.deepEqual(recent(at(94, 96, 98, 100, 97, 99, 101), 900), at(94, 96, 97, 99, 101), 'a small correction, seen after it was passed');
+  assert.deepEqual(recent(at(5, 5), 900), at(5));
 });
 
 test('a rate is what was counted between two readings, over the time really elapsed', () => {

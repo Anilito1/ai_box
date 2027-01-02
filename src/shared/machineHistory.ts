@@ -82,6 +82,20 @@ export class Ring<T> {
   }
 }
 
+/**
+ * The readings of the last `ms`, up to the last one. Always going forward: once the clock was set back, those of the
+ * hour to come would be drawn outside the chart, and joined to the new ones.
+ */
+export function recent<T extends { at: number }>(points: T[], ms: number): T[] {
+  const end = points.at(-1)?.at ?? 0;
+  const kept: T[] = [];
+  for (let i = points.length - 1; i >= 0; i--) {
+    const p = points[i];
+    if (end - p.at <= ms && (!kept.length || p.at < kept[kept.length - 1].at)) kept.push(p);
+  }
+  return kept.reverse();
+}
+
 /** Seconds between two readings a rate can be told from, else null. */
 function between(before: number, after: number): number | null {
   const ms = after - before;

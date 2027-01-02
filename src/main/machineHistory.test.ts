@@ -94,7 +94,44 @@ test('without nvidia-smi: looked for where old drivers put it, then said to be m
   gpus.stop();
 });
 
-function history(over: { io?: () => Promise<IoCounters | null>; lingerMs?: number } = {}) {
+test('an nvidia-smi that stays and says nothing is ended, then started again a minute later; a computer that slept is not taken for it', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 });
+  const smi = fakeSmi();
+  const gpus = new GpuFollower(() => undefined, smi.start, ['nvidia-smi']);
+  gpus.follow();
+  t.mock.timers.tick(5_000);
+  assert.deepEqual([smi.started[0].killed, gpus.waiting(), gpus.latest()], [false, false, null], 'no first answer: said so, still waited for');
+  t.mock.timers.tick(10_000);
+  assert.deepEqual([smi.started[0].killed, gpus.latest()], [true, null]);
+  t.mock.timers.tick(60_000);
+  assert.equal(smi.started.length, 1, 'killed but not ended (its driver holds it): no second one beside it');
+  smi.started[0].end();
+  t.mock.timers.tick(60_000);
+  assert.equal(smi.started.length, 2);
+  // The one started again is watched as well, and ends with the panel.
+  t.mock.timers.tick(15_000);
+  assert.equal(smi.started[1].killed, true);
+  smi.started[1].end();
+  gpus.stop();
+  t.mock.timers.tick(600_000);
+  assert.equal(smi.started.length, 2, 'not followed any more: nothing starts');
+});
+
+test('an nvidia-smi that answers is never taken for a silent one', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const smi = fakeSmi();
+  const gpus = new GpuFollower(() => undefined, smi.start, ['nvidia-smi']);
+  gpus.follow();
+  for (let i = 1; i <= 6; i++) {
+    smi.started[0].say(`1, One, ${i}, 1024, 8192\n`);
+    await until(() => gpus.latest()?.[0].load === i / 100);
+    t.mock.timers.tick(10_000);
+  }
+  assert.deepEqual([smi.started.length, smi.started[0].killed], [1, false]);
+  gpus.stop();
+});
+
+function history(over: { io?: () => Promise<IoCounters | null>; lingerMs?: number; ioWaitMs?: number } = {}) {
   const state = { cpu: 0.101, ram: 4 * GB, gpus: [card] as GpuView[] | null | undefined, readings: 0, followed: 0, stopped: 0 };
   const gauges: MachineView[] = [];
   const sent: MachineHistoryView[] = [];
@@ -104,6 +141,7 @@ function history(over: { io?: () => Promise<IoCounters | null>; lingerMs?: numbe
     gpus: { latest: () => state.gpus, waiting: () => state.gpus === undefined, follow: () => void state.followed++, stop: () => void state.stopped++ },
     everyMs: 10,
     lingerMs: over.lingerMs ?? 40,
+    ioWaitMs: over.ioWaitMs,
   });
   return { one, state, gauges, sent };
 }
@@ -163,7 +201,7 @@ test('the gauges wait for the cards’ first answer, so as not to say there is n
   one.stop();
 });
 
-test('a system slow to answer makes readings rarer, never a queue; one that refuses leaves the cores and the RAM', async () => {
+test('one request for the counters at a time; a system that refuses leaves the cores and the RAM', async () => {
   let asked = 0;
   let running = 0;
   const { one, sent } = history({
@@ -182,6 +220,37 @@ test('a system slow to answer makes readings rarer, never a queue; one that refu
   assert.ok(asked >= 2 && asked <= 6, `${asked}`);
   const p = sent.at(-1)?.points[0];
   assert.deepEqual([p?.disk, p?.net, p?.paging, p?.cpu], [null, null, null, 0.101]);
+});
+
+test('a system stuck or slow to start holds up neither the gauges nor the curves of the cores and the RAM', async () => {
+  let asked = 0;
+  let answer: (io: IoCounters) => void = () => undefined;
+  const { one, state, gauges, sent } = history({ ioWaitMs: 30, io: () => new Promise((ok) => (asked++, (answer = ok))) });
+  one.start();
+  one.watch(true);
+  assert.equal(gauges.length, 1, 'the gauges do not wait at all');
+  await until(() => sent.length > 6);
+  assert.equal(asked, 1, 'not asked again while it has not answered');
+  assert.ok(state.readings >= 6);
+  assert.deepEqual([sent.at(-1)?.points[0].cpu, sent.at(-1)?.points[0].disk], [0.101, null]);
+  // It answers in the end: its counters serve from then on.
+  for (const [n, read] of [0, 500, 1000].entries()) {
+    await until(() => asked === n + 1);
+    answer({ at: 1_000 * (n + 1), disks: { 0: [read, read / 2] }, nets: null, paging: null });
+  }
+  await until(() => sent.some((v) => v.points.some((p) => p.disk)));
+  assert.deepEqual(sent.flatMap((v) => v.points).find((p) => p.disk)?.disk, [500, 250]);
+  one.stop();
+});
+
+test('the clock set back does not freeze the share of the cores', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 10_000_000 });
+  const machine = new Machine();
+  t.mock.timers.setTime(1_000_000);
+  // Some work, for the counters of the cores to move.
+  for (const end = performance.now() + 60; performance.now() < end; );
+  const { cpu } = machine.glance();
+  assert.ok(cpu !== null && cpu >= 0 && cpu <= 1, String(cpu));
 });
 
 test('a heavy job takes the cards’ figures from who follows them, and starts no nvidia-smi meanwhile', async () => {
@@ -204,6 +273,8 @@ test('a heavy job takes the cards’ figures from who follows them, and starts n
 test('Windows itself: the helper reads the drives and the pages, and its counters only go up', { skip: process.platform !== 'win32' }, async () => {
   const jobs = new WinJobs();
   try {
+    assert.equal(await jobs.io(), null, 'asking for the counters does not start the helper');
+    jobs.warm();
     const a = parseWinIo(await jobs.io());
     await pause(300);
     const b = parseWinIo(await jobs.io());
@@ -213,6 +284,9 @@ test('Windows itself: the helper reads the drives and the pages, and its counter
     for (const [id, [read, written]] of Object.entries(a.disks)) assert.ok(read >= 0 && written >= 0 && b.disks[id][0] >= read && b.disks[id][1] >= written);
     assert.ok(Object.values(a.disks).some(([read]) => read > 0));
     for (const [id, [down, up]] of Object.entries(a.nets ?? {})) assert.ok((b.nets?.[id][0] ?? -1) >= down && (b.nets?.[id][1] ?? -1) >= up);
+    jobs.stop();
+    assert.equal(await jobs.io(), null, 'nor starts it again once it is gone');
+    assert.ok(await jobs.procs(), 'a command that needs it still does');
   } finally {
     jobs.stop();
   }

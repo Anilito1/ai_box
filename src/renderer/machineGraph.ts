@@ -4,6 +4,7 @@ import {
   FLOOR,
   GAP_MS,
   KEEP_MS,
+  recent,
   unitFor,
   WINDOWS,
   type MachineHistoryView,
@@ -217,9 +218,7 @@ export class MachineGraph {
 
   /** What the hub measured; `shown`: the panel is open. */
   add(m: MachineHistoryView, shown: boolean): void {
-    const points = m.reset ? m.points : [...this.points, ...m.points];
-    const end = points.at(-1)?.at ?? 0;
-    this.points = points.filter((p) => end - p.at <= KEEP_MS);
+    this.points = recent(m.reset ? m.points : [...this.points, ...m.points], KEEP_MS);
     this.ramTotal = m.ramTotal;
     this.cards = m.cards;
     if (shown) this.draw();
@@ -298,7 +297,7 @@ export class MachineGraph {
     const end = this.points.at(-1)?.at ?? Date.now();
     const span = this.minutes * 60_000;
     const from = end - span;
-    const shown = this.points.filter((p) => p.at >= from);
+    const shown = recent(this.points, span);
     const r = this.reading;
     const wanted = !r ? null : 'at' in r ? Math.max(from, r.at) : from + r.share * span;
     // The pointer where nothing was read yet has no figure, rather than the nearest one's.
@@ -327,7 +326,7 @@ export class MachineGraph {
     const end = this.points.at(-1);
     if (!by || !end || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
-    const shown = this.points.filter((p) => end.at - p.at <= this.minutes * 60_000);
+    const shown = recent(this.points, this.minutes * 60_000);
     const r = this.reading;
     const at = r && 'at' in r ? r.at : end.at;
     const now = shown.findIndex((p) => p.at >= at);

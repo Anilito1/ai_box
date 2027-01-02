@@ -86,13 +86,19 @@ function systemIo(): Promise<IoCounters | null> {
 const FOLLOW_ARGS = ['--query-gpu=count,name,utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits', '-l', String(SAMPLE_MS / 1000)];
 /** Without a first answer by then, the panel is told that no card can be read. */
 const FIRST_ANSWER_MS = 4_000;
+/** Silent for that many checks in a row, nvidia-smi is stuck (its driver is). Counted, not timed: a sleep of the computer is one check. */
+const CHECK_MS = 5_000;
+const SILENT_CHECKS = 3;
+/** The system's counters are waited for that long: the cores and the RAM are not held up by a helper that starts or is stuck. */
+const IO_WAIT_MS = 1_000;
 
 type Start = (file: string, args: string[]) => ChildProcess;
 const startSmi: Start = (file, args) => spawn(file, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
 
 /**
  * The NVIDIA cards, from one nvidia-smi that stays and repeats its reading, rather than one started for each. It ends
- * with `stop`; and by itself at its next line when the hub is gone, however it went: nobody reads it any more.
+ * with `stop`; and with the hub, however it goes: on Windows at once, as any program Node starts and does not detach is
+ * in a job that closes with it; elsewhere at its next line, which nobody reads any more.
  */
 export class GpuFollower {
   private child: ChildProcess | null = null;
@@ -102,6 +108,10 @@ export class GpuFollower {
   private retryAt = 0;
   private retry: NodeJS.Timeout | null = null;
   private first: NodeJS.Timeout | null = null;
+  private check: NodeJS.Timeout | null = null;
+  private silent = 0;
+  /** Killed for its silence, and not ended yet: another one would only join it. */
+  private stuck: ChildProcess | null = null;
 
   constructor(
     /** The first answer is in, or there is none to wait for. */
@@ -133,15 +143,23 @@ export class GpuFollower {
     this.gpus = undefined;
     for (const timer of [this.retry, this.first]) if (timer) clearTimeout(timer);
     this.retry = this.first = null;
+    this.drop();
+  }
+
+  private drop(): ChildProcess | null {
+    if (this.check) clearInterval(this.check);
+    this.check = null;
     const child = this.child;
     this.child = null;
     child?.kill();
+    return child;
   }
 
   private answer(gpus: GpuView[] | null): void {
     const first = this.gpus === undefined;
     this.gpus = gpus;
     this.readAt = Date.now();
+    this.silent = 0;
     if (this.first) clearTimeout(this.first);
     this.first = null;
     if (first) this.onFirst();
@@ -159,6 +177,7 @@ export class GpuFollower {
     const file = this.files[n];
     // Nowhere: looked for again later (a driver installed meanwhile).
     if (!file) return this.failed(SMI_MISSING_MS);
+    if (this.stuck) return this.failed(SMI_FAILING_MS);
     let child: ChildProcess;
     try {
       child = this.start(file, FOLLOW_ARGS);
@@ -172,12 +191,21 @@ export class GpuFollower {
       this.first = setTimeout(() => this.gpus === undefined && this.answer(null), FIRST_ANSWER_MS);
       this.first.unref();
     }
+    this.silent = 0;
+    if (this.check) clearInterval(this.check);
+    this.check = setInterval(() => {
+      if (++this.silent < SILENT_CHECKS) return;
+      this.stuck = this.drop();
+      this.failed(SMI_FAILING_MS);
+    }, CHECK_MS);
+    this.check.unref();
     let over = false;
     const gone = (missing: boolean) => {
+      if (this.stuck === child) this.stuck = null;
       if (over) return;
       over = true;
       if (this.child !== child) return;
-      this.child = null;
+      this.drop();
       if (missing) this.launch(n + 1);
       else this.failed(SMI_FAILING_MS);
     };
@@ -206,6 +234,7 @@ interface Options {
   io?: () => Promise<IoCounters | null>;
   gpus?: Followed;
   everyMs?: number;
+  ioWaitMs?: number;
   /** How long the cards are still followed once the panel is closed: opened again meanwhile, its curves have no hole. */
   lingerMs?: number;
 }
@@ -218,6 +247,9 @@ export class MachineHistory {
   private busy = false;
   private watched = false;
   private lastIo: IoCounters | null = null;
+  /** The counters asked for and not in yet, then those that came in since the last reading. */
+  private asking: Promise<void> | null = null;
+  private newIo: IoCounters | null = null;
   private seen: MachineView | null = null;
   private cards: MachineHistoryView['cards'] = [];
   private gauges = '';
@@ -270,19 +302,39 @@ export class MachineHistory {
     this.showGauges();
   }
 
-  /** One at a time: a system slow to answer makes readings rarer, never a queue of them. */
+  /**
+   * Asks for the counters, one request at a time, and waits a little for them. Those that come later serve the next
+   * reading, which does not wait for them again.
+   */
+  private async counters(): Promise<IoCounters | null> {
+    const late = this.asking !== null;
+    this.asking ??= (this.opts.io ?? systemIo)()
+      .then((io) => void (this.newIo = io), () => undefined)
+      .finally(() => (this.asking = null));
+    if (!late) {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([this.asking, new Promise<void>((ok) => (timer = setTimeout(ok, this.opts.ioWaitMs ?? IO_WAIT_MS)))]);
+      clearTimeout(timer);
+    }
+    const io = this.newIo;
+    this.newIo = null;
+    return io;
+  }
+
   private async read(): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     try {
-      const io = await (this.opts.io ?? systemIo)().catch(() => null);
-      if (!this.timer) return;
       const m = this.opts.glance();
+      this.seen = m;
+      this.showGauges();
+      const io = await this.counters();
+      if (!this.timer) return;
       const before = this.points.last();
       const gpus = this.gpus.latest(m.at);
       if (gpus) this.cards = gpus.map((g) => ({ name: g.name, vramTotal: g.vramTotal }));
       const rates = this.lastIo && io ? ioRates(this.lastIo, io) : { disk: null, net: null, paging: null };
-      this.lastIo = io;
+      if (io) this.lastIo = io;
       const point: MachinePoint = {
         at: m.at,
         cpu: m.cpu,
@@ -292,7 +344,6 @@ export class MachineHistory {
         ...rates,
       };
       this.points.push(point);
-      this.seen = m;
       if (!this.watched) return;
       this.send(false, [point]);
       this.showGauges();

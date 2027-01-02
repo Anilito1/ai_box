@@ -325,9 +325,13 @@ export class WinJobs {
     return out === null ? null : out.split(';').join('\n');
   }
 
-  /** What the drives, the network cards and the pagination counted (`Io` above), null when the helper cannot say. */
-  io(): Promise<string | null> {
-    return this.ask('io');
+  /**
+   * What the drives, the network cards and the pagination counted (`Io` above), null when the helper cannot say. Asked
+   * every two seconds: only of a helper already there. Where it cannot run (Add-Type forbidden), asking would start a
+   * PowerShell a minute for as long as the app runs; the commands that need it start it again.
+   */
+  async io(): Promise<string | null> {
+    return this.child ? this.ask('io') : null;
   }
 
   stop(): void {

@@ -97,8 +97,8 @@ export class Machine {
   glance(): MachineView {
     const now = Date.now();
     const times = cpuTimes();
-    // Readings a few hundred milliseconds apart say little: the share of before stands.
-    if (now - this.timesAt >= 500) {
+    // Readings a few hundred milliseconds apart say little: the share of before stands. Either way: the clock may go back.
+    if (Math.abs(now - this.timesAt) >= 500) {
       this.cpu = busyShare(this.times, times) ?? this.cpu;
       this.times = times;
       this.timesAt = now;
