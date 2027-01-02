@@ -2319,7 +2319,7 @@ const en = {
   'usage.lead': 'What you use in {app}, and what you never do.',
   'usage.switch': 'Count what I use',
   'usage.switch.hint':
-    'The sections opened, the time spent there and the buttons clicked. Everything stays on this computer: nothing is sent, and never your messages, file names, repos or topics. Only what you ask an agent to read about it goes to its provider, like the rest of the conversation.',
+    'The sections opened, the time spent there and the buttons clicked. Everything stays on this computer: nothing is sent, and never your messages, file names, repos or topics. What an agent reads of it goes to its provider, like the rest of the conversation.',
   'usage.data': 'Your data',
   'usage.openFolder': 'Open the folder',
   'usage.export': 'Export as {format}',
@@ -4677,7 +4677,7 @@ const fr: Record<Key, string> = {
   'usage.lead': 'Ce que tu utilises dans {app}, et ce que tu n’utilises jamais.',
   'usage.switch': 'Compter ce que j’utilise',
   'usage.switch.hint':
-    'Les sections ouvertes, le temps que tu y passes et les boutons cliqués. Tout reste sur cet ordinateur : rien n’est envoyé, et jamais tes messages, noms de fichiers, repos ou sujets. Seul ce que tu demandes à un agent d’en lire part chez son fournisseur, comme le reste de la conversation.',
+    'Les sections ouvertes, le temps que tu y passes et les boutons cliqués. Tout reste sur cet ordinateur : rien n’est envoyé, et jamais tes messages, noms de fichiers, repos ou sujets. Ce qu’un agent en lit part chez son fournisseur, comme le reste de la conversation.',
   'usage.data': 'Tes données',
   'usage.openFolder': 'Ouvrir le dossier',
   'usage.export': 'Exporter en {format}',

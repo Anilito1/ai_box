@@ -12,12 +12,19 @@ L'écran est dans Réglages › Usage : la mesure s'y active ou se coupe, s'expo
   Un élément est compté sous un nom **écrit dans le code**, jamais sous le texte qu'il affiche.
 - Pas de journal : seulement des totaux par jour. On ne peut pas retrouver l'heure d'un clic, ni l'ordre de deux clics.
 
-Trois barrières : la page ne lit d'un élément que son attribut `data-track`, sa zone, son rôle et sa classe
-(`src/renderer/usageCount.ts`) ; le rendu des messages retire les attributs `data-*` et les classes qu'un agent écrirait
-(`src/renderer/chat.ts`) ; le processus principal refuse tout identifiant hors des listes de `src/shared/uiUsage.ts`.
+Trois barrières :
 
-Un agent ne voit ces chiffres que si l'utilisateur les lui demande (outil `ui_usage` du maître) ou lui donne un export.
-Ce qu'il lit part alors chez son fournisseur, comme le reste de la conversation.
+- la page ne lit d'un élément que son attribut `data-track`, sa zone, son rôle et sa classe. Un clic dans le texte d'un
+  message compte dans la conversation, quoi que ce texte prétende être (`src/renderer/usageCount.ts`) ;
+- le rendu des messages retire les attributs `data-*` et les classes qu'un agent écrirait (`src/renderer/chat.ts`) ;
+- le processus principal n'accepte que les identifiants des listes de `src/shared/uiUsage.ts`, et les identifiants
+  composés `zone:rôle:classe` dont la zone et le rôle y sont. De la classe, il ne vérifie que la forme (minuscules,
+  chiffres et tirets, 40 caractères au plus) : c'est la page qui garantit qu'elle vient du code.
+
+Parmi les outils du hub, seul `ui_usage` donne ces chiffres, et seul le maître l'a. Sa description lui dit de ne s'en
+servir que si l'utilisateur pose la question ; c'est une consigne, pas un verrou. Un agent qui a accès au disque peut
+aussi lire ces fichiers, comme les autres. Ce qu'un agent en lit part chez son fournisseur, comme le reste de la
+conversation.
 
 ## Où sont les données
 
@@ -37,20 +44,26 @@ affiché dans Réglages › Usage. Mesure coupée : rien n'est écrit, et ce qui
 | Champ | Sens |
 |---|---|
 | `launches` | Lancements de l'app qui ont compté quelque chose ce jour-là. Une app laissée ouverte trois jours compte 1 chaque jour. |
-| `uses` | Par identifiant, le nombre de clics ou d'usages au clavier. |
+| `uses` | Par identifiant, le nombre de clics ou d'usages au clavier (ce qui compte au clavier est dit plus bas). |
 | `views` | Par section, le nombre d'ouvertures (`opens`) et le temps affiché en millisecondes (`ms`). |
 
-Le temps ne compte que fenêtre au premier plan, et s'arrête environ 5 minutes après le dernier geste. Un panneau ouvert
+Le temps ne compte que fenêtre au premier plan, et s'arrête environ 5 minutes après le dernier geste. La veille de
+l'ordinateur ne compte pas. Un panneau ouvert
 par-dessus la conversation prend le temps à sa place ; la conversation n'est pas « ouverte » à nouveau quand il se ferme.
 Le maître et un worker affichés côte à côte comptent tous les deux : la somme des sections peut dépasser le temps réel.
 
 ## Les identifiants
 
-- `zone.action` (`ideas.vote`) : un élément nommé, par `data-track` dans la page. La liste complète est `USES`.
-- `key.…` : un raccourci clavier. Envoyer avec Entrée compte `key.send`, avec le bouton `composer.send`.
+- `zone.action` (`ideas.vote`) : un élément nommé, par `data-track` dans la page. La liste complète est `PLACED`.
+- `key.…` : un raccourci clavier. Envoyer avec Entrée compte `key.send`, avec le bouton `composer.send`. Une touche
+  maintenue compte une fois.
 - `zone:rôle` ou `zone:rôle:classe` (`skills:button:caps-chip`) : un élément que le code n'a pas nommé. Plusieurs
   boutons peuvent partager un tel identifiant, et il change si la classe change : à lire comme un indice.
 - Une section est nommée par `data-view` (`VIEWS`).
+
+Au clavier, un élément pressé avec Entrée ou Espace compte comme un clic, sous le même identifiant. Ne sont pas comptés :
+un choix fait au clavier dans le menu « / » ou dans les favoris, et Entrée (ou Ctrl+Entrée) pour valider un champ, sauf
+pour envoyer un message, commiter ou refuser une autorisation en disant quoi faire.
 
 Un identifiant retiré du code reste lisible dans les anciens jours. Un renommage casse la série : préférer garder le nom.
 
@@ -58,10 +71,14 @@ Nommer un nouvel élément : `mark(bouton, 'zone.action')` (`src/renderer/dom.ts
 (`src/shared/uiUsage.ts`) et son nom français et anglais dans `src/renderer/usageNames.ts`. Le typecheck et
 `src/shared/uiUsage.test.ts` refusent un oubli, dans les deux sens.
 
+Un nom réservé à un élément qui n'est pas encore dans la page va aussi dans `AWAITED` : il n'apparaît alors ni dans
+l'écran, ni dans un export, ni dans `ui_usage`, où son zéro se lirait « jamais utilisé ». Dès que l'élément est posé, le
+test demande de l'en retirer. Un identifiant que le code compose (`git.${kind}`) se déclare dans `COMPOSED`, dans le test.
+
 ## Lire un export
 
 **JSON** : `format` (`ai-box-usage`), `version`, `exportedAt`, `known` et `days` (les fichiers des jours, à la suite).
-`known.uses` et `known.views` donnent tous les identifiants de cette version de l'app : ce qui y figure et n'apparaît
+`known.uses` et `known.views` donnent tous les éléments nommés et les sections de cette version de l'app : ce qui y figure et n'apparaît
 dans aucun jour n'a **jamais** servi. C'est la liste la plus utile.
 
 **CSV** : une ligne par jour et par identifiant, `day,kind,id,count,seconds`. `kind` vaut `launch`, `view` ou `use` ;
