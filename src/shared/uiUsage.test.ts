@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { addBatch, AWAITED, DAYS_KEPT, dayKey, dayText, emptyDay, exportText, hardlyUsed, IDS_MAX, isUse, isView, lastDays, parseDay, PLACED, reportOf, summarize, usageFacts, usageHistory, USES, VIEWS, ZONES, type UsageDay } from './uiUsage';
+import { addBatch, DAYS_KEPT, dayKey, dayText, emptyDay, exportText, hardlyUsed, IDS_MAX, isUse, isView, lastDays, parseDay, reportOf, summarize, usageFacts, usageHistory, USES, VIEWS, ZONES, type UsageDay } from './uiUsage';
 
 const NOW = new Date(2027, 0, 31, 15).getTime();
 const day = (key: string, uses: Record<string, number>, views: UsageDay['views'] = {}): UsageDay => ({ ...emptyDay(key), launches: 1, uses, views });
@@ -61,7 +61,7 @@ test('a period lists every id of the page, those at zero included, and its own d
   // The worker beside the master: that time passed once.
   assert.deepEqual(week.days.slice(-2), [{ day: '2027-01-30', uses: 3, ms: 60_000 }, { day: '2027-01-31', uses: 2, ms: 0 }]);
   assert.deepEqual(week.uses[0], { id: 'nav.purge', n: 4 });
-  assert.equal(week.uses.length, PLACED.length);
+  assert.equal(week.uses.length, USES.length);
   assert.equal(week.views.length, VIEWS.length);
   assert.equal(week.uses.find((u) => u.id === 'nav.ideas')?.n, 0);
   assert.equal(summarize({ days }, 30, NOW).uses[0].id, 'nav.ideas');
@@ -81,21 +81,6 @@ test('the history gives each id its use per day and its last day', () => {
   assert.equal(Object.keys(views).length, VIEWS.length);
 });
 
-test('a control the page does not have yet is never said unused', () => {
-  const report = reportOf('/data/ui-usage', true, [day('2027-01-31', { 'nav.mcp': 1 })], NOW);
-  const facts = JSON.parse(usageFacts(report, 30, NOW));
-  const lists = {
-    hardlyUsed: hardlyUsed(summarize(report, 30, NOW)).map((r) => r.id),
-    export: JSON.parse(exportText(report.days, 'json', NOW)).known.uses,
-    ui_usage: Object.keys(facts.unusedControls),
-    history: Object.keys(usageHistory(report.days).uses),
-  };
-  for (const [name, ids] of Object.entries(lists)) {
-    assert.deepEqual(ids.filter((id: string) => AWAITED.has(id)), [], name);
-    assert.ok(ids.includes('nav.purge'), name);
-  }
-});
-
 test('a day whose file holds a word every object has is read like the others', () => {
   const word = 'constructor' as string;
   const back = parseDay('2027-01-31', JSON.stringify({ launches: 1, uses: { [word]: 2 }, views: { [word]: { opens: 1, ms: 5 } } }));
@@ -111,7 +96,7 @@ test('an export holds every day kept, and the ids of the page', () => {
   const json = JSON.parse(exportText(all, 'json', NOW));
   assert.equal(json.format, 'ai-box-usage');
   assert.deepEqual(json.days.map((d: UsageDay) => d.day), ['2026-06-01', '2027-01-31']);
-  assert.deepEqual(json.known.uses, [...PLACED]);
+  assert.deepEqual(json.known.uses, [...USES]);
   assert.equal(
     exportText(all, 'csv', NOW),
     'day,kind,id,count,seconds\n2026-06-01,launch,,1,\n2026-06-01,view,purge,1,61\n2026-06-01,use,nav.ideas,2,\n2027-01-31,launch,,1,\n2027-01-31,use,nav.mcp,1,\n',
@@ -135,34 +120,61 @@ test('the tool says what was used, what was not and when it last was', () => {
 // ---------- the lists and the page say the same ----------
 
 const RENDERER = 'src/renderer';
-const sources = readdirSync(RENDERER)
-  .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !['i18n.ts', 'usageNames.ts'].includes(f))
-  .map((f) => readFileSync(`${RENDERER}/${f}`, 'utf8'))
-  .concat(readFileSync(`${RENDERER}/index.html`, 'utf8'))
-  .join('\n');
-/** Ids the code puts together, by the piece of code that does it. */
-const COMPOSED: [code: string, ids: string[]][] = [
-  ['`git.${kind}`', ['git.fetch', 'git.pull', 'git.push']],
-  ['`purge.tab-${tab}`', ['purge.tab-scan', 'purge.tab-history', 'purge.tab-rules', 'purge.tab-help']],
-  ["view === 'compose' ? 'ideas.write' : `ideas.${view}`", ['ideas.list', 'ideas.drafts']],
-  ['dataset.view = `ideas.${this.view}`', ['ideas.list', 'ideas.compose', 'ideas.drafts']],
-  ['`settings.${this.section}`', VIEWS.filter((v) => v.startsWith('settings.'))],
-  ['this.root.dataset.view = this.kind', ['mcp', 'skills']],
+const files = new Map(
+  readdirSync(RENDERER)
+    .filter((f) => (f.endsWith('.ts') && !f.endsWith('.test.ts') && !['i18n.ts', 'usageNames.ts'].includes(f)) || f === 'index.html')
+    .map((f) => [f, readFileSync(`${RENDERER}/${f}`, 'utf8')]),
+);
+const sources = [...files.values()].join('\n');
+
+/**
+ * Ids the code puts together: the piece of code that does it, and where its file lists the words that go in it. They are
+ * read there, not copied here: a word the code can use and the lists do not have is refused below.
+ */
+const COMPOSED: { file: string; code: string; words: RegExp; known: (id: string) => boolean; id: (word: string) => string }[] = [
+  { file: 'repo.ts', code: '`git.${kind}`', words: /remote = \(kind: (.+?), path/, known: isUse, id: (w) => `git.${w}` },
+  { file: 'purge.ts', code: '`purge.tab-${tab}`', words: /type Tab = (.+);/, known: isUse, id: (w) => `purge.tab-${w}` },
+  { file: 'ideas.ts', code: '`ideas.${action}`', words: /type RowAction = (.+);/, known: isUse, id: (w) => `ideas.${w}` },
+  { file: 'captureSetting.ts', code: '`capture.shortcut-${action}`', words: /type ShortcutAction = (.+);/, known: isUse, id: (w) => `capture.shortcut-${w}` },
+  {
+    file: 'forum.ts',
+    code: "view === 'compose' ? 'ideas.write' : `ideas.${view}`",
+    words: /type View = (.+);/,
+    known: isUse,
+    id: (w) => (w === 'compose' ? 'ideas.write' : `ideas.${w}`),
+  },
+  { file: 'forum.ts', code: '`ideas.tab-${tab}`', words: /for \(const tab of (IDEAS_TABS)\)/, known: isUse, id: (w) => `ideas.tab-${w}` },
+  { file: 'forum.ts', code: 'dataset.view = `ideas.${this.view}`', words: /type View = (.+);/, known: isView, id: (w) => `ideas.${w}` },
+  { file: 'setup.ts', code: '`settings.${this.section}`', words: /type Section = (.+);/, known: isView, id: (w) => `settings.${w}` },
+  { file: 'capabilities.ts', code: 'dataset.view = this.kind', words: /type Kind = (.+);/, known: isView, id: (w) => w },
 ];
-const placed = (id: string) => sources.includes(`'${id}'`) || sources.includes(`"${id}"`) || COMPOSED.some(([code, ids]) => ids.includes(id) && sources.includes(code));
+/** The ids one of them can make. */
+function madeBy({ file, words, id }: (typeof COMPOSED)[number]): string[] {
+  const list = files.get(file)?.match(words)?.[1] ?? '';
+  // A list with a name of its own, in another file.
+  const text = list === 'IDEAS_TABS' ? (files.get('ideas.ts')?.match(/IDEAS_TABS = (.+) as const;/)?.[1] ?? '') : list;
+  return [...text.matchAll(/'([a-z-]+)'/g)].map((m) => id(m[1]));
+}
+const made = new Set(COMPOSED.flatMap(madeBy));
+const placed = (id: string) => sources.includes(`'${id}'`) || sources.includes(`"${id}"`) || made.has(id);
 
 test('every known id is placed somewhere in the page', () => {
-  assert.deepEqual(USES.filter((id) => !placed(id) && !AWAITED.has(id)), []);
+  assert.deepEqual(USES.filter((id) => !placed(id)), [], 'an id of no control would read as "never used"');
   assert.deepEqual(VIEWS.filter((id) => !placed(id)), []);
-  assert.deepEqual([...AWAITED].filter((id) => !isUse(id) || placed(id)), [], 'in the page by now: out of AWAITED (uiUsage.ts)');
-  for (const [code] of COMPOSED) assert.ok(sources.includes(code), `no longer in the code: ${code}`);
 });
 
-test('every id the code puts together says above which ones it makes', () => {
+test('every id the code can put together is known', () => {
+  for (const c of COMPOSED) {
+    const ids = madeBy(c);
+    assert.ok(files.get(c.file)?.includes(c.code), `no longer in ${c.file}: ${c.code}`);
+    assert.ok(ids.length >= 2, `its words are no longer found in ${c.file}: ${c.code}`);
+    assert.deepEqual(ids.filter((id) => !c.known(id)), [], `${c.file}: ${c.code}`);
+  }
   // `zone.…${…}`, the texts asked from i18n.ts and the types aside: without this, an id placed that way would go unseen.
-  const made = [...sources.matchAll(/(\btn?\()?`([a-z-]+)\.[a-z-]*\$\{[^`]*`/g)].filter((m) => !m[1] && ZONES.has(m[2]) && !m[0].includes('${string}')).map((m) => m[0]);
-  assert.ok(made.length >= 4, 'the search still finds them');
-  assert.deepEqual(made.filter((code) => !COMPOSED.some(([known]) => known.includes(code))), [], 'to add to COMPOSED, with the ids it makes');
+  const codes = [...sources.matchAll(/(\btn?\()?`([a-z-]+)\.[a-z-]*\$\{[^`]*`/g)].filter((m) => !m[1] && ZONES.has(m[2]) && !m[0].includes('${string}')).map((m) => m[0]);
+  assert.ok(codes.length >= 6, 'the search still finds them');
+  assert.deepEqual(codes.filter((code) => !COMPOSED.some((c) => c.code.includes(code))), [], 'to add to COMPOSED');
+  assert.doesNotMatch(sources, /dataset\.track = `/, 'through mark() (dom.ts): its type keeps the words to the list');
 });
 
 test('every id placed in the page is known', () => {

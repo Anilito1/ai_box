@@ -272,12 +272,11 @@ export class ForumView {
     chips.setAttribute('role', 'tablist');
     chips.setAttribute('aria-label', t('side.forum'));
     for (const tab of IDEAS_TABS) {
-      const b = h('button', `caps-chip${tab === this.tab ? ' active' : ''}`, t(`ideas.tab.${tab}`));
+      const b = mark(h('button', `caps-chip${tab === this.tab ? ' active' : ''}`, t(`ideas.tab.${tab}`)), `ideas.tab-${tab}`);
       b.type = 'button';
       b.setAttribute('role', 'tab');
       b.setAttribute('aria-selected', String(tab === this.tab));
       b.dataset.focus = `tab:${tab}`;
-      b.dataset.track = `ideas.tab-${tab}`;
       b.addEventListener('click', () => {
         if (tab === this.tab) return;
         void this.show(tab);
@@ -329,6 +328,7 @@ export class ForumView {
   private render(): void {
     if (this.root.hidden) return;
     if (this.tab === 'notebook') {
+      this.root.dataset.view = 'ideas.notebook';
       const body = h('div', 'setup-body ideas-body');
       const content = h('div', 'setup-content caps-content');
       this.notebook.fill(content);

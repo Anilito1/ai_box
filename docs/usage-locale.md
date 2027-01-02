@@ -54,12 +54,13 @@ Le maître et un worker affichés côte à côte comptent tous les deux : la som
 
 ## Les identifiants
 
-- `zone.action` (`ideas.vote`) : un élément nommé, par `data-track` dans la page. La liste complète est `PLACED`.
+- `zone.action` (`ideas.vote`) : un élément nommé, par `data-track` dans la page. La liste complète est `USES`.
 - `key.…` : un raccourci clavier. Envoyer avec Entrée compte `key.send`, avec le bouton `composer.send`. Une touche
   maintenue compte une fois.
 - `zone:rôle` ou `zone:rôle:classe` (`skills:button:caps-chip`) : un élément que le code n'a pas nommé. Plusieurs
   boutons peuvent partager un tel identifiant, et il change si la classe change : à lire comme un indice.
-- Une section est nommée par `data-view` (`VIEWS`).
+- Une section est nommée par `data-view` (`VIEWS`). Le panneau « Idées » en a quatre : `ideas.notebook` (le carnet), et
+  `ideas.list`, `ideas.compose` et `ideas.drafts` (le forum).
 
 Au clavier, un élément pressé avec Entrée ou Espace compte comme un clic, sous le même identifiant. Ne sont pas comptés :
 un choix fait au clavier dans le menu « / » ou dans les favoris, et Entrée (ou Ctrl+Entrée) pour valider un champ, sauf
@@ -71,9 +72,9 @@ Nommer un nouvel élément : `mark(bouton, 'zone.action')` (`src/renderer/dom.ts
 (`src/shared/uiUsage.ts`) et son nom français et anglais dans `src/renderer/usageNames.ts`. Le typecheck et
 `src/shared/uiUsage.test.ts` refusent un oubli, dans les deux sens.
 
-Un nom réservé à un élément qui n'est pas encore dans la page va aussi dans `AWAITED` : il n'apparaît alors ni dans
-l'écran, ni dans un export, ni dans `ui_usage`, où son zéro se lirait « jamais utilisé ». Dès que l'élément est posé, le
-test demande de l'en retirer. Un identifiant que le code compose (`git.${kind}`) se déclare dans `COMPOSED`, dans le test.
+Un nom n'entre dans `USES` qu'avec son élément : sans lui, son zéro se lirait « jamais utilisé », et le test le refuse. Un
+identifiant que le code compose (`git.${kind}`) se déclare dans `COMPOSED`, dans le test, avec l'endroit où le code liste
+les valeurs possibles : le test les y lit et refuse celle qui manque à `USES`.
 
 ## Lire un export
 

@@ -1,7 +1,9 @@
 import { captureShortcutDefault, pressedShortcut, shortcutLabel } from '../shared/shortcut';
 import type { CaptureState, HubApi } from '../shared/types';
-import { h, icon, ICONS } from './dom';
+import { h, icon, ICONS, mark } from './dom';
 import { LANG, PLATFORM, t } from './i18n';
+
+type ShortcutAction = 'change' | 'cancel' | 'off' | 'on';
 
 /**
  * The capture shortcut in the settings: which keys it is, whether the system gave them, and new ones read as they are
@@ -73,10 +75,9 @@ export class CaptureSetting {
     void this.save(shortcut);
   }
 
-  private button(label: string, track: string, run: () => void, cls = 'btn small'): HTMLButtonElement {
-    const b = h('button', cls, label);
+  private button(label: string, action: ShortcutAction, run: () => void, cls = 'btn small'): HTMLButtonElement {
+    const b = mark(h('button', cls, label), `capture.shortcut-${action}`);
     b.type = 'button';
-    b.dataset.track = `capture.shortcut-${track}`;
     b.addEventListener('click', run);
     return b;
   }

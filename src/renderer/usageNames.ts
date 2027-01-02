@@ -173,6 +173,7 @@ const VIEW_NAMES: Record<ViewId, Name> = {
   'ideas.list': ['Ideas: messages', 'Idées : messages'],
   'ideas.compose': ['Ideas: write', 'Idées : écrire'],
   'ideas.drafts': ['Ideas: drafts', 'Idées : brouillons'],
+  'ideas.notebook': ['Ideas: my ideas', 'Idées : mes idées'],
   mcp: ['MCP', 'MCP'],
   skills: ['Skills', 'Skills'],
   purge: ['Temporary files', 'Fichiers éphémères'],

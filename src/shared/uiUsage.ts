@@ -46,23 +46,9 @@ export const USES = [
 ] as const;
 export type UseId = (typeof USES)[number];
 
-/**
- * Named ahead for branches not merged yet: no list shows them while the page does not have them, where zero would read
- * as "never used". `uiUsage.test.ts` refuses one still here once it is placed.
- */
-export const AWAITED: ReadonlySet<string> = new Set<UseId>([
-  'ideas.tab-notebook', 'ideas.tab-forum', 'ideas.quick-add', 'ideas.add', 'ideas.see-notebook', 'ideas.launch', 'ideas.done', 'ideas.publish', 'ideas.delete',
-  'ideas.delete-confirm', 'ideas.delete-cancel', 'ideas.reopen', 'ideas.show-done', 'services.graph-range', 'services.graph-help',
-  'purge.agent-start', 'purge.agent-start-group', 'purge.agent-start-folder', 'purge.agent-stop', 'purge.agent-delete-group', 'purge.agent-delete-folder',
-  'capture.start', 'capture.sketch', 'capture.retake', 'capture.tool-text', 'capture.target', 'capture.cancel', 'capture.attach', 'capture.send',
-  'capture.retry', 'capture.dismiss', 'capture.shortcut-change', 'capture.shortcut-off', 'capture.shortcut-on', 'capture.shortcut-cancel',
-]);
-/** The controls the page has: one that is never used still shows in the report, at zero. */
-export const PLACED: readonly UseId[] = USES.filter((id) => !AWAITED.has(id));
-
 /** What can be in view, `data-view` on its element; the conversations and the decisions table are told by the page's own state. */
 export const VIEWS = [
-  'master', 'worker', 'decisions', 'ideas.list', 'ideas.compose', 'ideas.drafts', 'mcp', 'skills', 'purge', 'services', 'past', 'cost', 'tokens',
+  'master', 'worker', 'decisions', 'ideas.list', 'ideas.compose', 'ideas.drafts', 'ideas.notebook', 'mcp', 'skills', 'purge', 'services', 'past', 'cost', 'tokens',
   'settings.general', 'settings.accounts', 'settings.github', 'settings.workspace', 'settings.repos', 'settings.sessions', 'settings.team',
   'settings.usage', 'settings.about', 'onboarding', 'palette', 'sketch', 'new-conversation', 'subagent', 'release-notes',
 ] as const;
@@ -192,7 +178,7 @@ export interface IdHistory {
 export function usageHistory(days: UsageDay[]): { uses: Record<string, IdHistory>; views: Record<string, IdHistory> } {
   // No prototype: a day's file may hold any word as an id, "constructor" included.
   const start = (ids: readonly string[]) => Object.assign(Object.create(null) as Record<string, IdHistory>, Object.fromEntries(ids.map((id) => [id, { perDay: {}, last: null }])));
-  const uses = start(PLACED);
+  const uses = start(USES);
   const views = start(VIEWS);
   const note = (into: Record<string, IdHistory>, id: string, day: string, n: number) => {
     const h = (into[id] ??= { perDay: {}, last: null });
@@ -245,7 +231,7 @@ export interface UsageSummary {
 
 export function summarize(report: Pick<UsageReport, 'days'>, period: number, now: number): UsageSummary {
   const byDay = new Map(report.days.map((d) => [d.day, d]));
-  const uses = new Map<string, number>(PLACED.map((id) => [id, 0]));
+  const uses = new Map<string, number>(USES.map((id) => [id, 0]));
   const views = new Map<string, ViewCount>(VIEWS.map((id) => [id, { opens: 0, ms: 0 }]));
   let launches = 0;
   const days = lastDays(period, now).map((day) => {
@@ -287,7 +273,7 @@ export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 /** Every day kept, in a file made to be studied (docs/usage-locale.md). */
 export function exportText(all: UsageDay[], format: ExportFormat, now: number): string {
   if (format === 'json') {
-    return `${JSON.stringify({ format: 'ai-box-usage', version: 1, exportedAt: new Date(now).toISOString(), known: { uses: PLACED, views: VIEWS }, days: all }, null, 2)}\n`;
+    return `${JSON.stringify({ format: 'ai-box-usage', version: 1, exportedAt: new Date(now).toISOString(), known: { uses: USES, views: VIEWS }, days: all }, null, 2)}\n`;
   }
   // Ids, days and figures only: nothing to quote.
   const rows = all.flatMap((d) => [
