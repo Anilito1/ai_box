@@ -114,7 +114,7 @@ export class Triage {
   /** The reason of a mark, with what the code holds against it. */
   reason(mark: TriageMark): string {
     if (mark.stale) return `${t('triage.stale')} (${mark.reason})`;
-    const caps = mark.caps.map((c) => t((c === 'uncommitted' || c === 'gitUnknown' || c === 'alive' ? `triage.cap.${c}` : `tree.why.${c}`) as Key));
+    const caps = mark.caps.map((c) => t((c === 'uncommitted' || c === 'gitUnknown' || c === 'alive' || c === 'cited' ? `triage.cap.${c}` : `tree.why.${c}`) as Key));
     return mark.verdict !== mark.said && caps.length ? `${t('triage.capped', { why: caps.join(', ') })} (${mark.reason})` : mark.reason;
   }
 

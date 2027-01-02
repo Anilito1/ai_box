@@ -155,10 +155,10 @@ const LOOK_MS = 15_000;
 /** Time given to a folder to say where it really is: a network drive out of reach takes far longer. */
 const PLACE_MS = 1_000;
 
-/** Where a folder is, as comparison keys. `late`: the disk did not say in time, so it may be anywhere. */
+/** Where a folder is, as comparison keys. `unsure`: the disk did not say, or not in time, so it may be anywhere. */
 interface Place {
   keys: string[];
-  late: boolean;
+  unsure: boolean;
 }
 
 /** A purge as the journal keeps it: the view only gets its PurgeLogEntry side. */
@@ -189,8 +189,8 @@ export class PurgeService {
   private activity: ActivityRecord[] = [];
   private log: LogEntry[] = [];
   private settings: Settings = { added: [], exclude: {} };
-  /** Where the sessions' folders really are, by key: asked once at a time, whatever it takes. */
-  private places = new Map<string, { at: number; over: boolean; real: Promise<string> }>();
+  /** Where the sessions' folders really are, by key, null when the disk could not say: asked once at a time, whatever it takes. */
+  private places = new Map<string, { answered: number | null; real: Promise<string | null> }>();
 
   constructor(private readonly opts: PurgeOptions) {
     this.dir = join(opts.dataDir, 'purge');
@@ -222,17 +222,20 @@ export class PurgeService {
   /** The keys of a folder, as it is named and where it really is. Never waits long: this runs at each display of the opinions. */
   private async placeOf(dir: string): Promise<Place> {
     const k = this.key(dir);
-    if (/^[\\/]{2}/.test(dir)) return { keys: [k], late: false }; // Another machine: no project is there.
+    if (/^[\\/]{2}/.test(dir)) return { keys: [k], unsure: false }; // Another machine: no project is there.
     let place = this.places.get(k);
-    if (!place || (place.over && this.now() - place.at > LOOK_MS)) {
-      const asked = { at: this.now(), over: false, real: Promise.resolve(k) };
-      asked.real = (this.opts.realpath ?? realpath)(dir).then((p) => this.key(p), () => k).finally(() => (asked.over = true));
+    if (!place || (place.answered !== null && this.now() - place.answered > LOOK_MS)) {
+      const asked: typeof place = { answered: null, real: Promise.resolve(null) };
+      // A folder that is gone holds nothing; any other failure leaves the doubt.
+      asked.real = (this.opts.realpath ?? realpath)(dir)
+        .then((p) => this.key(p), (err: NodeJS.ErrnoException) => (err.code === 'ENOENT' || err.code === 'ENOTDIR' ? k : null))
+        .finally(() => (asked.answered = this.now()));
       this.places.set(k, (place = asked));
     }
     let late: NodeJS.Timeout | undefined;
     const real = await Promise.race([place.real, new Promise<null>((r) => (late = setTimeout(() => r(null), PLACE_MS)))]);
     clearTimeout(late);
-    return { keys: [...new Set([k, real ?? k])], late: real === null };
+    return { keys: [...new Set([k, real ?? k])], unsure: real === null };
   }
 
   private within(parentKey: string, k: string): boolean {
@@ -352,7 +355,7 @@ export class PurgeService {
       for (const e of scan.entries.values()) e.cited = cited(e.seen);
     }
     const within = (a: string, b: string) => this.within(a, b);
-    const holds = (place: Place, k: string) => place.late || place.keys.some((dir) => within(dir, k));
+    const holds = (place: Place, k: string) => place.unsure || place.keys.some((dir) => within(dir, k));
     const holders = await this.holders(scan, open);
     const files: FileLook[] = [];
     for (const [id, e] of scan.entries) {
@@ -380,16 +383,16 @@ export class PurgeService {
 
   /**
    * What each session of the list holds back in a scan. Its work is read anew from the journal: a turn under way when the
-   * project was scanned is over by now, and only there. A folder whose disk does not answer may be this project, or hold it.
+   * project was scanned is over by now, and only there. A folder the disk says nothing of may be this project, or hold it.
    */
   private async holders(scan: Scan, open: OpenSession[]) {
     const names = new Set(open.map((o) => o.name));
     const dirs = new Set(open.flatMap((o) => [o.cwd, ...o.scratch, ...o.folders.map((f) => f.dir)]));
     for (const r of this.activity) if (names.has(r.name)) dirs.add(r.cwd);
     const places = new Map(await Promise.all([...dirs].filter(Boolean).map(async (dir) => [dir, await this.placeOf(dir)] as const)));
-    const placed = (dir: string): Place => places.get(dir) ?? { keys: dir ? [this.key(dir)] : [], late: false };
+    const placed = (dir: string): Place => places.get(dir) ?? { keys: dir ? [this.key(dir)] : [], unsure: false };
     const root = this.key(scan.root);
-    const around = (dir: string) => placed(dir).late || placed(dir).keys.some((k) => this.within(root, k) || this.within(k, root));
+    const around = (dir: string) => placed(dir).unsure || placed(dir).keys.some((k) => this.within(root, k) || this.within(k, root));
     return open.map((o) => {
       const told = [o.name, ...o.conversations.map((id) => id.toLowerCase())].flatMap((id) => (id && scan.turns.get(id)) || []);
       // It named files of this project while its own folder is elsewhere: all its work counts here.

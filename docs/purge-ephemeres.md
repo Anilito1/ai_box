@@ -178,8 +178,8 @@ Le code vérifie, l'agent juge (`src/main/purgeTriage.ts`, règles dans `src/sha
 
 | | Faits vérifiés par le code | Ce que l'agent apprécie |
 | --- | --- | --- |
-| Fichier d'un repo | taille, date, état git (nouveau, ignoré), lien avec un worker encore dans la liste | à quoi il sert, résultat jamais récupéré |
-| Fichier hors git | taille, date, lien avec un worker encore dans la liste ; **rien ne dit si une autre copie existe** | tout le reste : son avis est le seul |
+| Fichier d'un repo | taille, date, état git (nouveau, ignoré), lien avec un worker encore dans la liste, cité dans une conversation | à quoi il sert, résultat jamais récupéré |
+| Fichier hors git | taille, date, lien avec un worker encore dans la liste, cité dans une conversation ; **rien ne dit si une autre copie existe** | tout le reste : son avis est le seul |
 | Copie de projet | encore enregistrée, verrou, opération git en cours, non commité, non poussé, fusion dans la branche principale, fichiers qui n'existent que là, et les protections de la section 1 | à quoi elle servait, résultat jamais récupéré |
 
 Règles, dans l'ordre :
@@ -197,8 +197,8 @@ Règles, dans l'ordre :
      nom qui annonce des secrets. Un secret rangé sous une terminaison permise (`config.js`) n'est pas écarté. **Ce n'est pas étanche** : sans glob, Grep cherche aussi dans un fichier
      de secrets que `.gitignore` n'écarte pas (toujours le cas hors git), et la réponse oui ou non à assez de motifs (« une ligne
      commence-t-elle par ceci ? ») permet d'en reconstituer le contenu. L'agent n'a aucun outil pour l'envoyer ailleurs que dans ses raisons.
-2. **Un fait l'emporte sur l'avis.** Non commité, non poussé, git illisible, lien avec un worker encore dans la liste, ou n'importe
-   quelle raison de garder une copie : « supprimable » devient « à vérifier », et la raison s'affiche. « Non poussé » est plus strict
+2. **Un fait l'emporte sur l'avis.** Non commité, non poussé, git illisible, lien avec un worker encore dans la liste, nom cité dans une
+   conversation, ou n'importe quelle raison de garder une copie : « supprimable » devient « à vérifier », et la raison s'affiche. « Non poussé » est plus strict
    ici que pour le nettoyage quotidien : un commit gardé par une autre branche locale reste non poussé.
 
    Pour le lien avec un worker, le doute retient le fichier. Toutes ses dates comptent : modification, création, et dernier changement
@@ -209,8 +209,12 @@ Règles, dans l'ordre :
      travail (tour, tâche de fond, service). La règle du worker retiendrait tout, pour toujours ;
    - par un **service qui tourne** : s'il est arrivé ou a changé dans son dossier depuis son démarrage, même si le worker qui l'a lancé est fermé.
 
-   Un dossier dont le disque met plus d'une seconde à dire où il mène (`PLACE_MS`) est tenu pour ce projet-ci tant qu'il n'a pas
-   répondu : les fichiers sont retenus en trop, jamais l'inverse.
+   Si le disque met plus d'une seconde (`PLACE_MS`) à dire où mène un dossier de session, ou ne peut pas le dire (accès refusé, panne),
+   ce dossier est tenu pour ce projet-ci : ses fichiers sont retenus en trop. Une réponse, erreur comprise, vaut 15 secondes (`LOOK_MS`),
+   puis le disque est interrogé de nouveau, et le doute revient s'il tarde encore. Seul un dossier absent ne retient rien.
+
+   Un fichier cité l'est quel que soit le moment : avant l'analyse, avant le tri ou après l'avis. En trop : une capture de brouillon
+   qu'un worker a seulement nommée dans un compte rendu se supprime à la main.
 
    Les temps de travail sont relus dans le journal à chaque affichage et au moment de supprimer. Une conversation est rattachée à sa
    session par son identifiant, et non par le seul nom lu dans son texte.
@@ -218,11 +222,10 @@ Règles, dans l'ordre :
    Ce que cette règle retient en trop : tout ce que l'utilisateur ou un worker fermé a fait dans le dossier d'un worker encore listé
    (un worker permanent retient ainsi tout depuis son arrivée), et ce qui est né par coïncidence pendant un tour du maître. Retirer le
    worker de la liste libère ses fichiers ; les autres se suppriment à la main, comme avant.
-3. **Un avis se périme.** Il est gardé avec une empreinte de l'élément : taille, date et état git d'un fichier, et le fait qu'une
-   conversation le cite ou non ; `HEAD`, branche, `git status` et dates des fichiers modifiés d'une copie. Si elle change, l'élément
-   redevient « à vérifier ».
-4. **« Tout supprimer » revérifie.** git est relu, et les conversations aussi : un fichier confié à un worker depuis l'analyse
-   (« publie les images de `out/frames/` ») reste. L'empreinte et les règles repassent sur chaque élément ; ce qui tient encore
+3. **Un avis se périme.** Il est gardé avec une empreinte de l'élément : taille, date et état git d'un fichier ; `HEAD`, branche,
+   `git status` et dates des fichiers modifiés d'une copie. Si elle change, l'élément redevient « à vérifier ».
+4. **« Tout supprimer » revérifie.** git est relu, et les conversations aussi : un fichier qu'un message déjà écrit dans l'une d'elles nomme
+   (« publie les images de `out/frames/` ») reste, même s'il l'a été après l'analyse (voir les limites en section 6). L'empreinte et les règles repassent sur chaque élément ; ce qui tient encore
    suit le chemin habituel (`PurgeService.trash`, `OldTrees.clean`) avec toutes ses protections, le reste est laissé et compté.
 5. **Ce que l'agent écrit est une donnée.** Il désigne un élément par l'identifiant reçu (`d3`, `f12`, `t1`), jamais par un chemin ;
    un identifiant inconnu, un verdict inventé ou une raison vide est refusé. La raison est réduite à une ligne de texte.
@@ -292,6 +295,9 @@ ils sont à lui et le système les nettoie.
   le journal) y sont lus comme l'activité ordinaire d'un agent : des fichiers peuvent passer pour nés d'un agent, et donc être proposés.
 - Une citation ne vaut que par un nom de fichier ou de dossier déjà écrit dans une conversation : « publie les images du rendu » ne
   retient rien. Pour une sélection faite à la main, les citations restent celles de l'analyse.
+- Trois messages peuvent manquer à la relecture faite avant de supprimer : celui qui s'écrit alors qu'une relecture est déjà en cours
+  (elle sert à tous ceux qui la demandent), celui qui attend encore dans la file d'un worker occupé, et une ligne de
+  conversation de plus de 8 Mo (`LIMIT_PARSE`).
 - Un tri porte sur 150 dossiers au plus : au-delà, les voisins sont regroupés, puis les plus petits attendent le tri suivant.
 - Le tri par un agent ne marche qu'avec Claude Code : si le compte des workers utilise Codex ou Gemini, l'action est grisée et la vue
   le dit. Leur mode lecture seule ne permet pas au hub de contrôler chaque appel, et ne refuse pas les fichiers de secrets.

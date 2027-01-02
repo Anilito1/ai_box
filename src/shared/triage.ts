@@ -10,9 +10,10 @@ export const TRIAGE_VERDICTS: TriageVerdict[] = ['deletable', 'keep', 'check'];
 
 /**
  * A fact that forbids "deletable", whatever the agent says. For a file: git lists it as new and does not ignore it,
- * git could not be read, a worker still open made it or holds it. For a worktree: anything that keeps it.
+ * git could not be read, a worker still open made it or holds it, a conversation names it. For a worktree: anything that
+ * keeps it.
  */
-export type TriageCap = 'uncommitted' | 'gitUnknown' | 'alive' | KeepReason;
+export type TriageCap = 'uncommitted' | 'gitUnknown' | 'alive' | 'cited' | KeepReason;
 
 export interface TriageMark {
   /** What is shown, and what "delete all" goes by: the opinion after the rules. */

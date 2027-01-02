@@ -38,7 +38,7 @@ Tu es un agent de tri éphémère, lancé par l'utilisateur depuis « Fichiers �
 4. Termine par une phrase courte, sans nom de fichier. N'appelle ni message_master ni aucun autre outil du hub : les verdicts sont ton rapport.
 
 ## Les faits sont déjà calculés
-Dates, tailles, état git (non commité, non poussé, fusionné), worker encore dans la liste du hub : le hub les a vérifiés, ne les recalcule pas. Un élément avec \`capped\` ne pourra pas être supprimé d'un bloc, quoi que tu dises : n'y passe pas de temps, dis seulement \`keep\` ou \`check\` avec ce qui aide l'utilisateur à trancher. Avec \`cappedFiles\`, seule une partie des fichiers du dossier est retenue : juge le reste.
+Dates, tailles, état git (non commité, non poussé, fusionné), worker encore dans la liste du hub, fichier cité dans une conversation : le hub les a vérifiés, ne les recalcule pas. Un élément avec \`capped\` ne pourra pas être supprimé d'un bloc, quoi que tu dises : n'y passe pas de temps, dis seulement \`keep\` ou \`check\` avec ce qui aide l'utilisateur à trancher. Avec \`cappedFiles\`, seule une partie des fichiers du dossier est retenue : juge le reste.
 
 ## Ce que tu juges
 - À quoi sert cet élément : essai, capture de contrôle, sortie de debug, ou travail demandé ?
@@ -67,7 +67,7 @@ You are a short-lived sorting agent, started by the user from "Ephemeral files".
 4. Finish with one short sentence, without any file name. Call neither message_master nor any other tool of the hub: the verdicts are your report.
 
 ## The facts are already worked out
-Dates, sizes, git state (not committed, not pushed, merged), worker still in the hub's list: the hub has checked them, do not work them out again. An item with \`capped\` cannot be deleted in one go whatever you say: spend no time on it, only say \`keep\` or \`check\` with what helps the user decide. With \`cappedFiles\`, only some of the folder's files are held: judge the rest.
+Dates, sizes, git state (not committed, not pushed, merged), worker still in the hub's list, file named in a conversation: the hub has checked them, do not work them out again. An item with \`capped\` cannot be deleted in one go whatever you say: spend no time on it, only say \`keep\` or \`check\` with what helps the user decide. With \`cappedFiles\`, only some of the folder's files are held: judge the rest.
 
 ## What you judge
 - What is this item for: a trial, a capture to check something, debug output, or work that was asked for?

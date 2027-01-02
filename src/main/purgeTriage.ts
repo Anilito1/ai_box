@@ -88,11 +88,12 @@ interface Lot {
   bytes: number;
 }
 
-/** Named in a conversation since the opinion: someone may be about to use it, and the agent did not know. */
-const filePrint = (f: FileLook) => `${f.size}:${f.mtime}:${f.git}${f.cited ? ':cited' : ''}`;
+const filePrint = (f: FileLook) => `${f.size}:${f.mtime}:${f.git}`;
 const fileCaps = (f: FileLook): TriageCap[] => [
   ...(f.git === 'uncommitted' ? (['uncommitted'] as const) : f.git === 'unknown' ? (['gitUnknown'] as const) : []),
   ...(f.alive ? (['alive'] as const) : []),
+  // Whenever it was named, before the sorting included: a scan would protect it, or leave it to an explicit tick.
+  ...(f.cited ? (['cited'] as const) : []),
 ];
 /** Whatever keeps a copy, and what its own state adds: a commit another local branch holds is still not pushed. */
 function treeCaps(look: TreeLook): TriageCap[] {

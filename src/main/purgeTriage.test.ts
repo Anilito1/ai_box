@@ -65,6 +65,8 @@ interface Files {
   refuse: string;
   /** Where a path really is, as the disk says it. */
   place(path: string): Promise<string>;
+  /** Lets time go by, on top of the real one. */
+  wait(ms: number): void;
   /** The workers' account runs Claude Code. */
   claude: boolean;
   bot: ReturnType<typeof agent>;
@@ -100,6 +102,7 @@ async function withFiles(body: (f: Files) => Promise<void>): Promise<void> {
       return { format: 'claude', session: 'hub-qa', cwds: [cwd], acts: [act('turn', []), act('cmd', paths)], cites: [] };
     };
     const facts = [made(root, [join(root, 'out', 'frames', 'f_001.png'), join(root, 'qc', 'capture-new.png')]), made(outside, [])];
+    let gone = 0;
     const purge = new PurgeService({
       dataDir: join(base, 'data'),
       index: { all: async () => facts, counts: () => ({ claude: 2, codex: 0, gemini: 0, activity: 0 }) },
@@ -108,11 +111,11 @@ async function withFiles(body: (f: Files) => Promise<void>): Promise<void> {
       broad: () => [base],
       busyScratch: () => [],
       git: (cwd, args) => new Promise((ok, ko) => execFile('git', ['-C', cwd, ...args], { windowsHide: true }, (err, out) => (err ? ko(err) : ok(out)))),
-      now: () => Date.now() + HOUR,
+      now: () => Date.now() + HOUR + gone,
       realpath: (p) => f.place(p),
       systemDirs: [join(base, 'system')],
     });
-    const f = { root, outside, bin, purge, facts, launched: [] as TriageLaunch[], stopped: [] as string[], open: [] as OpenSession[], refuse: '', place: (p: string) => realpath(p), claude: true } as Files;
+    const f = { root, outside, bin, purge, facts, launched: [] as TriageLaunch[], stopped: [] as string[], open: [] as OpenSession[], refuse: '', place: (p: string) => realpath(p), wait: (ms: number) => void (gone += ms), claude: true } as Files;
     f.triage = new PurgeTriage({
       purge,
       trees: new OldTrees({ dataDir: base, fresh: false, repos: () => [], posts: () => [], hold: () => null, owned: () => [], trash: async () => undefined, changed: () => undefined, inUse: async () => new Set() }),
@@ -338,26 +341,80 @@ test('a folder whose disk takes its time holds the files until it says where it 
     assert.deepEqual(await all(), [false, false, false, false], 'it is another folder');
   }));
 
-test('a file named in a conversation since the scan, or since the opinion, is not deleted with the others', () =>
+test('a disk that takes longer to answer than its answer holds is believed all the same', () =>
+  withFiles(async (f) => {
+    const r = await f.scan();
+    const slow = join(f.bin, 'link');
+    const answers: ((real: string) => void)[] = [];
+    f.place = (p) => (p === slow ? new Promise((ok) => answers.push(ok)) : realpath(p));
+    const alive = async () => (await f.purge.look(r.scanId, [session('hub-far', { scratch: [slow] })]))?.files.some((x) => x.alive);
+    assert.equal(await alive(), true);
+    f.wait(60_000);
+    answers[0](f.outside);
+    assert.deepEqual([await alive(), answers.length], [false, 1], 'the answer counts from when it came');
+    f.wait(60_000);
+    assert.deepEqual([await alive(), answers.length], [true, 2], 'and is asked again once old');
+    answers[1](f.outside);
+  }));
+
+test('a folder the disk cannot read holds the files, one that is gone does not', () =>
+  withFiles(async (f) => {
+    const r = await f.scan();
+    const fails = (code: string) => Promise.reject(Object.assign(new Error(code), { code }));
+    f.place = (p) => (['EACCES', 'EIO', 'UNKNOWN', 'ENOENT', 'ENOTDIR'].includes(basename(p)) ? fails(basename(p)) : realpath(p));
+    const alive = async (code: string) => (await f.purge.look(r.scanId, [session('hub-far', { scratch: [join(f.bin, code)] })]))?.files.some((x) => x.alive);
+    assert.deepEqual(await Promise.all(['EACCES', 'EIO', 'UNKNOWN', 'ENOENT', 'ENOTDIR'].map(alive)), [true, true, true, false, false]);
+  }));
+
+/** What a conversation above the project says: a message of the master to a worker that did not exist when the files were made. */
+const told = (f: Files, ...cites: string[]) => f.facts.push({ format: 'claude', session: 'hub-maitre', cwds: [dirname(f.root)], acts: [], cites });
+
+test('a file named between the scan and the sorting is held, and the agent is told', () =>
+  withFiles(async (f) => {
+    const r = await f.scan();
+    const frame = 'out/frames/f_001.png';
+    told(f, 'out/frames/');
+    await f.triage.startFiles(f.root, r.scanId, {}, 'shop');
+    const cards = await f.bot.cards();
+    assert.deepEqual(cards.find((c) => c.folder === 'out/frames')?.capped, ['cited']);
+    for (const c of cards) await f.bot.say([c.id, 'deletable']);
+    assert.deepEqual([verdictOf(await f.view(r), r, frame)?.verdict, verdictOf(await f.view(r), r, frame)?.caps], ['check', ['cited']]);
+    const done = await f.triage.trash(f.root, r.scanId, [frame, CAPTURES[0]].map((rel) => idOf(r, rel)));
+    assert.deepEqual([done.trashed, done.skipped], [1, [{ rel: frame, why: 'changed' }]]);
+    assert.ok(existsSync(join(f.root, frame)));
+  }));
+
+test('a scratch file already named at the scan is held too, so naming it again changes nothing', () =>
+  withFiles(async (f) => {
+    told(f, CAPTURES[0]);
+    const r = await f.scan();
+    assert.equal(r.entries.find((e) => e.rel === CAPTURES[0])?.category, 'check');
+    await f.triage.startFiles(f.root, r.scanId, {}, 'shop');
+    for (const c of await f.bot.cards()) await f.bot.say([c.id, 'deletable']);
+    told(f, CAPTURES[0]);
+    const done = await f.triage.trash(f.root, r.scanId, CAPTURES.map((rel) => idOf(r, rel)));
+    assert.deepEqual([done.trashed, done.skipped.map((s) => s.rel)], [2, [CAPTURES[0]]]);
+    assert.ok(existsSync(join(f.root, CAPTURES[0])));
+  }));
+
+test('a file named in a conversation since the opinion is not deleted with the others, and a new scan does not free it', () =>
   withFiles(async (f) => {
     const r = await f.scan();
     await f.triage.startFiles(f.root, r.scanId, {}, 'shop');
     for (const c of await f.bot.cards()) await f.bot.say([c.id, 'deletable']);
     const frame = 'out/frames/f_001.png';
     assert.equal(verdictOf(await f.view(r), r, frame)?.verdict, 'deletable');
-    // The master hands these frames to a worker that did not exist when they were made.
-    const told = (...cites: string[]) => f.facts.push({ format: 'claude', session: 'hub-maitre', cwds: [dirname(f.root)], acts: [], cites });
-    told('out/frames/');
+    told(f, 'out/frames/');
     f.open = [session('hub-new', { cwd: f.root, folders: [{ dir: f.root, since: Date.now() + 60_000 }] })];
     const done = await f.triage.trash(f.root, r.scanId, [frame, CAPTURES[0]].map((rel) => idOf(r, rel)));
     assert.deepEqual([done.trashed, done.skipped], [1, [{ rel: frame, why: 'changed' }]]);
     assert.ok(existsSync(join(f.root, frame)) && !existsSync(join(f.root, CAPTURES[0])));
 
     // A new scan brings the opinions back, but not on a scratch file named meanwhile.
-    told(CAPTURES[1]);
+    told(f, CAPTURES[1]);
     const again = await f.scan();
     const view = await f.view(again);
-    assert.deepEqual([verdictOf(view, again, CAPTURES[1])?.verdict, verdictOf(view, again, CAPTURES[1])?.stale], ['check', true]);
+    assert.deepEqual([verdictOf(view, again, CAPTURES[1])?.verdict, verdictOf(view, again, CAPTURES[1])?.caps], ['check', ['cited']]);
     assert.equal(verdictOf(view, again, CAPTURES[2])?.verdict, 'deletable');
   }));
 
