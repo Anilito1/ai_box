@@ -1,6 +1,6 @@
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
-import { globTest, nameSignals, SECRET_EXT } from '../../../shared/purge';
+import { globTest, nameSignals } from '../../../shared/purge';
 import { t } from '../../i18n';
 
 // What a session that only looks may call (the sorting of ephemeral files, docs/purge-ephemeres.md). Checked at every
@@ -61,18 +61,20 @@ function leadsTo(path: string, disk: Disk): string | null {
 }
 
 /**
- * Names of the usual secrets, for the patterns that would match one without naming it. Not every ending a secret may
- * have: patterns for code, notes, logs and tables ("*.ts", "*.md", "*.log", "*.csv") must still pass.
+ * The endings a `glob` of Grep may ask for: code, notes, logs, tables, pictures. Any other is refused, as no list of the
+ * names a secret may have is ever complete, and Grep without a glob is still there. Settings and dumps (json, yaml, txt,
+ * sql, php, har…) are left out on purpose: they hold sign-ins as often as not.
  */
-const SECRET_NAMES = [
-  ...['', '.local', '.dev', '.development', '.test', '.ci', '.staging', '.stage', '.preview', '.prod', '.production', '.bak', '.backup', '.old', '.orig', '.save', '.swp', '~'].map((end) => `.env${end}`),
-  '.envrc', '.npmrc', '.yarnrc', '.yarnrc.yml', '.netrc', '_netrc', '.pypirc', '.pgpass', '.my.cnf', '.dockercfg', '.git-credentials', '.htpasswd',
-  '.git', '.ssh', '.aws', '.azure', '.gnupg', '.kube', '.docker',
-  ...['json', 'yml', 'yaml', 'toml', 'ini', 'conf', 'cfg', 'xml', 'properties', 'txt', 'enc'].map((ext) => `secrets.${ext}`),
-  'auth.json', 'credentials', 'credentials.json', 'service-account.json', 'api_key', 'api-key', 'private_key', 'private-key', 'password', 'passwd', 'token',
-  'cookies.txt', 'cookies.sqlite', 'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519', 'terraform.tfstate.backup',
-  ...[...SECRET_EXT].flatMap((ext) => [`server.${ext}`, `prod.${ext}`]),
-];
+const GLOB_ENDINGS = new Set(
+  (
+    'ts tsx mts cts js jsx mjs cjs vue svelte html htm css scss less py pyi rb go rs java kt swift c h cc cpp hpp cs lua dart r jl sh ps1 ' +
+    'md mdx markdown rst adoc tex log csv tsv png jpg jpeg webp gif bmp svg avif tif tiff'
+  ).split(' '),
+);
+/** Files that end otherwise and hold no secret, by their whole name. */
+const GLOB_NAMES = new Set(['package.json', 'tsconfig.json', 'jsconfig.json', 'readme', 'license', 'makefile', '.gitignore', '.gitattributes', '.editorconfig']);
+/** Folders of secrets, for the patterns that would match one without naming it. */
+const SECRET_FOLDERS = ['.git', '.ssh', '.aws', '.azure', '.gnupg', '.kube', '.docker', 'secrets', 'credentials'];
 
 /** The patterns a `glob` holds (spaces, and commas outside braces, separate them), braces spelled out; null when it is too much to spell out. */
 function spelled(glob: string): string[] | null {
@@ -89,27 +91,30 @@ function spelled(glob: string): string[] | null {
   return out;
 }
 
+/** Whether what a part of a pattern says is enough to take it for a secret, its wildcards standing for nothing or for a letter. */
+const tellsSecret = (part: string) => ['', 'x'].some((v) => nameSignals(part.replace(/[*?]/g, v)).secret);
+
 /**
- * Whether the `glob` of a Grep lets a file of secrets in, "*" included: a glob goes past .gitignore, and "does a line
- * start with this?" asked enough times spells a key out. Without one, .gitignore leaves most of them out.
+ * Whether the `glob` of a Grep may let a file of secrets in: a glob goes past .gitignore, and "does a line start with
+ * this?" asked enough times spells a key out. Without one, .gitignore leaves most of them out.
  */
 function letsSecretsIn(glob: string): boolean {
   const all = spelled(glob);
   return !all || all.some((g) => {
     if (g.startsWith('!')) return false; // Left out.
-    if (/[[\]\\]/.test(g)) return true; // A class of characters, or an escape: the plain ways to write a name are enough.
-    const parts = g.split('/').filter(Boolean);
-    return parts.some((part, i) => {
-      const last = i === parts.length - 1;
-      if (!last && /^\*+$/.test(part)) return false; // Any folder on the way.
-      if (['', 'x'].some((v) => nameSignals(part.replace(/[*?]/g, v)).secret) || nameSignals(`${part}/x`).secret) return true;
+    // A class of characters, or an escape: the plain ways to write a name are enough. A folder: all it holds.
+    if (/[[\]\\]/.test(g) || g.endsWith('/')) return true;
+    const folders = g.split('/').filter(Boolean);
+    const name = (folders.pop() ?? '').toLowerCase();
+    const into = folders.some((part) => {
+      if (/^\*+$/.test(part)) return false; // Any folder on the way.
       const fits = globTest(part, true);
-      if (!fits || SECRET_NAMES.some((name) => fits(name))) return true;
-      // "deploy*.p?2": the ending of a key, under a name of its own.
-      const dot = part.lastIndexOf('.');
-      const ending = dot > 0 ? globTest(part.slice(dot + 1), true) : null;
-      return !!ending && [...SECRET_EXT].some((ext) => ending(ext));
+      return !fits || tellsSecret(part) || nameSignals(`${part}/x`).secret || SECRET_FOLDERS.some((dir) => fits(dir));
     });
+    if (into) return true;
+    if (GLOB_NAMES.has(name)) return false;
+    const dot = name.lastIndexOf('.');
+    return dot < 0 || !GLOB_ENDINGS.has(name.slice(dot + 1)) || tellsSecret(name);
   });
 }
 

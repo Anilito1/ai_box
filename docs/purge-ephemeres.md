@@ -191,10 +191,10 @@ Règles, dans l'ordre :
      réseau monté sous une lettre (`Z:`) a l'air d'un disque local ;
    - Read refuse un fichier dont le nom ou le dossier annonce des secrets (`SECRET_NAME`, `SECRET_EXT` et `SECRET_DIR` dans
      `src/shared/purge.ts`) : `.env`, `.npmrc`, `auth.json`, clés, `.git/`… Un secret rangé sous un nom ordinaire n'est pas reconnu ;
-   - Grep ne rend que des noms de fichiers, jamais de lignes. Son « glob » est refusé dès qu'un nom de secret usuel y entre
-     (`SECRET_NAMES` dans `look.ts`), même par `*`, `*.json`, `*.yaml` ou `*.production`, car un glob passe outre `.gitignore`. Les
-     terminaisons de code, de notes, de journaux et de tableaux (`*.ts`, `*.md`, `*.log`, `*.csv`) passent toujours : un secret rangé
-     sous l'une d'elles n'est pas écarté. **Ce n'est pas étanche** : sans glob, Grep cherche aussi dans un fichier
+   - Grep ne rend que des noms de fichiers, jamais de lignes. Un « glob » passe outre `.gitignore` : il n'est accepté que s'il
+     finit par une terminaison connue (`GLOB_ENDINGS` dans `look.ts` : code, notes, journaux, tableaux, images) ou s'il est l'un des noms
+     de `GLOB_NAMES` (`package.json`…). Tout le reste est refusé (`*`, `*.json`, `*.yaml`, `*.txt`, `*.production`…), comme un dossier ou un
+     nom qui annonce des secrets. Un secret rangé sous une terminaison permise (`config.js`) n'est pas écarté. **Ce n'est pas étanche** : sans glob, Grep cherche aussi dans un fichier
      de secrets que `.gitignore` n'écarte pas (toujours le cas hors git), et la réponse oui ou non à assez de motifs (« une ligne
      commence-t-elle par ceci ? ») permet d'en reconstituer le contenu. L'agent n'a aucun outil pour l'envoyer ailleurs que dans ses raisons.
 2. **Un fait l'emporte sur l'avis.** Non commité, non poussé, git illisible, lien avec un worker encore dans la liste, ou n'importe
