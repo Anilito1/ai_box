@@ -13,6 +13,7 @@ import type { HubApi } from '../shared/types';
 import { ago, errorNote, h, icon, ICONS, mark } from './dom';
 import { LANG, t, tn, type Key } from './i18n';
 import { OldTreesPane } from './oldTrees';
+import { notePress } from './track';
 import { Triage } from './triage';
 
 // The view of ephemeral files, project by project (docs/purge-ephemeres.md): the projects on the left; for the one
@@ -542,6 +543,7 @@ export class PurgeView {
     row.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
+        notePress(e, row);
         toggle();
       }
     });

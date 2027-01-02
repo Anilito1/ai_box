@@ -47,7 +47,7 @@ import { RemoteControl } from './remote';
 import { SlashMenu } from './slash';
 import { StepLine } from './stepLine';
 import { Stream, type Place } from './stream';
-import { noteUse } from './track';
+import { noteKey, notePress } from './track';
 import { draftKeyOf, draftSession } from './viewState';
 import { activityOf, lastOf, stepOf, WorkingLine } from './working';
 
@@ -334,7 +334,7 @@ export class ChatView {
         if (enter) {
           e.preventDefault();
           if (e.repeat) return;
-          noteUse('key.send');
+          noteKey(e, 'key.send');
           this.sendSpoken();
         }
         return;
@@ -345,11 +345,11 @@ export class ChatView {
         e.preventDefault();
         // A held key repeats: it must not send what a dictation has just settled.
         if (e.repeat) return;
-        if (this.sendable()) noteUse('key.send');
+        if (this.sendable()) noteKey(e, 'key.send');
         void this.submit();
       } else if (e.key === 'Escape' && this.isBusy()) {
         e.preventDefault();
-        noteUse('key.stop');
+        noteKey(e, 'key.stop');
         this.interrupt();
       }
     });
@@ -1817,7 +1817,9 @@ export class ChatView {
     const other = h('input', 'perm-input');
     other.placeholder = t('perm.other');
     other.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && other.value.trim()) decide('deny', other.value.trim());
+      if (e.key !== 'Enter' || !other.value.trim()) return;
+      notePress(e, deny);
+      decide('deny', other.value.trim());
     });
     card.append(actions, other);
     return card;

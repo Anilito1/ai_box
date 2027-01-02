@@ -25,6 +25,7 @@ import type { HubApi, ProviderBadge } from '../shared/types';
 import { fmtCost, h, icon, ICONS, mark, openMenu } from './dom';
 import { LANG, t, tn } from './i18n';
 import { openTokens } from './tokens';
+import { notePress } from './track';
 
 const exactUsd = (v: number) => `$${v.toFixed(4)}`;
 const compact = new Intl.NumberFormat(LANG, { notation: 'compact', maximumFractionDigits: 1 });
@@ -168,6 +169,7 @@ class CostPanel {
     const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     if (!step) return;
     e.preventDefault();
+    if (e.target instanceof Element) notePress(e, e.target);
     this.setPeriod(PERIODS[(PERIODS.indexOf(this.period) + step + PERIODS.length) % PERIODS.length]);
     this.periodSeg.querySelector<HTMLElement>('.seg.active')?.focus();
   };
@@ -366,6 +368,7 @@ class CostPanel {
       li.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
         e.preventDefault();
+        notePress(e, li);
         open();
       });
     }

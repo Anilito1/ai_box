@@ -5,6 +5,7 @@ import type { HubApi } from '../shared/types';
 import type { ChatView } from './chat';
 import { h, icon, ICONS, mark, openMenu } from './dom';
 import { t, tn } from './i18n';
+import { notePress } from './track';
 
 /** A red count, read out by its row's label. */
 function badge(n: number): HTMLSpanElement {
@@ -313,6 +314,7 @@ export class TopicsView {
     const remove = row.nextElementSibling;
     if ((e.key === 'Delete' || e.key === 'Backspace') && remove instanceof HTMLButtonElement) {
       e.preventDefault();
+      notePress(e, remove);
       remove.click();
       return;
     }
@@ -337,6 +339,7 @@ export class TopicsView {
       const folded = row.getAttribute('aria-expanded') === 'false';
       if (folded === (e.key === 'ArrowRight')) {
         e.preventDefault();
+        notePress(e, row);
         row.click();
       }
       return;

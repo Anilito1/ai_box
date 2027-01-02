@@ -22,6 +22,7 @@ import {
 import type { HubApi } from '../shared/types';
 import { errorNote, h, icon, ICONS, mark, setHidden, setText } from './dom';
 import { LANG, t, tn } from './i18n';
+import { notePress } from './track';
 
 type Key = Parameters<typeof t>[0];
 
@@ -123,6 +124,7 @@ class TokensView {
       if (!step) return;
       e.preventDefault();
       const next = TOKEN_PERIODS[(TOKEN_PERIODS.indexOf(this.filters.period) + step + TOKEN_PERIODS.length) % TOKEN_PERIODS.length];
+      if (e.target instanceof Element) notePress(e, e.target);
       this.change({ period: next });
       this.periodSeg.querySelector<HTMLElement>('.seg.active')?.focus();
     });

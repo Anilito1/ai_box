@@ -31,6 +31,7 @@ import { parseAgentFile } from '../shared/team';
 import type { HarnessId, HubApi } from '../shared/types';
 import { ago, errorNote, fmtTokens, folderName, h, icon, ICONS, mark, openMenu, techDetails } from './dom';
 import { t, tn, type Key } from './i18n';
+import { notePress } from './track';
 
 type Kind = 'mcp' | 'skills';
 type McpFilter = 'all' | McpStatus;
@@ -544,6 +545,7 @@ export class CapsView {
     row.addEventListener('keydown', (e) => {
       if (e.target !== row || (e.key !== 'Enter' && e.key !== ' ')) return;
       e.preventDefault();
+      notePress(e, row);
       toggle();
     });
     return row;
@@ -1132,6 +1134,7 @@ export class CapsView {
     head.addEventListener('keydown', (e) => {
       if (e.target !== head || (e.key !== 'Enter' && e.key !== ' ')) return;
       e.preventDefault();
+      notePress(e, head);
       flip();
     });
     if (!open) return [head];

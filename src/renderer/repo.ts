@@ -20,6 +20,7 @@ import {
 import { ago, copyButton, displayName, errorNote, h, icon, ICONS, mark, openMenu, techDetails } from './dom';
 import { openFileActions, type FileOpener } from './fileActions';
 import { LANG, PLATFORM, t, tn, type Key } from './i18n';
+import { notePress } from './track';
 import {
   BASE_REF_COLOR,
   cssColor,
@@ -253,6 +254,7 @@ export class RepoPanel {
     this.message.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
+        if (!this.commitBtn.disabled) notePress(e, this.commitBtn);
         this.commit(false);
       }
     });

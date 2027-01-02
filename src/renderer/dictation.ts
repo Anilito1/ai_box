@@ -2,7 +2,7 @@ import { releasesHold, type DictationEvent, type DictationKey, type DictationSet
 import type { HubApi } from '../shared/types';
 import { h, icon, ICONS, mark } from './dom';
 import { PLATFORM, t, type Key } from './i18n';
-import { noteUse } from './track';
+import { noteKey } from './track';
 
 // Voice dictation in the composer: a microphone button, and a key to hold (talk while it is down) or tap (talk until
 // it is tapped again). The words appear dimmed where the cursor is while they are being recognised, and settle there
@@ -155,7 +155,7 @@ function onKeyDown(e: KeyboardEvent): void {
     if (!ui) return;
     keyDownAt = Date.now();
     heldCode = null;
-    noteUse('key.dictation');
+    noteKey(e, 'key.dictation');
     void start(ui);
   } else if (run?.sending && !run.away) {
     disarm(run);

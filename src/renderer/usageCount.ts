@@ -2,7 +2,7 @@
 // view and for how long. Pure (an element is only read through the few members below), so it is tested without a
 // window; track.ts plugs it into the document.
 
-import { CLASS, isUse, isView, ROLES, ZONES, type UsageBatch, type UseId, type ViewId } from '../shared/uiUsage';
+import { CLASS, isUse, isView, ROLES, ZONES, type UsageBatch, type ViewId } from '../shared/uiUsage';
 
 /** What is read of an element: never its text, its title, its link nor its value. */
 export interface ElementNames {
@@ -41,16 +41,22 @@ function roleOf(el: ElementNames): string {
   }
 }
 
+/** Around the text of a message. What is inside is an agent's, its `id` attributes included: it says nothing of the zone. */
+const MESSAGE = 'md';
+
 const classes = (el: ElementNames) => (el.getAttribute('class') ?? '').split(/\s+/).filter((c) => CLASS.test(c));
 
+/** The nearest zone around an element, out of any message it is in. */
 function zoneOf(el: ElementNames | null): string {
+  let zone = '';
   for (let at = el; at; at = at.parentElement) {
-    const view = at.getAttribute('data-view')?.split('.')[0];
-    if (view && ZONES.has(view)) return view;
-    const zone = ZONE_BY_ID.get(at.id) ?? classes(at).flatMap((c) => ZONE_BY_CLASS.get(c) ?? [])[0];
-    if (zone) return zone;
+    const own = classes(at);
+    if (own.includes(MESSAGE)) zone = '';
+    if (zone) continue;
+    const view = at.getAttribute('data-view')?.split('.')[0] ?? '';
+    zone = ZONES.has(view) ? view : (ZONE_BY_ID.get(at.id) ?? own.flatMap((c) => ZONE_BY_CLASS.get(c) ?? [])[0] ?? '');
   }
-  return 'app';
+  return zone || 'app';
 }
 
 /**
@@ -69,6 +75,9 @@ export function clickId(target: ElementNames | null): string | null {
   return null;
 }
 
+/** Time is counted at least once a minute (track.ts): a longer gap is the computer asleep, which the clock of Windows counts. */
+const GAP_MAX_MS = 2 * 60_000;
+
 /** Clicks, sections opened and time in view since the last `take`. */
 export class UsageCounter {
   private batch: UsageBatch = { uses: {}, views: {} };
@@ -77,7 +86,9 @@ export class UsageCounter {
   /** When the time in view was last counted; null while nobody watches. */
   private since: number | null = null;
 
-  use(id: UseId | string): void {
+  /** `press`: the key that did it. Held, it repeats, and it is one use all the same. */
+  use(id: string, press?: { readonly repeat: boolean }): void {
+    if (press?.repeat) return;
     this.batch.uses[id] = (this.batch.uses[id] ?? 0) + 1;
   }
 
@@ -112,7 +123,8 @@ export class UsageCounter {
     if (this.since === null) return;
     const ms = Math.round(now - this.since);
     if (ms <= 0) return;
-    for (const id of this.front) this.view(id).ms += ms;
     this.since = now;
+    if (ms > GAP_MAX_MS) return;
+    for (const id of this.front) this.view(id).ms += ms;
   }
 }

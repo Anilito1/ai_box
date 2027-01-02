@@ -40,7 +40,7 @@ import { fileActionsOpen } from './fileActions';
 import { newConversationOpen, openNewConversation } from './newConversation';
 import { openSubagent, refreshSubagent, renderSubagentRows, setSubagentSource } from './subagents';
 import { onPresence, presence, sinceActed } from './presence';
-import { initUsage, noteUse } from './track';
+import { initUsage, noteKey } from './track';
 import { Unshown } from './unshown';
 import { SnapshotReceiver } from '../shared/snapshotWire';
 import { splitBackground } from '../shared/subagentList';
@@ -892,38 +892,38 @@ document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.isComposing || setup.isOpen || capsView.isOpen || forumView.isOpen || purgeView.isOpen || servicesView.isOpen || pastView.isOpen) return;
   if (isMod(e) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
-    noteUse('key.palette');
+    noteKey(e, 'key.palette');
     showPalette(commands());
   } else if (paletteOpen()) {
     return;
   } else if (speedrun.key(e)) {
-    noteUse('key.decisions');
+    noteKey(e, 'key.decisions');
   } else if (isMod(e) && e.key === ',') {
     e.preventDefault();
-    noteUse('key.settings');
+    noteKey(e, 'key.settings');
     void setup.open('settings');
   } else if (isMod(e) && e.key.toLowerCase() === 'f') {
     e.preventDefault();
-    noteUse('key.find');
+    noteKey(e, 'key.find');
     openFind();
   } else if (isMod(e, true) && e.code === 'KeyG') {
     e.preventDefault();
-    noteUse('key.git');
+    noteKey(e, 'key.git');
     repoPanel.toggle();
   } else if (isMod(e, true) && e.key.toLowerCase() === 'm') {
     // The letter, wherever it is: on an AZERTY keyboard M is not on the key QWERTY calls M.
     e.preventDefault();
-    noteUse('key.favorites');
+    noteKey(e, 'key.favorites');
     openFavorites();
   } else if (isMod(e) && e.code === 'KeyN') {
     e.preventDefault();
-    noteUse('key.new-conversation');
+    noteKey(e, 'key.new-conversation');
     newConversation();
   } else if (isMod(e) && /^(Digit|Numpad)[1-9]$/.test(e.code)) {
     // 1: the master; 2 to 9: the team and the active workers, in the sidebar's order. Physical keys: on an AZERTY
     // keyboard the digits are shifted.
     e.preventDefault();
-    noteUse('key.switch');
+    noteKey(e, 'key.switch');
     const n = Number(e.code.slice(-1));
     const target = n === 1 ? null : sidebarOrder().shown[n - 2];
     if (n === 1 || target) openWorker(target ? target.id : null);

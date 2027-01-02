@@ -36,6 +36,21 @@ test('without a name, its zone, what it is and its class', () => {
   assert.equal(clickId(el('div', { role: 'menuitem', class: 'menu-item' }, el('div', { id: 'menu' }))), 'menu:menuitem:menu-item');
 });
 
+test('a click in a message is in the conversation, whatever the message says it is', () => {
+  const message = el('div', { class: 'md' }, el('div', { class: 'msg msg-assistant' }, el('div', { class: 'pane', id: 'pane-master' }, el('body'))));
+  for (const id of ['caps', 'setup', 'menu']) assert.equal(clickId(el('a', {}, el('div', { id }, message))), 'chat:link');
+  assert.equal(clickId(el('a', { id: 'repos' }, message)), 'chat:link');
+  // Shown by a panel, a message is in that panel.
+  assert.equal(clickId(el('a', {}, el('p', { id: 'caps' }, el('div', { class: 'md' }, el('div', { 'data-view': 'subagent' }))))), 'subagent:link');
+});
+
+test('a key held counts once', () => {
+  const c = new UsageCounter();
+  for (const repeat of [false, true, true]) c.use('key.decisions', { repeat });
+  c.use('key.decisions', { repeat: false });
+  assert.deepEqual(c.take(0), { uses: { 'key.decisions': 2 }, views: {} });
+});
+
 test('a click on no control counts for nothing, nor one in a text field', () => {
   assert.equal(clickId(el('p', {}, el('div', { class: 'msg' }, el('div', { id: 'pane-master' })))), null);
   assert.equal(clickId(el('textarea', {}, el('div', { class: 'composer' }))), null);
@@ -79,4 +94,15 @@ test('time counts for what is in front, while someone watches', () => {
   assert.deepEqual(c.take(63_000), { uses: {}, views: { master: { opens: 0, ms: 2_000 } } });
   c.watch(false, 63_000);
   assert.equal(c.take(99_000), null);
+});
+
+test('the computer asleep is not time in front of the app', () => {
+  const c = new UsageCounter();
+  c.show(['master'], ['master'], 0);
+  c.watch(true, 0);
+  c.take(60_000);
+  // Eight hours on the clock, and nobody there.
+  const woken = 60_000 + 8 * 3_600_000;
+  assert.equal(c.take(woken), null);
+  assert.deepEqual(c.take(woken + 30_000), { uses: {}, views: { master: { opens: 0, ms: 30_000 } } });
 });

@@ -21,8 +21,19 @@ const pane = document.getElementById('pane-master') as HTMLElement;
 const workspace = document.getElementById('workspace') as HTMLElement;
 const now = () => performance.now();
 
-/** A use without a click: a shortcut, a message sent with Enter. */
-export function noteUse(id: UseId): void {
+type KeyId = Extract<UseId, `key.${string}`>;
+
+/** A shortcut, or a message sent with Enter. */
+export function noteKey(e: KeyboardEvent, id: KeyId): void {
+  if (on) counter.use(id, e);
+}
+/** A control worked from the keyboard without a click of the browser's (a row that takes Enter, a `click()` of the code): counted as its click. */
+export function notePress(e: KeyboardEvent, el: Element): void {
+  const id = on && clickId(el);
+  if (id) counter.use(id, e);
+}
+/** Any other use without a click. */
+export function noteUse(id: Exclude<UseId, KeyId>): void {
   if (on) counter.use(id);
 }
 
