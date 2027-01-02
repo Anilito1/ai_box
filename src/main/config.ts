@@ -17,6 +17,7 @@ import { isGroupPrefs } from '../shared/topicGroups';
 import { isFolderPrefs, pruneFolders } from '../shared/teamFolders';
 import { checkRole, MODEL_RULE_MAX, normalizeRole, TEAM_MAX, type RoleError } from '../shared/team';
 import { EFFORTS, PROVIDERS, type Account, type Effort, type HubSettings, type Mode, type SettingsPatch, type TeamGroup, type TeamRole } from '../shared/types';
+import { captureShortcutDefault, isShortcut } from '../shared/shortcut';
 import { UPDATE_MODES, type UpdateMode } from '../shared/update';
 import { isMemoryCaps, MEMORY_CAPS_DEFAULTS } from './scopes';
 
@@ -81,6 +82,7 @@ function defaults(lang: Lang, desktop: string): HubConfig {
     seasonDecor: true,
     showSteps: true,
     keepAwake: false,
+    captureShortcut: captureShortcutDefault(process.platform),
     claudeInChrome: true,
     github: { clientId: '', source: 'none', login: '', shareWithSessions: false },
     updates: 'auto',
@@ -158,6 +160,7 @@ function merge(cfg: HubConfig, raw: Raw): string | null {
   take('seasonDecor', raw.seasonDecor, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.seasonDecor = v));
   take('showSteps', raw.showSteps, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.showSteps = v));
   take('keepAwake', raw.keepAwake, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.keepAwake = v));
+  take('captureShortcut', raw.captureShortcut, isShortcut, (v) => (cfg.captureShortcut = v));
   take('claudeInChrome', raw.claudeInChrome, (v): v is boolean => typeof v === 'boolean', (v) => (cfg.claudeInChrome = v));
   take('updates', raw.updates, (v): v is UpdateMode => UPDATE_MODES.includes(v as UpdateMode), (v) => (cfg.updates = v));
   take('background', raw.background, (v): v is string => v === '' || isStr(v, 7, /^#[0-9a-f]{6}$/), (v) => (cfg.background = v));

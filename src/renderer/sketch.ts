@@ -1,7 +1,7 @@
 import { h, icon, ICONS } from './dom';
 import { PLATFORM, t } from './i18n';
-import type { SketchClip, SketchPicture } from '../shared/types';
-import { alphaBounds, arrowHead, cropBox, farEnough, fitPage, History, strokePath, type Op, type Page, type Point, type Tool } from './sketchModel';
+import type { CaptureError, CaptureResult, SketchClip, SketchPicture } from '../shared/types';
+import { alphaBounds, arrowHead, cropBox, farEnough, fitPage, haloOf, History, lineHeight, strokePath, textPlace, wrapText, type Op, type Page, type Point, type Tool } from './sketchModel';
 
 // The sketch window: the user draws with the mouse, then the picture joins the draft like a pasted image. Three layers:
 // the page (white, or a screenshot, which the eraser leaves alone), the ink committed so far (kept in an offscreen
@@ -9,6 +9,9 @@ import { alphaBounds, arrowHead, cropBox, farEnough, fitPage, History, strokePat
 // cache, then the line in progress. The pointer only adds points; nothing else runs per point.
 // A screenshot is drawn on at its own size: the canvas takes its shape, shrunk to fit, and the operations are kept in
 // its pixels, so the attached picture is the screenshot at full size with the drawing on it.
+//
+// The same window opens on a capture of the screen (capture.ts): the capture is then the page it starts on, and the
+// message, the session it goes to and the Send button come below.
 
 const COLORS = [
   ['black', '#1d1d1f'],
@@ -38,29 +41,75 @@ const TOOLS: [Tool, string, string][] = [
   ['arrow', 'a', 'M3.5 12.5l8.5-8.5M6.5 3.5h6v6'],
   ['rect', 'r', 'M2.5 4h11v8h-11z'],
   ['ellipse', 'o', 'M8 3.5c3 0 5.5 2 5.5 4.5S11 12.5 8 12.5 2.5 10.5 2.5 8 5 3.5 8 3.5z'],
+  ['text', 't', 'M3.5 5V3.5h9V5M8 3.5v9M6.5 12.5h3'],
 ];
+/** The letters' height, in CSS pixels, at each thickness. */
+const LETTERS: Record<number, number> = { 2: 14, 4: 20, 8: 32 };
 const REDO = 'M10.5 3.5l3 3-3 3M13.5 6.5h-7a3.5 3.5 0 0 0 0 7H9';
 const CLIP = 'M5.5 3H4a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1h-1.5M6 2h4v2H6zM5.5 11.5l2-2.5 1.5 1.5 1-1 1.5 2';
-const AREA = 'M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3';
 const BLANK = 'M4 2.5h5.5l3 3v8h-8.5zM9.5 2.5v3h3';
 /** How often the clipboard is looked at while the window is open, for the new screenshot mark. */
 const CLIP_EVERY = 2000;
 const TRASH = 'M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5';
 
 /** The last choices: the next sketch starts with them. */
-const pick: { tool: Tool; color: string; size: number } = { tool: 'pen', color: COLORS[0][1], size: SIZES[1][1] };
+const sketchPick: { tool: Tool; color: string; size: number } = { tool: 'pen', color: COLORS[0][1], size: SIZES[1][1] };
+/** Those on a capture are its own: red shows on any application, and black ink may suit the next sketch. */
+const capturePick: typeof sketchPick = { ...sketchPick, color: COLORS[1][1] };
 
 /** One window at a time. */
 let open = false;
+export const sketchOpen = () => open;
+/** The open window takes a capture as its page. */
+let takeCapture: ((pic: SketchPicture) => void) | null = null;
+
+/** A capture of the screen, drawn on then sent. */
+export interface CaptureEdit {
+  /** Its page; the window closes it. */
+  image: ImageBitmap;
+  /** Under the picture: the message and the session it goes to. */
+  rows: HTMLElement;
+  message: HTMLTextAreaElement;
+  /**
+   * Sends the picture with the message, or puts both in the session's draft; a sentence when it could not, and the window
+   * stays. `closed`: the user closed it meanwhile, nothing may leave.
+   */
+  send(file: File, closed: () => boolean): Promise<string | null>;
+  attach(file: File): string | null;
+}
+
+/** Gives a capture to the window already open; false when there is none. */
+export function captureInSketch(pic: SketchPicture): boolean {
+  takeCapture?.(pic);
+  return takeCapture !== null;
+}
+
+/** Why a capture gave no picture, in a line; '' when there is nothing to say (the user cancelled it). */
+export const captureErrorText = (error: CaptureError): string => (error === 'cancelled' || error === 'busy' ? '' : t(`capture.error.${error}`));
+
+/** Letters of `size` pixels in the app's own font. */
+const letters = (size: number) => `600 ${size}px ${getComputedStyle(document.body).fontFamily}`;
 
 function drawOp(ctx: CanvasRenderingContext2D, op: Op): void {
   if (op.kind === 'page' || op.kind === 'clear') return;
   ctx.save();
   ctx.globalCompositeOperation = op.kind === 'stroke' && op.tool === 'eraser' ? 'destination-out' : 'source-over';
   ctx.strokeStyle = ctx.fillStyle = op.kind === 'stroke' && op.tool === 'eraser' ? '#000' : op.color;
-  ctx.lineWidth = op.width;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+  if (op.kind === 'text') {
+    ctx.font = letters(op.size);
+    ctx.lineWidth = op.size / 6;
+    ctx.strokeStyle = haloOf(op.color);
+    // Where the field the words were typed in put them: each line's letters in the middle of its height.
+    const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: down } = ctx.measureText('x');
+    const base = op.at.y + (lineHeight(op.size) - up - down) / 2 + up;
+    op.lines.forEach((line, i) => ctx.strokeText(line, op.at.x, base + i * lineHeight(op.size)));
+    op.lines.forEach((line, i) => ctx.fillText(line, op.at.x, base + i * lineHeight(op.size)));
+    ctx.restore();
+    return;
+  }
+  ctx.lineWidth = op.width;
   ctx.beginPath();
   if (op.kind === 'stroke') {
     const path = strokePath(op.points);
@@ -114,28 +163,41 @@ function group(label: string, ...items: HTMLElement[]): HTMLDivElement {
   return g;
 }
 
-/** Opens the window; `attach` gets the PNG when the user attaches it, after the window closed. */
-export function openSketch(attach: (file: File) => void): void {
-  if (open) return;
+/**
+ * Opens the window, on a white page or on a capture. `to`: who gets the PNG when the user attaches it, after the window
+ * closed, or the capture and where it goes. False when the window is open already.
+ */
+export function openSketch(to: ((file: File) => void) | CaptureEdit): boolean {
+  if (open) return false;
   open = true;
+  const capture = typeof to === 'function' ? null : to;
+  const pick = capture ? capturePick : sketchPick;
   const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const mod = PLATFORM === 'darwin' ? '⌘' : 'Ctrl';
   const dpr = window.devicePixelRatio || 1;
   const cssW = Math.max(240, Math.min(720, window.innerWidth - 112));
-  const cssH = Math.max(160, Math.min(440, window.innerHeight - 208));
+  /** What is not the page: the margins, the tools, the buttons, and below a capture its message and its session. */
+  const around = capture ? 318 : 208;
+  const cssH = Math.max(160, Math.min(440, window.innerHeight - around));
   /** The white page: the window's canvas, in screen pixels. */
   const white: Page = { kind: 'page', image: null, w: Math.round(cssW * dpr), h: Math.round(cssH * dpr) };
   /** A screenshot may use the whole window. */
   const maxW = Math.max(cssW, window.innerWidth - 112);
-  const maxH = Math.max(cssH, window.innerHeight - 208);
-  const history = new History();
+  const maxH = Math.max(cssH, window.innerHeight - around);
+  const history = new History(capture ? { kind: 'page', image: capture.image, w: capture.image.width, h: capture.image.height } : null);
   const page = () => history.page() ?? white;
   /** How the page shows: its size in CSS pixels and how many page pixels one covers. */
   let view = { w: 0, h: 0, scale: 1 };
   let laidOut: Page | null = null;
   let clip: SketchClip = 'none';
-  const bitmaps: ImageBitmap[] = [];
+  const bitmaps: ImageBitmap[] = capture ? [capture.image] : [];
   let current: Op | null = null;
+  /** Words being typed on the page: the field, and where it stands. */
+  let typed: { box: HTMLTextAreaElement; at: Point; room: number } | null = null;
+  /** The last change was in the message, not on the page: Ctrl+Z is the field's. */
+  let wrote = false;
+  /** The picture is being made and handed over. */
+  let sending = false;
   let frame = 0;
   /** This window went (a paste or an export that ends later must not touch the next one). */
   let closed = false;
@@ -144,15 +206,18 @@ export function openSketch(attach: (file: File) => void): void {
   const card = h('div', 'notes-card sketch-card');
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-modal', 'true');
-  card.setAttribute('aria-label', t('sketch.title'));
-  // The window holds the focus, so Enter attaches; a mouse click on a tool leaves it there.
+  card.setAttribute('aria-label', t(capture ? 'capture.title' : 'sketch.title'));
+  // The window holds the focus, or a capture's message, so Enter attaches or sends; a mouse click on a tool leaves it there.
   card.tabIndex = -1;
   card.addEventListener('mousedown', (e) => {
-    if (e.target instanceof Element && e.target.closest('button')) e.preventDefault();
+    if (e.target instanceof Element && (capture ? !e.target.closest('textarea, select, label') : e.target.closest('button'))) e.preventDefault();
   });
 
   const toolBtns = new Map<Tool, HTMLButtonElement>();
-  for (const [tool, , path] of TOOLS) toolBtns.set(tool, toolButton(path, t(`sketch.${tool}`)));
+  // A letter alone is typed in the message: there, the tools' letters go with Alt.
+  const toolLabel = (tool: Tool) => t(`sketch.${tool}`).replace(/\((\w)\)$/, capture ? `(${PLATFORM === 'darwin' ? '⌥' : 'Alt+'}$1)` : '($1)');
+  for (const [tool, , path] of TOOLS) toolBtns.set(tool, toolButton(path, toolLabel(tool)));
+  toolBtns.get('text')!.dataset.track = 'capture.tool-text';
   const colorBtns = COLORS.map(([name, color]) => {
     const btn = h('button', 'sketch-swatch');
     btn.type = 'button';
@@ -176,12 +241,14 @@ export function openSketch(attach: (file: File) => void): void {
   clipMark.hidden = true;
   clipBtn.classList.add('sketch-clip');
   clipBtn.append(clipMark);
-  const areaBtn = toolButton(AREA, t('sketch.capture'));
+  const areaBtn = toolButton(ICONS.capture, t(capture ? 'capture.retake' : 'sketch.capture'));
+  areaBtn.dataset.track = capture ? 'capture.retake' : 'capture.sketch';
   areaBtn.hidden = true;
   const blankBtn = toolButton(BLANK, t('sketch.blank'));
   const undoBtn = toolButton(ICONS.undo, t('sketch.undo', { mod }));
   const redoBtn = toolButton(REDO, t('sketch.redo', { mod }));
   const clearBtn = toolButton(TRASH, t('sketch.clear'));
+  clipBtn.hidden = blankBtn.hidden = !!capture;
   const bar = h('div', 'sketch-bar');
   bar.append(
     group(t('sketch.background'), clipBtn, areaBtn, blankBtn),
@@ -212,17 +279,30 @@ export function openSketch(attach: (file: File) => void): void {
   eraserRing.hidden = true;
   stage.append(eraserRing);
 
-  const hint = h('span', 'sketch-hint', t('sketch.hint', { mod }));
+  const help = t(capture ? 'capture.keys' : 'sketch.hint', { mod });
+  const hint = h('span', 'sketch-hint', help);
   hint.setAttribute('aria-live', 'polite');
   const cancel = h('button', 'btn ghost', t('sketch.cancel'));
   cancel.type = 'button';
   cancel.title = `${t('sketch.cancel')} (Esc)`;
-  const attachBtn = h('button', 'btn primary', t('sketch.attach'));
+  const attachBtn = h('button', capture ? 'btn' : 'btn primary', t(capture ? 'capture.attach' : 'sketch.attach'));
   attachBtn.type = 'button';
-  attachBtn.title = `${t('sketch.attach')} (↵)`;
+  attachBtn.title = capture ? t('capture.attachTitle') : `${t('sketch.attach')} (↵)`;
+  const sendBtn = h('button', 'btn primary', t('capture.send'));
+  sendBtn.type = 'button';
+  sendBtn.title = `${t('capture.send')} (↵)`;
+  /** What Enter does. */
+  const primary = capture ? sendBtn : attachBtn;
   const foot = h('div', 'notes-foot sketch-foot');
   foot.append(hint, cancel, attachBtn);
   card.append(bar, stage, foot);
+  if (capture) {
+    cancel.dataset.track = 'capture.cancel';
+    attachBtn.dataset.track = 'capture.attach';
+    sendBtn.dataset.track = 'capture.send';
+    foot.append(sendBtn);
+    foot.before(capture.rows);
+  }
   overlay.append(card);
 
   const wipe = (ctx: CanvasRenderingContext2D) => {
@@ -280,22 +360,27 @@ export function openSketch(attach: (file: File) => void): void {
     for (const btn of colorBtns) btn.setAttribute('aria-pressed', String(btn.dataset.color === pick.color));
     for (const btn of sizeBtns) btn.setAttribute('aria-pressed', String(Number(btn.dataset.size) === pick.size));
     stage.classList.toggle('erasing', pick.tool === 'eraser');
+    stage.classList.toggle('writing', pick.tool === 'text');
     const r = pick.size * ERASER_SCALE;
     eraserRing.style.width = eraserRing.style.height = `${r}px`;
     undoBtn.disabled = !history.canUndo;
     redoBtn.disabled = !history.canRedo;
     clearBtn.disabled = history.visible().length === 0;
     blankBtn.disabled = !page().image;
-    attachBtn.disabled = !history.hasContent;
+    attachBtn.disabled = sendBtn.disabled = sending || (!history.hasContent && !typed?.box.value.trim());
   };
   const syncClip = () => {
     clipMark.hidden = clip !== 'fresh';
     clipBtn.title = t(clip === 'fresh' ? 'sketch.pasteNew' : 'sketch.paste', { mod });
     clipBtn.setAttribute('aria-label', clipBtn.title);
   };
-  const note = (text = '') => {
-    hint.textContent = text || t('sketch.hint', { mod });
-    hint.classList.toggle('error', text !== '');
+  const note = (text = '', error = text !== '') => {
+    hint.textContent = hint.title = text || help;
+    hint.classList.toggle('error', error);
+  };
+  const push = (op: Op) => {
+    history.push(op);
+    wrote = false;
   };
 
   // ---------- drawing ----------
@@ -313,14 +398,18 @@ export function openSketch(attach: (file: File) => void): void {
   ink.c.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || current) return;
     e.preventDefault();
+    // Words being typed: a click beside them only ends them.
+    if (typed) return void endText(true);
     try {
       ink.c.setPointerCapture(e.pointerId);
     } catch {
       // A pointer the page made up (a test) cannot be captured; the line is drawn all the same.
     }
+    if (pick.tool === 'text') return void (writing = true);
     box = ink.c.getBoundingClientRect();
     const p = at(e);
-    const { tool, color } = pick;
+    const { color } = pick;
+    const tool = pick.tool as Exclude<Tool, 'text'>;
     // A line looks as thick on a big screenshot shown small as on the white page.
     const size = pick.size * view.scale;
     current =
@@ -349,7 +438,7 @@ export function openSketch(attach: (file: File) => void): void {
     if (!op) return;
     const slip = op.kind === 'shape' && Math.hypot(op.to.x - op.from.x, op.to.y - op.from.y) < MIN_SHAPE * view.scale;
     if (!slip) {
-      history.push(op);
+      push(op);
       drawOp(cache.ctx, op);
       note();
     }
@@ -358,8 +447,70 @@ export function openSketch(attach: (file: File) => void): void {
     present();
     sync();
   };
-  ink.c.addEventListener('pointerup', finish);
-  ink.c.addEventListener('pointercancel', finish);
+  // ---------- words ----------
+  /** The button went down with the text tool: the field opens when it comes up, which no longer moves the focus. */
+  let writing = false;
+  const letterSize = () => LETTERS[pick.size] * view.scale;
+  const styleText = () => {
+    if (!typed) return;
+    const { box: field, at: p, room } = typed;
+    field.style.left = `${p.x / view.scale}px`;
+    field.style.top = `${p.y / view.scale}px`;
+    field.style.maxWidth = `${room / view.scale}px`;
+    field.style.font = letters(LETTERS[pick.size]);
+    field.style.lineHeight = String(lineHeight(1));
+    field.style.color = pick.color;
+    field.style.setProperty('--halo', haloOf(pick.color));
+  };
+  const startText = (p: Point) => {
+    const field = h('textarea', 'sketch-text');
+    field.rows = 1;
+    field.spellcheck = false;
+    field.setAttribute('aria-label', t('sketch.textField'));
+    typed = { box: field, ...textPlace(p, letterSize(), page()) };
+    styleText();
+    stage.append(field);
+    field.addEventListener('input', sync);
+    field.addEventListener('blur', () => typed?.box === field && endText(true, false));
+    field.focus();
+    note(t('sketch.textHint'), false);
+  };
+  /** The words join the page, or go (`keep` false). `refocus`: unless the focus went elsewhere on its own. */
+  const endText = (keep: boolean, refocus = true) => {
+    if (!typed) return;
+    const { box: field, at: p, room } = typed;
+    typed = null;
+    field.remove();
+    if (refocus) home();
+    if (keep && field.value.trim()) {
+      const size = letterSize();
+      cache.ctx.save();
+      cache.ctx.font = letters(size);
+      const lines = wrapText(field.value, room, (s) => cache.ctx.measureText(s).width);
+      cache.ctx.restore();
+      const op: Op = { kind: 'text', color: pick.color, size, at: p, lines };
+      push(op);
+      drawOp(cache.ctx, op);
+      present();
+    }
+    note();
+    sync();
+  };
+  /** Where the focus stays: the message of a capture, else the window. */
+  const home = () => (capture?.message ?? card).focus();
+
+  ink.c.addEventListener('pointerup', (e) => {
+    if (writing) {
+      writing = false;
+      box = null;
+      return startText(at(e));
+    }
+    finish();
+  });
+  ink.c.addEventListener('pointercancel', () => {
+    writing = false;
+    finish();
+  });
   ink.c.addEventListener('lostpointercapture', finish);
   ink.c.addEventListener('pointerenter', (e) => {
     eraserRing.hidden = false;
@@ -369,24 +520,36 @@ export function openSketch(attach: (file: File) => void): void {
 
   // ---------- controls ----------
   const choose = (change: Partial<typeof pick>) => {
+    // Another tool ends the words being typed; a colour or a thickness changes them.
+    if (change.tool && change.tool !== 'text') endText(true);
     Object.assign(pick, change);
+    if (typed) Object.assign(typed, textPlace(typed.at, letterSize(), page()));
+    styleText();
     sync();
   };
   for (const [tool, btn] of toolBtns) btn.addEventListener('click', () => choose({ tool }));
   for (const btn of colorBtns) btn.addEventListener('click', () => choose({ color: btn.dataset.color, tool: pick.tool === 'eraser' ? 'pen' : pick.tool }));
   for (const btn of sizeBtns) btn.addEventListener('click', () => choose({ size: Number(btn.dataset.size) }));
-  const undo = () => current === null && history.undo() && rebuild();
-  const redo = () => current === null && history.redo() && rebuild();
+  const undo = () => {
+    endText(true);
+    if (current === null && history.undo()) rebuild();
+  };
+  const redo = () => {
+    endText(true);
+    if (current === null && history.redo()) rebuild();
+  };
   undoBtn.addEventListener('click', undo);
   redoBtn.addEventListener('click', redo);
   clearBtn.addEventListener('click', () => {
+    endText(true);
     if (history.visible().length === 0) return;
-    history.push({ kind: 'clear' });
+    push({ kind: 'clear' });
     rebuild();
   });
   blankBtn.addEventListener('click', () => {
+    endText(true);
     if (!page().image || current) return;
-    history.push(white);
+    push(white);
     rebuild();
   });
 
@@ -404,7 +567,8 @@ export function openSketch(attach: (file: File) => void): void {
       if (closed) return bitmap.close();
       bitmaps.push(bitmap);
       finish();
-      history.push({ kind: 'page', image: bitmap, w: bitmap.width, h: bitmap.height });
+      endText(true);
+      push({ kind: 'page', image: bitmap, w: bitmap.width, h: bitmap.height });
       rebuild();
       note();
       if (!(pic instanceof Blob) && pic.hash) {
@@ -414,7 +578,7 @@ export function openSketch(attach: (file: File) => void): void {
         syncClip();
       }
     } catch {
-      note(t('sketch.pasteFailed'));
+      note(t(capture ? 'capture.error.failed' : 'sketch.pasteFailed'));
     } finally {
       loading = false;
     }
@@ -447,6 +611,7 @@ export function openSketch(attach: (file: File) => void): void {
   };
   // A Mac's Edit menu pastes on Cmd+V (a copied picture file too); the other systems only see the key, read below.
   const onPaste = (e: ClipboardEvent) => {
+    if (typed) return;
     e.preventDefault();
     const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
     if (!file) return paste();
@@ -457,17 +622,19 @@ export function openSketch(attach: (file: File) => void): void {
   /** The window steps aside while the user picks an area of the screen, then comes back with it as the page. */
   const captureArea = async () => {
     if (busy()) return;
+    endText(true);
     capturing = true;
     overlay.style.visibility = 'hidden';
-    // Two frames: the window is off the screen before the area is picked.
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const pic = await window.hub.sketchCapture().catch(() => null);
+    await offScreen();
+    const result = await window.hub.capture().catch((): CaptureResult => ({ ok: false, error: 'failed' }));
     capturing = false;
     if (closed) return;
     overlay.style.visibility = '';
-    card.focus();
-    if (pic) await addImage(pic);
+    home();
+    if (result.ok) await addImage(result.picture);
+    else note(captureErrorText(result.error));
   };
+  takeCapture = (pic) => void addImage(pic);
   clipBtn.addEventListener('click', paste);
   areaBtn.addEventListener('click', () => void captureArea());
 
@@ -497,23 +664,35 @@ export function openSketch(attach: (file: File) => void): void {
     if (p.image) ctx.drawImage(p.image, 0, 0);
     ctx.drawImage(inked, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h);
     const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, 'image/png'));
-    return blob ? new File([blob], `${t('sketch.title').toLowerCase()}.png`, { type: 'image/png' }) : null;
+    return blob ? new File([blob], `${t(capture ? 'capture.file' : 'sketch.title').toLowerCase()}.png`, { type: 'image/png' }) : null;
   };
-  const submit = () => {
-    if (!history.hasContent || current || attachBtn.disabled) return;
-    attachBtn.disabled = true;
+  const submit = (send: boolean) => {
+    endText(true);
+    if (!history.hasContent || current || loading || sending) return;
+    sending = true;
+    sync();
     void picture()
-      .then((file) => {
+      .then(async (file) => {
         if (closed) return;
         if (!file) throw new Error('empty');
-        close();
-        attach(file);
+        if (typeof to === 'function') {
+          close();
+          return to(file);
+        }
+        const refused = send ? await to.send(file, () => closed) : to.attach(file);
+        if (refused === null) return close();
+        if (closed) return;
+        sending = false;
+        note(refused);
+        sync();
+        home();
       })
       .catch(() => {
         if (closed) return;
         // Everything drawn was erased, or the picture could not be made: the window stays, with the drawing.
-        attachBtn.disabled = false;
-        note(t('sketch.empty'));
+        sending = false;
+        sync();
+        note(t(capture ? 'capture.error.failed' : 'sketch.empty'));
       });
   };
 
@@ -524,65 +703,92 @@ export function openSketch(attach: (file: File) => void): void {
     e.stopPropagation();
     // Picking an area of the screen: the window is out of sight.
     if (capturing) return e.preventDefault();
-    const key = e.key.toLowerCase();
+    // Letters being composed: Enter and Escape are the input method's.
+    if (e.isComposing) return;
+    const focused = document.activeElement;
+    const inText = typed !== null && focused === typed.box;
+    const inField = inText || focused instanceof HTMLTextAreaElement || focused instanceof HTMLSelectElement;
+    // A Mac's Option key types another letter: the key's own is read.
+    const key = e.altKey && PLATFORM === 'darwin' ? e.code.replace(/^Key/, '').toLowerCase() : e.key.toLowerCase();
+    /** Ctrl+Z in a field takes back what was typed there, in the message only when it is the last thing done. */
+    const fieldUndoes = inText || (inField && wrote);
     if (e.key === 'Escape') {
       e.preventDefault();
-      close();
-    } else if (e.key === 'Enter' && !e.repeat && !(document.activeElement instanceof HTMLButtonElement && document.activeElement !== attachBtn)) {
+      if (inText) endText(false);
+      else close();
+    } else if (e.key === 'Enter') {
+      if (focused instanceof HTMLButtonElement || focused instanceof HTMLSelectElement || (inField && e.shiftKey)) return;
       e.preventDefault();
-      submit();
-    } else if (isMod(e) && key === 'z') {
+      if (e.repeat) return;
+      if (inText) endText(true);
+      // As a click, so that both ways are one.
+      else primary.click();
+    } else if (isMod(e) && !e.altKey && (key === 'z' || key === 'y')) {
+      if (fieldUndoes) return;
       e.preventDefault();
-      if (e.shiftKey) redo();
+      if (key === 'y' || e.shiftKey) redo();
       else undo();
-    } else if (isMod(e) && key === 'y') {
+    } else if (isMod(e) && key === 'v' && !e.shiftKey && !inField) {
       e.preventDefault();
-      redo();
-    } else if (isMod(e) && key === 'v' && !e.shiftKey) {
-      e.preventDefault();
-      paste();
+      if (!capture) paste();
     } else if (e.key === 'Tab') {
-      const stops = [...card.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
-      const i = stops.indexOf(document.activeElement as HTMLButtonElement);
+      const stops = [...card.querySelectorAll<HTMLElement>('button:not(:disabled), textarea, select')].filter((el) => el.offsetParent !== null && el !== typed?.box);
+      const i = stops.indexOf(focused as HTMLElement);
       e.preventDefault();
       stops[e.shiftKey ? (i <= 0 ? stops.length - 1 : i - 1) : (i + 1) % stops.length]?.focus();
-    } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+    } else if (!e.ctrlKey && !e.metaKey && (e.altKey || !inField)) {
       const tool = TOOLS.find(([, k]) => k === key);
-      if (tool) choose({ tool: tool[0] });
+      if (!tool) return;
+      e.preventDefault();
+      choose({ tool: tool[0] });
     }
   };
   function close(): void {
     if (closed) return;
     closed = true;
     open = false;
+    takeCapture = null;
+    typed = null;
     cancelAnimationFrame(frame);
     current = null;
-    document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('keydown', onKey, true);
     document.removeEventListener('paste', onPaste, true);
     window.removeEventListener('focus', onFocus);
     window.clearInterval(poll);
     for (const b of bitmaps) b.close();
     overlay.classList.add('closing');
     window.setTimeout(() => overlay.remove(), 240);
-    if (returnFocus?.isConnected) returnFocus.focus();
+    // Unless the conversation the capture went to has taken it.
+    if (returnFocus?.isConnected && (document.activeElement === document.body || overlay.contains(document.activeElement))) returnFocus.focus();
   }
   cancel.addEventListener('click', close);
-  attachBtn.addEventListener('click', submit);
-  document.addEventListener('keydown', onKey, true);
-  document.addEventListener('paste', onPaste, true);
+  attachBtn.addEventListener('click', () => submit(false));
+  sendBtn.addEventListener('click', () => submit(true));
+  // Before the windows below this one, which listen on the document.
+  window.addEventListener('keydown', onKey, true);
   const onFocus = () => void peek();
-  window.addEventListener('focus', onFocus);
-  // Nothing tells the page the clipboard changed (a screenshot taken with the window open): it is looked at now and then.
-  const poll = window.setInterval(onFocus, CLIP_EVERY);
+  let poll = 0;
 
   document.body.append(overlay);
   rebuild();
-  card.focus();
+  home();
+  void window.hub.captureState().then((can) => (areaBtn.hidden = !can.supported));
+  if (capture) {
+    capture.message.addEventListener('input', () => (wrote = true));
+    return true;
+  }
+  document.addEventListener('paste', onPaste, true);
+  window.addEventListener('focus', onFocus);
+  // Nothing tells the page the clipboard changed (a screenshot taken with the window open): it is looked at now and then.
+  poll = window.setInterval(onFocus, CLIP_EVERY);
   // A screenshot taken just before opening is the page, unless it was drawn on already or the user started drawing.
   void window.hub.sketchTake(true).then((pic) => {
     if (closed) return;
     if (pic && !history.canUndo && !current && !loading) void addImage(pic);
     void peek();
   });
-  void window.hub.sketchCanCapture().then((can) => (areaBtn.hidden = !can));
+  return true;
 }
+
+/** Lets what was just hidden leave the screen before it is pictured. */
+export const offScreen = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms));

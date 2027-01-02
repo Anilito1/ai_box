@@ -42,6 +42,7 @@ import { FindBar } from './find';
 import { Older } from './older';
 import { shortcut } from './palette';
 import { openSketch } from './sketch';
+import { captureKeys, onCaptureState, startCapture } from './capture';
 import { RemoteControl } from './remote';
 import { SlashMenu } from './slash';
 import { StepLine } from './stepLine';
@@ -156,6 +157,12 @@ const FAVORITES_TAB = '*';
 const modeHint = (mode: Mode) => (mode === 'dontAsk' ? '' : t(`modeHint.${mode}`));
 
 /** One conversation panel: header, message stream and composer (VS Code extension layout). */
+/** Who runs a session's model, as the app names them: the provider's label, else its account's name; '' when unknown. */
+export function providerName(s: SessionView, accounts: AccountBadge[], providers: ProviderBadge[]): string {
+  const badge = accounts.find((a) => a.id === s.account);
+  return providers.find((p) => p.id === badge?.provider)?.label ?? badge?.name ?? '';
+}
+
 export class ChatView {
   private readonly head: { dot: HTMLSpanElement; name: HTMLSpanElement; status: HTMLSpanElement; mission: HTMLSpanElement; cwd: HTMLSpanElement };
   private readonly stream: Stream;
@@ -445,6 +452,17 @@ export class ChatView {
     this.autonomyBtn.hidden = true;
     this.autonomyBtn.type = 'button';
     this.autonomyBtn.append(icon(ICONS.autonomy));
+    const captureBtn = h('button', 'cbtn cbtn-icon cbtn-capture');
+    captureBtn.dataset.track = 'capture.start';
+    captureBtn.hidden = true;
+    captureBtn.setAttribute('aria-label', t('capture.title'));
+    captureBtn.append(icon(ICONS.capture));
+    captureBtn.addEventListener('click', () => void startCapture(this.session?.id ?? null));
+    onCaptureState((state) => {
+      captureBtn.hidden = !state.supported;
+      const keys = captureKeys(state);
+      captureBtn.title = t('capture.button') + (keys ? ` (${keys})` : '');
+    });
     this.autonomyBtn.addEventListener('click', () => {
       const next = this.autonomyBtn.getAttribute('aria-pressed') !== 'true';
       this.setAutonomy({ enabled: next, minutes: this.autonomyMinutes, nextAt: null, pending: false, latest: false });
@@ -452,7 +470,7 @@ export class ChatView {
     });
     const bar = h('div', 'composer-bar');
     this.micBtn = voice.button;
-    bar.append(attachBtn, this.sketchBtn, this.modeBtn, this.remote.chip, this.modelBtn, slashBtn, this.autonomyBtn, h('span', 'spacer'), ctxRoot, voice.button, this.sendBtn);
+    bar.append(attachBtn, this.sketchBtn, captureBtn, this.modeBtn, this.remote.chip, this.modelBtn, slashBtn, this.autonomyBtn, h('span', 'spacer'), ctxRoot, voice.button, this.sendBtn);
     const box = h('div', 'composer-box');
     box.append(this.slash.root, this.remote.panel, this.attachStrip, this.attachNote, this.slash.confirmation, voice.field, bar, this.fileInput);
     box.addEventListener('mousedown', (e) => {
@@ -875,8 +893,7 @@ export class ChatView {
     this.modeBtn.classList.toggle('danger', s.mode === 'bypassPermissions');
     setTitle(this.modeBtn, s.mode ? modeHint(s.mode) : t('chat.modeTitle'));
     // One button for the provider and the model: "DeepSeek · V4 Pro", the effort beside it.
-    const badge = this.accounts.find((a) => a.id === s.account);
-    const provider = this.providers.find((p) => p.id === badge?.provider)?.label ?? badge?.name ?? '';
+    const provider = providerName(s, this.accounts, this.providers);
     const shown = provider && s.modelLabel.startsWith(provider) ? s.modelLabel.slice(provider.length).trim() || s.modelLabel : s.modelLabel;
     const note = s.fallbackFrom ? t('chat.fallbackFrom', { name: this.accounts.find((a) => a.id === s.fallbackFrom)?.name ?? s.fallbackFrom }) : s.accountPending ? t('chat.accountPending') : '';
     const muted = [s.effort ? effortLabel(s.effort) : '', s.ultracode && s.ultracodeAccess === 'allowed' ? t('chat.ultracode') : '', note].filter(Boolean).join(' · ');
@@ -1173,6 +1190,25 @@ export class ChatView {
     this.input.focus();
     (what === 'sketch' ? this.sketchBtn : this.micBtn).click();
     return true;
+  }
+
+  /** A capture and its words join the draft, after what it holds; a sentence when it cannot take them now. */
+  addCapture(file: File, text: string): string | null {
+    if (isDictating(this.input)) return t('capture.dictating');
+    void this.addFiles([file]);
+    if (text) {
+      this.input.value = this.input.value.trim() ? `${this.input.value}\n${text}` : text;
+      this.input.setSelectionRange(this.input.value.length, this.input.value.length);
+      this.history.reset();
+      this.syncSend();
+    }
+    this.input.focus();
+    return null;
+  }
+
+  /** A message was just sent here from elsewhere: it is followed, as one sent from this field. */
+  showEnd(): void {
+    this.stream.toEnd();
   }
 
   /** The search in this conversation; false when this pane shows none. */

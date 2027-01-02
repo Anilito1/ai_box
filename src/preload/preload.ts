@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { SpaceNotice } from '../shared/space';
 import type { AlertKind } from '../shared/alerts';
 import type { DictationEvent } from '../shared/dictation';
-import type { ChatItem, HubApi, HubEventKind, RepoStatus, SessionPulse, SnapshotWire, TeamRole } from '../shared/types';
+import type { CaptureResult, ChatItem, HubApi, HubEventKind, RepoStatus, SessionPulse, SnapshotWire, TeamRole } from '../shared/types';
 import type { NewsToast } from '../shared/news';
 import type { CliRun } from '../shared/cliUpdate';
 import type { MachineHistoryView } from '../shared/machineHistory';
@@ -60,8 +60,13 @@ const api: HubApi = {
   sketchPeek: () => ipcRenderer.invoke('sketch:peek'),
   sketchTake: (onlyFresh) => ipcRenderer.invoke('sketch:take', onlyFresh),
   sketchTaken: (hash) => ipcRenderer.send('sketch:taken', hash),
-  sketchCanCapture: () => ipcRenderer.invoke('sketch:can-capture'),
-  sketchCapture: () => ipcRenderer.invoke('sketch:capture'),
+  captureState: () => ipcRenderer.invoke('capture:state'),
+  // Checked here, out of the page's reach: a capture follows a click or a key of the user, never a script alone.
+  capture: () => (navigator.userActivation.isActive ? ipcRenderer.invoke('capture:pick') : Promise.resolve({ ok: false, error: 'cancelled' })),
+  captureReading: (on) => ipcRenderer.send('capture:reading', on),
+  onCapture: (cb) => {
+    ipcRenderer.on('hub:capture', (_e, result: CaptureResult) => cb(result));
+  },
   interrupt: (id) => ipcRenderer.send('session:interrupt', id),
   setModel: (id, model) => ipcRenderer.send('session:model', id, model),
   setEffort: (id, effort) => ipcRenderer.send('session:effort', id, effort),

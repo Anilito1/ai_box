@@ -81,6 +81,7 @@ Your password may be asked once (git, or the security sandbox on Ubuntu 23.10+).
 | Who decided | Each session says who picked its model and effort (you, the master, the post, a retry), with one click back to the post's setting. |
 | Usage bar | Today's API cost, your plan's limits that really apply, and a cost panel per provider, repo and mission. |
 | Video | Generate videos with Venice models from text or your images; price announced first. |
+| Screen capture | Ctrl+Shift+PrtScn from any application (or the composer's button): pick an area, draw on it, add a message, send it to a session. |
 | Attachments | Any file (PDF, Office, ZIP, audio, video, HEIC…); images read by a model appear as thumbnails. |
 
 **Git, MCP, skills and files**

@@ -5014,6 +5014,100 @@ button.scm-file-label:focus-visible {
 .sketch-hint.error {
   color: var(--danger-text);
 }
+/* Those a capture has no use for, or that this computer cannot do. */
+.sketch-tool[hidden] {
+  display: none;
+}
+/* Words typed on the picture, where and as they will be drawn (drawOp in sketch.ts). */
+.sketch-stage.writing {
+  cursor: text;
+}
+.sketch-text {
+  position: absolute;
+  min-width: 1.5em;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  outline: 1px dashed rgba(0, 0, 0, 0.7);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.12);
+  resize: none;
+  field-sizing: content;
+  paint-order: stroke fill;
+  -webkit-text-stroke: calc(1em / 6) var(--halo);
+}
+/* A capture of the screen in that window: the message and the session it goes to, under the picture. */
+.capture-rows {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--sp-2);
+  /* Its words never widen the window, which is as wide as the picture or the tools. */
+  contain: inline-size;
+  padding: 0 var(--sp-3) var(--sp-3);
+}
+.capture-rows .capture-message {
+  max-height: 84px;
+  overflow-y: auto;
+  resize: none;
+  field-sizing: content;
+}
+.capture-line {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.capture-to {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.capture-to .setup-select {
+  max-width: 260px;
+  text-overflow: ellipsis;
+}
+.capture-privacy {
+  flex: 1 1 0;
+  min-width: 160px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+}
+/* Where the message field has no room left for it: the palette and the shortcut still capture. */
+@container (max-width: 320px) {
+  .composer-bar .cbtn-capture {
+    display: none;
+  }
+}
+/* The capture shortcut in the settings. */
+.capture-press {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.capture-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  max-width: 560px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  border-radius: var(--r-md);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.capture-warning .ico {
+  flex: none;
+  margin-top: 3px;
+}
 .lightbox {
   position: fixed;
   inset: 0;
