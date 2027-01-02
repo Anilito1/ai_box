@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { readdir, readFile, rm, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { addBatch, DAYS_KEPT, dayKey, dayText, emptyDay, exportText, isDayKey, lastDays, parseDay, reportOf, usageFacts, type ExportFormat, type UsageDay, type UsageReport } from '../shared/uiUsage';
+import { addBatch, DAYS_KEPT, dayKey, dayText, exportText, isDayKey, lastDays, parseDay, reportOf, usageFacts, type ExportFormat, type UsageDay, type UsageReport } from '../shared/uiUsage';
 import { StateWriter } from './stateWriter';
 
 /** What the page sends within this long is saved at once. */
@@ -20,6 +20,8 @@ export class UiUsage {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** The day this start of the app was last counted in. */
   private launchedOn = '';
+  /** The erasing under way. */
+  private clearing: Promise<void> | null = null;
 
   constructor(
     dataDir: string,
@@ -37,9 +39,10 @@ export class UiUsage {
 
   /** What the page counted since its last report. */
   add(batch: unknown): void {
-    if (!this.on) return;
+    // While the files are being erased, today's would be read again, then saved with all it held.
+    if (!this.on || this.clearing) return;
     const day = this.dayOf(dayKey(this.now()));
-    if (!addBatch(day, batch)) return;
+    if (!day || !addBatch(day, batch)) return;
     if (this.launchedOn !== day.day) {
       this.launchedOn = day.day;
       day.launches++;
@@ -71,7 +74,10 @@ export class UiUsage {
   }
 
   /** Erases all of it; the count goes on from zero when it is on. */
-  async clear(): Promise<void> {
+  clear(): Promise<void> {
+    return (this.clearing ??= this.erase().finally(() => (this.clearing = null)));
+  }
+  private async erase(): Promise<void> {
     const writer = this.writer;
     this.forget();
     this.launchedOn = '';
@@ -119,18 +125,24 @@ export class UiUsage {
     this.writer.write(dayText(this.today));
   }
 
-  /** The day being counted: read from its file at the first count of a start, and at midnight. */
-  private dayOf(key: string): UsageDay {
+  /** The day being counted: read from its file at the first count of a start, and at midnight. Null when it cannot be read. */
+  private dayOf(key: string): UsageDay | null {
     if (this.today?.day === key) return this.today;
     // The day left behind is on disk before the new one starts.
     if (this.today) this.stop();
     const file = join(this.dir, `${key}.json`);
-    let day = emptyDay(key);
+    let text = '';
     try {
-      day = parseDay(key, readFileSync(file, 'utf8'));
-    } catch {
-      // The first count of that day.
+      text = readFileSync(file, 'utf8');
+    } catch (err) {
+      // No file: the first count of that day. Held by another program or refused, it may hold a whole day: a save would
+      // replace it, so these counts are dropped, and the next ones try again.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.error('usage read failed:', err instanceof Error ? err.message : err);
+        return null;
+      }
     }
+    const day = parseDay(key, text);
     this.writer = new StateWriter(file, (err) => console.error('usage save failed:', err instanceof Error ? err.message : err));
     this.prune(key);
     return (this.today = day);

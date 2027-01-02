@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -111,6 +112,53 @@ test('erasing takes all of it, what is not saved yet included', async (t) => {
   u.add(BATCH);
   u.stop();
   assert.equal((await u.days())[0].uses['nav.ideas'], 1);
+});
+
+test('what the page sends while everything is being erased brings nothing back', async (t) => {
+  const data = folder(t);
+  const u = new UiUsage(data, true, clock().now);
+  u.add(BATCH);
+  u.flush();
+  const erased = u.clear();
+  u.add(BATCH);
+  const again = u.clear();
+  u.add(BATCH);
+  await Promise.all([erased, again]);
+  u.stop();
+  assert.deepEqual(readdirSync(data), []);
+  // Erased, the count goes on.
+  u.add(BATCH);
+  u.stop();
+  assert.equal((await u.days())[0].uses['nav.ideas'], 1);
+});
+
+test('a day that cannot be read for a moment is not taken for a new one', async (t) => {
+  const data = folder(t);
+  const before = new UiUsage(data, true, clock().now);
+  before.add(BATCH);
+  before.stop();
+  const file = join(before.dir, '2027-01-31.json');
+  const kept = readFileSync(file, 'utf8');
+
+  const said = t.mock.method(console, 'error', () => undefined);
+  const read = t.mock.method(fs, 'readFileSync', () => {
+    throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+  });
+  syncBuiltinESMExports();
+  const u = new UiUsage(data, true, clock().now);
+  try {
+    u.add(BATCH);
+    u.stop();
+  } finally {
+    read.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(said.mock.callCount(), 1);
+  assert.equal(readFileSync(file, 'utf8'), kept);
+  // Readable again, it goes on from what it held.
+  u.add(BATCH);
+  u.stop();
+  assert.equal((await u.days())[0].uses['nav.ideas'], 2);
 });
 
 test('a file of another\'s in the folder is left alone', async (t) => {
