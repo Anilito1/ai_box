@@ -9564,6 +9564,13 @@ input[type='radio']:focus-visible {
 .purge-all {
   flex: none;
 }
+/* asked for already, or not possible here */
+.purge-group .icon-btn:disabled,
+.purge-row:is(:hover, :focus-within, .open) .icon-btn:disabled {
+  opacity: 0.4;
+  background: transparent;
+  cursor: default;
+}
 /* a judged folder or file: its name, then the whole reason below, aligned on the name */
 .caps-row.purge-row.judged {
   height: auto;
