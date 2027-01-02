@@ -125,6 +125,18 @@ export class Triage {
     return first && marks.every((m) => m === first) ? this.reason(first) : '';
   }
 
+  /** What the files of a folder add up to, when the agent did not say the same of them all. */
+  mixed(keys: (string | number)[]): string {
+    const n = this.count(keys);
+    return t('triage.mixed', { deletable: n.deletable, keep: n.keep, check: n.check + n.none });
+  }
+
+  private count(keys: (string | number)[]): Record<TriageVerdict | 'none', number> {
+    const n = { deletable: 0, keep: 0, check: 0, none: 0 };
+    for (const k of keys) n[this.mark(k)?.verdict ?? 'none']++;
+    return n;
+  }
+
   /** How far it is, or how it ended. `keys`: the elements on screen that may go. */
   line(keys: (string | number)[]): HTMLElement | null {
     const { run } = this.view;
@@ -149,8 +161,7 @@ export class Triage {
       line.append(h('span', '', t('triage.failed', { error: errorText(run.error) })));
       return line;
     }
-    const n = { deletable: 0, keep: 0, check: 0, none: 0 };
-    for (const k of keys) n[this.mark(k)?.verdict ?? 'none']++;
+    const n = this.count(keys);
     const parts = [t('triage.done', { ago: ago(run.endedAt ?? run.startedAt), deletable: n.deletable, keep: n.keep, check: n.check })];
     if (n.none) parts.push(tn('triage.unseen', n.none));
     if (run.error) parts.push(t('triage.cut', { error: errorText(run.error) }));

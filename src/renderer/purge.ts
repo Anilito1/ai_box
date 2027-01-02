@@ -414,7 +414,7 @@ export class PurgeView {
         list.append(this.folderRow(f));
         if (this.openFolders.has(f.key)) {
           const shown = this.moreFolders.has(f.key) ? f.entries : f.entries.slice(0, FOLDER_ROWS);
-          for (const e of shown) list.append(this.fileRow(e));
+          for (const e of shown) list.append(this.fileRow(e, !!this.triage.shared(f.entries.map((o) => o.id))));
           if (shown.length < f.entries.length) {
             const more = h('button', 'btn ghost small purge-more', tn('purge.more', f.entries.length - shown.length));
             more.addEventListener('click', () => {
@@ -485,6 +485,7 @@ export class PurgeView {
     if (c !== 'protected') {
       const ids = entries.map((e) => e.id);
       const verdict = this.triage.group(ids);
+      row.classList.toggle('judged', !!verdict);
       if (verdict) label.append(this.triage.tag(verdict));
       if (verdict === 'deletable' && !this.trashing) label.append(this.triage.deleteAll(() => this.askAll(ids), 'purge.agent-delete-group'));
       row.append(this.triage.groupButton({ category: c }, t('triage.startGroup'), 'purge.agent-start-group'));
@@ -501,7 +502,9 @@ export class PurgeView {
 
   private folderRow(f: Folder): HTMLElement {
     const open = this.openFolders.has(f.key);
-    const row = h('div', `caps-row purge-row folder${open ? ' open' : ''}`);
+    const ids = f.entries.map((e) => e.id);
+    const verdict = f.category === 'protected' ? null : this.triage.group(ids);
+    const row = h('div', `caps-row purge-row folder${open ? ' open' : ''}${verdict ? ' judged' : ''}`);
     row.tabIndex = 0;
     row.setAttribute('role', 'button');
     row.setAttribute('aria-expanded', String(open));
@@ -513,15 +516,14 @@ export class PurgeView {
     dir.title = dir.textContent ?? '';
     name.append(chevron, dir);
     if (inScratch(`${f.dir}/x`)) name.append(h('span', 'purge-tag scratch', t('purge.sig.scratch')));
-    const ids = f.entries.map((e) => e.id);
-    const verdict = f.category === 'protected' ? null : this.triage.group(ids);
-    if (verdict) name.append(this.triage.tag(verdict));
-    if (verdict === 'deletable' && !this.trashing) name.append(this.triage.deleteAll(() => this.askAll(ids), 'purge.agent-delete-folder'));
-    const from = h('span', 'caps-desc', (verdict && this.triage.shared(ids)) || (f.sessions.length ? t('purge.from', { sessions: f.sessions.join(', ') }) : ''));
+    const from = h('span', 'caps-desc', f.sessions.length ? t('purge.from', { sessions: f.sessions.join(', ') }) : '');
     from.title = from.textContent ?? '';
+    if (verdict) {
+      name.append(this.triage.tag(verdict));
+      if (verdict === 'deletable' && !this.trashing) name.append(h('span', 'spacer'), this.triage.deleteAll(() => this.askAll(ids), 'purge.agent-delete-folder'));
+      row.append(this.judged(name, this.triage.shared(ids) || this.triage.mixed(ids), from.title));
+    } else row.append(name, from);
     row.append(
-      name,
-      from,
       h('span', 'purge-num', tn('purge.files', f.entries.length)),
       h('span', 'purge-num', size(f.bytes)),
     );
@@ -541,11 +543,22 @@ export class PurgeView {
     return row;
   }
 
-  private fileRow(e: PurgeEntry): HTMLElement {
-    const row = h('div', `caps-row purge-row file${e.category === 'protected' ? ' off' : ''}`);
+  /** A name with what the agent said of it below, over both columns: a reason cut short would say nothing. */
+  private judged(name: HTMLElement, reason: string, title: string): HTMLElement {
+    const cell = h('span', 'trees-cell');
+    cell.title = title;
+    cell.append(name, h('span', 'trees-why', reason));
+    return cell;
+  }
+
+  /** `shared`: its folder's row already gives the agent's reason, the same for all its files. */
+  private fileRow(e: PurgeEntry, shared: boolean): HTMLElement {
+    const mark = e.category === 'protected' ? null : this.triage.mark(e.id);
+    const own = mark && !shared;
+    const row = h('div', `caps-row purge-row file${e.category === 'protected' ? ' off' : ''}${own ? ' judged' : ''}`);
     if (e.category !== 'protected') row.append(this.box([e], e.rel));
     else row.append(h('span', 'purge-box-gap'));
-    const name = h('span', 'caps-name caps-name-text', nameOf(e.rel));
+    const name = h('span', own ? 'caps-name-text' : 'caps-name caps-name-text', nameOf(e.rel));
     name.title = e.rel;
     const why = e.block ? t(`purge.block.${e.block}`) : e.signals.map((s) => t(`purge.sig.${s}`)).join(' · ');
     const reveal = h('button', 'icon-btn caps-more');
@@ -556,12 +569,14 @@ export class PurgeView {
       ev.stopPropagation();
       if (this.report) void this.hub.purgeReveal(this.report.scanId, e.id);
     });
-    const mark = e.category === 'protected' ? null : this.triage.mark(e.id);
-    const said = mark ? this.triage.reason(mark) : why;
-    const desc = h('span', `caps-desc${e.block ? ' purge-block' : ''}`, mark ? undefined : said);
-    if (mark) desc.append(this.triage.tag(mark.verdict), ` ${said}`);
-    desc.title = mark ? `${said}\n${why}` : why;
-    row.append(name, desc, h('span', 'purge-num', ago(e.mtime)), h('span', 'purge-num', size(e.size)), reveal);
+    const desc = h('span', `caps-desc${e.block ? ' purge-block' : ''}`, why);
+    desc.title = why;
+    if (own) {
+      const line = h('span', 'caps-name');
+      line.append(name, this.triage.tag(mark.verdict));
+      row.append(this.judged(line, this.triage.reason(mark), why));
+    } else row.append(name, desc);
+    row.append(h('span', 'purge-num', ago(e.mtime)), h('span', 'purge-num', size(e.size)), reveal);
     return row;
   }
 

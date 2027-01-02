@@ -2,8 +2,8 @@
  "run": {
   "state": "done",
   "worker": "hub-tri-site-vitrine",
-  "startedAt": 1798880000000,
-  "endedAt": 1798880300000,
+  "startedAt": 1798861700000,
+  "endedAt": 1798862000000,
   "total": 6,
   "judged": 6,
   "skipped": 0,
@@ -46,6 +46,20 @@
    "reason": "Journal d’un test passé.",
    "caps": [],
    "stale": true
+  },
+  {
+   "verdict": "keep",
+   "said": "keep",
+   "reason": "Rendu validé : aucune autre copie dans le projet.",
+   "caps": [],
+   "stale": false
+  },
+  {
+   "verdict": "check",
+   "said": "check",
+   "reason": "Script d’essai, peut-être encore lancé à la main.",
+   "caps": [],
+   "stale": false
   }
  ],
  "of": {
@@ -103,14 +117,14 @@
   "51": 1,
   "52": 1,
   "53": 1,
-  "54": 0,
+  "54": 4,
   "55": 2,
   "56": 3,
   "57": 3,
-  "58": 3,
+  "58": 5,
   "59": 3,
   "60": 3,
   "61": 3,
-  "62": 0
+  "62": 6
  }
 }

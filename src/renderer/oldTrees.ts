@@ -110,6 +110,7 @@ export class OldTreesPane {
     if (kind !== 'never') {
       const paths = trees.map((o) => o.path);
       const verdict = this.triage.group(paths);
+      row.classList.toggle('judged', !!verdict);
       if (verdict) label.append(this.triage.tag(verdict));
       if (verdict === 'deletable' && !this.cleaning && !this.view.busy) label.append(this.triage.deleteAll(() => this.askAll(trees), 'purge.agent-delete-group'));
       row.append(this.triage.groupButton({ paths }, t('triage.startGroup'), 'purge.agent-start-group'));
