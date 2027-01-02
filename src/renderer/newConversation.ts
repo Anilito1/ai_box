@@ -30,8 +30,8 @@ function lastPick(): { entry: string; effort: string } {
   }
 }
 
-/** Opens the window; `opened` gets the new session's id once the hub made it. */
-export async function openNewConversation(hub: HubApi, opened: (id: string) => void): Promise<void> {
+/** Opens the window; `opened` gets the new session's id once the hub made it. `text`: a first message already written. */
+export async function openNewConversation(hub: HubApi, opened: (id: string) => void, text = ''): Promise<void> {
   if (current) return;
   current = { close: () => undefined };
   const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -105,6 +105,7 @@ export async function openNewConversation(hub: HubApi, opened: (id: string) => v
     return;
   }
   const form = fields(hub, choices);
+  form.message.value = text;
   body.append(form.root, error);
   document.body.append(overlay);
   form.model.focus();

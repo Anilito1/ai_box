@@ -9267,6 +9267,156 @@ input[type='radio']:focus-visible {
   font-weight: 600;
 }
 
+/* The Ideas sheet's two tabs over the forum's frame, and the private notebook (renderer/ideas.ts) */
+.forum-card {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.ideas-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 6px var(--sp-3);
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-8);
+  border-bottom: 1px solid var(--line);
+}
+.ideas-tabs .caps-chips {
+  align-self: auto;
+}
+.ideas-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.ideas-who .ico {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.ideas-who.notebook .ico {
+  color: var(--ok);
+}
+.ideas-who.forum .ico {
+  color: var(--warn);
+}
+.ideas-plus {
+  flex: none;
+  width: var(--ctl-md);
+  height: var(--ctl-md);
+  margin-left: auto;
+}
+.ideas-plus[aria-expanded='true'] {
+  background: var(--hover-strong);
+  color: var(--text);
+}
+.ideas-quick {
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.ideas-noted {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ok);
+  font-size: var(--fs-sm);
+}
+.ideas-noted > .ico {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.ideas-body {
+  grid-column: 1 / -1;
+}
+.ideas-form {
+  display: flex;
+  gap: var(--sp-2);
+}
+/* Over .setup-input, whose font is for paths and keys. */
+.ideas-form .ideas-input {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  height: var(--ctl-lg);
+  font-family: var(--font-ui);
+  font-size: var(--fs-md);
+}
+.ideas-form .btn {
+  flex: none;
+  height: var(--ctl-lg);
+}
+.ideas-error {
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: var(--fs-sm);
+}
+.ideas-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px var(--sp-2);
+  border-radius: var(--r-sm);
+  transition: background-color var(--dur-2);
+}
+.ideas-row + .ideas-row {
+  border-top: 1px solid var(--line);
+}
+.ideas-row:hover,
+.ideas-row:focus-within {
+  background: var(--hover);
+}
+.ideas-row.st-done .forum-body {
+  color: var(--text-3);
+}
+.ideas-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--ctl-sm);
+}
+.ideas-foot .spacer {
+  flex: 1;
+}
+.ideas-foot .forum-confirm {
+  flex-wrap: wrap;
+}
+.ideas-fold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  margin-top: var(--sp-2);
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.ideas-fold:hover {
+  color: var(--text);
+}
+.ideas-fold .ico {
+  width: 12px;
+  height: 12px;
+  transform: rotate(-90deg);
+  transition: transform var(--dur-2);
+}
+.ideas-fold.open .ico {
+  transform: none;
+}
+
 /* Ephemeral files (renderer/purge.ts): the caps view's frame, with totals, tick boxes and folders */
 .purge-nav {
   overflow-y: auto;

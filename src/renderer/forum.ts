@@ -24,6 +24,8 @@ import {
 import type { HubApi } from '../shared/types';
 import { ago, errorNote, h, icon, ICONS } from './dom';
 import { LANG, t, tn, type Key } from './i18n';
+import { DEFAULT_TAB, IDEAS_TABS, Notebook, type IdeasTab } from './ideas';
+import { newConversationOpen } from './newConversation';
 
 type View = 'list' | 'compose' | 'drafts';
 
@@ -68,11 +70,14 @@ const fieldText = (field: ForumField, e: FieldError): string => {
 
 /**
  * The ideas forum, in a sheet like the MCP panel: the messages of every user (filters, search, +1, reports), a
- * structured form whose drafts stay on this computer, and the day's quota as the forum counts it.
+ * structured form whose drafts stay on this computer, and the day's quota as the forum counts it. The sheet's other
+ * tab is the user's own notebook (ideas.ts): while it is the one shown, the forum is not asked for anything.
  */
 export class ForumView {
   private readonly root = document.getElementById('forum') as HTMLDivElement;
   private readonly card = h('div', 'setup-card caps-card forum-card');
+  private readonly notebook: Notebook;
+  private tab: IdeasTab = DEFAULT_TAB;
   private view: View = 'list';
   private state: ForumState | null = null;
   private loading = false;
@@ -102,12 +107,18 @@ export class ForumView {
   private replies = new Map<string, string>();
   private returnFocus: HTMLElement | null = null;
 
-  constructor(private readonly hub: HubApi) {
+  /** `launch`: opens "New conversation" with this message, and tells once the conversation exists. */
+  constructor(
+    private readonly hub: HubApi,
+    launch: (text: string, made: () => void) => void,
+  ) {
+    this.notebook = new Notebook(hub, { redraw: () => this.render(), launch, close: () => this.close(), openNotebook: () => void this.show('notebook'), publish: (text) => this.publish(text) });
     this.root.setAttribute('role', 'dialog');
     this.root.setAttribute('aria-modal', 'true');
     this.root.setAttribute('aria-labelledby', 'forum-title');
     document.addEventListener('keydown', (e) => {
-      if (this.root.hidden) return;
+      // "New conversation" opens over the sheet: the keys are its own.
+      if (this.root.hidden || newConversationOpen()) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         this.escape();
@@ -120,13 +131,34 @@ export class ForumView {
     return !this.root.hidden;
   }
 
-  async open(): Promise<void> {
+  async open(tab: IdeasTab = DEFAULT_TAB): Promise<void> {
     if (this.root.hidden) this.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    this.drafts = loadDrafts();
     this.root.hidden = false;
+    await this.show(tab);
+  }
+
+  private async show(tab: IdeasTab): Promise<void> {
+    this.flushDraft();
+    this.tab = tab;
+    this.notebook.setQuick(false);
+    // From an empty card: nothing of the other tab (its focus, how far it was scrolled) comes along.
+    this.card.replaceChildren();
+    if (tab === 'notebook') {
+      this.render();
+      return this.notebook.load();
+    }
+    this.drafts = loadDrafts();
     this.render();
     if (!this.state) this.state = (await this.hub.forum({ type: 'state' })).state;
     await this.refresh();
+  }
+
+  /** An idea of the notebook, in the forum's form: the user fills in the rest, and sends it or not. */
+  private publish(text: string): void {
+    this.flushDraft();
+    this.view = 'list';
+    this.compose(null, text);
+    void this.show('forum');
   }
 
   close(): void {
@@ -138,6 +170,8 @@ export class ForumView {
   }
 
   private escape(): void {
+    if (this.tab === 'notebook') return this.notebook.escape() ? undefined : this.close();
+    if (this.notebook.quickOpen) return this.quickAdd();
     if (this.confirm) {
       this.confirm = '';
       return this.render();
@@ -216,8 +250,76 @@ export class ForumView {
 
   // ---------- frame ----------
 
+  /** The two tabs, and beside them who reads what is written there. */
+  private tabs(): HTMLElement {
+    const bar = h('div', 'ideas-tabs');
+    const chips = h('div', 'caps-chips');
+    chips.setAttribute('role', 'tablist');
+    chips.setAttribute('aria-label', t('side.forum'));
+    for (const tab of IDEAS_TABS) {
+      const b = h('button', `caps-chip${tab === this.tab ? ' active' : ''}`, t(`ideas.tab.${tab}`));
+      b.type = 'button';
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(tab === this.tab));
+      b.dataset.focus = `tab:${tab}`;
+      b.dataset.track = `ideas.tab-${tab}`;
+      b.addEventListener('click', () => {
+        if (tab === this.tab) return;
+        void this.show(tab);
+        // The notebook puts the focus in its field; on the forum it stays on the tab.
+        if (tab === 'forum') this.focusOn('tab:forum');
+      });
+      chips.append(b);
+    }
+    const who = h('span', `ideas-who ${this.tab}`);
+    who.append(icon(this.tab === 'notebook' ? ICONS.shield : ICONS.cloud), h('span', '', t(`ideas.who.${this.tab}`)));
+    const plus = h('button', 'icon-btn ideas-plus');
+    plus.type = 'button';
+    plus.title = t('ideas.quick');
+    plus.setAttribute('aria-label', t('ideas.quick'));
+    plus.dataset.focus = 'quick-add';
+    plus.dataset.track = 'ideas.quick-add';
+    plus.append(icon(ICONS.plus));
+    plus.addEventListener('click', () => this.quickAdd());
+    bar.append(chips, who, plus);
+    if (this.tab === 'forum') {
+      plus.setAttribute('aria-expanded', String(this.notebook.quickOpen));
+      if (this.notebook.quickOpen) bar.append(this.notebook.quickRow());
+    }
+    return bar;
+  }
+
+  /** The "+": the notebook's field over the forum, opened or closed; in the notebook, which has it in view, the focus goes there. */
+  private quickAdd(): void {
+    if (this.tab === 'notebook') return this.focusOn('idea-text');
+    const open = !this.notebook.quickOpen;
+    this.notebook.setQuick(open);
+    this.render();
+    this.focusOn(open ? 'idea-text' : 'quick-add');
+  }
+
+  private focusOn(key: string): void {
+    this.card.querySelector<HTMLElement>(`[data-focus="${key}"]`)?.focus();
+  }
+
+  private foot(hint: string): HTMLElement {
+    const foot = h('div', 'setup-foot');
+    foot.append(h('span', 'setup-hint', hint), h('span', 'spacer'));
+    const done = h('button', 'btn', t('setup.close'));
+    done.addEventListener('click', () => this.close());
+    foot.append(done);
+    return foot;
+  }
+
   private render(): void {
     if (this.root.hidden) return;
+    if (this.tab === 'notebook') {
+      const body = h('div', 'setup-body ideas-body');
+      const content = h('div', 'setup-content caps-content');
+      this.notebook.fill(content);
+      body.append(content, this.foot(t('ideas.foot')));
+      return this.draw(this.tabs(), body);
+    }
     const nav = h('nav', 'setup-nav');
     nav.append(h('div', 'setup-nav-title', t('forum.title')));
     const items: [View, string, string][] = [
@@ -241,22 +343,22 @@ export class ForumView {
     else this.list(content);
     body.append(content);
     if (this.note) body.append(this.note.tone === 'error' ? errorNote('setup-note', this.note.text) : h('div', 'setup-note ok', this.note.text));
-    const foot = h('div', 'setup-foot');
-    foot.append(h('span', 'setup-hint', t('forum.foot')), h('span', 'spacer'));
-    const done = h('button', 'btn', t('setup.close'));
-    done.addEventListener('click', () => this.close());
-    foot.append(done);
-    body.append(foot);
+    body.append(this.foot(t('forum.foot')));
+    this.draw(this.tabs(), nav, body);
+  }
 
+  /** Puts the sheet's new content in place: the list stays where it was scrolled, the focus and the caret too. */
+  private draw(...parts: HTMLElement[]): void {
     const scroll = this.card.querySelector('.caps-list')?.scrollTop ?? 0;
     const active = document.activeElement instanceof HTMLElement && this.root.contains(document.activeElement) ? document.activeElement : null;
     const focused = active?.dataset.focus;
     const caret = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement ? active.selectionStart : null;
-    this.card.replaceChildren(nav, body);
+    this.card.replaceChildren(...parts);
     if (this.card.parentElement !== this.root) this.root.replaceChildren(this.card);
     const list = this.card.querySelector('.caps-list');
     if (list) list.scrollTop = scroll;
     const again = (focused ? this.card.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focused)}"]`) : null) ?? this.card.querySelector<HTMLElement>('[data-autofocus]');
+    if (newConversationOpen()) return;
     again?.focus();
     if (caret !== null && (again instanceof HTMLInputElement || again instanceof HTMLTextAreaElement)) again.setSelectionRange(caret, caret);
   }
@@ -615,8 +717,8 @@ export class ForumView {
     return { id: crypto.randomUUID(), kind: '', area: '', title: '', body: '', updatedAt: 0 };
   }
 
-  private compose(draft: StoredDraft | null): void {
-    this.draft = draft ? { ...draft } : this.blank();
+  private compose(draft: StoredDraft | null, body = ''): void {
+    this.draft = draft ? { ...draft } : { ...this.blank(), body };
     this.touched = new Set(draft ? (['title', 'body'] as ForumField[]) : []);
     this.serverFields = {};
     this.savedShown = false;

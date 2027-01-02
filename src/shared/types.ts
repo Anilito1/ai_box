@@ -9,6 +9,7 @@ import type { DiagnosisView } from './diagnosis';
 import type { AlertKind, AlertSettings } from './alerts';
 import type { DictationEvent, DictationSettings, DictationSupport, SttPresetId } from './dictation';
 import type { ForumAction, ForumResult } from './forum';
+import type { IdeasAction, IdeasResult } from './ideas';
 import type { Lang } from './i18n';
 import type { DecidedBy } from './team';
 import type { MachineHistoryView } from './machineHistory';
@@ -1298,6 +1299,8 @@ export interface HubApi {
   agentFiles(): Promise<AgentFile[]>;
   /** The ideas forum: every call answers with the forum's state, fresh or from the cache. */
   forum(action: ForumAction): Promise<ForumResult>;
+  /** The user's own notebook of ideas, kept on this computer: every call answers with the whole list. */
+  ideas(action: IdeasAction): Promise<IdeasResult>;
   /** The projects the purge of ephemeral files lists (docs/purge-ephemeres.md). */
   purgeProjects(): Promise<PurgeProject[]>;
   /** Folders right under a wide one (the Desktop) where agents wrote: reads the transcripts (some seconds the first time). */
