@@ -287,6 +287,30 @@ test('a message that cuts the turn brings the whole memory, even before the end 
   } finally { memory.close(); }
 });
 
+test('what a message that cuts the turn brought is not sent again with the next one', () => {
+  const { memory, manager, session } = fixture();
+  try {
+    session.role = 'worker';
+    const say = (more: object = {}) => manager.withTopicMemory(session, { text: 'Go', images: [], topic: 'a', ...more }).text as string;
+    const next = (what: string) => {
+      session.status = 'busy';
+      assert.equal(say(), 'Go', `${what}, at work`);
+      session.status = 'idle';
+      assert.equal(say(), 'Go', `${what}, at rest`);
+      session.status = 'busy';
+    };
+    session.status = 'busy';
+    assert.match(say({ cut: true }), /"estimatedTokens"/);
+    next('the full packet');
+    memory.update('a', { nextStep: 'LATER_STEP', constraints: ['LOCAL_ONLY'] }, provenance, 1);
+    const changes = say({ cut: true });
+    assert.match(changes, /LATER_STEP/);
+    assert.match(changes, /LOCAL_ONLY/);
+    assert.doesNotMatch(changes, /"estimatedTokens"/);
+    next('the changes');
+  } finally { memory.close(); }
+});
+
 test('a worker first told in the middle of a turn still gets the full packet at rest, even after a write of its own', () => {
   const { memory, manager, session } = fixture();
   try {

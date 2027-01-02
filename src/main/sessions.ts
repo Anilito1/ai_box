@@ -988,6 +988,8 @@ export class SessionManager extends EventEmitter {
   private readonly memorySent = new Map<string, MemorySent>();
   /** Notes dropped before whoever wrote them was back: said once the master is there. */
   private readonly untold: { id: string; line: string }[] = [];
+  /** Every saved session is back: before that, one that is not there may only come later. */
+  private restored = false;
   /** Per worker, its current mission (missions log) and the tool calls and failures of its turn in progress. */
   private readonly missions = new Map<string, { id: string; tools: number; errors: number; since: number }>();
   private memoryTopic: string | null = null;
@@ -1089,6 +1091,7 @@ export class SessionManager extends EventEmitter {
     this.cleared = new ClearedWorkers(join(opts.dataDir, 'cleared-workers.json'));
     this.contextMemory = new TopicMemory(join(opts.dataDir, 'context-memory.sqlite'));
     this.restore();
+    this.restored = true;
     this.decisionStore = new DecisionStore(this.contextMemory.status.mode === 'sqlite' ? join(opts.dataDir, 'context-memory.sqlite') : null);
     this.decisions = new DecisionDesk(new DecisionQueue(this.decisionStore, () => this.changed()), this.deskHost());
     this.autonomy = new AutonomyRounds(
@@ -6752,7 +6755,7 @@ export class SessionManager extends EventEmitter {
       this.changed();
     }
     const now = Date.now();
-    const read = given.map((n) => ({ ...n, from: this.authorOf(n) === sender ? '' : n.from }));
+    const read = given.map((n) => ({ ...n, from: (n.by ?? MASTER_ID) === sender ? '' : n.from }));
     return {
       text: infoBlock(info ? [...read, { at: now, from: '', text: info }] : read, now),
       lines: [...(info ? [t('info.with')] : []), ...(given.length > 0 ? [tn('info.given', given.length)] : []), ...lost],
@@ -6772,9 +6775,9 @@ export class SessionManager extends EventEmitter {
     this.tellLost(s, this.dropInfo(s));
   }
 
-  /** Who is told of a note: the lead that wrote it, else the master. */
-  private authorOf(n: KeptInfo): string {
-    return n.by && this.sessions.has(n.by) ? n.by : MASTER_ID;
+  /** Who is told of a note: the lead that wrote it; the master for its own, and for those of a lead that is gone. */
+  private toldOf(n: KeptInfo): string {
+    return n.by && (!this.restored || this.sessions.has(n.by)) ? n.by : MASTER_ID;
   }
 
   /**
@@ -6783,8 +6786,8 @@ export class SessionManager extends EventEmitter {
    */
   private tellLost(s: Session, notes: KeptInfo[], caller?: string): string[] {
     const lines: string[] = [];
-    for (const id of new Set(notes.map((n) => this.authorOf(n)))) {
-      const line = lostInfo(s.name, notes.filter((n) => this.authorOf(n) === id));
+    for (const id of new Set(notes.map((n) => this.toldOf(n)))) {
+      const line = lostInfo(s.name, notes.filter((n) => this.toldOf(n) === id));
       if (id === caller) lines.push(line);
       else this.tellLater(id, line);
     }
@@ -6793,7 +6796,7 @@ export class SessionManager extends EventEmitter {
   }
 
   private tellLater(id: string, line: string): void {
-    const to = this.sessions.get(id) ?? this.sessions.get(MASTER_ID);
+    const to = this.sessions.get(id) ?? (this.restored ? this.sessions.get(MASTER_ID) : undefined);
     if (to) to.backNote = [to.backNote, `<hub-note>\n${inside(line)}\n</hub-note>`].filter(Boolean).join('\n\n');
     else this.untold.push({ id, line });
   }

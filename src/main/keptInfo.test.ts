@@ -7,7 +7,7 @@ import type { TeamRole } from '../shared/types';
 import { loadConfig } from './config';
 import type { CostLog } from './costLog';
 import { setLang } from './i18n';
-import { addInfo, INFO_LIMITS, infoBlock, savedInfo, withoutInfo, type KeptInfo } from './keptInfo';
+import { addInfo, INFO_LIMITS, infoBlock, lostInfo, lostNotices, savedInfo, withoutInfo, type KeptInfo } from './keptInfo';
 import type { McpHub } from './mcpHub';
 import { Inbox } from './providers/inbox';
 import { SessionManager } from './sessions';
@@ -368,6 +368,35 @@ test('a note of someone else than the one who writes the message says whose it i
   assert.match(sent[1].text, /\n- [^(\n]* \(hub-master\) · from the master again\n- [^(\n]* · with it$/);
 });
 
+test('a note of a lead that is gone still says whose it is in a message of the master', async (t) => {
+  const { inner, sent, lead, s } = trio(folder(t));
+  await inner.messageWorker({ name: s.name, info: 'from the lead' }, lead);
+  inner.sessions.delete(lead.id);
+  await inner.messageWorker({ name: s.name, message: 'Go on' });
+  assert.match(sent[0].text, /\n- [^(\n]* \(hub-lead\) · from the lead$/);
+});
+
+test('a note dropped while the hub comes back is told to its lead, even one restored after the worker', async (t) => {
+  const dir = folder(t);
+  const first = hub(dir);
+  master(first.inner, dir);
+  // Saved in this order: the worker comes back, and starts afresh, before its lead does.
+  const s = worker(first.inner, dir, 'hub-login', { status: 'exited', noteFresh: true });
+  const lead = worker(first.inner, dir, 'hub-lead', { status: 'exited' });
+  first.inner.memberNamed = () => s;
+  await first.inner.messageWorker({ name: 'hub-login', info: 'from the lead' }, lead);
+  await first.inner.messageWorker({ name: 'hub-login', info: 'from the master' });
+  first.m.killAll();
+  const { inner } = hub(dir);
+  assert.deepEqual([...inner.sessions.keys()], ['master', s.id, lead.id]);
+  assert.deepEqual(inner.sessions.get(s.id).keptInfo, []);
+  const { backNote } = inner.sessions.get('master');
+  assert.match(backNote, /« from the master »/);
+  assert.doesNotMatch(backNote, /from the lead/);
+  inner.startMaster();
+  assert.match(inner.sessions.get(lead.id).backNote, /^<hub-note>\n1 note for hub-login, [^\n]*« from the lead »\n<\/hub-note>$/);
+});
+
 test('a message that cuts the turn says so to what the hub adds to it; no other does', async (t) => {
   const dir = folder(t);
   const { inner, sent } = hub(dir);
@@ -394,6 +423,23 @@ test('the tools take info beside message, and list_workers ends with what was ke
   const closed = await answerOf(inner, boss, 'close_worker', { name: 'hub-login' });
   assert.match(closed, /1 note for hub-login, never delivered, is dropped: .*« too late »/);
   assert.equal(boss.backNote, '', 'said in the answer, not twice');
+});
+
+test('the line about dropped notes is found again in what waits for a session, in both languages', () => {
+  const note = (text: string): KeptInfo => ({ id: text, at: Date.now(), from: 'hub-lead', text }) as KeptInfo;
+  const other = '<hub-note>\nAbout the old conversation\n</hub-note>';
+  try {
+    for (const lang of ['en', 'fr'] as const) {
+      setLang(lang);
+      for (const notes of [[note('one')], [note('one'), note('two')]]) {
+        const notice = `<hub-note>\n${lostInfo('hub-login', notes)}\n</hub-note>`;
+        assert.equal(lostNotices(`${other}\n\n${notice}\n\n${other}\n\n${notice}`), `${notice}\n\n${notice}`, `${lang}, ${notes.length}`);
+      }
+    }
+  } finally {
+    setLang('en');
+  }
+  assert.equal(lostNotices(other), '');
 });
 
 test('the block is found again in a message, in both languages, and never anything else', () => {
