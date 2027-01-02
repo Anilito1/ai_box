@@ -1,6 +1,6 @@
-import { realpathSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
-import { nameSignals } from '../../../shared/purge';
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { globTest, nameSignals } from '../../../shared/purge';
 import { t } from '../../i18n';
 
 // What a session that only looks may call (the sorting of ephemeral files, docs/purge-ephemeres.md). Checked at every
@@ -22,44 +22,114 @@ const inside = (dir: string, p: string) => {
   return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 };
 const secret = (dir: string, p: string) => nameSignals(relative(dir, p).replace(/\\/g, '/')).secret;
-const real = (p: string): string | null => {
+
+/** What it asks the disk (the tests watch it: a path on another machine must never get here). */
+export interface Disk {
+  real(p: string): string;
+  /** Where a link leads, as it is written; null for anything else. */
+  link(p: string): string | null;
+}
+const DISK: Disk = { real: (p) => realpathSync.native(p), link: (p) => (lstatSync(p).isSymbolicLink() ? readlinkSync(p) : null) };
+
+/** Links followed for one path, before it is taken for a loop. */
+const HOPS = 32;
+/** \\host\share; not the long form of a local path (\\?\C:\…), which a link may be written in. */
+const remote = (p: string) => /^[\\/]{2}(?![?.][\\/](?!UNC[\\/]))/i.test(p);
+
+/** Where a path leads, each link read before it is followed: one to another machine is refused without reaching for it. */
+function leadsTo(path: string, disk: Disk): string | null {
   try {
-    return realpathSync.native(p);
+    let p = path;
+    for (let hops = 0; hops <= HOPS; hops++) {
+      if (remote(p)) return null;
+      const { root } = parse(p);
+      const parts = p.slice(root.length).split(/[\\/]/).filter(Boolean);
+      let at = root;
+      let next = '';
+      for (let i = 0; i < parts.length && !next; i++) {
+        at = join(at, parts[i]);
+        const to = disk.link(at);
+        if (to !== null) next = remote(to) ? to : resolve(dirname(at), to, ...parts.slice(i + 1));
+      }
+      if (!next) return disk.real(p);
+      p = next;
+    }
   } catch {
-    return null;
+    // Not there, or not to be read.
   }
-};
+  return null;
+}
+
+/** Names of the usual secrets, for the patterns that would match one without naming it. */
+const SECRET_NAMES = ['.env', '.env.local', '.npmrc', '.yarnrc', '.netrc', '.pypirc', '.pgpass', '.git', '.ssh', '.aws', '.docker', 'auth.json', 'credentials', 'credentials.json', 'id_rsa', 'id_ed25519', 'cookies.txt', 'token', 'secrets.yml', 'prod.env', 'server.pem', 'server.key'];
+
+/** The patterns a `glob` holds (spaces, and commas outside braces, separate them), braces spelled out; null when it is too much to spell out. */
+function spelled(glob: string): string[] | null {
+  const out: string[] = [];
+  const todo = glob.split(/\s+/).filter(Boolean);
+  for (let n = 0; todo.length > 0; n++) {
+    if (n > 500) return null;
+    const g = todo.pop() as string;
+    const m = /\{([^{}]*)\}/.exec(g);
+    if (m) todo.push(...m[1].split(',').map((v) => g.slice(0, m.index) + v + g.slice(m.index + m[0].length)));
+    else if (/[{}]/.test(g)) return null;
+    else out.push(...g.split(',').filter(Boolean));
+  }
+  return out;
+}
+
+/**
+ * Whether the `glob` of a Grep lets a file of secrets in, "*" included: a glob goes past .gitignore, and "does a line
+ * start with this?" asked enough times spells a key out. Without one, .gitignore leaves most of them out.
+ */
+function letsSecretsIn(glob: string): boolean {
+  const all = spelled(glob);
+  return !all || all.some((g) => {
+    if (g.startsWith('!')) return false; // Left out.
+    if (/[[\]\\]/.test(g)) return true; // A class of characters, or an escape: the plain ways to write a name are enough.
+    const parts = g.split('/').filter(Boolean);
+    return parts.some((part, i) => {
+      const last = i === parts.length - 1;
+      if (!last && /^\*+$/.test(part)) return false; // Any folder on the way.
+      if (['', 'x'].some((v) => nameSignals(part.replace(/[*?]/g, v)).secret) || nameSignals(`${part}/x`).secret) return true;
+      const fits = globTest(part, true);
+      return !fits || SECRET_NAMES.some((name) => fits(name));
+    });
+  });
+}
 
 /** Written in a way Claude Code reads as another place than `resolve` does: "~", "/c/…" for a drive, "c:x", a stream of a file. */
 const oddPath = (p: string) => p.startsWith('~') || (process.platform === 'win32' && (/^[\\/](?![\\/])|^[a-z]:(?![\\/])/i.test(p) || p.slice(2).includes(':')));
 
 /** Whether a file or a folder is in the folders to look into, and may be opened. */
-function judge(asked: unknown, cwd: string, dirs: string[]): 'ok' | 'outside' | 'secret' {
+function judge(asked: unknown, cwd: string, dirs: string[], disk: Disk): 'ok' | 'outside' | 'secret' {
   const p = typeof asked === 'string' ? asked.trim() : '';
   if (!p || oddPath(p)) return 'outside';
   const abs = resolve(cwd, p);
-  const roots = dirs.filter(Boolean).flatMap((dir) => [resolve(dir), real(dir) ?? []].flat());
   // By its name first: a path to another machine (\\host\share) is refused without reaching for it.
+  if (remote(abs)) return 'outside';
+  const roots = dirs.filter(Boolean).flatMap((dir) => [resolve(dir), leadsTo(resolve(dir), disk) ?? []].flat());
   const named = roots.find((dir) => inside(dir, abs));
   if (named === undefined) return 'outside';
   if (secret(named, abs)) return 'secret';
   // Then where it leads: a link inside may point anywhere.
-  const target = real(abs);
+  const target = leadsTo(abs, disk);
   const holder = target === null ? undefined : roots.find((dir) => inside(dir, target));
   if (target === null || holder === undefined) return 'outside';
   return secret(holder, target) ? 'secret' : 'ok';
 }
 
 /** Why a session that only looks may not make a call, or null. `cwd`: where Claude Code is at this call. */
-export const lookRefusal = (look: Look) => (tool: string, input: Record<string, unknown>, cwd: string): string | null => {
+export const lookRefusal = (look: Look, disk = DISK) => (tool: string, input: Record<string, unknown>, cwd: string): string | null => {
   if (look.hub.includes(tool)) return null;
   if (!LOOK_TOOLS.includes(tool)) return t('triage.toolRefused');
   // Its lines would come from any file under the folder, those of secrets included: the names of the files only.
   if (tool === 'Grep' && (input.output_mode ?? 'files_with_matches') !== 'files_with_matches') return t('triage.grepRefused');
+  if (tool === 'Grep' && input.glob !== undefined && (typeof input.glob !== 'string' || letsSecretsIn(input.glob))) return t('triage.globRefused');
   if (tool === 'Glob') {
     const pattern = typeof input.pattern === 'string' ? input.pattern.trim() : '';
     if (isAbsolute(pattern) || oddPath(pattern) || pattern.includes('..')) return t('triage.pathRefused');
   }
-  const at = judge(tool === 'Read' ? input.file_path : input.path || cwd, cwd, look.dirs);
+  const at = judge(tool === 'Read' ? input.file_path : input.path || cwd, cwd, look.dirs, disk);
   return at === 'ok' ? null : t(at === 'secret' ? 'triage.secretRefused' : 'triage.pathRefused');
 };
