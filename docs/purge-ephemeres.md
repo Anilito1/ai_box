@@ -209,15 +209,20 @@ Règles, dans l'ordre :
      travail (tour, tâche de fond, service). La règle du worker retiendrait tout, pour toujours ;
    - par un **service qui tourne** : s'il est arrivé ou a changé dans son dossier depuis son démarrage, même si le worker qui l'a lancé est fermé.
 
+   Un dossier dont le disque met plus d'une seconde à dire où il mène (`PLACE_MS`) est tenu pour ce projet-ci tant qu'il n'a pas
+   répondu : les fichiers sont retenus en trop, jamais l'inverse.
+
    Les temps de travail sont relus dans le journal à chaque affichage et au moment de supprimer. Une conversation est rattachée à sa
    session par son identifiant, et non par le seul nom lu dans son texte.
 
    Ce que cette règle retient en trop : tout ce que l'utilisateur ou un worker fermé a fait dans le dossier d'un worker encore listé
    (un worker permanent retient ainsi tout depuis son arrivée), et ce qui est né par coïncidence pendant un tour du maître. Retirer le
    worker de la liste libère ses fichiers ; les autres se suppriment à la main, comme avant.
-3. **Un avis se périme.** Il est gardé avec une empreinte de l'élément : taille, date et état git d'un fichier ; `HEAD`, branche,
-   `git status` et dates des fichiers modifiés d'une copie. Si elle change, l'élément redevient « à vérifier ».
-4. **« Tout supprimer » revérifie.** git est relu, l'empreinte et les règles repassent sur chaque élément ; ce qui tient encore
+3. **Un avis se périme.** Il est gardé avec une empreinte de l'élément : taille, date et état git d'un fichier, et le fait qu'une
+   conversation le cite ou non ; `HEAD`, branche, `git status` et dates des fichiers modifiés d'une copie. Si elle change, l'élément
+   redevient « à vérifier ».
+4. **« Tout supprimer » revérifie.** git est relu, et les conversations aussi : un fichier confié à un worker depuis l'analyse
+   (« publie les images de `out/frames/` ») reste. L'empreinte et les règles repassent sur chaque élément ; ce qui tient encore
    suit le chemin habituel (`PurgeService.trash`, `OldTrees.clean`) avec toutes ses protections, le reste est laissé et compté.
 5. **Ce que l'agent écrit est une donnée.** Il désigne un élément par l'identifiant reçu (`d3`, `f12`, `t1`), jamais par un chemin ;
    un identifiant inconnu, un verdict inventé ou une raison vide est refusé. La raison est réduite à une ligne de texte.
@@ -274,6 +279,19 @@ ils sont à lui et le système les nettoie.
 - Le brouillon d'un worker distant n'existe pas encore.
 - Avant la version qui a apporté le tri par un agent, le journal ne notait ni les tours du maître, ni les tâches de fond, ni les
   services : pour ces périodes, seules les transcriptions rattachent un fichier au maître. Un arrêt brutal de l'app en plein tour aussi.
+- Le journal d'activité n'est relu que sur 120 jours (`ACTIVITY_DAYS`), et un temps de travail pendant lequel l'horloge du système a
+  reculé avant son début n'y entre pas. Le maître ne retient alors un fichier que par ses transcriptions ; un worker garde la règle
+  de ses dossiers, qui ne dépend pas du journal.
+- Un script lancé par un worker et qui écrit dans un autre projet, que sa conversation ne nomme jamais, ne rattache rien à ce worker :
+  ces fichiers ne sont pas retenus.
+- Seul Claude Code dit quelles tâches de fond tournent encore. Celles d'un maître sous Codex ou Gemini ne sont plus suivies une fois
+  son tour fini, et ce qu'elles écrivent ensuite n'est pas retenu ; de même pour un worker dont le dossier contient tous les projets.
+- Un poste renommé laisse ses temps de travail à son ancien nom dans le journal : seules ses transcriptions, par l'identifiant de
+  conversation, les lui rendent.
+- Après un retour à une version plus ancienne de l'app, les temps de travail du maître, des tâches de fond et des services (`weak` dans
+  le journal) y sont lus comme l'activité ordinaire d'un agent : des fichiers peuvent passer pour nés d'un agent, et donc être proposés.
+- Une citation ne vaut que par un nom de fichier ou de dossier déjà écrit dans une conversation : « publie les images du rendu » ne
+  retient rien. Pour une sélection faite à la main, les citations restent celles de l'analyse.
 - Un tri porte sur 150 dossiers au plus : au-delà, les voisins sont regroupés, puis les plus petits attendent le tri suivant.
 - Le tri par un agent ne marche qu'avec Claude Code : si le compte des workers utilise Codex ou Gemini, l'action est grisée et la vue
   le dit. Leur mode lecture seule ne permet pas au hub de contrôler chaque appel, et ne refuse pas les fichiers de secrets.

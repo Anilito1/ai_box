@@ -88,7 +88,8 @@ interface Lot {
   bytes: number;
 }
 
-const filePrint = (f: FileLook) => `${f.size}:${f.mtime}:${f.git}`;
+/** Named in a conversation since the opinion: someone may be about to use it, and the agent did not know. */
+const filePrint = (f: FileLook) => `${f.size}:${f.mtime}:${f.git}${f.cited ? ':cited' : ''}`;
 const fileCaps = (f: FileLook): TriageCap[] => [
   ...(f.git === 'uncommitted' ? (['uncommitted'] as const) : f.git === 'unknown' ? (['gitUnknown'] as const) : []),
   ...(f.alive ? (['alive'] as const) : []),

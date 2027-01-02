@@ -30,6 +30,7 @@ test('Claude Code transcript: writes, commands with their run, background runs, 
     { type: 'assistant', timestamp: at(31), cwd: 'C:\\Proj', message: { content: [{ type: 'tool_use', id: 't3', name: 'Bash', input: { command: 'python render.py --out renders/', run_in_background: true } }] } },
     { type: 'user', timestamp: at(32), cwd: 'C:\\Proj', message: { content: [{ type: 'tool_result', tool_use_id: 't3', content: 'started' }] } },
     { type: 'assistant', timestamp: at(33), cwd: 'C:\\Proj', message: { content: [{ type: 'tool_use', id: 't4', name: 'mcp__hub__message_master', input: { message: 'Rendu livré : renders/final/hero.png' } }] } },
+    { type: 'assistant', timestamp: at(34), cwd: 'C:\\Proj', message: { content: [{ type: 'tool_use', id: 't5', name: 'mcp__hub__spawn_worker', input: { name: 'publi', mission: 'Publie les images de out/frames/.' } }] } },
     { type: 'assistant', timestamp: at(200), cwd: 'C:\\Proj', message: { content: [{ type: 'text', text: 'Fini.' }] } },
   ];
   for (const l of lines) r.line(JSON.stringify(l));
@@ -48,7 +49,7 @@ test('Claude Code transcript: writes, commands with their run, background runs, 
   assert.equal(cmds[0].end, ms(30));
   // The background run lasts as long as the session kept working, not until its "started" answer.
   assert.ok(cmds[1].end >= ms(200), 'background command spans the rest of the stretch');
-  for (const c of ['kit-demo.zip', 'qc/sheets/planche.png', 'renders/final/hero.png']) assert.ok(f.cites.includes(c), c);
+  for (const c of ['kit-demo.zip', 'qc/sheets/planche.png', 'renders/final/hero.png', 'out/frames/']) assert.ok(f.cites.includes(c), c);
   assert.ok(!f.cites.some((c) => c.includes('secret')), 'api requests are not read');
   assert.ok(f.acts.some((a) => a.kind === 'turn'));
 });

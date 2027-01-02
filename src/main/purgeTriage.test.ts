@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, utimesSync, writeFileSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -62,6 +63,8 @@ interface Files {
   stopped: string[];
   open: OpenSession[];
   refuse: string;
+  /** Where a path really is, as the disk says it. */
+  place(path: string): Promise<string>;
   /** The workers' account runs Claude Code. */
   claude: boolean;
   bot: ReturnType<typeof agent>;
@@ -106,9 +109,10 @@ async function withFiles(body: (f: Files) => Promise<void>): Promise<void> {
       busyScratch: () => [],
       git: (cwd, args) => new Promise((ok, ko) => execFile('git', ['-C', cwd, ...args], { windowsHide: true }, (err, out) => (err ? ko(err) : ok(out)))),
       now: () => Date.now() + HOUR,
+      realpath: (p) => f.place(p),
       systemDirs: [join(base, 'system')],
     });
-    const f = { root, outside, bin, purge, facts, launched: [] as TriageLaunch[], stopped: [] as string[], open: [] as OpenSession[], refuse: '', claude: true } as Files;
+    const f = { root, outside, bin, purge, facts, launched: [] as TriageLaunch[], stopped: [] as string[], open: [] as OpenSession[], refuse: '', place: (p: string) => realpath(p), claude: true } as Files;
     f.triage = new PurgeTriage({
       purge,
       trees: new OldTrees({ dataDir: base, fresh: false, repos: () => [], posts: () => [], hold: () => null, owned: () => [], trash: async () => undefined, changed: () => undefined, inUse: async () => new Set() }),
@@ -318,6 +322,45 @@ test('all that came to the folder of a worker since it is there is held, whoever
     assert.deepEqual(await caps(join(f.root, 'gone'), Date.now() - 60_000), [], 'a folder that is not there any more');
   }));
 
+test('a folder whose disk takes its time holds the files until it says where it is', () =>
+  withFiles(async (f) => {
+    const r = await f.scan();
+    const rel = 'out/frames/f_001.png';
+    const slow = join(f.bin, 'link');
+    const answers: ((real: string) => void)[] = [];
+    f.place = (p) => (p === slow ? new Promise((ok) => answers.push(ok)) : realpath(p));
+    const alive = async (over: Partial<OpenSession>) => (await f.purge.look(r.scanId, [session('hub-far', over)]))?.files.find((x) => x.rel === rel)?.alive;
+    const since = Date.now() - 60_000;
+    const all = () => Promise.all([alive({ scratch: [slow] }), alive({ folders: [{ dir: slow, since }] }), alive({ cwd: slow, busySince: since }), alive({ folders: [{ dir: slow, since: Date.now() + 60_000 }] })]);
+    assert.deepEqual(await all(), [true, true, true, false], 'it may be this project; what was there before it is not held');
+    assert.equal(answers.length, 1, 'the disk is asked once');
+    answers[0](f.outside);
+    assert.deepEqual(await all(), [false, false, false, false], 'it is another folder');
+  }));
+
+test('a file named in a conversation since the scan, or since the opinion, is not deleted with the others', () =>
+  withFiles(async (f) => {
+    const r = await f.scan();
+    await f.triage.startFiles(f.root, r.scanId, {}, 'shop');
+    for (const c of await f.bot.cards()) await f.bot.say([c.id, 'deletable']);
+    const frame = 'out/frames/f_001.png';
+    assert.equal(verdictOf(await f.view(r), r, frame)?.verdict, 'deletable');
+    // The master hands these frames to a worker that did not exist when they were made.
+    const told = (...cites: string[]) => f.facts.push({ format: 'claude', session: 'hub-maitre', cwds: [dirname(f.root)], acts: [], cites });
+    told('out/frames/');
+    f.open = [session('hub-new', { cwd: f.root, folders: [{ dir: f.root, since: Date.now() + 60_000 }] })];
+    const done = await f.triage.trash(f.root, r.scanId, [frame, CAPTURES[0]].map((rel) => idOf(r, rel)));
+    assert.deepEqual([done.trashed, done.skipped], [1, [{ rel: frame, why: 'changed' }]]);
+    assert.ok(existsSync(join(f.root, frame)) && !existsSync(join(f.root, CAPTURES[0])));
+
+    // A new scan brings the opinions back, but not on a scratch file named meanwhile.
+    told(CAPTURES[1]);
+    const again = await f.scan();
+    const view = await f.view(again);
+    assert.deepEqual([verdictOf(view, again, CAPTURES[1])?.verdict, verdictOf(view, again, CAPTURES[1])?.stale], ['check', true]);
+    assert.equal(verdictOf(view, again, CAPTURES[2])?.verdict, 'deletable');
+  }));
+
 test('a conversation under the name of another worker still counts for its own session', () =>
   withFiles(async (f) => {
     // The first worker its transcript names is not itself.
@@ -428,7 +471,7 @@ test('without Claude Code on the workers\' account no sorting starts, the view s
   }));
 
 test('too many folders are put together with those around them, and what is left out is counted', () => {
-  const look = (rel: string, size = 1): FileLook => ({ id: 0, rel, size, mtime: 1, category: 'safe', signals: [], sessions: [], git: 'ignored', alive: false });
+  const look = (rel: string, size = 1): FileLook => ({ id: 0, rel, size, mtime: 1, category: 'safe', signals: [], sessions: [], git: 'ignored', cited: false, alive: false });
   const nested = Array.from({ length: 30 }, (_, i) => look(`out/run-${i % 3}/part-${i}/f.png`));
   assert.equal(lotsOf(nested, 50).lots.length, 30);
   const folded = lotsOf(nested, 10);
