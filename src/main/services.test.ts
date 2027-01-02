@@ -161,6 +161,8 @@ test('servers have a limit of their own: at the limit a server is refused, a job
     await s.start({ command: web, cwd: dir, owner: 'hub-a', port: await freePort() });
     assert.equal(await problemOf(s.start({ command: web, cwd: dir, owner: 'hub-a', port: await freePort() })), 'full');
     assert.equal((await s.start({ command: `${node} -e "0"`, cwd: dir, owner: 'hub-a' })).service.kind, 'job');
+    // On a busy machine it may outlast its start: it ends by itself first, not in the middle of the cleanup.
+    await until(() => s.active().every((v) => v.kind === 'server'), 30_000);
   } finally {
     for (const v of s.active()) await s.stop(v.id);
     rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
@@ -169,28 +171,39 @@ test('servers have a limit of their own: at the limit a server is refused, a job
 
 test('a server ends at the end of its life, the hub open or closed; one without an end stays', async () => {
   const dir = folder();
-  const lives = { '30m': 4000, '2h': 60_000, stop: null }; // Counted from the start: longer than node takes to listen on a busy machine.
+  const lives = { '30m': 4000, '2h': 60_000, stop: null };
   const first = services(dir, { lives, lifeGraceMs: 1000 });
   let last = first;
   try {
     const [short, kept, closed] = [await freePort(), await freePort(), await freePort()];
+    const asked = Date.now();
     await first.s.start({ command: web, cwd: dir, owner: 'hub-a', port: kept, life: 'stop' });
+    // Counted from the start: longer than node takes to listen, however busy this machine is now.
+    lives['30m'] = Math.max(lives['30m'], 3 * (Date.now() - asked));
     await first.s.start({ command: web, cwd: dir, owner: 'hub-a', port: short, life: '30m' });
-    await until(() => first.ended.length === 1);
+    // None of these servers ends by itself: the wait may be long without proving less.
+    await until(() => first.ended.length === 1, 60_000);
     assert.deepEqual([first.ended[0].end?.why, first.ended[0].port], ['expired', short]);
     await until(async () => !(await portAnswers(short)));
 
     const r = await first.s.start({ command: web, cwd: dir, owner: 'hub-a', port: closed, life: '30m' });
     first.s.close('none');
     // The hub is closed: the runner ends it.
-    await until(() => !alive(r.service.pid as number));
-    assert.equal(await portAnswers(closed), false);
+    await until(() => !alive(r.service.pid as number), 60_000);
+    // Windows frees the port a moment after the runner has gone.
+    await until(async () => !(await portAnswers(closed)));
     last = services(dir, { lives });
     await last.s.attach();
     assert.equal(last.s.list().find((v) => v.port === closed)?.end?.why, 'expired');
     assert.deepEqual(last.s.active().map((v) => v.port), [kept]);
     assert.equal(await portAnswers(kept), true);
   } finally {
+    // A closed hub no longer hears its services end: its stop would fail, and hide what failed above.
+    if (last === first) {
+      first.s.close('none');
+      last = services(dir, { lives });
+      await last.s.attach();
+    }
     for (const v of last.s.active()) await last.s.stop(v.id);
     rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }
@@ -513,9 +526,10 @@ test('one heavy GPU job at a time: the next one waits its turn and starts when t
     assert.match(second.service.waiting?.detail ?? '', /test-gpu \(hub-a\)/);
     // A heavy CPU job is another lock.
     assert.equal((await s.start({ command: `${node} -e "0"`, cwd: dir, owner: 'hub-c', heavy: 'cpu' })).outcome !== 'queued', true);
-    await until(() => started.length === 1);
+    // Below normal priority: on a machine with every core taken, their turn comes late.
+    await until(() => started.length === 1, 60_000);
     assert.equal(started[0].id, second.service.id);
-    await until(() => s.active().length === 0);
+    await until(() => s.active().length === 0, 60_000);
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   }

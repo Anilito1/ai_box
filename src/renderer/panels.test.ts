@@ -94,8 +94,10 @@ test('the hub opens only files inside a checkout it watches', async () => {
     run.page.evaluate(([p, f]) => (window as unknown as { hub: { repoOpenFile(p: string, f: string, a: string): Promise<unknown> } }).hub.repoOpenFile(p, f, 'reveal').catch(() => 'refused'), [path, file]);
   await run.quit();
   run = await startApp({ version: 3, mainRepos: [repo] });
-  await run.page.waitForTimeout(1500);
-  assert.deepEqual(await ask(repo, '../../etc/hosts'), { ok: false, error: 'outside' });
+  // Refused until the hub has found the checkouts of its folders, which takes longer on a loaded machine.
+  let answer = await ask(repo, '../../etc/hosts');
+  for (const until = Date.now() + 15_000; answer === 'refused' && Date.now() < until; answer = await ask(repo, '../../etc/hosts')) await run.page.waitForTimeout(100);
+  assert.deepEqual(answer, { ok: false, error: 'outside' });
   assert.equal(await ask('/etc', 'hosts'), 'refused');
 });
 

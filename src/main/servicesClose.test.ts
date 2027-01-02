@@ -54,7 +54,7 @@ async function hub() {
     m.killAll();
     rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
   };
-  return { m, s, tree: primary.tree, told, done };
+  return { m, s, dir, tree: primary.tree, told, done };
 }
 
 test('a closed worker keeps its worktree while its service runs there; the master is told once, the folder goes after it', async () => {
@@ -157,13 +157,16 @@ test('an idle worker is not closed while a job of its own runs; a server alone d
 });
 
 test('a worker closed after hours, or by the app\'s stop, is woken by the end of its job; one the master closed is not', async () => {
-  const { m, s, tree, told, done } = await hub();
+  const { m, s, dir, tree, told, done } = await hub();
   const heard: string[] = [];
   m.deliver = (to: { name: string }, p: { text: string }) => void heard.push(`${to.name}: ${p.text}`);
   const saved = () => m.persisted().find((x: { id: string }) => x.id === s.id).awaitsJobs;
-  const short = `"${process.execPath}" -e "setTimeout(()=>{console.log('RESULT_7');process.exit(3)},1500)"`;
+  // A job that ends when the test says so: one that lasted a set time was over too early on a loaded machine.
+  const endsOn = (flag: string) =>
+    `"${process.execPath}" -e "setInterval(()=>{if(require('fs').existsSync(process.argv[1])){console.log('RESULT_7');process.exit(3)}},50)" "${join(dir, flag)}"`;
+  const end = (flag: string) => writeFileSync(join(dir, flag), '');
   try {
-    await m.serviceStart(s, { command: short, name: 'long-job' });
+    await m.serviceStart(s, { command: endsOn('first'), name: 'long-job' });
     assert.equal(saved(), true, 'the app stopped now would leave a worker to wake');
     s.activeAt = Date.now() - m.opts.cfg.lifecycle.staleHours * 60 * MIN;
     m.closeIdle();
@@ -172,15 +175,17 @@ test('a worker closed after hours, or by the app\'s stop, is woken by the end of
     assert.equal(s.retiring, null, 'its worktree waits with it');
     m.tellOrphans();
     assert.deepEqual(told, [], 'nobody has to look after its job');
+    end('first');
     await until(() => heard.length > 0);
     assert.match(heard[0], /^hub-w: .*long-job.*code 3[\s\S]*RESULT_7/);
     assert.deepEqual(told, []);
 
     Object.assign(s, { inbox: new Inbox(), status: 'idle' });
     tree.state = 'active';
-    await m.serviceStart(s, { command: short, name: 'other-job' });
+    await m.serviceStart(s, { command: endsOn('second'), name: 'other-job' });
     m.stop(s.id);
     assert.equal(saved(), false);
+    end('second');
     await until(() => told.some((x) => /other-job/.test(x) && /RESULT_7/.test(x)));
     assert.equal(heard.length, 1);
   } finally {

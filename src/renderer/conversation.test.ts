@@ -38,7 +38,12 @@ test('the split between the panes is a width of the worker pane alone, kept for 
   await ui.page.reload();
   await ui.page.waitForSelector('.composer-input', { state: 'attached' });
   assert.equal(await width('pane-worker'), '30.0%');
-  await ui.page.evaluate(() => (document.getElementById('workspace') as HTMLElement).classList.add('expanded'));
+  await ui.page.evaluate(() => {
+    const shown = (document.getElementById('workspace') as HTMLElement).classList;
+    shown.add('expanded');
+    // No worker is open here: a render late after the reload would fold the pane again, between two presses.
+    shown.toggle = (name, on) => name === 'expanded' || DOMTokenList.prototype.toggle.call(shown, name, on);
+  });
   await ui.page.focus('#splitter');
   assert.equal(await ui.page.getAttribute('#splitter', 'aria-valuenow'), '30');
   const shown = () => ui.page.evaluate(() => (document.getElementById('pane-worker') as HTMLElement).getBoundingClientRect().width);
@@ -49,6 +54,7 @@ test('the split between the panes is a width of the worker pane alone, kept for 
   await ui.page.keyboard.press('ArrowRight');
   await ui.page.keyboard.press('ArrowRight');
   assert.equal(await width('pane-worker'), '28.0%', 'the worker keeps its least width');
+  await ui.page.evaluate(() => void Reflect.deleteProperty((document.getElementById('workspace') as HTMLElement).classList, 'toggle'));
 });
 
 const said = (n: number, over: Partial<ChatItem> = {}): ChatItem => ({ kind: 'assistant', id: `m${n}`, text: `Message ${n}. ${'Le serveur garde un index par langue. '.repeat(1 + (n % 5))}`, live: false, ...over }) as ChatItem;

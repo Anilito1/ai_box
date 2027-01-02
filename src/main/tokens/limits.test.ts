@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -9,8 +9,9 @@ import { CostLog } from '../costLog';
 import type { McpHub } from '../mcpHub';
 import { PriceBook } from '../providers/pricing';
 import { SessionManager } from '../sessions';
+import { dropFolder } from '../testFolder';
 
-test("the token screen is given Claude's plan limits, never another provider's", () => {
+test("the token screen is given Claude's plan limits, never another provider's", async () => {
   const dir = mkdtempSync(join(tmpdir(), 'hub-tokens-limits-'));
   const cfg = loadConfig(dir, 'en');
   cfg.accounts = [{ id: 'a-gpt00001', kind: 'openai', name: 'GPT', baseUrl: '', model: '', smallModel: '', slug: '', models: [], isolated: false }];
@@ -27,6 +28,8 @@ test("the token screen is given Claude's plan limits, never another provider's",
     inner.usage.set(canonAccount('default', ''), { limits: { fiveHourPct: 12 } });
     assert.equal(mgr.tokenRoster().limits?.fiveHourPct, 12);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    // Its memory is a database it keeps open: Windows removes no folder that holds one.
+    mgr.killAll();
+    await dropFolder(dir);
   }
 });
