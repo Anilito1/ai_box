@@ -126,7 +126,7 @@ avec une limite de fichiers (le résultat dit alors qu'il est partiel).
 | Livrable | dossier ou nom `final`, `livrable`, `deliverable`, `livraison`, `export`, `release`, `dist`, `rendu final`… |
 | Document | `.md`, `.pdf`, `.docx`, `.xlsx`, `.pptx`, `.odt`, `.csv`, archives (`.zip`, `.7z`, `.rar`, `.tar.gz`…) hors brouillon |
 | Secret | `.env*`, clés (`.pem`, `.key`, `.p12`, `id_rsa`…), coffres |
-| Récent | modifié depuis moins de 10 minutes, ou brouillon d'une session au travail |
+| Récent | arrivé (créé, copié, extrait, déplacé) ou modifié depuis moins de 10 minutes, ou brouillon d'une session au travail |
 | Exclusions | motifs du projet (`renders/final/**`, `*.blend`…), modifiables dans la vue ; comme dans un `.gitignore`, `livraison/` vaut à toute profondeur, `/livraison/` seulement à la racine |
 
 ### Classement
@@ -186,16 +186,33 @@ Règles, dans l'ordre :
 
 1. **L'agent ne supprime rien.** Il n'a que Read, Grep et Glob, et trois outils du hub : la liste des workers, les éléments à trier,
    ses verdicts. Chaque appel est contrôlé avant toute règle de permission (`src/main/providers/claude/look.ts`) :
-   - seuls les dossiers du tri lui sont ouverts (le projet, ou les repos et leurs copies). Un chemin d'une autre machine
-     (`\\hôte\partage`) est refusé sans être contacté, un lien est jugé là où il mène ;
+   - seuls les dossiers du tri lui sont ouverts (le projet, ou les repos et leurs copies). Un lien est jugé là où il mène. Une autre
+     machine (`\\hôte\partage`) est refusée sans être contactée, par son adresse comme par un lien du projet. Exception : un lecteur
+     réseau monté sous une lettre (`Z:`) a l'air d'un disque local ;
    - Read refuse un fichier dont le nom ou le dossier annonce des secrets (`SECRET_NAME`, `SECRET_EXT` et `SECRET_DIR` dans
      `src/shared/purge.ts`) : `.env`, `.npmrc`, `auth.json`, clés, `.git/`… Un secret rangé sous un nom ordinaire n'est pas reconnu ;
-   - Grep ne rend que des noms de fichiers, jamais de lignes : il peut dire qu'un fichier contient un mot, pas le montrer.
+   - Grep ne rend que des noms de fichiers, jamais de lignes. Son « glob » est refusé dès qu'un nom de secret usuel y entre, même
+     par `*` ou `*.json`, car un glob passe outre `.gitignore`. **Ce n'est pas étanche** : sans glob, Grep cherche aussi dans un fichier
+     de secrets que `.gitignore` n'écarte pas (toujours le cas hors git), et la réponse oui ou non à assez de motifs (« une ligne
+     commence-t-elle par ceci ? ») permet d'en reconstituer le contenu. L'agent n'a aucun outil pour l'envoyer ailleurs que dans ses raisons.
 2. **Un fait l'emporte sur l'avis.** Non commité, non poussé, git illisible, lien avec un worker encore dans la liste, ou n'importe
-   quelle raison de garder une copie : « supprimable » devient « à vérifier », et la raison s'affiche. Un worker compte même endormi
-   (un message le réveille, avec son brouillon), et la preuve la plus faible suffit : le fichier est dans son brouillon, vient de lui,
-   ou est né ou a changé pendant qu'il travaillait dans ce projet, tour en cours compris. Le retirer de la liste libère ses fichiers.
-   « Non poussé » est plus strict ici que pour le nettoyage quotidien : un commit gardé par une autre branche locale reste non poussé.
+   quelle raison de garder une copie : « supprimable » devient « à vérifier », et la raison s'affiche. « Non poussé » est plus strict
+   ici que pour le nettoyage quotidien : un commit gardé par une autre branche locale reste non poussé.
+
+   Pour le lien avec un worker, le doute retient le fichier. Toutes ses dates comptent : modification, création, et dernier changement
+   de sa fiche (`ctime`), seule à dire l'arrivée d'un fichier déplacé. Il est retenu :
+   - par un **worker de la liste**, même endormi (un message le réveille) : s'il est dans son brouillon, s'il vient de lui, ou s'il est
+     arrivé ou a changé dans l'un de ses dossiers **depuis que ce worker existe**, quel qu'en soit l'auteur ;
+   - par le **maître**, ou un worker dont le dossier contient tous les projets : s'il est arrivé ou a changé pendant l'un de ses temps de
+     travail (tour, tâche de fond, service). La règle du worker retiendrait tout, pour toujours ;
+   - par un **service qui tourne** : s'il est arrivé ou a changé dans son dossier depuis son démarrage, même si le worker qui l'a lancé est fermé.
+
+   Les temps de travail sont relus dans le journal à chaque affichage et au moment de supprimer. Une conversation est rattachée à sa
+   session par son identifiant, et non par le seul nom lu dans son texte.
+
+   Ce que cette règle retient en trop : tout ce que l'utilisateur ou un worker fermé a fait dans le dossier d'un worker encore listé
+   (un worker permanent retient ainsi tout depuis son arrivée), et ce qui est né par coïncidence pendant un tour du maître. Retirer le
+   worker de la liste libère ses fichiers ; les autres se suppriment à la main, comme avant.
 3. **Un avis se périme.** Il est gardé avec une empreinte de l'élément : taille, date et état git d'un fichier ; `HEAD`, branche,
    `git status` et dates des fichiers modifiés d'une copie. Si elle change, l'élément redevient « à vérifier ».
 4. **« Tout supprimer » revérifie.** git est relu, l'empreinte et les règles repassent sur chaque élément ; ce qui tient encore
@@ -253,6 +270,8 @@ ils sont à lui et le système les nettoie.
 - Les transcripts d'un fournisseur inconnu ne sont pas lus : seul le journal d'activité du hub sert.
 - Un fichier de la corbeille du système se restaure depuis elle : Electron ne sait pas l'en sortir.
 - Le brouillon d'un worker distant n'existe pas encore.
+- Avant la version qui a apporté le tri par un agent, le journal ne notait ni les tours du maître, ni les tâches de fond, ni les
+  services : pour ces périodes, seules les transcriptions rattachent un fichier au maître. Un arrêt brutal de l'app en plein tour aussi.
 - Un tri porte sur 150 dossiers au plus : au-delà, les voisins sont regroupés, puis les plus petits attendent le tri suivant.
 - Le tri par un agent ne marche qu'avec Claude Code : si le compte des workers utilise Codex ou Gemini, l'action est grisée et la vue
   le dit. Leur mode lecture seule ne permet pas au hub de contrôler chaque appel, et ne refuse pas les fichiers de secrets.

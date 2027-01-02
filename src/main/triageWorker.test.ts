@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -10,6 +10,8 @@ import type { CostLog } from './costLog';
 import type { McpHub } from './mcpHub';
 import { claudeAdapter } from './providers/claude/adapter';
 import type { LaunchSpec } from './providers/types';
+import { PurgeService } from './purge';
+import { activityFacts } from './purgeIndex';
 import type { TriageLaunch } from './purgeTriage';
 import { SessionManager } from './sessions';
 import { dropFolder } from './testFolder';
@@ -151,7 +153,84 @@ test('it is no reason to keep the copies it sorts, nor a session whose files are
   // Asleep, its program closed: a message wakes it up in the same scratch. So do those its removed worktree left.
   const left = join(dir, 'left');
   Object.assign(w, { inbox: null, status: 'idle', scratch: null, busySince: null, tree: { path: join(dir, 'gone'), repo, branch: 'hub/w', state: 'removed', scratch: [left] } });
-  assert.deepEqual(m.openSessions(), [{ name: 'hub-w', scratch: [join(repo, '.aibox', 'scratch', 'hub-w'), left], cwd: repo, busySince: null }]);
+  // All that came to its own folders since it is there may be of use to it, those of its worktree included.
+  const folders = [repo, join(dir, 'gone')].map((d) => ({ dir: d, since: w.createdAt }));
+  assert.deepEqual(m.openSessions(), [{ name: 'hub-w', conversations: [w.sessionId], scratch: [join(repo, '.aibox', 'scratch', 'hub-w'), left], cwd: repo, busySince: null, folders }]);
+});
+
+/** A render of the project above, written now, and who holds it back: the hub's sessions and journal, as the app puts them together. */
+async function withRender(t: TestContext) {
+  const h = hub(t);
+  const purge: PurgeService = new PurgeService({
+    dataDir: join(h.dir, 'data'),
+    index: { all: async () => activityFacts(purge.activityRecords()), counts: () => ({ claude: 0, codex: 0, gemini: 0, activity: 0 }) },
+    trash: async () => assert.fail('nothing goes'), known: () => [{ root: h.repo, source: 'repo' }], broad: () => [h.dir], busyScratch: () => h.m.busyScratch(),
+    git: (cwd, args) => new Promise((ok, ko) => execFile('git', ['-C', cwd, ...args], { windowsHide: true }, (err, out) => (err ? ko(err) : ok(out)))),
+    now: () => Date.now() + 60 * MIN, systemDirs: [join(h.dir, 'system')],
+  });
+  h.inner.opts.onActivity = (r: never) => purge.recordActivity(r);
+  mkdirSync(join(h.repo, 'out', 'frames'), { recursive: true });
+  writeFileSync(join(h.repo, 'out', 'frames', 'f_001.png'), 'SYNTHETIC');
+  purge.projects();
+  const { scanId } = await purge.scan(h.repo);
+  const holders = async () => {
+    const look = await purge.look(scanId, h.m.openSessions(), true);
+    const [file] = look?.files ?? [];
+    assert.equal(file?.rel, 'out/frames/f_001.png');
+    return file.alive ? file.sessions : [];
+  };
+  const program = { close: () => undefined };
+  /** An hour ago, a turn of ten minutes that leaves a task running: the render comes fifty minutes after its last message. */
+  const turnWithTask = (make: () => Internal) => {
+    const began = Date.now() - 60 * MIN;
+    t.mock.timers.enable({ apis: ['Date'], now: began });
+    const s = make();
+    Object.assign(s, { query: program, busySince: began, status: 'busy' });
+    h.inner.onEvent(s, program, { type: 'background', tasks: ['node render.mjs'] });
+    t.mock.timers.setTime(began + 10 * MIN);
+    h.inner.wentIdle(s);
+    t.mock.timers.reset();
+    return s;
+  };
+  const taskOver = (s: Internal) => h.inner.onEvent(s, program, { type: 'background', tasks: [] });
+  return { ...h, holders, turnWithTask, taskOver };
+}
+const MIN = 60_000;
+
+test('what a background task writes once the turn is over is held, while it runs and after: for a worker', async (t) => {
+  const { inner, repo, holders, turnWithTask, taskOver } = await withRender(t);
+  assert.deepEqual(await holders(), [], 'nobody in the list was there');
+  const w = turnWithTask(() => inner.create('w-1', 'worker', 'hub-w', 'TASK', repo, '', null));
+  assert.deepEqual(await holders(), ['hub-w']);
+  taskOver(w);
+  assert.deepEqual(await holders(), ['hub-w']);
+});
+
+test('and for the master, whose folder holds every project: its tasks and its services count, not its mere presence', async (t) => {
+  const { inner, dir, holders, turnWithTask, taskOver } = await withRender(t);
+  const master = inner.create('master', 'master', 'hub-maitre', '', dir, '', null);
+  master.createdAt = Date.now() - 24 * 60 * MIN;
+  assert.deepEqual(await holders(), [], 'at rest since the day before');
+  const since = turnWithTask(() => master).tasksSince;
+  assert.ok(since < Date.now() - 50 * MIN);
+  assert.deepEqual(await holders(), ['hub-maitre']);
+  taskOver(master);
+  assert.equal(master.tasksSince, null);
+  assert.deepEqual(await holders(), ['hub-maitre'], 'in the journal once it is over');
+});
+
+test('a service holds back what comes to its folder while it runs, whoever asked for it; then it is work of its owner', async (t) => {
+  const { inner, dir, repo, holders } = await withRender(t);
+  inner.create('master', 'master', 'hub-maitre', '', dir, '', null);
+  const service = (owner: string) => ({ id: 's-1', name: 'render', owner, cwd: repo, kind: 'job', state: 'running', createdAt: Date.now() - 60 * MIN, startedAt: Date.now() - 50 * MIN });
+  const { active } = inner.services;
+  inner.services.active = () => [service('hub-gone')];
+  assert.deepEqual(await holders(), ['hub-gone']);
+  inner.services.active = active;
+  inner.serviceEnded({ ...service('hub-gone'), state: 'ended', end: { why: 'stopped', code: 0, at: Date.now() } }, '');
+  assert.deepEqual(await holders(), [], 'its owner is closed');
+  inner.serviceEnded({ ...service('hub-maitre'), state: 'ended', end: { why: 'stopped', code: 0, at: Date.now() } }, '');
+  assert.deepEqual(await holders(), ['hub-maitre']);
 });
 
 test('a new pass on the same files takes the place of the one before in the list', async (t) => {

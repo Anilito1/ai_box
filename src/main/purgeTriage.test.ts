@@ -8,7 +8,7 @@ import type { PurgeReport } from '../shared/purge';
 import { markOf, TREES_TARGET, type TriageView } from '../shared/triage';
 import { OldTrees } from './oldTrees';
 import { PurgeService, type FileLook, type OpenSession } from './purge';
-import type { Act, TranscriptFacts } from './purgeIndex';
+import { activityFacts, type Act, type TranscriptFacts } from './purgeIndex';
 import { lotsOf, PurgeTriage, type TriageLaunch } from './purgeTriage';
 import { dropFolder } from './testFolder';
 import { makeTree, treeState } from './worktrees';
@@ -70,7 +70,7 @@ interface Files {
 }
 
 /** A session of the hub's list, asleep unless said otherwise. */
-const session = (name: string, over: Partial<OpenSession> = {}): OpenSession => ({ name, scratch: [], cwd: '', busySince: null, ...over });
+const session = (name: string, over: Partial<OpenSession> = {}): OpenSession => ({ name, conversations: [], scratch: [], cwd: '', busySince: null, folders: [], ...over });
 
 /** A repo with scratch files git ignores and captures it does not know, and a folder outside any repo. */
 async function withFiles(body: (f: Files) => Promise<void>): Promise<void> {
@@ -263,6 +263,84 @@ test('what was born or changed during the turn under way is not deletable: the j
     assert.deepEqual(await held(session('hub-now', { cwd: f.root, busySince: Date.now() + 60_000 })), [], 'its turn began later');
     assert.deepEqual(await held(session('hub-now', { cwd: f.outside, busySince: Date.now() - 60_000 })), [], 'it works elsewhere');
     assert.deepEqual(await held(session('hub-now', { cwd: f.root })), [], 'asleep, and never at work here');
+  }));
+
+test('a file copied or extracted during a turn is held, however old the date it kept', () =>
+  withFiles(async (f) => {
+    // What a copy that keeps the dates, or an archive, leaves: made now, last changed long ago.
+    const rel = 'captures/old_1.png';
+    const old = new Date('2024-03-01T10:00:00Z');
+    appendFileSync(join(f.root, '.gitignore'), 'captures/\n');
+    put(join(f.root, rel), 'SYNTHETIC');
+    utimesSync(join(f.root, rel), old, old);
+    const r = await f.scan();
+    await f.triage.startFiles(f.root, r.scanId, {}, 'shop');
+    for (const c of await f.bot.cards()) await f.bot.say([c.id, 'deletable']);
+    const caps = async (...open: OpenSession[]) => ((f.open = open), verdictOf(await f.view(r), r, rel)?.caps);
+    assert.deepEqual(await caps(session('hub-now', { cwd: f.root, busySince: Date.now() - 60_000 })), ['alive']);
+    assert.deepEqual(await caps(session('hub-now', { cwd: f.root, busySince: Date.now() + 60_000 })), [], 'its turn began later');
+    // The same once that turn is over, in the journal.
+    f.purge.recordActivity({ name: 'hub-now', cwd: f.root, provider: 'claude', start: Date.now() - 60_000, end: Date.now() });
+    assert.deepEqual(await caps(session('hub-now', { cwd: f.root })), ['alive']);
+    assert.equal((await f.triage.trash(f.root, r.scanId, [idOf(r, rel)])).trashed, 0);
+    assert.ok(existsSync(join(f.root, rel)));
+  }));
+
+test('a turn over between the scan and the click still holds what was made during it', () =>
+  withFiles(async (f) => {
+    const began = Date.now() - 60_000;
+    f.open = [session('hub-now', { cwd: f.root, busySince: began })];
+    const r = await f.scan();
+    await f.triage.startFiles(f.root, r.scanId, {}, 'shop');
+    for (const c of await f.bot.cards()) await f.bot.say([c.id, 'deletable']);
+    const rel = 'out/frames/f_001.png';
+    assert.deepEqual(verdictOf(await f.view(r), r, rel)?.caps, ['alive'], 'while it runs');
+    // Over: at rest in the list, its turn in the journal, which the scan read before.
+    f.purge.recordActivity({ name: 'hub-now', cwd: f.root, provider: 'codex', start: began, end: Date.now() });
+    f.open = [session('hub-now', { cwd: f.root })];
+    assert.deepEqual(verdictOf(await f.view(r), r, rel)?.caps, ['alive'], 'and once it is over');
+    assert.equal((await f.triage.trash(f.root, r.scanId, [idOf(r, rel)])).trashed, 0);
+    assert.ok(existsSync(join(f.root, rel)));
+  }));
+
+test('all that came to the folder of a worker since it is there is held, whoever made it; nothing of before', () =>
+  withFiles(async (f) => {
+    const r = await f.scan();
+    await f.triage.startFiles(f.root, r.scanId, {}, 'shop');
+    for (const c of await f.bot.cards()) await f.bot.say([c.id, 'deletable']);
+    const caps = async (dir: string, since: number) => {
+      f.open = [session('hub-there', { cwd: f.root, folders: [{ dir, since }] })];
+      return verdictOf(await f.view(r), r, 'out/frames/f_001.png')?.caps;
+    };
+    assert.deepEqual(await caps(f.root, Date.now() - 60_000), ['alive']);
+    assert.deepEqual(await caps(f.root, Date.now() + 60_000), [], 'it came later');
+    assert.deepEqual(await caps(f.outside, Date.now() - 60_000), [], 'its folder is another one');
+    assert.deepEqual(await caps(join(f.root, 'gone'), Date.now() - 60_000), [], 'a folder that is not there any more');
+  }));
+
+test('a conversation under the name of another worker still counts for its own session', () =>
+  withFiles(async (f) => {
+    // The first worker its transcript names is not itself.
+    f.facts.push({ format: 'claude', session: 'hub-gone', id: '0b5c1f2e-1111-4222-8333-444455556666', cwds: [f.root], acts: [{ kind: 'turn', start: Date.now() - 60_000, end: Date.now() + 2000, cwd: f.root, paths: [] }], cites: [] });
+    const r = await f.scan();
+    await f.triage.startFiles(f.root, r.scanId, {}, 'shop');
+    for (const c of await f.bot.cards()) await f.bot.say([c.id, 'deletable']);
+    f.open = [session('hub-maitre', { conversations: ['0B5C1F2E-1111-4222-8333-444455556666'] })];
+    assert.deepEqual(verdictOf(await f.view(r), r, 'out/frames/f_001.png')?.caps, ['alive']);
+    f.open = [session('hub-maitre', { conversations: ['99999999-1111-4222-8333-444455556666'] })];
+    assert.deepEqual(verdictOf(await f.view(r), r, 'out/frames/f_001.png')?.caps, []);
+  }));
+
+test('a stretch of work that only holds files back says nothing of who made them', () =>
+  withFiles(async (f) => {
+    put(join(f.root, 'renders', 'by-hand.png'), 'SYNTHETIC');
+    appendFileSync(join(f.root, '.gitignore'), 'renders/\n');
+    f.facts.length = 0;
+    f.facts.push(...activityFacts([{ name: 'hub-server', cwd: f.root, provider: '', start: Date.now() - 60_000, end: Date.now() + 2000, weak: true }]));
+    f.purge.recordActivity({ name: 'hub-server', cwd: join(f.root, 'out'), provider: '', start: 1, end: 2, weak: true });
+    const r = await f.scan();
+    assert.ok(!r.entries.some((e) => e.signals.includes('agentSession')), 'no file passes for an agent\'s');
+    assert.ok(!f.purge.projects().some((p) => p.root === join(f.root, 'out')), 'its folder is no project');
   }));
 
 test('a file may be the exception to its folder, whatever the order they come in', () =>

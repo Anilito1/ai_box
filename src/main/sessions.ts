@@ -369,6 +369,8 @@ export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post'
   subagents: Subagents;
   /** Follows the transcripts of its background subagents: their frames come to no stream. */
   subagentTails: SubagentTails;
+  /** Start of the turn whose background tasks still run, for the purge: its files go on coming once the turn is over. */
+  tasksSince: number | null;
   /** When it last turned idle; unlike activeAt, frames arriving meanwhile (tasks, limits) leave it alone. */
   idleAt: number;
   /** Last event that really came from the process: unlike activeAt, nothing the hub does moves it. */
@@ -1620,6 +1622,9 @@ export class SessionManager extends EventEmitter {
     this.decisionStore.close();
     for (const ping of this.pingsInFlight) ping.abort();
     for (const s of this.sessions.values()) {
+      // The end of their programs may come after the app's.
+      this.endActivity(s);
+      if (s.tasksSince !== null && !s.triageOf) this.journal(s.name, s.cwd, s.tasksSince, true);
       s.inbox?.close();
       s.query?.close();
       s.installing?.kill();
@@ -3555,6 +3560,7 @@ export class SessionManager extends EventEmitter {
   /** Background tasks, subagents, compaction and retries belong to one CLI process. */
   private resetActivity(s: Session): void {
     s.background = [];
+    this.followTasks(s);
     s.bgRuns.clear();
     s.bgPorts = {};
     this.stopPortScan(s);
@@ -3678,6 +3684,7 @@ export class SessionManager extends EventEmitter {
       }
       case 'background':
         s.background = ev.tasks;
+        this.followTasks(s);
         this.scanPorts(s);
         if (s.background.length === 0) this.lookAgainSoon(s, q);
         break;
@@ -4314,9 +4321,21 @@ export class SessionManager extends EventEmitter {
   /** A worker's stretch of work, for the purge: from the start of its turn to now. */
   private endActivity(s: Session): void {
     // A sorting agent changes no file: one changed while it reads was changed by someone else.
-    if (s.role === 'master' || s.busySince === null || s.triageOf) return;
+    if (s.busySince !== null && !s.triageOf) this.journal(s.name, s.cwd, s.busySince, s.role === 'master', () => this.kindOf(s.runAccount || this.accountOf(s)));
+  }
+
+  /** Its background tasks are work of their own, from the turn that started them until the last one is over. */
+  private followTasks(s: Session): void {
+    if (s.background.length > 0) s.tasksSince ??= s.busySince ?? Date.now();
+    else if (s.tasksSince !== null) {
+      if (!s.triageOf) this.journal(s.name, s.cwd, s.tasksSince, true);
+      s.tasksSince = null;
+    }
+  }
+
+  private journal(name: string, cwd: string, start: number, weak: boolean, provider?: () => string): void {
     try {
-      this.opts.onActivity?.({ name: s.name, cwd: s.cwd, provider: this.kindOf(s.runAccount || this.accountOf(s)), start: s.busySince, end: Date.now() });
+      this.opts.onActivity?.({ name, cwd, provider: provider?.() ?? '', start, end: Date.now(), ...(weak ? { weak } : {}) });
     } catch {
       /* the journal is a convenience */
     }
@@ -4371,9 +4390,25 @@ export class SessionManager extends EventEmitter {
     return [...new Set([...this.sessions.values()].filter((s) => !s.triageOf).map((s) => s.cwd))];
   }
 
-  /** The sessions of the list, those asleep included: what they made, or have in their scratch, serves them when they wake up. */
+  /**
+   * The sessions of the list, those asleep included: what they made, or have in their scratch, serves them when they wake
+   * up. So does all that came to a worker's own folders since it is there. Not so for the master, nor in a folder that
+   * holds every project: it would keep everything for good, so only its times of work count. Then the services.
+   */
   openSessions(): OpenSession[] {
-    return [...this.sessions.values()].filter((s) => !s.triageOf && !s.diagOf).map((s) => ({ name: s.name, scratch: this.scratchOf(s), cwd: s.cwd, busySince: s.busySince }));
+    const sessions = [...this.sessions.values()].filter((s) => !s.triageOf && !s.diagOf).map((s) => {
+      const dirs = [s.cwd, ...(s.isolatedDirs ?? this.postOf(s)?.folders ?? []), ...this.sessionTrees(s).map((tree) => tree.path)];
+      const own = s.role === 'master' ? [] : [...new Set(dirs)].filter((dir) => !this.isWideFolder(dir));
+      const starts = [s.busySince, s.tasksSince].filter((at): at is number => at !== null);
+      return {
+        name: s.name, conversations: [s.sessionId, ...Object.values(s.convs)], scratch: this.scratchOf(s), cwd: s.cwd,
+        busySince: starts.length > 0 ? Math.min(...starts) : null,
+        folders: own.map((dir) => ({ dir, since: s.createdAt })),
+      };
+    });
+    // Whoever asked for it, closed since or not: it may still write there.
+    const services = this.services.active().map((v) => ({ name: v.owner, conversations: [], scratch: [], cwd: '', busySince: null, folders: [{ dir: v.cwd, since: v.startedAt ?? v.createdAt }] }));
+    return [...sessions, ...services];
   }
 
   private modeOf(s: Session): Mode | null {
@@ -7491,6 +7526,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
 
   /** A service ended: a job that ended on its own wakes its owner with its code; a server, a notice in its conversation. */
   private serviceEnded(v: ServiceView, output: string, away = false): void {
+    if (v.startedAt) this.journal(v.owner, v.cwd, v.startedAt, true);
     const why = v.end?.why ?? 'exited';
     // Stopped on request: whoever asked knows.
     if (why === 'stopped' || why === 'cancelled' || this.quitting) return;
@@ -8142,6 +8178,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       metrics: null,
       createdAt: Date.now(),
       busySince: null,
+      tasksSince: null,
       background: [],
       agents: 0,
       compacting: false,

@@ -29,6 +29,8 @@ export interface TranscriptFacts {
   format: TranscriptFormat;
   /** Name of the session (the hub's name when the transcript gives it), else a short id. */
   session: string;
+  /** Its conversation, as the program numbers it; none for the hub's journal. */
+  id?: string;
   /** Every folder the session worked in. */
   cwds: string[];
   acts: Act[];
@@ -339,11 +341,17 @@ export interface ActivityRecord {
   provider: string;
   start: number;
   end: number;
+  /**
+   * It only says who may still need a file (a turn of the master, whose folder holds every project, a background task, a
+   * service): never who made it, or what the user does next to a server would pass for an agent's work.
+   */
+  weak?: true;
 }
 
 export function activityFacts(records: ActivityRecord[]): TranscriptFacts[] {
   const bySession = new Map<string, TranscriptFacts>();
   for (const r of records) {
+    if (r.weak) continue;
     const key = `${r.name}\n${r.cwd}`;
     let f = bySession.get(key);
     if (!f) bySession.set(key, (f = { format: 'activity', session: r.name, cwds: [r.cwd], acts: [], cites: [] }));
@@ -410,6 +418,9 @@ interface Kept {
 
 const isKept = (v: Partial<Kept>): v is Kept =>
   typeof v.size === 'number' && typeof v.mtime === 'number' && (v.facts === null || (!!v.facts && [v.facts.cwds, v.facts.acts, v.facts.cites].every(Array.isArray)));
+
+/** The conversation a transcript belongs to, as the program numbers it: in its file's name, or in its folder's for a subagent. */
+const conversationOf = (key: string) => key.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi)?.pop()?.toLowerCase() ?? '';
 
 const yieldNow = () => new Promise<void>((r) => setImmediate(r));
 
@@ -532,7 +543,7 @@ export class TranscriptIndex {
     for (const key of this.cache.keys()) if (!seen.has(key)) gone = this.cache.delete(key);
     await this.keep(fresh, gone || this.lines + fresh.length > 2 * this.cache.size + KEEP_EVERY);
     const out: TranscriptFacts[] = [];
-    for (const v of this.cache.values()) if (v.facts) out.push(v.facts);
+    for (const [key, v] of this.cache) if (v.facts) out.push({ ...v.facts, id: conversationOf(key) });
     return [...out, ...activityFacts(this.activity())];
   }
 
