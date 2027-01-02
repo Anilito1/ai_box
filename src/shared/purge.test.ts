@@ -49,6 +49,8 @@ test('secrets, exclusions, recent files and a working worker\'s scratch are prot
   assert.equal(block('tmp/.env.local'), 'secret');
   assert.equal(block('.aibox/scratch/w/id_rsa'), 'secret');
   assert.equal(block('debug/server.pem'), 'secret');
+  for (const name of ['.npmrc', '_netrc', '.netrc', 'auth.json', 'prod.env', 'api-key.txt', 'service-account.json', 'infra.tfvars', 'cookies.txt']) assert.equal(block(`tmp/${name}`), 'secret', name);
+  for (const name of ['author.json', 'keyboard.png', 'environment.png', 'cookies-banner.png']) assert.notEqual(block(`tmp/${name}`), 'secret', name);
   assert.equal(block('qc/a.png', { excluded: true }), 'excluded');
   assert.equal(block('.aibox/scratch/w/a.png', { excluded: true }), 'excluded');
   assert.equal(block('qc/a.png', { recent: true }), 'recent');

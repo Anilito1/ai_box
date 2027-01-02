@@ -9520,6 +9520,95 @@ input[type='radio']:focus-visible {
   margin: 0;
 }
 
+/* what a sorting agent says (renderer/triage.ts): a line above the list, a tag next to each element */
+.purge-triage {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.purge-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.purge-sort svg {
+  width: 14px;
+  height: 14px;
+}
+.purge-verdict {
+  flex: none;
+  max-width: none;
+  color: var(--text);
+}
+.purge-verdict::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--text-3);
+  vertical-align: 1px;
+}
+.purge-verdict.deletable::before {
+  background: var(--ok);
+}
+.purge-verdict.keep::before {
+  background: var(--accent);
+}
+.purge-verdict.check::before {
+  background: var(--warn);
+}
+.purge-all {
+  flex: none;
+}
+/* asked for already, or not possible here */
+.purge-group .icon-btn:disabled,
+.purge-row:is(:hover, :focus-within, .open) .icon-btn:disabled {
+  opacity: 0.4;
+  background: transparent;
+  cursor: default;
+}
+/* a judged folder or file: its name, then the whole reason below, aligned on the name */
+.caps-row.purge-row.judged {
+  height: auto;
+  min-height: 36px;
+  padding-block: 7px;
+}
+.purge-row.judged .trees-why {
+  padding-left: 20px;
+  white-space: normal;
+}
+/* in a narrow pane the tags and the button go under the name instead of being cut */
+.trees-cell .caps-name {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.trees-cell .caps-name-text {
+  max-width: 100%;
+}
+.trees-cell .purge-verdict {
+  max-width: none;
+}
+.purge-row.judged .caps-name {
+  padding-left: 20px;
+}
+.caps-group.purge-group.judged {
+  height: auto;
+  min-height: 32px;
+}
+.purge-group.judged .purge-group-label {
+  flex-wrap: wrap;
+}
+.purge-group.judged .purge-group-hint {
+  flex: 1 1 0;
+}
+.purge-row.judged .caps-chevron {
+  margin-left: -20px;
+}
+
 /* Autonomy check rounds: the composer bar's button (master's pane only). Grey off, accent on with a small dot. */
 .cbtn-autonomy {
   position: relative;

@@ -210,6 +210,17 @@ test('a hook that asks for a person is read from its output, and holds until the
   assert.equal(proc.hookAsked, false, 'the end of the turn clears it');
 });
 
+test('a session that only looks is offered Read, Grep and Glob, and no server of the user\'s', () => {
+  const spec = {
+    role: 'worker', name: 'hub-tri', cwd: '/repo', extraDirs: [], readDirs: [], readOnly: true, lookOnly: ['/repo'], observer: true, model: 'opus', effort: 'high', ultracode: false,
+    mode: 'bypassPermissions', instructions: '', mcp: null, executable: '', env: {}, conversation: { id: 'c-1', resume: true }, tools: [], input: (async function* () {})(), onSignal: () => undefined,
+  } as unknown as LaunchSpec;
+  const o = keepAliveOptions(spec, new AbortController());
+  assert.deepEqual([o.tools, o.strictMcpConfig], [['Read', 'Grep', 'Glob'], true]);
+  const plain = keepAliveOptions({ ...spec, lookOnly: undefined }, new AbortController());
+  assert.deepEqual([plain.tools, plain.strictMcpConfig], [undefined, undefined], 'nothing changes for the others');
+});
+
 test('a keep-alive reads the session as it was launched, on a fork that leaves no file and runs no tool', async () => {
   const spec = {
     role: 'worker', name: 'hub-x', cwd: '/repo', extraDirs: ['/extra'], readDirs: [], readOnly: false, model: 'claude-fable-5-2', effort: 'high', ultracode: false,

@@ -132,10 +132,13 @@ export async function contentOnRemote(cwd: string, rev: string): Promise<boolean
   const refs = (await git(cwd, ['for-each-ref', '--sort=-committerdate', '--count=20', '--format=%(refname)', 'refs/remotes'], { hooks: false }).catch(() => ''))
     .split('\n')
     .filter((r) => r && !r.endsWith('/HEAD'));
-  for (const ref of refs) {
-    const merged = await git(cwd, ['merge-tree', '--write-tree', ref, rev], { hooks: false }).catch(() => '');
-    const tree = await git(cwd, ['rev-parse', `${ref}^{tree}`], { hooks: false }).catch(() => '');
-    if (merged && merged.split('\n')[0].trim() === tree.trim()) return true;
-  }
+  for (const ref of refs) if (await contentIn(cwd, ref, rev)) return true;
   return false;
+}
+
+/** Whether merging a commit into `ref` changes nothing: what it brings is already there, by that commit or another. */
+export async function contentIn(cwd: string, ref: string, rev: string): Promise<boolean> {
+  const merged = await git(cwd, ['merge-tree', '--write-tree', ref, rev], { hooks: false }).catch(() => '');
+  const tree = await git(cwd, ['rev-parse', `${ref}^{tree}`], { hooks: false }).catch(() => '');
+  return merged !== '' && merged.split('\n')[0].trim() === tree.trim();
 }

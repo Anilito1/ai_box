@@ -15,6 +15,7 @@ n'a pas de ligne. `npm run notes` propose un brouillon tiré des commits depuis 
 ### Ajouté
 
 - Panneau Services : des courbes en direct montrent le processeur, la RAM, la carte graphique, les disques et le réseau sur 1, 5 ou 15 minutes. Survole-les pour lire un instant précis.
+- Fichiers éphémères : « Faire trier par un agent », avec Claude Code pour l'instant. Un agent regarde ce qui est resté et dit, pour chaque dossier, s'il est supprimable, à garder ou à vérifier, et pourquoi. Quand tout un groupe est supprimable, tu l'envoies à la corbeille en une fois. L'agent ne supprime rien lui-même, et un travail non commité ou non poussé n'est jamais donné comme supprimable.
 
 ## 2026-12-31
 

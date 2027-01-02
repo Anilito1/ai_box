@@ -36,6 +36,7 @@ import { NetworkWatch, type NetworkWatchDeps } from './networkWatch';
 import { tokensOf, TurnTokens } from '../shared/pulse';
 import { portOf } from '../shared/backgroundTask';
 import { SCRATCH_DIR, SCRATCH_ENV, SCRATCH_IGNORE, SCRATCH_PARENT, scratchName } from '../shared/purge';
+import type { OpenSession } from './purge';
 import type { ActivityRecord } from './purgeIndex';
 import { atLaunch, atMessage } from './pluginGovernance';
 import type { Roster } from './tokens/query';
@@ -191,6 +192,9 @@ import { textModels } from '../shared/video';
 import { videoSpending, type VideoService, type VideoSpend } from './video/service';
 import { videoTools } from './video/tools';
 import { DIAG_ACTIVITY, diagContext, diagMission, diagPrompt, type DiagFacts } from './diagnosis';
+import type { TriageLaunch } from './purgeTriage';
+import { triagePrompt } from './triagePrompt';
+import { strongestModel } from '../shared/triage';
 import { readReport, type DiagnosisView } from '../shared/diagnosis';
 import type { McpHub, McpLease } from './mcpHub';
 import type {
@@ -365,6 +369,8 @@ export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post'
   subagents: Subagents;
   /** Follows the transcripts of its background subagents: their frames come to no stream. */
   subagentTails: SubagentTails;
+  /** Start of the turn whose background tasks still run, for the purge: its files go on coming once the turn is over. */
+  tasksSince: number | null;
   /** When it last turned idle; unlike activeAt, frames arriving meanwhile (tasks, limits) leave it alone. */
   idleAt: number;
   /** Last event that really came from the process: unlike activeAt, nothing the hub does moves it. */
@@ -440,6 +446,8 @@ export interface Session extends Omit<SessionView, 'wait' | 'idleSince' | 'post'
    * outside its own (the target's transcript, its tasks' output), and whether its report came in.
    */
   diagOf: { target: string; dirs: string[]; reported: boolean } | null;
+  /** The agent the user had sort ephemeral files (purgeTriage.ts): its run, what it sorts, the folders it reads besides its own. */
+  triageOf: { run: string; target: string; dirs: string[] } | null;
   /** The hub installing its worktree's dependencies. */
   installing: { kill: () => void; done: Promise<unknown>; command: string } | null;
   installFailed: boolean;
@@ -536,6 +544,7 @@ type Persisted = {
   | 'tree'
   | 'readOnly'
   | 'diagOf'
+  | 'triageOf'
   | 'accountId'
   | 'userAccount'
   | 'home'
@@ -609,6 +618,8 @@ export interface ManagerOptions {
   /** Told what scratch removed workers leave, and asked every day whether the disk is nearly full. */
   space?: { removed(gone: { name: string; dirs: string[] }[]): Promise<void>; check(): Promise<void>; saving(err: unknown): void };
   onActivity?(record: ActivityRecord): void;
+  /** The sorting of ephemeral files: the tools its agent answers with, and word that it is over (purgeTriage.ts). */
+  triage?: { tools(run: string): HubTool[]; ended(run: string, error: string): void };
   /** The worktrees whose worker leaves the list, looked at once a day from then on (oldTrees.ts). */
   oldTrees?: { add(trees: WorkTree[], worker: string): void; look(): Promise<void> };
   /** The computer's network, watched while a session works: a turn cut by a switch is taken up as soon as it is back. */
@@ -686,6 +697,10 @@ const SLEPT_MS = 3 * 60_000;
 /** A diagnosis reads processes and files and writes a short report: a fast model is enough. */
 const DIAG_MODEL = 'sonnet';
 const DIAG_EFFORT: Effort = 'medium';
+/** A sorting agent's opinion is all there is on a file git knows nothing of: the best model there is, and time to think. */
+const TRIAGE_EFFORT: Effort = 'high';
+/** A sorting agent without a process for this long is over: an account switch starts a new one at once. */
+const TRIAGE_OVER_MS = 5_000;
 /** When a background task's port is looked for again after the first reading, while it has none. */
 const PORT_SCAN_MS = [1_500, 3_000, 6_000, 15_000, 30_000];
 // Deltas can come by the hundred per second: what they say reaches the windows at this pace.
@@ -1576,13 +1591,18 @@ export class SessionManager extends EventEmitter {
     }
     // Last: a worktree that goes moves the scratch it held to its repo.
     if (this.quitting) return;
-    const left = gone.map((s) => ({ name: displayName(s), dirs: [this.scratchDir(s) ?? '', ...this.sessionTrees(s).flatMap((tree) => tree.scratch ?? [])] }));
+    const left = gone.map((s) => ({ name: displayName(s), dirs: this.scratchOf(s) }));
     await this.opts.space?.removed(left).catch(() => undefined);
   }
 
   /** The scratch folders of the sessions still there, asleep ones included. */
   scratchFolders(): string[] {
-    return [...this.sessions.values()].flatMap((s) => [this.scratchDir(s) ?? '', ...this.sessionTrees(s).flatMap((tree) => tree.scratch ?? [])]).filter(Boolean);
+    return [...this.sessions.values()].flatMap((s) => this.scratchOf(s));
+  }
+
+  /** A session's scratch folder, and those its worktrees left in their repo when they were removed. */
+  private scratchOf(s: Session): string[] {
+    return [this.scratchDir(s) ?? '', ...this.sessionTrees(s).flatMap((tree) => tree.scratch ?? [])].filter(Boolean);
   }
 
   /** The hub quits. `reopening`: it opens again right after (an update, a restart button), and its demo servers stay up. */
@@ -1602,6 +1622,9 @@ export class SessionManager extends EventEmitter {
     this.decisionStore.close();
     for (const ping of this.pingsInFlight) ping.abort();
     for (const s of this.sessions.values()) {
+      // The end of their programs may come after the app's.
+      this.endActivity(s);
+      if (s.tasksSince !== null && !s.triageOf) this.journal(s.name, s.cwd, s.tasksSince, true);
       s.inbox?.close();
       s.query?.close();
       s.installing?.kill();
@@ -3153,6 +3176,14 @@ export class SessionManager extends EventEmitter {
 
     const account = this.accountOf(s);
     const harness = harnessOf(this.kindOf(account));
+    // Moved to another account since it began (a limit reached, or by hand): no other program is held to reading only.
+    if (s.triageOf && harness !== 'claude') {
+      this.teardown(s);
+      s.error = t('triage.claudeOnly', { account: this.accountName(account) });
+      this.notice(s, s.error, 'error');
+      this.changed();
+      return;
+    }
     // Its folder was deleted or moved: the program would fail to start there and blame itself (Claude Code: "native
     // binary ... failed to launch"). Checked before the resume lookup; the message stays shown. Asynchronous: an
     // offline drive must not freeze the app.
@@ -3220,7 +3251,7 @@ export class SessionManager extends EventEmitter {
     const scratchRules = s.scratch ? scratchSection(s.scratch, SCRATCH_ENV) : '';
     const memoryRules = this.memoryRules(s);
     // A program without Claude Code's SendMessage writes to the others through the hub's tool of the same job.
-    const append = (harness === 'claude' ? base : base.replace(/SendMessage/g, 'send_message')) + scratchRules + memoryRules + (s.diagOf ? `\n${diagPrompt(lang())}\n` : '');
+    const append = (harness === 'claude' ? base : base.replace(/SendMessage/g, 'send_message')) + scratchRules + memoryRules + (s.diagOf ? `\n${diagPrompt(lang())}\n` : s.triageOf ? `\n${triagePrompt(lang())}\n` : '');
     // Its plugins and permanent skills, from the user's rules (pluginGovernance.ts).
     const governed = atLaunch(s, cfg.pluginRules, ruleSubject(s), harness === 'claude', resume);
     // What the session asked for, if its account has it (a fallback step's own model first).
@@ -3242,10 +3273,11 @@ export class SessionManager extends EventEmitter {
       ...(s.userOpened ? { userOpened: true } : {}),
       name: s.name,
       cwd: s.cwd,
-      extraDirs: [...this.writableExtraDirs(s), ...(s.scratch && !this.insideDir(s.cwd, s.scratch) ? [s.scratch] : []), ...(s.diagOf?.dirs ?? [])],
+      extraDirs: [...this.writableExtraDirs(s), ...(s.scratch && !this.insideDir(s.cwd, s.scratch) ? [s.scratch] : []), ...(s.diagOf?.dirs ?? s.triageOf?.dirs ?? [])],
       readDirs: [this.attachDir],
       readOnly: s.readOnly,
-      ...(s.diagOf ? { observer: true } : {}),
+      ...(s.diagOf || s.triageOf ? { observer: true } : {}),
+      ...(s.triageOf ? { lookOnly: [s.cwd, ...s.triageOf.dirs] } : {}),
       ...(harness === 'codex' && this.remoteApp(s) === 'chatgpt' ? { phone: true } : {}),
       // No model/effort = the program resolves them from its settings, exactly like a normal session. On a bridged
       // account the model is the account's (ANTHROPIC_MODEL): a Claude name, or its 1M variant, would mean nothing there.
@@ -3261,7 +3293,7 @@ export class SessionManager extends EventEmitter {
       ...(Object.keys(governed.plugins).length > 0 ? { plugins: governed.plugins } : {}),
       ...(!isMaster && this.opts.cfg.workersNotion ? { workersNotion: true } : {}),
       // The extension signs in to claude.ai: a key or a compatible server cannot reach it, and Claude Code would keep it off.
-      ...(harness === 'claude' ? { chrome: this.opts.cfg.claudeInChrome && remoteCapable(this.kindOf(account), this.opts.cfg.provider) } : {}),
+      ...(harness === 'claude' ? { chrome: !s.triageOf && this.opts.cfg.claudeInChrome && remoteCapable(this.kindOf(account), this.opts.cfg.provider) } : {}),
       tools,
       mcp: s.mcpLease ? { url: s.mcpLease.url, token: s.mcpLease.token } : null,
       executable,
@@ -3521,11 +3553,14 @@ export class SessionManager extends EventEmitter {
     if (s.silent) this.endSilent(s, 'notice.silentEnd');
     this.resetActivity(s);
     if (s.noteFresh && !this.quitting) this.freshStart(s);
+    const { triageOf } = s;
+    if (triageOf) setTimeout(() => !s.inbox && this.opts.triage?.ended(triageOf.run, s.error), TRIAGE_OVER_MS).unref();
   }
 
   /** Background tasks, subagents, compaction and retries belong to one CLI process. */
   private resetActivity(s: Session): void {
     s.background = [];
+    this.followTasks(s);
     s.bgRuns.clear();
     s.bgPorts = {};
     this.stopPortScan(s);
@@ -3649,6 +3684,7 @@ export class SessionManager extends EventEmitter {
       }
       case 'background':
         s.background = ev.tasks;
+        this.followTasks(s);
         this.scanPorts(s);
         if (s.background.length === 0) this.lookAgainSoon(s, q);
         break;
@@ -3886,6 +3922,11 @@ export class SessionManager extends EventEmitter {
           else if (ev.result.trim()) s.lastMessage = ev.result;
           this.event(s, 'turn_done');
           if (s.diagOf) this.diagTurnEnded(s, ev.isError ? '' : ev.result, ev.isError ? s.error || ev.result : '');
+          // On an error it may be taken up again: the end of its process tells.
+          if (s.triageOf && !ev.isError) {
+            this.opts.triage?.ended(s.triageOf.run, '');
+            s.closeWhenDone = true;
+          }
         } else {
           if (s.diagOf) this.diagTurnEnded(s, '', ev.subtype);
           this.notice(s, t('notice.interrupted'), 'info');
@@ -4279,9 +4320,22 @@ export class SessionManager extends EventEmitter {
   /** A post's own mode (for its worker and its instances), else the hub's. */
   /** A worker's stretch of work, for the purge: from the start of its turn to now. */
   private endActivity(s: Session): void {
-    if (s.role === 'master' || s.busySince === null) return;
+    // A sorting agent changes no file: one changed while it reads was changed by someone else.
+    if (s.busySince !== null && !s.triageOf) this.journal(s.name, s.cwd, s.busySince, s.role === 'master', () => this.kindOf(s.runAccount || this.accountOf(s)));
+  }
+
+  /** Its background tasks are work of their own, from the turn that started them until the last one is over. */
+  private followTasks(s: Session): void {
+    if (s.background.length > 0) s.tasksSince ??= s.busySince ?? Date.now();
+    else if (s.tasksSince !== null) {
+      if (!s.triageOf) this.journal(s.name, s.cwd, s.tasksSince, true);
+      s.tasksSince = null;
+    }
+  }
+
+  private journal(name: string, cwd: string, start: number, weak: boolean, provider?: () => string): void {
     try {
-      this.opts.onActivity?.({ name: s.name, cwd: s.cwd, provider: this.kindOf(s.runAccount || this.accountOf(s)), start: s.busySince, end: Date.now() });
+      this.opts.onActivity?.({ name, cwd, provider: provider?.() ?? '', start, end: Date.now(), ...(weak ? { weak } : {}) });
     } catch {
       /* the journal is a convenience */
     }
@@ -4333,7 +4387,28 @@ export class SessionManager extends EventEmitter {
 
   /** The local folders of every session the hub keeps, for the purge's list of projects. */
   sessionFolders(): string[] {
-    return [...new Set([...this.sessions.values()].map((s) => s.cwd))];
+    return [...new Set([...this.sessions.values()].filter((s) => !s.triageOf).map((s) => s.cwd))];
+  }
+
+  /**
+   * The sessions of the list, those asleep included: what they made, or have in their scratch, serves them when they wake
+   * up. So does all that came to a worker's own folders since it is there. Not so for the master, nor in a folder that
+   * holds every project: it would keep everything for good, so only its times of work count. Then the services.
+   */
+  openSessions(): OpenSession[] {
+    const sessions = [...this.sessions.values()].filter((s) => !s.triageOf && !s.diagOf).map((s) => {
+      const dirs = [s.cwd, ...(s.isolatedDirs ?? this.postOf(s)?.folders ?? []), ...this.sessionTrees(s).map((tree) => tree.path)];
+      const own = s.role === 'master' ? [] : [...new Set(dirs)].filter((dir) => !this.isWideFolder(dir));
+      const starts = [s.busySince, s.tasksSince].filter((at): at is number => at !== null);
+      return {
+        name: s.name, conversations: [s.sessionId, ...Object.values(s.convs)], scratch: this.scratchOf(s), cwd: s.cwd,
+        busySince: starts.length > 0 ? Math.min(...starts) : null,
+        folders: own.map((dir) => ({ dir, since: s.createdAt })),
+      };
+    });
+    // Whoever asked for it, closed since or not: it may still write there.
+    const services = this.services.active().map((v) => ({ name: v.owner, conversations: [], scratch: [], cwd: '', busySince: null, folders: [{ dir: v.cwd, since: v.startedAt ?? v.createdAt }] }));
+    return [...sessions, ...services];
   }
 
   private modeOf(s: Session): Mode | null {
@@ -5515,8 +5590,8 @@ export class SessionManager extends EventEmitter {
         return;
       }
       // A note is only asked of a worker closed for idleness: one the master closes has ended its job.
-      this.stop(s.id, s.handoffDone && !s.diagOf);
-      this.notice(s, s.diagOf ? t('notice.diagClosed') : s.handoffDone ? t('notice.closedIdle', { min: this.opts.cfg.lifecycle.closeMin }) : t('notice.closedByMaster'), 'info');
+      this.stop(s.id, s.handoffDone && !s.diagOf && !s.triageOf);
+      this.notice(s, s.triageOf ? t('notice.triageClosed') : s.diagOf ? t('notice.diagClosed') : s.handoffDone ? t('notice.closedIdle', { min: this.opts.cfg.lifecycle.closeMin }) : t('notice.closedByMaster'), 'info');
       this.tellKept(s);
     }, () => {
       s.closeWhenDone = false;
@@ -5703,14 +5778,14 @@ export class SessionManager extends EventEmitter {
 
   /**
    * Someone else's folder too: another worker's (asleep or closed, its conversation belongs there), or a post's. A
-   * diagnosis that is over only read there.
+   * diagnosis or a sorting that is over only read there.
    */
   private sharedTree(s: Session, tree: WorkTree): boolean {
     return [...this.sessions.values()].some((o) => o !== s && this.usesTree(o, tree)) || this.postUses(tree);
   }
 
   private usesTree(s: Session, tree: WorkTree): boolean {
-    return !(s.diagOf && !s.inbox) && [s.cwd, ...(s.isolatedDirs ?? [])].some((dir) => within(dir, tree.path));
+    return !((s.diagOf || s.triageOf) && !s.inbox) && [s.cwd, ...(s.isolatedDirs ?? [])].some((dir) => within(dir, tree.path));
   }
 
   private postUses(tree: WorkTree): boolean {
@@ -5743,7 +5818,8 @@ export class SessionManager extends EventEmitter {
     if (this.servedTree(tree)) return 'service';
     const repo = realPath(tree.repo);
     const recent = Date.now() - TREES_EVERY_MS;
-    const atWork = (s: Session) => s.role === 'worker' && (!!s.inbox || s.activeAt > recent);
+    // The agent that sorts these very copies is no reason to keep them.
+    const atWork = (s: Session) => s.role === 'worker' && !s.triageOf && (!!s.inbox || s.activeAt > recent);
     const dirs = (s: Session) => [s.cwd, ...(this.postOf(s)?.folders ?? []), ...(s.isolatedDirs ?? []), ...this.sessionTrees(s).map((o) => o.repo)];
     return [...this.sessions.values()].some((s) => atWork(s) && dirs(s).some((dir) => samePath(repoOf(dir)?.main ?? '', repo))) ? 'repoBusy' : null;
   }
@@ -5965,6 +6041,8 @@ export class SessionManager extends EventEmitter {
         : [];
       // A diagnosis worker reads who does what and reports: no message to a worker, no topic memory to write.
       if (s.diagOf) return [listWorkers, toMaster];
+      // A sorting agent reads who does what and answers with its verdicts, nothing else.
+      if (s.triageOf) return [{ ...listWorkers, alwaysLoad: true }, ...(this.opts.triage?.tools(s.triageOf.run) ?? [])];
       const exploreTool = harness === 'claude' ? [this.exploreTool(s, run)] : [];
       const webSearch = noWebSearch ? [this.webSearchTool(s, run)] : [];
       return [...(this.topics.linkOf(s.name) ? [memory] : []), ...leadTools, listRepos, listCapabilities, ...video, ...services, toMaster, ...toLead, ...exploreTool, ...webSearch, ...(harness === 'claude' ? [] : [sendMessage])];
@@ -7448,6 +7526,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
 
   /** A service ended: a job that ended on its own wakes its owner with its code; a server, a notice in its conversation. */
   private serviceEnded(v: ServiceView, output: string, away = false): void {
+    if (v.startedAt) this.journal(v.owner, v.cwd, v.startedAt, true);
     const why = v.end?.why ?? 'exited';
     // Stopped on request: whoever asked knows.
     if (why === 'stopped' || why === 'cancelled' || this.quitting) return;
@@ -7595,6 +7674,34 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
     } catch (err) {
       return fail(errorText(err));
     }
+  }
+
+  // ---------- the sorting of ephemeral files ----------
+
+  /** The workers' account runs Claude Code: the only program whose every call is checked (claude/look.ts). */
+  canTriage(): boolean {
+    return harnessOf(this.kindOf(firstAccount(this.opts.cfg.accounts, this.opts.cfg.workerAccount))) === 'claude';
+  }
+
+  /**
+   * Starts the agent that sorts ephemeral files (purgeTriage.ts): it reads, answers through its two tools and closes once
+   * done. The best model the workers' account may run, within the highest effort allowed.
+   */
+  startTriage(l: TriageLaunch): { id: string; name: string } | { error: string } {
+    const { cfg } = this.opts;
+    if (!this.canTriage()) return { error: 'claudeOnly' };
+    if (this.overCap(null)) return { error: t('triage.cap', { max: cfg.parallel.maxWorkers }) };
+    // The agent of the last pass over the same files, closed: the new one replaces it in the list.
+    this.discard([...this.sessions.values()].filter((old) => old.triageOf?.target === l.target));
+    const account = firstAccount(cfg.accounts, cfg.workerAccount);
+    const model = this.pinned(account) ? '' : strongestModel(this.modelsFor(account, '').allowed);
+    const s = this.create(`w-${randomUUID().slice(0, 8)}`, 'worker', this.uniqueName(`tri-${l.label}`, 40), l.mission, l.cwd, model, capEffort(TRIAGE_EFFORT, cfg.workerMaxEffort));
+    Object.assign(s, { readOnly: true, owesReport: false, triageOf: { run: l.run, target: l.target, dirs: l.dirs } });
+    void this.launch(s, false, { text: `${tags().mission(s.name)}\n${s.mission}`, images: [], from: masterName() });
+    // Set once the launch has begun (it clears the flag).
+    s.closeWhenDone = true;
+    this.changed();
+    return { id: s.id, name: s.name };
   }
 
   /** A worker's last diagnosis; one whose worker is gone without a report has failed. */
@@ -8071,6 +8178,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       metrics: null,
       createdAt: Date.now(),
       busySince: null,
+      tasksSince: null,
       background: [],
       agents: 0,
       compacting: false,
@@ -8175,6 +8283,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       tree: null,
       readOnly: false,
       diagOf: null,
+      triageOf: null,
       installing: null,
       installFailed: false,
       retiring: null,
@@ -8464,6 +8573,7 @@ ${s.role === 'worker' ? t('memory.rules.worker', { topic: topic ?? '' }) : t('me
       tree: s.tree,
       readOnly: s.readOnly,
       diagOf: s.diagOf,
+      triageOf: s.triageOf,
       accountId: s.accountId,
       userAccount: s.userAccount,
       home: s.home,

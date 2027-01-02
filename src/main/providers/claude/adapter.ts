@@ -26,6 +26,7 @@ import type { AgentEvent, AgentModel, AgentProcess, HistoryMessage, KeepAliveRes
 import { toCommands, translate } from './events';
 import { pageBefore } from './historyPages';
 import { lastMessages } from './historyTail';
+import { LOOK_TOOLS, lookRefusal } from './look';
 
 /** The largest autoCompactWindow the CLI accepts: the master and the user's own conversations compact only at the model's own limit. */
 const FULL_WINDOW = 1_000_000;
@@ -175,6 +176,7 @@ function sessionOptions(spec: LaunchSpec): Options {
     // A worker gets no Workflow (its subagents would each inherit its whole context) and no self-paced wakeups,
     // unless it was asked to run in Ultracode: that mode is the Workflow tool, used for every task of weight.
     disallowedTools: disallowedTools(spec),
+    ...(spec.lookOnly ? { tools: LOOK_TOOLS, strictMcpConfig: true } : {}),
     // Flag-level settings, over the user's own: a mission worker compacts at WORKER_WINDOW (the user's own
     // autoCompactWindow would cut it elsewhere), the master and the user's conversations keep the whole window;
     // a worker loads none of the unneeded connectors.
@@ -410,7 +412,11 @@ export const claudeAdapter: ProviderAdapter = {
       },
       // Before any permission rule, in the subagents too: "Allow everything" never reaches canUseTool for a plain command.
       hooks: {
-        ...(spec.refuseCommand ? { PreToolUse: [{ matcher: 'Bash|PowerShell|Monitor', hooks: [refusalHook(spec.refuseCommand)] }] } : {}),
+        ...(spec.lookOnly
+          ? { PreToolUse: [{ hooks: [refusalHook(lookRefusal({ hub: allowedHubTools(spec.tools), dirs: spec.lookOnly }))] }] }
+          : spec.refuseCommand
+            ? { PreToolUse: [{ matcher: 'Bash|PowerShell|Monitor', hooks: [refusalHook(spec.refuseCommand)] }] }
+            : {}),
         ...(spec.onReminders ? reminderHooks(spec.onReminders, spec.onRing) : {}),
         ...(spec.recall ? { SessionStart: [{ hooks: [recallHook(spec.recall)] }] } : {}),
       },

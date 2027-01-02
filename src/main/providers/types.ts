@@ -182,6 +182,11 @@ export interface LaunchSpec {
   phone?: boolean;
   /** Only looks into another session (a diagnosis): never writes to the others, whatever its tools. */
   observer?: boolean;
+  /**
+   * Only reads, in these folders, and answers through the hub's tools (the sorting of ephemeral files): no command, no
+   * MCP server of the user's, whatever the permission mode. Claude Code is held to it call by call (claude/look.ts).
+   */
+  lookOnly?: string[];
   /** Empty = the program's own choice (its settings). */
   model: string;
   effort: Effort | null;

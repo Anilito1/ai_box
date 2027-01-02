@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, resolve, win32, posix } from 'node:path';
 import { createInterface } from 'node:readline';
 import { commandPaths, pathTokens } from '../shared/purge';
+import { isTriageMission } from '../shared/triage';
 
 // What the agents' own transcripts say they did to files, for the purge (docs/purge-ephemeres.md): one reader per
 // transcript format (Claude Code, Codex, Gemini CLI), and the hub's own activity journal for any other program.
@@ -28,6 +29,8 @@ export interface TranscriptFacts {
   format: TranscriptFormat;
   /** Name of the session (the hub's name when the transcript gives it), else a short id. */
   session: string;
+  /** Its conversation, as the program numbers it; none for the hub's journal. */
+  id?: string;
   /** Every folder the session worked in. */
   cwds: string[];
   acts: Act[];
@@ -80,12 +83,22 @@ class Spans {
 
 class Collector {
   session = '';
+  /** The conversation of an agent that sorts files: it talks about all of them, made none and was asked for none. */
+  private sorting = false;
+  private answered = false;
   cwds = new Set<string>();
   acts: Act[] = [];
   cites = new Set<string>();
   spans = new Spans();
   /** Background commands: their end is the end of their session's stretch of work. */
   background: Act[] = [];
+  /** A message of the conversation: only what comes before the agent's first word, the hub's mission, says what the conversation is. */
+  say(text: unknown, byAgent: boolean): void {
+    if (byAgent) this.answered = true;
+    else if (!this.answered) this.sorting ||= isTriageMission(text);
+    // What the user writes there later still protects the files it names.
+    if (!this.sorting || !byAgent) this.cite(text);
+  }
   cite(text: unknown): void {
     if (typeof text === 'string') {
       if (!this.session) this.session = HUB_NAME.exec(text)?.[1] ?? '';
@@ -105,6 +118,8 @@ class Collector {
   }
   facts(format: TranscriptFormat, fallback: string): TranscriptFacts {
     for (const a of this.background) a.end = Math.max(a.end, this.spans.endAt(a.start));
+    // It only reads: a file changed while it worked was changed by someone else.
+    if (this.sorting) return { format, session: this.session || fallback, cwds: [...this.cwds], acts: [], cites: [...this.cites] };
     return { format, session: this.session || fallback, cwds: [...this.cwds], acts: [...this.spans.acts(), ...this.acts], cites: [...this.cites] };
   }
 }
@@ -146,7 +161,8 @@ export class ClaudeReader {
     const content = (e.message as { content?: unknown } | undefined)?.content;
     const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? (content as Record<string, unknown>[]) : [];
     for (const b of blocks) {
-      if (b.type === 'text') this.c.cite(b.text);
+      // The summary of a conversation compacted comes as the user's: the program wrote it, from what was said before.
+      if (b.type === 'text') this.c.say(b.text, e.type === 'assistant' || e.isCompactSummary === true);
       else if (b.type === 'tool_use' && typeof b.id === 'string') {
         const input = (b.input ?? {}) as Record<string, unknown>;
         const name = str(b.name);
@@ -216,14 +232,14 @@ export class CodexReader {
     }
     this.c.spans.add(at, this.cwd);
     if (e.type === 'event_msg') {
-      if (p.type === 'agent_message' || p.type === 'user_message') this.c.cite(p.message);
+      if (p.type === 'agent_message' || p.type === 'user_message') this.c.say(p.message, p.type === 'agent_message');
       return;
     }
     if (e.type !== 'response_item') return;
     const callId = str(p.call_id) || str(p.id);
     switch (p.type) {
       case 'message':
-        for (const part of Array.isArray(p.content) ? (p.content as Record<string, unknown>[]) : []) this.c.cite(part.text);
+        for (const part of Array.isArray(p.content) ? (p.content as Record<string, unknown>[]) : []) this.c.say(part.text, p.role === 'assistant');
         break;
       case 'function_call': {
         let args: Record<string, unknown> = {};
@@ -295,8 +311,9 @@ export function geminiFacts(json: string, fallback: string, cwdOfHash: (hash: st
     const at = time(m.timestamp);
     c.spans.add(at, cwd);
     const content = m.content;
-    if (typeof content === 'string') c.cite(content);
-    else if (Array.isArray(content)) for (const part of content as Record<string, unknown>[]) c.cite(part?.text);
+    const byAgent = m.type !== 'user';
+    if (typeof content === 'string') c.say(content, byAgent);
+    else if (Array.isArray(content)) for (const part of content as Record<string, unknown>[]) c.say(part?.text, byAgent);
     const next = time(messages[i + 1]?.timestamp);
     for (const call of Array.isArray(m.toolCalls) ? (m.toolCalls as Record<string, unknown>[]) : []) {
       const args = (call.args ?? {}) as Record<string, unknown>;
@@ -324,11 +341,17 @@ export interface ActivityRecord {
   provider: string;
   start: number;
   end: number;
+  /**
+   * It only says who may still need a file (a turn of the master, whose folder holds every project, a background task, a
+   * service): never who made it, or what the user does next to a server would pass for an agent's work.
+   */
+  weak?: true;
 }
 
 export function activityFacts(records: ActivityRecord[]): TranscriptFacts[] {
   const bySession = new Map<string, TranscriptFacts>();
   for (const r of records) {
+    if (r.weak) continue;
     const key = `${r.name}\n${r.cwd}`;
     let f = bySession.get(key);
     if (!f) bySession.set(key, (f = { format: 'activity', session: r.name, cwds: [r.cwd], acts: [], cites: [] }));
@@ -395,6 +418,9 @@ interface Kept {
 
 const isKept = (v: Partial<Kept>): v is Kept =>
   typeof v.size === 'number' && typeof v.mtime === 'number' && (v.facts === null || (!!v.facts && [v.facts.cwds, v.facts.acts, v.facts.cites].every(Array.isArray)));
+
+/** The conversation a transcript belongs to, as the program numbers it: in its file's name, or in its folder's for a subagent. */
+const conversationOf = (key: string) => key.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi)?.pop()?.toLowerCase() ?? '';
 
 const yieldNow = () => new Promise<void>((r) => setImmediate(r));
 
@@ -517,7 +543,7 @@ export class TranscriptIndex {
     for (const key of this.cache.keys()) if (!seen.has(key)) gone = this.cache.delete(key);
     await this.keep(fresh, gone || this.lines + fresh.length > 2 * this.cache.size + KEEP_EVERY);
     const out: TranscriptFacts[] = [];
-    for (const v of this.cache.values()) if (v.facts) out.push(v.facts);
+    for (const [key, v] of this.cache) if (v.facts) out.push({ ...v.facts, id: conversationOf(key) });
     return [...out, ...activityFacts(this.activity())];
   }
 

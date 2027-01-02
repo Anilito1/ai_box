@@ -170,6 +170,14 @@ const api: HubApi = {
   onOldTrees: (cb) => {
     ipcRenderer.on('hub:old-trees', (_e, view: OldTreesView) => cb(view));
   },
+  triageStart: (target, scanId, scope) => ipcRenderer.invoke('triage:start', target, scanId, scope),
+  triageView: (target, scanId) => ipcRenderer.invoke('triage:view', target, scanId),
+  triageStop: (target) => ipcRenderer.invoke('triage:stop', target),
+  triageTrash: (root, scanId, ids) => ipcRenderer.invoke('triage:trash', root, scanId, ids),
+  triageClean: (paths) => ipcRenderer.invoke('triage:clean', paths),
+  onTriage: (cb) => {
+    ipcRenderer.on('hub:triage', () => cb());
+  },
   capabilities: () => ipcRenderer.invoke('caps:get'),
   checkCapabilities: () => ipcRenderer.invoke('caps:check'),
   addMcp: (draft) => ipcRenderer.invoke('caps:mcp-add', draft),

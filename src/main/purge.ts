@@ -20,6 +20,7 @@ import {
   type PurgeReport,
   type PurgeRestoreResult,
   type PurgeSettingsView,
+  type PurgeSignal,
   type PurgeSkip,
   type PurgeTrashResult,
 } from '../shared/purge';
@@ -57,6 +58,8 @@ export interface PurgeOptions {
   /** `git -C cwd …`, its output. */
   git(cwd: string, args: string[]): Promise<string>;
   now?(): number;
+  /** Where a path really is (tests replace it: a disk that takes its time). */
+  realpath?(path: string): Promise<string>;
   platform?: NodeJS.Platform;
   /** System folders a project may never be in (tests replace them). */
   systemDirs?: string[];
@@ -72,11 +75,18 @@ interface Seen {
   birth: number;
   /** The system gave the file's creation date (some Linux file systems do not: birth is then its last change). */
   birthKnown: boolean;
+  /**
+   * Every date the system has of it, the creation even when it comes after the last change: a copy or an extraction keeps
+   * the old date of its content, a file moved here keeps both, and only its record (ctime) says when.
+   */
+  dates: number[];
 }
 
 interface Scan {
   id: string;
   root: string;
+  /** The project as the list names it: `root` may be elsewhere, through a link. */
+  project: string;
   appScratch: boolean;
   repos: string[];
   /** Every file seen, by key. */
@@ -85,7 +95,70 @@ interface Scan {
   dirty: Set<string>;
   /** Folders not entered, for what they weigh. */
   skipped: string[];
-  entries: Map<number, { seen: Seen; category: PurgeCategory }>;
+  entries: Map<number, Listed>;
+  /** When each session worked here, by its name and by its conversation. */
+  turns: Map<string, Window[]>;
+  /** git's word on the files of this scan, for the opinions shown next to them: asked again once it is old. */
+  git?: { at: number; sets: Promise<GitSets> };
+}
+
+/** An entry of a scan, as the scan classed it. */
+interface Listed {
+  seen: Seen;
+  category: PurgeCategory;
+  signals: PurgeSignal[];
+  sessions: string[];
+  /** A conversation names it: at the scan, or since (read again before a deletion). */
+  cited: boolean;
+}
+
+/** By repo: the files git tracks, and those it lists as new without ignoring them; null when git could not be read. */
+interface GitSets {
+  tracked: Map<string, Set<string> | null>;
+  fresh: Map<string, Set<string> | null>;
+}
+
+/** What git says of a file: new and not committed, ignored by its rules, in no repo; `unknown`: it could not be read. */
+export type GitState = 'uncommitted' | 'ignored' | 'none' | 'unknown';
+
+/** A session of the hub's list, one asleep included: a message is enough for it to take its work up again. */
+export interface OpenSession {
+  name: string;
+  /** Its conversations, by the program's ids: the first name a transcript says may be another worker's. */
+  conversations: string[];
+  /** Its scratch folder, and those its worktrees left when they were removed. */
+  scratch: string[];
+  cwd: string;
+  /** Start of its work under way, its background tasks included; null at rest: the journal only has it once it is over. */
+  busySince: number | null;
+  /** Folders all its own since a date: whatever came or changed there after it is held, whoever did it. */
+  folders: { dir: string; since: number }[];
+}
+
+/** A file of a scan that may go, with what an opinion on it rests on (purgeTriage.ts). */
+export interface FileLook {
+  id: number;
+  rel: string;
+  size: number;
+  mtime: number;
+  category: PurgeCategory;
+  signals: PurgeSignal[];
+  sessions: string[];
+  git: GitState;
+  cited: boolean;
+  /** A session still in the list may need it: in its scratch folder, made by it, come or changed in its own folder since it is there, or while it worked here. */
+  alive: boolean;
+}
+
+/** Time git's word on a scan's files holds for display; a deletion always asks again. */
+const LOOK_MS = 15_000;
+/** Time given to a folder to say where it really is: a network drive out of reach takes far longer. */
+const PLACE_MS = 1_000;
+
+/** Where a folder is, as comparison keys. `unsure`: the disk did not say, or not in time, so it may be anywhere. */
+interface Place {
+  keys: string[];
+  unsure: boolean;
 }
 
 /** A purge as the journal keeps it: the view only gets its PurgeLogEntry side. */
@@ -116,6 +189,8 @@ export class PurgeService {
   private activity: ActivityRecord[] = [];
   private log: LogEntry[] = [];
   private settings: Settings = { added: [], exclude: {} };
+  /** Where the sessions' folders really are, by key, null when the disk could not say: asked once at a time, whatever it takes. */
+  private places = new Map<string, { answered: number | null; real: Promise<string | null> }>();
 
   constructor(private readonly opts: PurgeOptions) {
     this.dir = join(opts.dataDir, 'purge');
@@ -142,6 +217,25 @@ export class PurgeService {
     } catch {
       return this.key(p);
     }
+  }
+
+  /** The keys of a folder, as it is named and where it really is. Never waits long: this runs at each display of the opinions. */
+  private async placeOf(dir: string): Promise<Place> {
+    const k = this.key(dir);
+    if (/^[\\/]{2}/.test(dir)) return { keys: [k], unsure: false }; // Another machine: no project is there.
+    let place = this.places.get(k);
+    if (!place || (place.answered !== null && this.now() - place.answered > LOOK_MS)) {
+      const asked: typeof place = { answered: null, real: Promise.resolve(null) };
+      // A folder that is gone holds nothing; any other failure leaves the doubt.
+      asked.real = (this.opts.realpath ?? realpath)(dir)
+        .then((p) => this.key(p), (err: NodeJS.ErrnoException) => (err.code === 'ENOENT' || err.code === 'ENOTDIR' ? k : null))
+        .finally(() => (asked.answered = this.now()));
+      this.places.set(k, (place = asked));
+    }
+    let late: NodeJS.Timeout | undefined;
+    const real = await Promise.race([place.real, new Promise<null>((r) => (late = setTimeout(() => r(null), PLACE_MS)))]);
+    clearTimeout(late);
+    return { keys: [...new Set([k, real ?? k])], unsure: real === null };
   }
 
   private within(parentKey: string, k: string): boolean {
@@ -188,7 +282,7 @@ export class PurgeService {
       out.set(k, { root: resolve(root), name: basename(resolve(root)), source });
     };
     for (const p of this.opts.known()) add(p.root, p.source);
-    for (const r of this.activity) add(r.cwd, 'session');
+    for (const r of this.activity) if (!r.weak) add(r.cwd, 'session');
     for (const r of this.settings.added) add(r, 'added');
     const scratch = this.appScratchDir();
     if (isDirSync(scratch)) out.set(this.key(scratch), { root: scratch, name: basename(scratch), source: 'appScratch' });
@@ -246,6 +340,83 @@ export class PurgeService {
     return typeof root === 'string' && isAbsolute(root) && this.allowed.has(this.key(root));
   }
 
+  /**
+   * The files of a scan that may go, with what git says of them and whether a session still needs them. Null when the
+   * scan is not current any more. `now`: git is asked again, whatever it said a moment ago, and the conversations are
+   * read again: a worker may have been told since to use these files.
+   */
+  async look(scanId: string, open: OpenSession[], now = false): Promise<{ root: string; project: string; files: FileLook[] } | null> {
+    const scan = this.scans.get(scanId);
+    if (!scan) return null;
+    if (now || !scan.git || this.now() - scan.git.at > LOOK_MS) scan.git = { at: this.now(), sets: this.gitSets(scan) };
+    const { tracked, fresh } = await scan.git.sets;
+    if (now) {
+      const cited = this.citedIn(scan.root, await this.opts.index.all(), scan.project);
+      for (const e of scan.entries.values()) e.cited = cited(e.seen);
+    }
+    const within = (a: string, b: string) => this.within(a, b);
+    const holds = (place: Place, k: string) => place.unsure || place.keys.some((dir) => within(dir, k));
+    const holders = await this.holders(scan, open);
+    const files: FileLook[] = [];
+    for (const [id, e] of scan.entries) {
+      if (e.category === 'protected') continue;
+      const { seen: s, category, signals, sessions } = e;
+      const isNew = trackedState(fresh, s.key, within);
+      const isTracked = trackedState(tracked, s.key, within);
+      const inRepo = [...tracked.keys()].some((repo) => within(repo, s.key));
+      // Tracked since the scan: it was added to git meanwhile, work in progress like a new file.
+      const git: GitState = !inRepo ? 'none' : isNew === null || isTracked === null ? 'unknown' : isNew || isTracked ? 'uncommitted' : 'ignored';
+      // However weak the proof: a script it ran names none of its outputs, and some disks give no creation date.
+      const since = (from: number) => s.dates.some((at) => at >= from - SLACK_MS);
+      const held = holders.filter(
+        (h) =>
+          h.scratch.some((place) => holds(place, s.key)) ||
+          sessions.includes(h.name) ||
+          h.folders.some((f) => since(f.since) && holds(f.place, s.key)) ||
+          (h.since !== null && since(h.since)) ||
+          s.dates.some((at) => h.worked.some((turns) => findWindow(turns, at))),
+      );
+      files.push({ id, rel: s.rel, size: s.size, mtime: s.mtime, category, signals, sessions: [...new Set([...held.map((h) => h.name), ...sessions])], git, cited: e.cited, alive: held.length > 0 });
+    }
+    return { root: scan.root, project: scan.project, files };
+  }
+
+  /**
+   * What each session of the list holds back in a scan. Its work is read anew from the journal: a turn under way when the
+   * project was scanned is over by now, and only there. A folder the disk says nothing of may be this project, or hold it.
+   */
+  private async holders(scan: Scan, open: OpenSession[]) {
+    const names = new Set(open.map((o) => o.name));
+    const dirs = new Set(open.flatMap((o) => [o.cwd, ...o.scratch, ...o.folders.map((f) => f.dir)]));
+    for (const r of this.activity) if (names.has(r.name)) dirs.add(r.cwd);
+    const places = new Map(await Promise.all([...dirs].filter(Boolean).map(async (dir) => [dir, await this.placeOf(dir)] as const)));
+    const placed = (dir: string): Place => places.get(dir) ?? { keys: dir ? [this.key(dir)] : [], unsure: false };
+    const root = this.key(scan.root);
+    const around = (dir: string) => placed(dir).unsure || placed(dir).keys.some((k) => this.within(root, k) || this.within(k, root));
+    return open.map((o) => {
+      const told = [o.name, ...o.conversations.map((id) => id.toLowerCase())].flatMap((id) => (id && scan.turns.get(id)) || []);
+      // It named files of this project while its own folder is elsewhere: all its work counts here.
+      const here = (dir: string) => told.length > 0 || around(dir);
+      const turns = this.activity.filter((r) => r.name === o.name && here(r.cwd)).map((r) => ({ start: r.start, end: r.end, session: o.name }));
+      return {
+        name: o.name,
+        scratch: o.scratch.map(placed),
+        folders: o.folders.map((f) => ({ since: f.since, place: placed(f.dir) })),
+        since: here(o.cwd) ? o.busySince : null,
+        worked: [mergeWindows(told.map((w) => ({ start: w.start, end: w.end, session: o.name }))), mergeWindows(turns)],
+      };
+    });
+  }
+
+  private async gitSets(scan: Scan): Promise<GitSets> {
+    const [tracked, fresh] = await Promise.all([
+      this.trackedSets(scan.root, scan.repos),
+      // New files one by one: a new folder git would name alone holds files of the list.
+      this.trackedSets(scan.root, scan.repos, ['--others', '--exclude-standard']),
+    ]);
+    return { tracked, fresh };
+  }
+
   /** The file of an entry of a scan still current, to show it in the file manager. */
   pathOf(scanId: unknown, id: unknown): string | null {
     const scan = typeof scanId === 'string' ? this.scans.get(scanId) : undefined;
@@ -301,36 +472,37 @@ export class PurgeService {
     const tracked = await this.trackedSets(realRoot, walk.repos);
     const facts = await this.opts.index.all();
     const prov = this.provenance(realRoot, facts, project.root);
+    const citedFile = this.citedIn(realRoot, facts, project.root);
     const tests = (this.settings.exclude[this.key(project.root)] ?? []).map((p) => globTest(p, this.caseBlind)).filter((t): t is (rel: string) => boolean => !!t);
     const busy = this.opts.busyScratch().map((d) => this.realKey(d));
     const now = this.now();
 
-    const scan: Scan = { id: randomUUID(), root: realRoot, appScratch, repos: walk.repos, files: new Map(), dirty: walk.dirty, skipped: walk.skipped, entries: new Map() };
+    const scan: Scan = { id: randomUUID(), root: realRoot, project: project.root, appScratch, repos: walk.repos, files: new Map(), dirty: walk.dirty, skipped: walk.skipped, entries: new Map(), turns: prov.turns };
     const entries: PurgeEntry[] = [];
     const totals = Object.fromEntries(PURGE_CATEGORIES.map((c) => [c, { count: 0, bytes: 0 }])) as PurgeReport['totals'];
     let bytes = 0;
     for (const f of walk.files) {
       scan.files.set(f.key, f);
       bytes += f.size;
-      const relKey = this.caseBlind ? f.rel.toLowerCase() : f.rel;
       const p = prov.of(f);
+      const cited = citedFile(f);
       // Changed after its birth while no agent worked: someone else touched it (provenance or not, scratch included).
       const touchedOutside = f.mtime > f.birth + 2000 && !prov.active(f.mtime) && !(p.kind === 'write' && f.mtime <= p.last + SLACK_MS * 2);
       const classed = classify({
         rel: f.rel,
         appScratch,
         tracked: trackedState(tracked, f.key, (a, b) => this.within(a, b)),
-        cited: prov.cited(f.key.toLowerCase(), relKey.toLowerCase()),
+        cited,
         provenance: p.kind,
         touchedOutside,
         excluded: tests.some((t) => t(f.rel)),
-        recent: now - f.mtime < RECENT_MS,
+        recent: now - Math.max(...f.dates) < RECENT_MS,
         running: busy.some((b) => this.within(b, f.key)),
       });
       if (!classed) continue;
       const id = entries.length;
       entries.push({ id, rel: f.rel, size: f.size, mtime: f.mtime, ...classed, sessions: p.sessions });
-      scan.entries.set(id, { seen: f, category: classed.category });
+      scan.entries.set(id, { seen: f, category: classed.category, signals: classed.signals, sessions: p.sessions, cited });
       totals[classed.category].count++;
       totals[classed.category].bytes += f.size;
     }
@@ -425,7 +597,8 @@ export class PurgeService {
           }
           const known = r.st.birthtimeMs > 0 && r.st.birthtimeMs <= r.st.mtimeMs + SLACK_MS;
           const birth = known ? r.st.birthtimeMs : r.st.mtimeMs;
-          files.push({ abs: r.p, rel: relative(root, r.p).replace(/\\/g, '/'), key: this.key(r.p), size: r.st.size, mtime: r.st.mtimeMs, birth, birthKnown: known });
+          const dates = [...new Set([r.st.mtimeMs, r.st.birthtimeMs, r.st.ctimeMs])].filter((d) => d > 0);
+          files.push({ abs: r.p, rel: relative(root, r.p).replace(/\\/g, '/'), key: this.key(r.p), size: r.st.size, mtime: r.st.mtimeMs, birth, birthKnown: known, dates });
         }
       }
       n += entries.length;
@@ -442,15 +615,15 @@ export class PurgeService {
     return { files, repos, dirty, skipped, partial };
   }
 
-  /** Tracked files of each repo under (or around) the root; null for a repo git could not read. */
-  private async trackedSets(root: string, repos: string[]): Promise<Map<string, Set<string> | null>> {
+  /** Tracked files of each repo under (or around) the root, or those `which` asks for; null for a repo git could not read. */
+  private async trackedSets(root: string, repos: string[], which = ['--cached']): Promise<Map<string, Set<string> | null>> {
     const dirs = [...repos];
     if (!repos.some((r) => this.key(r) === this.key(root)) && repoAbove(root)) dirs.push(root);
     const out = new Map<string, Set<string> | null>();
     await Promise.all(
       dirs.map(async (dir) => {
         try {
-          const list = await this.opts.git(dir, ['ls-files', '-z', '--cached']);
+          const list = await this.opts.git(dir, ['ls-files', '-z', ...which]);
           out.set(this.key(dir), new Set(list.split('\0').filter(Boolean).map((p) => this.key(join(dir, p)))));
         } catch {
           out.set(this.key(dir), null);
@@ -460,30 +633,45 @@ export class PurgeService {
     return out;
   }
 
+  /** Whether a file of this root is named by a conversation: one that worked in it or above, or any by its full path. */
+  private citedIn(root: string, facts: TranscriptFacts[], logical = root): (f: Seen) => boolean {
+    const rootKey = this.key(root);
+    const logicalKey = this.key(logical);
+    const [lowerRoot, lowerLogical] = [rootKey.toLowerCase(), logicalKey.toLowerCase()];
+    const near = (k: string) => [rootKey, logicalKey].some((r) => this.within(r, k) || this.within(k, r));
+    const cites = new Set<string>();
+    for (const f of facts) {
+      const all = f.cwds.some((c) => near(this.key(c)));
+      for (const named of f.cites) {
+        // Transcripts name the project by the path the agent used: through a link, it maps to the real root.
+        const c = named === lowerLogical || named.startsWith(`${lowerLogical}/`) ? lowerRoot + named.slice(lowerLogical.length) : named;
+        if (all || c.startsWith(lowerRoot)) cites.add(c);
+      }
+    }
+    return (f) => citationKeys(f.key.toLowerCase(), f.rel.toLowerCase()).some((k) => cites.has(k));
+  }
+
   /** What the transcripts and the journal say about the files of this root. */
   private provenance(root: string, facts: TranscriptFacts[], logical = root) {
     const rootKey = this.key(root);
     // Transcripts name the project by the path the agent used: through a link (macOS /tmp, /var), it maps to the real root.
     const logicalKey = this.key(logical);
     const real = (k: string) => (k === logicalKey || k.startsWith(`${logicalKey}/`) ? rootKey + k.slice(logicalKey.length) : k);
-    const lowerLogical = logicalKey.toLowerCase();
     const writes = new Map<string, { first: number; last: number; session: string }>();
     const targets = new Map<string, { start: number; end: number; session: string }[]>();
     const patterns: { dir: string; rx: RegExp; start: number; end: number; session: string }[] = [];
     const windows: { start: number; end: number; session: string }[] = [];
-    const cites = new Set<string>();
-    const lowerRoot = rootKey.toLowerCase();
+    /** The same of each session, by its name and by its conversation. */
+    const own = new Map<string, typeof windows>();
     for (const f of facts) {
-      const cwdKeys = f.cwds.map((c) => this.key(c));
-      const inside = cwdKeys.some((c) => this.within(rootKey, real(c)));
-      const around = cwdKeys.some((c) => this.within(c, rootKey) || this.within(c, logicalKey));
+      const inside = f.cwds.some((c) => this.within(rootKey, real(this.key(c))));
       const touches = f.acts.some((a) => a.paths.some((p) => this.within(rootKey, real(this.key(p)))));
-      const citesHere = f.cites.map((c) => (c === lowerLogical || c.startsWith(`${lowerLogical}/`) ? lowerRoot + c.slice(lowerLogical.length) : c));
-      if (inside || around) for (const c of citesHere) cites.add(c);
-      else for (const c of citesHere) if (c.startsWith(lowerRoot)) cites.add(c); // A full path into this project, from anywhere.
       if (!inside && !touches) continue;
+      const mine = [...new Set([f.session, f.id ?? ''])].filter(Boolean).map((id) => own.get(id) ?? own.set(id, []).get(id)!);
       for (const a of f.acts) {
-        windows.push({ start: a.start, end: a.end, session: f.session });
+        const w = { start: a.start, end: a.end, session: f.session };
+        windows.push(w);
+        for (const list of mine) list.push(w);
         for (const p of a.paths) {
           const k = real(this.key(p));
           if (!this.within(rootKey, k) || k === rootKey) continue;
@@ -507,7 +695,7 @@ export class PurgeService {
     const active = (t: number) => findWindow(merged, t) !== null;
     return {
       active,
-      cited: (absKey: string, relKey: string) => citationKeys(absKey, relKey).some((k) => cites.has(k)),
+      turns: new Map([...own].map(([name, list]) => [name, mergeWindows(list)])),
       of: (f: Seen): { kind: 'write' | 'command' | 'session' | null; last: number; sessions: string[] } => {
         const explicit = (kind: 'write' | 'command', last: number, sessions: string[]) =>
           // Without a creation date, nothing proves the agent made the file rather than changed it: weak only.
@@ -855,6 +1043,7 @@ interface Window {
   sessions: Set<string>;
 }
 
+/** The stretches of work, those that touch put together; of the sessions of one, the first four are named. */
 function mergeWindows(list: { start: number; end: number; session: string }[]): Window[] {
   const sorted = list.filter((w) => Number.isFinite(w.start) && Number.isFinite(w.end)).sort((a, b) => a.start - b.start);
   const out: Window[] = [];
